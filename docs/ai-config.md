@@ -513,14 +513,43 @@ default; set the list to `[]` to allow none. To add your own:
 $ mistl config set ai.api_allowed_origins '["https://example.com", "http://localhost:5173"]'
 ```
 
-Entries are exact origins (`scheme://host[:port]`, no path, no wildcard);
+HTTP(S) entries are exact origins (`scheme://host[:port]`, no path, no wildcard);
 case, a trailing `/` and default ports are normalized. The list is read on
 every request, so changes apply immediately. A listed origin gets `204` for
-preflights (`GET, POST, OPTIONS`, the requested header names, and
+preflights (`GET, POST, DELETE, OPTIONS`, the requested header names, and
 `Access-Control-Allow-Private-Network: true` when the browser asks) and
 `Access-Control-Allow-Origin` on every response. Only list sites you trust:
 a listed page can use your providers without further prompts. The setting can
 only be changed locally (CLI or a loopback dashboard session).
+
+#### Browser extensions
+
+Chrome and Firefox extension origins can also be explicitly allowlisted for
+the local OpenAI-compatible HTTP API only. No extension origins are allowed by
+default. Use `chrome-extension://<extension-id>` with exactly 32 lowercase
+letters from `a` through `p`, or `moz-extension://<uuid>` with a canonical
+lowercase hyphenated UUID. Extension origins must match exactly: no wildcard,
+userinfo, port, path (including a trailing `/`), query or fragment.
+
+In Chrome, open `chrome://extensions`, enable Developer mode, and copy the
+extension's ID. The development build of tc-jukebox has ID
+`cchepdchomekhaciimneaklbbkkjcghi`; the Chrome Web Store build has a different
+ID, so check the installed extension. In Firefox, open
+`about:debugging#/runtime/this-firefox` (This Firefox), find the extension's
+Internal UUID, and use that UUID rather than the add-on ID.
+
+`config set` replaces the entire array. First read your current entries, then
+include all the ones you want to keep along with the new extension origin.
+For example, if your list still contains the two built-in web origins:
+
+```console
+$ mistl config get ai.api_allowed_origins
+$ mistl config set ai.api_allowed_origins '["https://tik-choco.github.io", "https://app.tik-choco.com", "chrome-extension://cchepdchomekhaciimneaklbbkkjcghi"]'
+```
+
+If the current array contains other entries, preserve them in the replacement;
+if it is empty, include only the extension origins you intend to allow.
+Unlisted extension origins are refused just like unlisted web origins.
 
 Bot transforms use `model = { provider_id, model }`, optional `reasoning_effort`
 for summarize/translate, and optional `voice` for TTS. A missing TTS voice uses

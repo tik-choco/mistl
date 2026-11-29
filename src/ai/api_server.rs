@@ -6251,6 +6251,82 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn browser_extension_origins_require_explicit_allowlisting() {
+        let _authz = authz_test().await;
+        let allowed = [
+            "chrome-extension://cchepdchomekhaciimneaklbbkkjcghi",
+            "moz-extension://12345678-1234-4abc-8def-123456789abc",
+        ];
+        let server = start_cors_server(&allowed).await;
+        let addr = server.addr();
+
+        for origin in allowed {
+            let grant = format!("Access-Control-Allow-Origin: {origin}");
+            for private_network in ["", "Access-Control-Request-Private-Network: true\r\n"] {
+                let raw = send_request(
+                    addr,
+                    &format!(
+                        "OPTIONS /v1/models HTTP/1.1\r\nHost: localhost\r\nOrigin: {origin}\r\nAccess-Control-Request-Method: GET\r\n{private_network}\r\n"
+                    ),
+                )
+                .await;
+                let (head, body) = split_response(&raw);
+                assert_eq!(status_code(&head), 204, "{head}");
+                assert!(body.is_empty());
+                assert!(head.lines().any(|line| line == grant));
+                assert!(head_has(&head, "Vary: Origin"));
+                assert_eq!(
+                    head_has(&head, "Access-Control-Allow-Private-Network: true"),
+                    !private_network.is_empty()
+                );
+            }
+
+            let raw = send_request(
+                addr,
+                &format!("GET /v1/models HTTP/1.1\r\nHost: localhost\r\nOrigin: {origin}\r\n\r\n"),
+            )
+            .await;
+            let (head, body) = split_response(&raw);
+            assert_eq!(status_code(&head), 200);
+            assert!(head.lines().any(|line| line == grant));
+            let v: Value = serde_json::from_slice(body).unwrap();
+            assert_eq!(v["data"][0]["id"], "m1");
+
+            let body = "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}";
+            let raw = send_request(
+                addr,
+                &format!(
+                    "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            )
+            .await;
+            let head = split_response(&raw).0;
+            assert_eq!(status_code(&head), 200);
+            assert!(head_has(&head, "Content-Type: text/event-stream"));
+            assert!(head.lines().any(|line| line == grant));
+        }
+
+        for origin in [
+            "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "moz-extension://12345678-1234-4abc-8def-123456789abd",
+        ] {
+            for method in ["OPTIONS", "GET"] {
+                let raw = send_request(
+                    addr,
+                    &format!(
+                        "{method} /v1/models HTTP/1.1\r\nHost: localhost\r\nOrigin: {origin}\r\n\r\n"
+                    ),
+                )
+                .await;
+                let head = split_response(&raw).0;
+                assert_eq!(status_code(&head), 403, "{method} {origin}");
+                assert!(!head.contains("Access-Control"), "{head}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn unlisted_origins_stay_refused_and_get_no_grant() {
         let _authz = authz_test().await;
         let server = start_cors_server(&["https://app.example.com"]).await;
@@ -6259,6 +6335,8 @@ mod tests {
             "https://evil.example.com",
             "http://app.example.com",
             "https://app.example.com:8443",
+            "chrome-extension://cchepdchomekhaciimneaklbbkkjcghi",
+            "moz-extension://12345678-1234-4abc-8def-123456789abc",
             "null",
         ] {
             for method in ["OPTIONS", "GET"] {

@@ -695,7 +695,7 @@ pub struct AiConfig {
     pub stt: Option<ModelRef>,
     pub providers: Vec<AiProviderConfig>,
     pub api_listen: String,
-    /// Browser origins (`scheme://host[:port]`) allowed to call the local
+    /// Web and browser extension origins allowed to call the local
     /// API cross-origin (CORS). Empty: only native clients and same-origin.
     /// Defaults to [`DEFAULT_API_ALLOWED_ORIGINS`].
     pub api_allowed_origins: Vec<String>,
@@ -757,11 +757,20 @@ pub fn valid_reasoning_effort(value: &str) -> bool {
     )
 }
 
-/// The serialized form browsers send in `Origin` (lower-case
-/// `scheme://host[:port]`, default port dropped), or `None` when `value` is
-/// not an http(s) origin. A single trailing `/` is tolerated so a copied
-/// site URL works; paths, queries, userinfo and wildcards are not.
+/// The serialized form browsers send in `Origin`, or `None` for an invalid
+/// origin. HTTP(S) origins are lower-cased, with default ports dropped and
+/// a single trailing `/` tolerated so a copied site URL works. Browser
+/// extension origins must already be in their exact serialized form.
 pub fn normalize_origin(value: &str) -> Option<String> {
+    if let Some(id) = value.strip_prefix("chrome-extension://") {
+        return (id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b)))
+            .then(|| value.to_owned());
+    }
+    if let Some(id) = value.strip_prefix("moz-extension://") {
+        let uuid = uuid::Uuid::parse_str(id).ok()?;
+        return (uuid.hyphenated().to_string() == id).then(|| value.to_owned());
+    }
+
     let value = value.trim();
     let value = value.strip_suffix('/').unwrap_or(value);
     let (scheme, authority) = value.split_once("://")?;
@@ -843,7 +852,7 @@ impl AiConfig {
             .find(|v| normalize_origin(v).is_none())
         {
             anyhow::bail!(
-                "ai.api_allowed_origins: {bad:?} is not an origin; use scheme://host[:port] such as https://example.com or http://localhost:5173 (no path, no wildcard)"
+                "ai.api_allowed_origins: {bad:?} is not an origin; use http(s)://host[:port], chrome-extension://<extension-id> or moz-extension://<canonical-uuid> (no path, no wildcard)"
             );
         }
         for provider in &self.providers {
@@ -3772,13 +3781,65 @@ mod tests {
     }
 
     #[test]
+    fn normalize_origin_accepts_exact_browser_extension_origins() {
+        for origin in [
+            "chrome-extension://cchepdchomekhaciimneaklbbkkjcghi",
+            "moz-extension://12345678-1234-4abc-8def-123456789abc",
+        ] {
+            assert_eq!(normalize_origin(origin).as_deref(), Some(origin));
+        }
+        for input in [
+            "chrome-extension://",
+            "chrome-extension://*",
+            "chrome-extension://cchepdchomekhaciimneaklbbkkjcgh",
+            "chrome-extension://cchepdchomekhaciimneaklbbkkjcghia",
+            "chrome-extension://cchepdchomekhaciimneaklbbkkjcghq",
+            "chrome-extension://cchepdchomekhaciimneaklbbkkjcgh1",
+            "chrome-extension://Cchepdchomekhaciimneaklbbkkjcghi",
+            "CHROME-EXTENSION://cchepdchomekhaciimneaklbbkkjcghi",
+            "moz-extension://*",
+            "moz-extension://not-a-uuid",
+            "moz-extension://1234567812344abc8def123456789abc",
+            "moz-extension://12345678-1234-4ABC-8def-123456789abc",
+        ] {
+            assert_eq!(normalize_origin(input), None, "{input:?}");
+        }
+        for (scheme, id) in [
+            ("chrome-extension", "cchepdchomekhaciimneaklbbkkjcghi"),
+            ("moz-extension", "12345678-1234-4abc-8def-123456789abc"),
+        ] {
+            for input in [
+                format!("{scheme}://{id}/"),
+                format!("{scheme}://{id}/index.html"),
+                format!("{scheme}://{id}:80"),
+                format!("{scheme}://{id}?x=1"),
+                format!("{scheme}://{id}#fragment"),
+                format!("{scheme}://user@{id}"),
+                format!(" {scheme}://{id}"),
+            ] {
+                assert_eq!(normalize_origin(&input), None, "{input:?}");
+            }
+        }
+    }
+
+    #[test]
     fn api_allowed_origins_validates_on_set_and_applies_immediately() {
         let config = Config::default();
         assert_eq!(config.ai.api_allowed_origins, DEFAULT_API_ALLOWED_ORIGINS);
-        let origins = json!(["https://example.com", "http://localhost:5173"]);
+        let origins = json!([
+            "https://example.com",
+            "http://localhost:5173",
+            "chrome-extension://cchepdchomekhaciimneaklbbkkjcghi",
+            "moz-extension://12345678-1234-4abc-8def-123456789abc"
+        ]);
         let updated = set_by_path(&config, "ai.api_allowed_origins", origins).unwrap();
-        assert_eq!(updated.ai.api_allowed_origins.len(), 2);
-        for bad in ["*", "https://example.com/app"] {
+        assert_eq!(updated.ai.api_allowed_origins.len(), 4);
+        for bad in [
+            "*",
+            "https://example.com/app",
+            "chrome-extension://*",
+            "moz-extension://invalid",
+        ] {
             assert!(set_by_path(&config, "ai.api_allowed_origins", json!([bad])).is_err());
         }
         assert_eq!(
