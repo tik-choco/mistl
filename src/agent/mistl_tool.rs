@@ -229,6 +229,8 @@ pub(crate) fn split_args(s: &str) -> Vec<String> {
 /// by prefix, so trailing positionals (`ai chat "hi"`, `chat log room`) are fine.
 const READ_ONLY: &[&[&str]] = &[
     &["status"],
+    &["mcp", "status"],
+    &["mcp", "pair-status"],
     &["build-info"],
     &["daemon", "status"],
     &["network", "status"],
@@ -818,6 +820,12 @@ mod tests {
             Safety::Blocked(_)
         ));
         assert_eq!(classify(&run(&["store", "ls"])), Safety::ReadOnly);
+        assert_eq!(
+            classify(&run(&["mcp", "status", "--json"])),
+            Safety::ReadOnly
+        );
+        assert_eq!(classify(&run(&["mcp", "pair-status"])), Safety::ReadOnly);
+        assert_eq!(classify(&run(&["mcp", "revoke-all"])), Safety::Mutating);
         assert_eq!(classify(&run(&["store", "--json", "ls"])), Safety::ReadOnly);
         assert_eq!(classify(&run(&["store", "ls", "--json"])), Safety::ReadOnly);
         assert_eq!(

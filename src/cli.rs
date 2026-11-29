@@ -1590,6 +1590,11 @@ pub enum NetworkAction {
 
 #[derive(Subcommand)]
 pub enum McpAction {
+    /// List paired browser providers, live connections and tool risks.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
     /// Generate a single-use code, then review the provider and its namespace.
     Pair {
         #[arg(long)]
@@ -1622,6 +1627,11 @@ pub fn dispatch(cli: Cli) -> Result<()> {
     match command {
         Command::Mcp { action } => match action {
             None => daemon::ipc::mcp_stdio(),
+            Some(McpAction::Status { json }) => {
+                let response = request("mcp.status", serde_json::json!({}))?;
+                println!("{}", render_mcp_status(&response, json)?);
+                Ok(())
+            }
             Some(McpAction::Pair { write, destructive }) => mcp_pair(write, destructive),
             Some(McpAction::PairStatus) => client_call("mcp.pair.status", json!({})),
             Some(McpAction::Approve {
@@ -3162,6 +3172,105 @@ fn client_call(cmd: &str, args: Value) -> Result<()> {
     let response = request(cmd, args)?;
     println!("{}", serde_json::to_string_pretty(&response)?);
     Ok(())
+}
+
+fn render_mcp_status(response: &Value, json_only: bool) -> Result<String> {
+    let providers = response.as_array().context("invalid MCP provider list")?;
+    if json_only {
+        return Ok(serde_json::to_string_pretty(response)?);
+    }
+    if providers.is_empty() {
+        return Ok("No paired MCP providers.".into());
+    }
+    let mut lines = Vec::new();
+    for provider in providers {
+        let namespace = provider["namespace"]
+            .as_str()
+            .unwrap_or("(namespace not yet approved)");
+        let origin = provider["origin"].as_str().unwrap_or("unknown origin");
+        let connected = if provider["connected"] == true {
+            "yes"
+        } else {
+            "no"
+        };
+        let last_seen = provider["last_seen"]
+            .as_i64()
+            .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+            .map(|ts| ts.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            .unwrap_or_else(|| "unknown".into());
+        lines.push(format!("{namespace}  {origin}"));
+        lines.push(format!(
+            "  Connected: {connected}  |  Last seen: {last_seen}"
+        ));
+        let catalog = if provider["catalog_ready"] == true {
+            "published"
+        } else if provider["catalog_known"] == true {
+            "last approved (not currently published)"
+        } else {
+            "not yet approved"
+        };
+        lines.push(format!("  Catalog: {catalog}"));
+        if let Some(tools) = provider["tools"].as_array() {
+            for tool in tools {
+                let name = tool["name"].as_str().unwrap_or("unknown");
+                let risk = tool["risk"].as_str().unwrap_or("unknown");
+                let availability = if tool["available"] == true {
+                    "available"
+                } else if tool["allowed"] != true {
+                    "not granted"
+                } else {
+                    "unavailable"
+                };
+                lines.push(format!("    {name} [{risk}] ({availability})"));
+            }
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
+#[cfg(test)]
+mod mcp_cli_tests {
+    use super::*;
+
+    #[test]
+    fn mcp_status_parses_and_renders() {
+        let cli = Cli::try_parse_from(["mistl", "mcp", "status", "--json"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Mcp {
+                action: Some(McpAction::Status { json: true })
+            })
+        ));
+        let response = json!([
+            {"namespace":"world","origin":"https://example.test","connected":true,"catalog_ready":true,"catalog_known":true,"last_seen":0,
+             "tools":[{"name":"group.list","risk":"read","allowed":true,"available":true},{"name":"project.create","risk":"write","allowed":false,"available":false}]},
+            {"namespace":"offline","origin":"https://offline.example","connected":false,"catalog_ready":false,"catalog_known":true,
+             "tools":[{"name":"item.delete","risk":"destructive","allowed":true,"available":false}]},
+            {"namespace":null,"origin":"https://new.example","connected":false,"catalog_ready":false,"catalog_known":false,"tools":[]}
+        ]);
+        let rendered = render_mcp_status(&response, false).unwrap();
+        for expected in [
+            "world  https://example.test",
+            "Connected: yes",
+            "Last seen: 1970-01-01T00:00:00Z",
+            "group.list [read] (available)",
+            "project.create [write] (not granted)",
+            "Connected: no",
+            "last approved (not currently published)",
+            "item.delete [destructive] (unavailable)",
+            "(namespace not yet approved)",
+        ] {
+            assert!(rendered.contains(expected), "missing {expected}");
+        }
+        assert_eq!(
+            serde_json::from_str::<Value>(&render_mcp_status(&response, true).unwrap()).unwrap(),
+            response
+        );
+        assert_eq!(
+            render_mcp_status(&json!([]), false).unwrap(),
+            "No paired MCP providers."
+        );
+    }
 }
 
 fn print_vm_pool_status(response: &Value) {

@@ -40,6 +40,20 @@ or `mistl mcp reject ID` to review them. A disconnected namespace disappears
 from the agent catalog. Reconnection with the same ticket and unchanged
 approved catalog works within the current daemon lifetime.
 
+Use `mistl mcp status` (or `mistl mcp status --json`) to inspect paired
+browser providers, including disconnected ones. It shows the namespace
+(if known), origin, live authenticated connection, last seen (UTC), and
+the last approved tool catalog with read/write/destructive risk and grant
+availability. A connected provider may still be awaiting catalog approval;
+only published, granted tools are available through the gateway. The JSON
+form reports `connected`, `catalog_ready`, `catalog_known`, `last_seen`
+(Unix seconds, per provider ticket), and each tool's `allowed` and
+`available` flags. An origin-only pairing has a null namespace.
+Unlike `pair-status`, this is an inventory, not approval history. It
+contains no tickets or pairing codes. Expired or revoked pairs disappear,
+and the inventory is in memory only. MCP providers are managed through
+`mistl mcp`, not `mistl authz`.
+
 The SDK sends the origin at pairing, and the namespace and catalog only
 after reconnect. Accordingly, the two approvals are separate. The current
 runtime does not carry namespace grants back to the browser: the daemon
@@ -147,7 +161,7 @@ owner's approval, not necessarily completed catalog publication. Check
 
 The local dashboard's authenticated command API supports `mcp.pair.start`,
 `mcp.pair.status`, `mcp.pair.approve`, `mcp.pair.reject`, `mcp.revoke_all`,
-`mcp.providers` and `mcp.audit`. Decisions take `{id, grant?}`. The provider
+`mcp.providers`, `mcp.status` and `mcp.audit`. Decisions take `{id, grant?}`. The provider
 list returns connected provider origin,
 short DID, namespace, tool count and effective grant; the latter returns up
 to 1,024 recent events containing only time, agent connection ID, public

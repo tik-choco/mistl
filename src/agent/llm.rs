@@ -1,12 +1,15 @@
 //! Adapter from agent history to mistl's shared OpenAI-compatible client.
 
+use std::collections::HashMap;
+use std::sync::Mutex;
+
 use anyhow::{Result, anyhow, bail};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::config::Config;
 use crate::agent::types::{AssistantTurn, Message, Role, ToolSpec};
-use crate::ai::openai::{self, ToolOptions, UpstreamConfig, UpstreamHttpError};
+use crate::ai::openai::{self, ChatOutput, ToolOptions, UpstreamConfig, UpstreamHttpError};
 use crate::ai::protocol::ChatMessage;
 
 pub fn is_tools_unsupported(err: &anyhow::Error) -> bool {
@@ -40,6 +43,59 @@ pub fn is_connection_error(err: &anyhow::Error) -> bool {
 
 pub struct LlmClient {
     upstream: UpstreamConfig,
+    tool_effort_fallbacks: Mutex<HashMap<Option<String>, EffortFallback>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EffortFallback {
+    Omit,
+    Disable,
+}
+
+impl EffortFallback {
+    fn apply(self, upstream: &mut UpstreamConfig) {
+        upstream.reasoning_effort = match self {
+            Self::Omit => None,
+            Self::Disable => Some("none".into()),
+        };
+    }
+}
+
+fn reasoning_effort_fallback(err: &anyhow::Error, effort: Option<&str>) -> Option<EffortFallback> {
+    let error = err.downcast_ref::<UpstreamHttpError>()?;
+    if error.status != 400 {
+        return None;
+    }
+    let parsed = serde_json::from_str::<serde_json::Value>(&error.detail).ok();
+    // The shared client may truncate the error body, leaving incomplete JSON.
+    let message = parsed
+        .as_ref()
+        .and_then(|body| body.pointer("/error/message"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or(&error.detail)
+        .to_ascii_lowercase();
+    let param = parsed
+        .as_ref()
+        .and_then(|body| body.pointer("/error/param"))
+        .and_then(serde_json::Value::as_str);
+    if param != Some("reasoning_effort") && !message.contains("reasoning_effort") {
+        return None;
+    }
+    // An omitted hint can inherit mistl's daemon default. An explicit "none"
+    // also handles providers that require it when using function tools.
+    let suggests_none = message.contains("'none'")
+        || message.contains("\"none\"")
+        || message.contains("to none")
+        || message.contains("=none");
+    let fallback = if effort.is_none() || suggests_none {
+        EffortFallback::Disable
+    } else {
+        EffortFallback::Omit
+    };
+    match (fallback, effort) {
+        (EffortFallback::Disable, Some("none")) => None,
+        _ => Some(fallback),
+    }
 }
 
 impl LlmClient {
@@ -52,6 +108,7 @@ impl LlmClient {
                 model: Some(cfg.model.clone()),
                 reasoning_effort: cfg.reasoning_effort.clone(),
             },
+            tool_effort_fallbacks: Mutex::new(HashMap::new()),
         }
     }
 
@@ -93,7 +150,7 @@ impl LlmClient {
         on_delta: &mut (dyn FnMut(&str) + Send),
         cancel: &CancellationToken,
     ) -> Result<AssistantTurn> {
-        let upstream = self.upstream()?;
+        let mut upstream = self.upstream()?.clone();
         let messages = messages
             .iter()
             .map(chat_message)
@@ -106,9 +163,55 @@ impl LlmClient {
             },
             ..ToolOptions::default()
         };
+        let fallback = if options.tools.is_some() {
+            self.tool_effort_fallbacks
+                .lock()
+                .expect("agent tool effort lock")
+                .get(&upstream.model)
+                .copied()
+        } else {
+            None
+        };
+        if let Some(fallback) = fallback {
+            fallback.apply(&mut upstream);
+        }
+        let result = Self::request(&upstream, &messages, &options, on_delta, cancel).await;
+        let output = if options.tools.is_some()
+            && fallback.is_none()
+            && let Err(error) = &result
+            && let Some(fallback) =
+                reasoning_effort_fallback(error, upstream.reasoning_effort.as_deref())
+        {
+            self.tool_effort_fallbacks
+                .lock()
+                .expect("agent tool effort lock")
+                .insert(upstream.model.clone(), fallback);
+            fallback.apply(&mut upstream);
+            Self::request(&upstream, &messages, &options, on_delta, cancel).await?
+        } else {
+            result?
+        };
+        Ok(AssistantTurn {
+            content: output.content,
+            tool_calls: output
+                .tool_calls
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| anyhow!("invalid tool calls from mistl's AI API: {e}"))?
+                .unwrap_or_default(),
+        })
+    }
+
+    async fn request(
+        upstream: &UpstreamConfig,
+        messages: &[ChatMessage],
+        options: &ToolOptions,
+        on_delta: &mut (dyn FnMut(&str) + Send),
+        cancel: &CancellationToken,
+    ) -> Result<ChatOutput> {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let request =
-            openai::stream_chat_completion_tools(upstream, &messages, None, &options, Some(tx));
+            openai::stream_chat_completion_tools(upstream, messages, None, options, Some(tx));
         tokio::pin!(request);
         let mut deltas_open = true;
         let result = loop {
@@ -126,16 +229,7 @@ impl LlmClient {
         while let Ok(delta) = rx.try_recv() {
             on_delta(&delta);
         }
-        let output = result?;
-        Ok(AssistantTurn {
-            content: output.content,
-            tool_calls: output
-                .tool_calls
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(|e| anyhow!("invalid tool calls from mistl's AI API: {e}"))?
-                .unwrap_or_default(),
-        })
+        result
     }
 }
 
@@ -161,7 +255,7 @@ fn chat_message(message: &Message) -> Result<ChatMessage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::types::{FunctionCall, ToolCall};
+    use crate::agent::types::{FunctionCall, FunctionSpec, ToolCall};
     use serde_json::{Value, json};
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -193,48 +287,211 @@ mod tests {
     }
 
     async fn endpoint(body: Value) -> (String, tokio::task::JoinHandle<(String, Value)>) {
+        let (url, requests) = endpoints(vec![("200 OK", body)]).await;
+        (
+            url,
+            tokio::spawn(async move { requests.await.unwrap().pop().unwrap() }),
+        )
+    }
+
+    async fn endpoints(
+        replies: Vec<(&'static str, Value)>,
+    ) -> (String, tokio::task::JoinHandle<Vec<(String, Value)>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
         let task = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut stream = BufReader::new(stream);
-            let mut line = String::new();
-            stream.read_line(&mut line).await.unwrap();
-            let request_line = line.trim().to_string();
-            let mut length = 0;
-            loop {
-                line.clear();
+            let mut requests = Vec::new();
+            for (status, body) in replies {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut stream = BufReader::new(stream);
+                let mut line = String::new();
                 stream.read_line(&mut line).await.unwrap();
-                if line == "\r\n" {
-                    break;
+                let request_line = line.trim().to_string();
+                let mut length = 0;
+                loop {
+                    line.clear();
+                    stream.read_line(&mut line).await.unwrap();
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse::<usize>().unwrap();
+                    }
                 }
-                if let Some((name, value)) = line.split_once(':')
-                    && name.eq_ignore_ascii_case("content-length")
-                {
-                    length = value.trim().parse::<usize>().unwrap();
-                }
+                assert!(length < 64 * 1024);
+                let mut request = vec![0; length];
+                stream.read_exact(&mut request).await.unwrap();
+                let request = if request.is_empty() {
+                    Value::Null
+                } else {
+                    serde_json::from_slice(&request).unwrap()
+                };
+                let body = body.to_string();
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len(),
+                );
+                stream
+                    .get_mut()
+                    .write_all(response.as_bytes())
+                    .await
+                    .unwrap();
+                requests.push((request_line, request));
             }
-            assert!(length < 64 * 1024);
-            let mut request = vec![0; length];
-            stream.read_exact(&mut request).await.unwrap();
-            let request = if request.is_empty() {
-                Value::Null
-            } else {
-                serde_json::from_slice(&request).unwrap()
-            };
-            let body = body.to_string();
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len(),
-            );
-            stream
-                .get_mut()
-                .write_all(response.as_bytes())
-                .await
-                .unwrap();
-            (request_line, request)
+            requests
         });
         (url, task)
+    }
+
+    fn test_tools() -> [ToolSpec; 1] {
+        [ToolSpec {
+            kind: "function",
+            function: FunctionSpec {
+                name: "test_tool".into(),
+                description: "Test tool".into(),
+                parameters: json!({"type":"object"}),
+            },
+        }]
+    }
+
+    #[tokio::test]
+    async fn reasoning_effort_retry_and_session_cache_are_model_specific() {
+        for (initial, message, expected) in [
+            (Some("high"), "unsupported", None),
+            (Some("high"), "set reasoning_effort to 'none'", Some("none")),
+            (None, "unsupported", Some("none")),
+        ] {
+            let error = json!({"error":{"param":"reasoning_effort","message":message}});
+            let success = json!({"choices":[{"message":{"content":"ok"}}]});
+            let (url, requests) = endpoints(vec![
+                ("400 Bad Request", error),
+                ("200 OK", success.clone()),
+                ("200 OK", success.clone()),
+                ("200 OK", success.clone()),
+                ("200 OK", success.clone()),
+                ("200 OK", success),
+            ])
+            .await;
+            let mut client = LlmClient::new(&Config {
+                model: "test-model-a".into(),
+                reasoning_effort: initial.map(str::to_string),
+                ..Config::default()
+            });
+            client.set_base_url(url);
+            let messages = [Message::user("test")];
+            let tools = test_tools();
+            let cancel = CancellationToken::new();
+            for (model, specs) in [
+                ("test-model-a", tools.as_slice()),
+                ("test-model-a", tools.as_slice()),
+                ("test-model-a", &[][..]),
+                ("test-model-b", tools.as_slice()),
+                ("test-model-a", tools.as_slice()),
+            ] {
+                client.set_model(model.into());
+                let mut text = String::new();
+                let output = client
+                    .complete(&messages, specs, &mut |delta| text.push_str(delta), &cancel)
+                    .await
+                    .unwrap();
+                assert_eq!(text, "ok");
+                assert_eq!(output.content, text);
+            }
+            let requests = requests.await.unwrap();
+            let first = &requests[0].1;
+            assert_eq!(first["reasoning_effort"].as_str(), initial);
+            let mut retry = first.clone();
+            if let Some(effort) = expected {
+                retry["reasoning_effort"] = json!(effort);
+            } else {
+                retry.as_object_mut().unwrap().remove("reasoning_effort");
+            }
+            for index in [1, 2, 5] {
+                assert_eq!(requests[index].1, retry);
+            }
+            assert_eq!(requests[3].1["reasoning_effort"].as_str(), initial);
+            assert!(requests[3].1.get("tools").is_none());
+            assert_eq!(requests[4].1["reasoning_effort"].as_str(), initial);
+            assert_eq!(requests[4].1["model"], "test-model-b");
+        }
+    }
+
+    #[tokio::test]
+    async fn reasoning_effort_retry_is_bounded_and_requires_tools() {
+        let tools = test_tools();
+        for specs in [tools.as_slice(), &[][..]] {
+            let error = json!({"error":{"param":"reasoning_effort","message":"unsupported"}});
+            let replies = vec![("400 Bad Request", error); if specs.is_empty() { 1 } else { 2 }];
+            let (url, requests) = endpoints(replies).await;
+            let mut client = LlmClient::new(&Config {
+                reasoning_effort: Some("high".into()),
+                ..Config::default()
+            });
+            client.set_base_url(url);
+            let error = client
+                .complete(
+                    &[Message::user("test")],
+                    specs,
+                    &mut |_| {},
+                    &CancellationToken::new(),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<UpstreamHttpError>().unwrap().status,
+                400
+            );
+            let requests = requests.await.unwrap();
+            assert_eq!(requests[0].1["reasoning_effort"], "high");
+            if !specs.is_empty() {
+                assert!(requests[1].1.get("reasoning_effort").is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn reasoning_effort_retry_requires_a_matching_http_400() {
+        for (status, detail, expected) in [
+            (
+                400,
+                r#"{"error":{"param":"reasoning_effort","message":"unsupported"}}"#,
+                Some(EffortFallback::Omit),
+            ),
+            (
+                400,
+                r#"{"error":{"message":"Reasoning_effort is not supported"}}"#,
+                Some(EffortFallback::Omit),
+            ),
+            (
+                400,
+                r#"{"error":{"message":"set reasoning_effort to 'none'"}}"#,
+                Some(EffortFallback::Disable),
+            ),
+            (
+                400,
+                r#"{"error":{"message":"reasoning_effort was rejected"#,
+                Some(EffortFallback::Omit),
+            ),
+            (
+                400,
+                r#"{"error":{"param":"tools","message":"invalid tools"}}"#,
+                None,
+            ),
+            (502, "reasoning_effort", None),
+        ] {
+            let error = anyhow::Error::new(UpstreamHttpError {
+                label: "test",
+                status,
+                detail: detail.into(),
+            });
+            assert_eq!(reasoning_effort_fallback(&error, Some("high")), expected);
+        }
+        assert_eq!(
+            reasoning_effort_fallback(&anyhow!("reasoning_effort"), Some("high")),
+            None
+        );
     }
 
     #[tokio::test]

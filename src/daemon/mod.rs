@@ -803,6 +803,7 @@ pub async fn dispatch_as(
                 | "escrow.export"
                 | "escrow.import"
                 | "mcp.providers"
+                | "mcp.status"
                 | "mcp.audit"
                 | "mcp.pair.status"
                 | "mcp.revoke_all"
@@ -813,8 +814,10 @@ pub async fn dispatch_as(
     match cmd {
         "mcp.providers" => Ok(state.mcp.providers()),
         "mcp.audit" => Ok(state.mcp.audit()),
-        "mcp.pair.start" | "mcp.pair.status" | "mcp.pair.approve" | "mcp.pair.reject"
-        | "mcp.revoke_all" => crate::mcp::secure::command(cmd, args, state).await,
+        "mcp.status" | "mcp.pair.start" | "mcp.pair.status" | "mcp.pair.approve"
+        | "mcp.pair.reject" | "mcp.revoke_all" => {
+            crate::mcp::secure::command(cmd, args, state).await
+        }
         "network.status" => Ok(state.network.status()),
         "network.set" => {
             let enabled = args

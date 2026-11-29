@@ -20,6 +20,11 @@ $ mistl config show           # secrets masked
 $ mistl config set ai.default_ref '{"provider_id":"http","model":"example-model"}'
 $ mistl config set stream.room my-room
 
+# MCP gateway (see mcp.md)
+$ mistl mcp status             # paired browser providers, live state and tools
+$ mistl mcp status --json      # machine-readable provider inventory
+$ mistl mcp pair-status       # pending/recent approval requests, not live state
+
 # Profile / DID keys
 $ mistl key did               # generates a key on first call
 $ mistl key list

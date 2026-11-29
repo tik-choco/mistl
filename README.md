@@ -38,6 +38,7 @@ tools.
 | **Web sites & games** | `mistl upload ./dist` publishes a static Web App or Game; anyone with mistl plays it at `http://<site>.localhost:6490/` (loopback only) ([details](docs/web.md)) |
 | **AI network** | Share LLMs with peers ([mistai](https://github.com/tik-choco-lab/mistai) protocol), and a local OpenAI-compatible API |
 | **Agent** | `mistl agent`: a terminal AI assistant that can operate mistl and your workspace |
+| **MCP gateway** | Pair browser apps and inspect their connection and tool catalog with `mistl mcp status` ([details](docs/mcp.md)) |
 | **Dashboard** | Everything above from the browser, in English, 日本語 and 中文, with a live network topology and a tunnel node graph |
 
 ## Install
@@ -74,6 +75,7 @@ $ mistl tunnel serve 22                 # offer local port 22 to the tunnel room
 $ mistl tunnel rule ls                  # list automatic proposal rules
 $ mistl ai serve start                  # OpenAI-compatible API on http://127.0.0.1:6478/v1
 $ mistl agent                           # terminal AI agent
+$ mistl mcp status                      # paired browser apps, connections and tools
 ```
 
 See [Tunnel Node Graph](docs/tunnel-graph.md#proposal-rules) for proposal rule

@@ -92,6 +92,7 @@ struct Pin {
     ticket_id: String,
     pair_id: String,
     expires: u64,
+    last_seen: u64,
 }
 
 struct Pairing {
@@ -139,6 +140,8 @@ struct Key {
 struct Inbox {
     tx: mpsc::Sender<Value>,
     closed: CancellationToken,
+    /// Set only after the authenticated provider session is accepted.
+    provider: Option<(String, String)>,
 }
 
 struct State {
@@ -147,6 +150,8 @@ struct State {
     reviews: HashMap<String, Review>,
     pins: Vec<Pin>,
     grants: HashMap<(String, String), NamespaceGrant>,
+    // Last verified catalog summaries, bounded by the same keys as grants.
+    catalogs: HashMap<(String, String), Vec<Value>>,
     sessions: HashMap<Key, Inbox>,
     namespaces: HashMap<String, Key>,
     attempts: VecDeque<Instant>,
@@ -212,6 +217,7 @@ impl Service {
                 reviews: HashMap::new(),
                 pins: Vec::new(),
                 grants: HashMap::new(),
+                catalogs: HashMap::new(),
                 sessions: HashMap::new(),
                 namespaces: HashMap::new(),
                 attempts: VecDeque::new(),
@@ -277,6 +283,84 @@ impl Service {
         rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
         json!(rows)
     }
+    /// Pairing tickets and published catalogs are different lifetimes. Keep
+    /// this inventory independent of the bounded, disposable review history.
+    fn provider_status(&self) -> Value {
+        let s = self.state.lock().unwrap();
+        let published = self.gateway.providers();
+        let now = credentials::now();
+        let mut rows = Vec::new();
+        for pin in s
+            .pins
+            .iter()
+            .filter(|p| p.expires > now && !s.saved.revoked.contains(&p.ticket_id))
+        {
+            let live: HashSet<_> = s
+                .sessions
+                .values()
+                .filter(|inbox| !inbox.closed.is_cancelled())
+                .filter_map(|inbox| inbox.provider.as_ref())
+                .filter(|(id, _)| id == &pin.ticket_id)
+                .map(|(_, ns)| ns.as_str())
+                .collect();
+            let mut namespaces: HashSet<_> = s
+                .catalogs
+                .keys()
+                .filter(|(id, _)| id == &pin.ticket_id)
+                .map(|(_, ns)| ns.as_str())
+                .collect();
+            namespaces.extend(live.iter().copied());
+            let row = |namespace: Option<&str>| {
+                let connected = namespace.is_some_and(|ns| live.contains(ns));
+                let ready =
+                    connected
+                        && published.as_array().unwrap().iter().any(|p| {
+                            p["namespace"].as_str() == namespace && p["origin"] == pin.origin
+                        });
+                let catalog = namespace
+                    .and_then(|ns| s.catalogs.get(&(pin.ticket_id.clone(), ns.to_owned())));
+                let mut tools = catalog.cloned().unwrap_or_default();
+                for tool in &mut tools {
+                    tool["available"] = json!(ready && tool["allowed"] == true);
+                }
+                json!({
+                    "namespace": namespace,
+                    "origin": pin.origin,
+                    "connected": connected,
+                    "catalog_ready": ready,
+                    "catalog_known": catalog.is_some(),
+                    "last_seen": pin.last_seen,
+                    "tools": tools,
+                })
+            };
+            if namespaces.is_empty() {
+                rows.push(row(None));
+            } else {
+                rows.extend(namespaces.into_iter().map(|ns| row(Some(ns))));
+            }
+        }
+        rows.sort_by(|a, b| {
+            a["namespace"]
+                .as_str()
+                .cmp(&b["namespace"].as_str())
+                .then_with(|| a["origin"].as_str().cmp(&b["origin"].as_str()))
+                .then_with(|| a["last_seen"].as_u64().cmp(&b["last_seen"].as_u64()))
+        });
+        json!(rows)
+    }
+
+    fn mark_seen(&self, ticket_id: &str) {
+        if let Some(pin) = self
+            .state
+            .lock()
+            .unwrap()
+            .pins
+            .iter_mut()
+            .find(|p| p.ticket_id == ticket_id)
+        {
+            pin.last_seen = credentials::now();
+        }
+    }
     fn decide(&self, id: &str, grant: Option<Grant>) -> Result<Value> {
         let mut s = self.state.lock().unwrap();
         let review = s.reviews.get_mut(id).context("unknown approval id")?;
@@ -312,6 +396,7 @@ impl Service {
         s.saved = saved;
         s.pins.clear();
         s.grants.clear();
+        s.catalogs.clear();
         for inbox in s.sessions.values() {
             inbox.closed.cancel();
         }
@@ -363,6 +448,7 @@ impl Service {
         s.pins.retain(|p| unix < p.expires);
         let valid: HashSet<_> = s.pins.iter().map(|p| p.ticket_id.clone()).collect();
         s.grants.retain(|(id, _), _| valid.contains(id));
+        s.catalogs.retain(|(id, _), _| valid.contains(id));
         for review in s.reviews.values_mut() {
             if now >= review.deadline
                 && matches!(review.row["state"].as_str(), Some("waiting" | "pending"))
@@ -473,6 +559,7 @@ impl Service {
             Inbox {
                 tx,
                 closed: closed.clone(),
+                provider: None,
             },
         );
         drop(s);
@@ -597,6 +684,7 @@ impl Service {
                 ticket_id: ticket.id.clone(),
                 pair_id: id.into(),
                 expires: ticket.exp,
+                last_seen: now,
             });
             ticket
         };
@@ -685,8 +773,11 @@ impl Service {
                     ticket_id: ticket.id.clone(),
                     pair_id: ticket.id.clone(),
                     expires: ticket.exp,
+                    last_seen: credentials::now(),
                 };
-                if !s.pins.iter().any(|p| p.ticket_id == ticket.id) {
+                if let Some(existing) = s.pins.iter_mut().find(|p| p.ticket_id == ticket.id) {
+                    existing.last_seen = pin.last_seen;
+                } else {
                     ensure!(s.pins.len() < MAX_PINS, "paired provider limit reached");
                     s.pins.push(pin.clone());
                 }
@@ -722,6 +813,9 @@ impl Service {
                 json!({"namespace":namespace,"bootNonce":self.boot,"limits":wire::limits()}),
             )
             .await?;
+            if let Some(inbox) = self.state.lock().unwrap().sessions.get_mut(&io.key) {
+                inbox.provider = Some((ticket.id.clone(), namespace.clone()));
+            }
             Ok::<_, anyhow::Error>((cipher, ticket, pin, namespace))
         })
         .await??;
@@ -779,6 +873,7 @@ impl Service {
                         ensure!(wire::exact_keys(&body,&[]),"invalid close"); break;
                     }
                     if let Some(message) = reassembly.accept(&mut cipher,&io.key.sid,record)? {
+                        self.mark_seen(&link.ticket.id);
                         last_received = Instant::now(); tx.try_send(message).map_err(|_| anyhow::anyhow!("provider inbox full"))?;
                     }
                 }
@@ -873,6 +968,27 @@ struct Link {
     incoming: AsyncMutex<mpsc::Receiver<Value>>,
 }
 impl Link {
+    fn catalog_summary(tools: &[Value], grant: Grant) -> Vec<Value> {
+        let mut rows: Vec<_> = tools
+            .iter()
+            .map(|tool| {
+                use crate::mcp::policy::{self, Risk};
+                let risk = policy::risk(tool);
+                json!({
+                    "name": tool["name"],
+                    "risk": match risk {
+                        Risk::Read => "read",
+                        Risk::Write => "write",
+                        Risk::Destructive => "destructive",
+                    },
+                    "allowed": policy::allowed(grant, risk),
+                })
+            })
+            .collect();
+        rows.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        rows
+    }
+
     fn context<'a>(&'a self, state: &'a State) -> credentials::Context<'a> {
         credentials::Context {
             issuer: &self.service.signer.did,
@@ -932,6 +1048,8 @@ impl ProviderLink for Link {
                 )
                 .ok()
             }) {
+                s.catalogs
+                    .insert(key.clone(), Self::catalog_summary(tools, grant));
                 return Ok(grant);
             }
             Service::make_review_capacity(&mut s)?;
@@ -983,7 +1101,8 @@ impl ProviderLink for Link {
             "method": GRANT_NOTIFICATION,
             "params": { "namespace": self.identity.namespace, "grant": signed },
         });
-        s.grants.insert(key, signed);
+        s.grants.insert(key.clone(), signed);
+        s.catalogs.insert(key, Self::catalog_summary(tools, grant));
         cleanup.committed = true;
         drop(s);
         // Best effort: the provider stores it and presents it on reconnect.
@@ -1110,6 +1229,7 @@ pub(crate) async fn command(cmd: &str, args: Value, state: &Arc<AppState>) -> Re
             Ok(result)
         }
         "mcp.pair.status" => Ok(service.statuses()),
+        "mcp.status" => Ok(service.provider_status()),
         "mcp.pair.approve" | "mcp.pair.reject" => {
             let id = args["id"]
                 .as_str()
@@ -1196,6 +1316,117 @@ mod tests {
             serde_json::from_slice(&std::fs::read(dir.join("state.json")).unwrap()).unwrap();
         assert!(wire::exact_keys(&saved, &["seed", "epoch", "revoked"]));
         assert_eq!(saved["epoch"], 2);
+        std::fs::remove_file(dir.join("state.json")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn mcp_provider_status_tracks_live_and_disconnected_catalogs() {
+        let (service, dir) = fixture();
+        assert_eq!(service.provider_status(), json!([]));
+        let now = credentials::now();
+        let origin = "https://example.test";
+        let grant = Grant {
+            read: true,
+            ..Grant::default()
+        };
+        let tools = vec![
+            json!({"name":"project.create","inputSchema":{"type":"object"},"annotations":{"destructiveHint":false}}),
+            json!({"name":"group.list","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}),
+        ];
+        let ticket = "private-ticket-id";
+        let key = Key {
+            room: "room".into(),
+            peer: "peer".into(),
+            sid: "sid".into(),
+        };
+        let (link, mut provider) = crate::mcp::test_provider_pair(ProviderIdentity {
+            namespace: "world".into(),
+            origin: origin.into(),
+            leaf_did: "did:example:test".into(),
+            granted: grant,
+        });
+        let closed = provider.closed.clone();
+        {
+            let mut s = service.state.lock().unwrap();
+            for (id, expires) in [(ticket, now + 60), ("expired-ticket", now)] {
+                s.pins.push(Pin {
+                    did: "did:example:test".into(),
+                    origin: origin.into(),
+                    ticket_id: id.into(),
+                    pair_id: "private-pair-id".into(),
+                    expires,
+                    last_seen: now,
+                });
+            }
+        }
+        let status = service.provider_status();
+        assert_eq!(status.as_array().unwrap().len(), 1);
+        assert!(status[0]["namespace"].is_null());
+        assert_eq!(status[0]["connected"], false);
+        {
+            let mut s = service.state.lock().unwrap();
+            s.sessions.insert(
+                key,
+                Inbox {
+                    tx: mpsc::channel(1).0,
+                    closed: closed.clone(),
+                    provider: Some((ticket.into(), "world".into())),
+                },
+            );
+            s.catalogs.insert(
+                (ticket.into(), "world".into()),
+                Link::catalog_summary(&tools, grant),
+            );
+        }
+        let status = service.provider_status();
+        assert_eq!(status[0]["connected"], true);
+        assert_eq!(status[0]["catalog_ready"], false);
+        assert_eq!(status[0]["tools"][0]["available"], false);
+        let provider_task = tokio::spawn(async move {
+            while let Some(request) = provider.rx.recv().await {
+                let result = match request["method"].as_str().unwrap() {
+                    "initialize" => {
+                        json!({"protocolVersion":crate::mcp::rpc::VERSION,"capabilities":{"tools":{}},"serverInfo":{"name":"test","version":"1"}})
+                    }
+                    "tools/list" => json!({"tools":tools}),
+                    "ping" => json!({}),
+                    _ => continue,
+                };
+                if provider
+                    .tx
+                    .send(crate::mcp::rpc::ok(request["id"].clone(), result))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        service.gateway.register(link).await.unwrap();
+        let status = service.provider_status();
+        assert_eq!(status[0]["namespace"], "world");
+        assert_eq!(status[0]["origin"], origin);
+        assert_eq!(status[0]["catalog_ready"], true);
+        assert_eq!(status[0]["last_seen"], now);
+        assert_eq!(
+            status[0]["tools"],
+            json!([
+                {"name":"group.list","risk":"read","allowed":true,"available":true},
+                {"name":"project.create","risk":"write","allowed":false,"available":false}
+            ])
+        );
+        assert!(!status.to_string().contains(ticket));
+        assert!(!status.to_string().contains("private-pair-id"));
+        closed.cancel();
+        let status = service.provider_status();
+        assert_eq!(status[0]["connected"], false);
+        assert_eq!(status[0]["catalog_known"], true);
+        assert_eq!(status[0]["catalog_ready"], false);
+        assert_eq!(status[0]["tools"][0]["available"], false);
+        service.revoke_all().unwrap();
+        assert_eq!(service.provider_status(), json!([]));
+        provider_task.abort();
         std::fs::remove_file(dir.join("state.json")).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }
