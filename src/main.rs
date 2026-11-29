@@ -60,12 +60,9 @@ fn run() -> Result<()> {
     let stderr_layer = tracing_subscriber::fmt::layer()
         .with_writer(std::io::stderr)
         .with_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| default_filter.into()));
-    // Always captures debug detail into the dashboard's ring buffer,
-    // independent of the stderr log's own level -- so the "developer mode"
-    // toggle in the dashboard shows detail immediately with no restart.
-    let devlog_layer = devlog::DevLogLayer.with_filter(EnvFilter::new(
-        "mistl=debug,mistlib_core=debug,mistlib_native=debug",
-    ));
+    // Capture debug detail only while the dashboard is polling its console,
+    // independently of the stderr log's own level and without a restart.
+    let devlog_layer = devlog::DevLogLayer.with_filter(devlog::DevLogFilter);
 
     tracing_subscriber::registry()
         .with(stderr_layer)

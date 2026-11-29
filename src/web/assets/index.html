@@ -13125,6 +13125,7 @@
   devConsoleSearch.addEventListener("input", renderDevLog);
 
   function pollDevLog() {
+    if (document.hidden || devConsoleEl.hidden || devConsoleEl.classList.contains("collapsed")) return;
     return api("logs.tail", { since: devLog.sinceId }).then(function (data) {
       var entries = (data && data.entries) || [];
       if (entries.length) {
