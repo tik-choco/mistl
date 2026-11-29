@@ -41,7 +41,7 @@ reads one file at a time into memory.
 
 ### Publish from the dashboard
 
-Open the dashboard (`mistl ui`, or the tray icon), choose **Web**, and drop the build
+Open the dashboard (`mistl ui`, or the tray icon), choose **Hosting → Web Apps**, and drop the build
 folder onto the page (or pick it with **Choose folder**). The page shows the file count,
 the size and any skipped dotfiles. Check the name, entry file, SPA and COI options (COI
 defaults to auto), then choose **Publish**. When the upload finishes, the page shows the

@@ -538,6 +538,21 @@ ID, so check the installed extension. In Firefox, open
 `about:debugging#/runtime/this-firefox` (This Firefox), find the extension's
 Internal UUID, and use that UUID rather than the add-on ID.
 
+Other browsers use the same two schemes, but the ID depends on where the
+extension came from, so always copy it from the browser that will call mistl:
+
+- Chromium-based browsers (Brave, Edge, Opera, Vivaldi) send
+  `chrome-extension://<id>`, even where the address bar shows `extension://`.
+  An install from the Chrome Web Store keeps the store's ID in every Chromium
+  browser; an Edge Add-ons (or other store) build has its own ID. An unpacked
+  build whose manifest sets `key` has the same ID everywhere. Open the
+  browser's extensions page (`brave://extensions`, `edge://extensions`, ...)
+  to read it.
+- Firefox-based browsers send `moz-extension://<uuid>`, and the UUID is random
+  per profile, so each machine needs its own entry.
+- Safari (`safari-web-extension://`) is not supported: its UUID is random per
+  install.
+
 `config set` replaces the entire array. First read your current entries, then
 include all the ones you want to keep along with the new extension origin.
 For example, if your list still contains the two built-in web origins:
