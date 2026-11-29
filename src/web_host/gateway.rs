@@ -22,7 +22,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use tokio::sync::{OnceCell, Semaphore};
 use tracing::{debug, warn};
 
 use super::host::{self, SiteView, WebHost};
@@ -41,6 +41,7 @@ const MAX_FORM_BYTES: usize = 4096;
 const RESOLVE_WAIT: Duration = Duration::from_secs(8);
 const NONCE_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_NONCES: usize = 256;
+const MAX_BASE_PATHS: usize = 1024;
 const CHUNK_BYTES: u64 = mistlib_core::storage::CHUNK_SIZE as u64;
 
 const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), bluetooth=(), payment=(), display-capture=()";
@@ -73,6 +74,7 @@ struct Gateway {
     /// The bound port; the only port accepted in `Host`.
     port: u16,
     nonces: StdMutex<NonceStore>,
+    base_paths: StdMutex<BasePaths>,
 }
 
 /// Bind `[web] listen` (loopback only) and serve until closed. Binding is
@@ -106,6 +108,7 @@ pub async fn serve(state: Arc<AppState>) -> Result<GatewayHandle> {
             host,
             port: addr.port(),
             nonces: StdMutex::new(NonceStore::default()),
+            base_paths: StdMutex::new(BasePaths::default()),
         });
         let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         loop {
@@ -267,6 +270,72 @@ fn route_host(host: Option<&str>, port: u16) -> Route {
             Some(id) if site::is_site_id(id) => Route::Site(id.to_string()),
             _ => Route::Misdirected,
         },
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SitePath {
+    Redirect(String),
+    File(String),
+}
+
+/// Apply a detected mount only to the complete prefix segments. The root
+/// and the mount without a trailing slash redirect document navigations.
+fn map_site_path(target: &str, base: Option<&str>, document: bool) -> Result<SitePath> {
+    let Some(base) = base else {
+        return Ok(SitePath::File(site::request_path_to_file(target)?));
+    };
+    let target = target.split('#').next().unwrap_or(target);
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let decoded = site::percent_decode(path)?;
+    let relative = decoded.strip_prefix('/').unwrap_or(&decoded);
+    let mounted = relative.strip_prefix(base);
+    if document && (relative.is_empty() || mounted == Some("")) {
+        // The prefix is a decoded manifest path, not a URL. Encode it for
+        // Location and do not copy control characters from the request.
+        if query.chars().any(char::is_control) {
+            bail!("invalid query");
+        }
+        let mut location = String::from("/");
+        for b in base.bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/') {
+                location.push(b as char);
+            } else {
+                location.push_str(&format!("%{b:02X}"));
+            }
+        }
+        location.push('/');
+        if target.contains('?') {
+            location.push('?');
+            location.push_str(query);
+        }
+        return Ok(SitePath::Redirect(location));
+    }
+    let mapped = mounted.filter(|p| p.starts_with('/')).unwrap_or(&decoded);
+    Ok(SitePath::File(site::decoded_path_to_file(mapped)?))
+}
+
+/// Bounded LRU by immutable manifest CID, including negative results.
+/// A shared cell coalesces concurrent requests for the same installation.
+#[derive(Default)]
+struct BasePaths {
+    items: VecDeque<(String, Arc<OnceCell<Option<String>>>)>,
+}
+
+impl BasePaths {
+    fn cell(&mut self, cid: &str) -> Arc<OnceCell<Option<String>>> {
+        let item = match self.items.iter().position(|(key, _)| key == cid) {
+            Some(i) => self.items.remove(i).expect("base path cache index"),
+            None => {
+                if self.items.len() >= MAX_BASE_PATHS {
+                    self.items.pop_front();
+                }
+                (cid.to_string(), Arc::new(OnceCell::new()))
+            }
+        };
+        let cell = item.1.clone();
+        self.items.push_back(item);
+        cell
     }
 }
 
@@ -583,6 +652,7 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         206 => "Partial Content",
+        302 => "Found",
         303 => "See Other",
         304 => "Not Modified",
         308 => "Permanent Redirect",
@@ -805,8 +875,22 @@ async fn handle_site<S: AsyncRead + AsyncWrite + Unpin>(
         return send_page(s, ctx, progress_page(gw, lang, &view)).await;
     };
 
-    let file_path = match site::request_path_to_file(path) {
-        Ok(p) => p,
+    let base = if let Some(cid) = view.ready_cid.as_deref() {
+        let cell = gw
+            .base_paths
+            .lock()
+            .expect("base path cache lock poisoned")
+            .cell(cid);
+        let store = host.store();
+        cell.get_or_init(|| load_base_path(&store, &manifest))
+            .await
+            .clone()
+    } else {
+        None
+    };
+    let file_path = match map_site_path(&req.target, base.as_deref(), document) {
+        Ok(SitePath::File(p)) => p,
+        Ok(SitePath::Redirect(location)) => return send_redirect(s, 302, &location).await,
         Err(error) => {
             let page = Page::message(400, lang.t("Bad path", "不正なパス"), &error.to_string());
             return send_page(s, ctx, page).await;
@@ -1091,6 +1175,24 @@ async fn load_chunk(store: &Store, file: &LocalFile, idx: usize) -> Result<Vec<u
     Ok(data)
 }
 
+/// Best-effort inspection of the local entry only. Large or unavailable
+/// entries leave the site's usual root serving behavior unchanged.
+async fn load_base_path(store: &Store, manifest: &Manifest) -> Option<String> {
+    let entry = manifest.find(&manifest.entry)?;
+    if entry.size > site::MAX_BASE_HTML_BYTES as u64 {
+        return None;
+    }
+    let file = store.local_file(&entry.cid).await.ok()??;
+    if file.size != entry.size {
+        return None;
+    }
+    let mut html = Vec::with_capacity(file.size as usize);
+    for idx in 0..file.size.div_ceil(CHUNK_BYTES) as usize {
+        html.extend(load_chunk(store, &file, idx).await.ok()?);
+    }
+    site::detect_base_path(manifest, &html)
+}
+
 async fn serve_file<S: AsyncWrite + Unpin>(
     gw: &Gateway,
     s: &mut S,
@@ -1245,6 +1347,103 @@ mod tests {
 
     fn id() -> String {
         site::derive_site_id(&crate::identity::did_for_seed(1), "g")
+    }
+
+    #[test]
+    fn base_path_mapping() {
+        use SitePath::{File, Redirect};
+        let base = Some("worlds");
+        for (target, document, expected) in [
+            ("/", true, Redirect("/worlds/".into())),
+            ("/?a=b%20c", true, Redirect("/worlds/?a=b%20c".into())),
+            ("/worlds?x=1", true, Redirect("/worlds/?x=1".into())),
+            ("/worlds?", true, Redirect("/worlds/?".into())),
+            ("/worlds/", true, File("".into())),
+            (
+                "/worlds/assets/index.css?v=2",
+                false,
+                File("assets/index.css".into()),
+            ),
+            ("/worlds/users/42", true, File("users/42".into())),
+            ("/worlds/assets/", false, File("assets/index.html".into())),
+            ("/%77orlds/%61pp.js", false, File("app.js".into())),
+            ("/assets/index.css", false, File("assets/index.css".into())),
+            ("/worldship/app.js", false, File("worldship/app.js".into())),
+            ("/", false, File("".into())),
+            ("/worlds", false, File("worlds".into())),
+        ] {
+            assert_eq!(
+                map_site_path(target, base, document).unwrap(),
+                expected,
+                "{target}"
+            );
+        }
+        assert_eq!(
+            map_site_path("/games/worlds/app.js", Some("games/worlds"), false).unwrap(),
+            File("app.js".into())
+        );
+        assert_eq!(
+            map_site_path("/?x=1", Some("my games/世界"), true).unwrap(),
+            Redirect("/my%20games/%E4%B8%96%E7%95%8C/?x=1".into())
+        );
+        assert_eq!(map_site_path("/", None, true).unwrap(), File("".into()));
+        assert_eq!(
+            map_site_path("/worlds/app.js", None, true).unwrap(),
+            File("worlds/app.js".into())
+        );
+        for target in [
+            "/worlds//app.js",
+            "/worlds/../app.js",
+            "/worlds/.mistl/status",
+            "/worlds/%zz",
+        ] {
+            assert!(map_site_path(target, base, true).is_err(), "{target}");
+        }
+    }
+
+    #[test]
+    fn base_path_resolution() {
+        let manifest = Manifest::new(
+            "my-game",
+            "main.html",
+            true,
+            false,
+            false,
+            ["main.html", "assets/app.js"]
+                .into_iter()
+                .map(|p| FileEntry {
+                    p: p.into(),
+                    cid: "cid".into(),
+                    size: 1,
+                })
+                .collect(),
+        );
+        for (target, expected) in [
+            ("/worlds/", Some("main.html")),
+            ("/worlds/assets/app.js", Some("assets/app.js")),
+            ("/worlds/users/42", Some("main.html")),
+            ("/worlds/missing.js", None),
+            ("/assets/app.js", Some("assets/app.js")),
+        ] {
+            let SitePath::File(path) = map_site_path(target, Some("worlds"), true).unwrap() else {
+                panic!("unexpected redirect: {target}");
+            };
+            assert_eq!(manifest.resolve(&path).map(|f| f.p.as_str()), expected);
+        }
+    }
+
+    #[test]
+    fn base_path_cache_is_bounded_and_reuses_cells() {
+        let mut cache = BasePaths::default();
+        let first = cache.cell("first");
+        first.set(None).unwrap();
+        assert!(Arc::ptr_eq(&first, &cache.cell("first")));
+        assert_eq!(cache.cell("first").get(), Some(&None));
+        for i in 0..MAX_BASE_PATHS {
+            cache.cell(&format!("cid{i}"));
+        }
+        assert_eq!(cache.items.len(), MAX_BASE_PATHS);
+        assert!(cache.cell("first").get().is_none());
     }
 
     #[test]

@@ -6,8 +6,10 @@
 //! a path accepted by one is accepted by the other.
 
 use std::path::Path;
+use std::sync::LazyLock;
 
 use anyhow::{Result, anyhow, bail};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -24,6 +26,8 @@ pub const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_SITE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Max serialized manifest size.
 pub const MAX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum entry HTML size inspected for a deployment prefix.
+pub const MAX_BASE_HTML_BYTES: usize = 2 * 1024 * 1024;
 /// Max serialized site record size.
 pub const MAX_RECORD_BYTES: usize = 4096;
 /// Max name length.
@@ -200,7 +204,11 @@ pub fn validate_path(p: &str) -> Result<()> {
 pub fn request_path_to_file(raw_path: &str) -> Result<String> {
     let path = raw_path.split(['?', '#']).next().unwrap_or("");
     let decoded = percent_decode(path)?;
-    let mut p = decoded.strip_prefix('/').unwrap_or(&decoded).to_string();
+    decoded_path_to_file(&decoded)
+}
+
+pub(super) fn decoded_path_to_file(decoded: &str) -> Result<String> {
+    let mut p = decoded.strip_prefix('/').unwrap_or(decoded).to_string();
     if p.is_empty() {
         return Ok(p);
     }
@@ -211,7 +219,7 @@ pub fn request_path_to_file(raw_path: &str) -> Result<String> {
     Ok(p)
 }
 
-fn percent_decode(s: &str) -> Result<String> {
+pub(super) fn percent_decode(s: &str) -> Result<String> {
     let src = s.as_bytes();
     let mut out = Vec::with_capacity(src.len());
     let mut i = 0;
@@ -231,6 +239,76 @@ fn percent_decode(s: &str) -> Result<String> {
         }
     }
     String::from_utf8(out).map_err(|_| anyhow!("path is not valid UTF-8"))
+}
+
+/// Detect a build's deployment prefix from its entry HTML and installed files.
+/// Only missing root-absolute references that match an actual file after
+/// stripping a prefix count as evidence. Ambiguous prefixes are rejected.
+pub fn detect_base_path(manifest: &Manifest, html: &[u8]) -> Option<String> {
+    if html.len() > MAX_BASE_HTML_BYTES {
+        return None;
+    }
+    let html = std::str::from_utf8(html).ok()?;
+    // Scan opening tags and attributes, not arbitrary text or quoted values
+    // of unrelated attributes. Skip comments and raw-text element bodies.
+    static TAG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?is)<!--.*?(?:-->|$)|<([a-z][a-z0-9:-]*)\b((?:[^<>"']|"[^"]*"|'[^']*')*)>"#)
+            .unwrap()
+    });
+    static ATTR: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+)))?"#)
+            .unwrap()
+    });
+    let lower = html.to_ascii_lowercase();
+    let mut offset = 0;
+    let mut base: Option<String> = None;
+    while let Some(tag) = TAG.captures_at(html, offset) {
+        offset = tag.get(0)?.end();
+        let Some(name) = tag.get(1) else {
+            continue; // comment
+        };
+        for attr in ATTR.captures_iter(tag.get(2)?.as_str()) {
+            let key = &attr[1];
+            if !key.eq_ignore_ascii_case("src") && !key.eq_ignore_ascii_case("href") {
+                continue;
+            }
+            let Some(value) = attr.get(2).or_else(|| attr.get(3)).or_else(|| attr.get(4)) else {
+                continue;
+            };
+            let value = value.as_str().trim();
+            if !value.starts_with('/') || value.starts_with("//") {
+                continue;
+            }
+            let raw = value.split(['?', '#']).next().unwrap_or("");
+            let Ok(path) = percent_decode(&raw[1..]) else {
+                continue;
+            };
+            if validate_path(&path).is_err() || manifest.find(&path).is_some() {
+                continue;
+            }
+            for (i, _) in path.match_indices('/') {
+                if manifest.find(&path[i + 1..]).is_some() {
+                    let prefix = &path[..i];
+                    if base.as_deref().is_some_and(|b| b != prefix) {
+                        return None;
+                    }
+                    base.get_or_insert_with(|| prefix.to_string());
+                }
+            }
+        }
+        let name = &lower[name.range()];
+        if matches!(name, "script" | "style" | "textarea" | "title") {
+            let end = format!("</{name}");
+            offset += lower[offset..].find(&end).unwrap_or(lower.len() - offset);
+        }
+    }
+    let base = base?;
+    let prefix = format!("{base}/");
+    // The detected mount must not shadow an existing directory.
+    if manifest.files.iter().any(|f| f.p.starts_with(&prefix)) {
+        return None;
+    }
+    Some(base)
 }
 
 // ---- MIME ----
@@ -851,6 +929,116 @@ mod tests {
                 entry("app.js", 5),
             ],
         )
+    }
+
+    #[test]
+    fn detect_deployment_base() {
+        let manifest = Manifest::new(
+            "my-game",
+            "index.html",
+            true,
+            false,
+            false,
+            vec![
+                entry("index.html", 10),
+                entry("assets/index-X.css", 20),
+                entry("assets/index-X.js", 30),
+                entry("app.js", 5),
+            ],
+        );
+        for (html, expected) in [
+            (
+                r#"<link rel="canonical" href="https://gdm.example/worlds/">
+                <link rel="stylesheet" href="/worlds/assets/index-X.css">
+                <script type="module" src='/worlds/assets/index-X.js'></script>"#,
+                Some("worlds"),
+            ),
+            (
+                r#"<link href="/assets/index-X.css"><script src="/app.js"></script>"#,
+                None,
+            ),
+            (
+                r#"<link href="/worlds/assets/index-X.css"><script src="/games/app.js"></script>"#,
+                None,
+            ),
+            (
+                r#"<link href="https://example.com/worlds/assets/index-X.css"><script src="//worlds/app.js"></script>"#,
+                None,
+            ),
+            (
+                r#"<link href="/games/worlds/assets/index-X.css"><script src="/games/worlds/app.js"></script>"#,
+                Some("games/worlds"),
+            ),
+            (
+                r#"<LINK HREF = '/%77orlds/assets/index-X.css?v=1#top'><script src=/worlds/app.js></script>"#,
+                Some("worlds"),
+            ),
+            (
+                r#"<script src="/worlds/app.js"></script><link href="/assets/index-X.css"><a href="/missing.txt">Missing</a>"#,
+                Some("worlds"),
+            ),
+            (
+                r#"<!-- <script src="/wrong/app.js"></script> --><script>let s = '<img src="/wrong/app.js">';</script><div data-src="/wrong/app.js" title='src="/wrong/app.js"'></div><script src="/worlds/app.js"></script>"#,
+                Some("worlds"),
+            ),
+            (r#"<script src="/.mistl/app.js"></script>"#, None),
+            (r#"<script src="/worlds/../app.js"></script>"#, None),
+            (r#"<script src="/%zz/app.js"></script>"#, None),
+        ] {
+            assert_eq!(
+                detect_base_path(&manifest, html.as_bytes()).as_deref(),
+                expected,
+                "{html}"
+            );
+        }
+        assert_eq!(detect_base_path(&manifest, b"\xff"), None);
+        assert_eq!(
+            detect_base_path(&manifest, &vec![b' '; MAX_BASE_HTML_BYTES + 1]),
+            None
+        );
+    }
+
+    #[test]
+    fn detect_deployment_base_rejects_collisions() {
+        let m = Manifest::new(
+            "my-game",
+            "index.html",
+            false,
+            false,
+            false,
+            vec![
+                entry("index.html", 10),
+                entry("app.js", 5),
+                entry("worlds/other.js", 5),
+            ],
+        );
+        assert_eq!(
+            detect_base_path(&m, br#"<script src="/worlds/app.js"></script>"#),
+            None
+        );
+
+        let m = Manifest::new(
+            "my-game",
+            "index.html",
+            false,
+            false,
+            false,
+            vec![
+                entry("index.html", 10),
+                entry("app.js", 5),
+                entry("assets/app.js", 5),
+            ],
+        );
+        // This single reference could imply either worlds or worlds/assets.
+        assert_eq!(
+            detect_base_path(&m, br#"<script src="/worlds/assets/app.js"></script>"#),
+            None
+        );
+        // An existing exact reference is not evidence even if a suffix exists.
+        assert_eq!(
+            detect_base_path(&m, br#"<script src="/assets/app.js"></script>"#),
+            None
+        );
     }
 
     #[test]

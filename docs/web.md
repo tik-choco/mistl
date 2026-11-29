@@ -78,6 +78,16 @@ Open the site URL in a browser on a machine with mistl running and the network o
 Updates by the same publisher install in the background. Each update switches over only
 once it is complete.
 
+Builds intended for a sub-path (for example, Vite's `base: '/worlds/'`) also work
+without republishing. The receiving gateway inspects the installed entry HTML
+(up to 2 MiB) for root-absolute `src` and `href` references. Missing references
+that match files after stripping a common prefix reveal the deployment path,
+provided that the prefix is unambiguous and does not overlap an existing
+directory. The gateway redirects document requests at the site root to that
+prefix and serves files there, while keeping the original root file URLs
+working. Ambiguous or unavailable entry HTML leaves the usual root behavior
+unchanged.
+
 ```sh
 mistl web ls                     # known sites: installed, trusted, size, progress
 mistl web install <site> --trust # download in advance (site id or URL)
