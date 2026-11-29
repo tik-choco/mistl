@@ -21,6 +21,9 @@ const fixtures = {
   'stream.status': {running:false},
   'ai.external.get': {registrations:[]},
   'ai.media.list': {jobs:[]},
+  'mcp.pair.status': [],
+  'mcp.providers': [{origin:'https://browser.example',did:'did:key:short',namespace:'notes',tools:2,grant:{read:true,write:false,destructive:false}}],
+  'mcp.audit': [{time_ms:1789999200000,agent:'agent-1',tool:'notes__list',outcome:'success'}],
   'ai.status': {providing:true, serving:false, rooms:[{provider_id:'home',room:'home-room',enabled:true,joined:true,providing:true,peers:3},{provider_id:'team',room:'team-room',enabled:true,joined:false,providing:false,peers:0}]},
   'topology.status': {self:{node_id:longId, did:longId, display_name:'\u9577\u3044\u540d\u524d\u306e\u30ce\u30fc\u30c9'.repeat(12)}, rooms:[room], peers:[{node_id:'peer-two',state:'connected'}], room_peers:[{room,features:['chat_relay','storage'],peers:[{node_id:'peer-two',state:'connected'}]}], modules:{ai:{room:'unrelated-mailbox',joined:false},chat_relay:{rooms:[{room,joined:true}]}, store:{rooms:[]}}, stream:{running:false}},
   'profile.show': {did:longId, display_name:'UI test'},
@@ -43,6 +46,7 @@ const fixtures = {
     ]},scheduler:{enabled:false},bot:{enabled:false,pipelines:[]},update:{},ui:{enabled:true,listen:'127.0.0.1:6480'}},
   'bot.options':{rooms:[{room,joined:true}]},
   'update.status': {current:'0.1.0'}, 'tunnel.status': {running:false, peers:[], forwards:[]}, 'tunnel.room.list': {rooms:[]},
+  'vm.list': {vms:[]}, 'vm.pool.status': {}, 'vm.doctor': {ready:true},
   'web.ls': {sites:[
     {site:'a'.repeat(32),name:'my-game',url:'http://'+'a'.repeat(32)+'.localhost:6490/',did:longId,own:true,trusted:true,installed:true,update_pending:false,size:2048,files:3,seq:1,at:1,progress:null},
     {site:'b'.repeat(32),name:'friend-<b>game</b>',url:'http://'+'b'.repeat(32)+'.localhost:6490/',did:'did:key:z6Mkfriend',own:false,trusted:false,installed:false,update_pending:false,size:4096,files:7,seq:2,at:2,progress:{state:'installing',done_bytes:1024,total_bytes:4096,error:null}}
@@ -70,6 +74,17 @@ window.fetch = async (url, options) => {
   assert.equal(options.headers['x-mistl-ui'], '1');
   let data;
   if (request.cmd === 'chat.log') data = request.args.room === room ? chatMessages : [];
+  else if (request.cmd === 'mcp.pair.start') {
+    data = {id:'pair-1',code:'TEST-CODE',expires_in:120};
+    fixtures['mcp.pair.status'] = [{id:data.id,phase:'origin',state:'waiting',expires_in:120}];
+  }
+  else if (request.cmd === 'mcp.pair.approve' || request.cmd === 'mcp.pair.reject') {
+    data = fixtures['mcp.pair.status'].find(row => row.id === request.args.id);
+    data.state = request.cmd === 'mcp.pair.approve' ? 'approved' : 'rejected';
+  }
+  else if (request.cmd === 'mcp.revoke_all') {
+    fixtures['mcp.pair.status'] = []; fixtures['mcp.providers'] = []; data = {epoch:2};
+  }
   else if (request.cmd === 'tunnel.room.set') { fixtures['tunnel.status'].room = request.args.room; data = {room:request.args.room}; }
   else if (request.cmd === 'tunnel.start') { Object.assign(fixtures['tunnel.status'], {running:true,self_id:'self',graph:{policy:{broadcast:true,locked:false,links:[],permissions:{}},nodes:[]}}); data = {running:true}; }
   else if (request.cmd === 'ai.upstream_models') {
@@ -112,6 +127,84 @@ try {
   }
   await flush();
   assert.deepEqual(errors, [], 'page boots without runtime errors');
+  assert.deepEqual([...document.querySelector('#sidenav').children].map(node =>
+    node.getAttribute('href') || node.getAttribute('data-i18n')), [
+    '#panel-overview', '#panel-chat', 'nav.group.aiTools', '#panel-ai', '#panel-mcp',
+    'nav.group.network', '#panel-tunnel', '#panel-nostr',
+    'nav.group.data', '#panel-store', '#panel-escrow',
+    'nav.group.hosting', '#panel-vm', '#panel-web',
+    'nav.group.automation', '#panel-scheduler', '#panel-bot',
+    'nav.group.manage', '#panel-access', '#panel-settings'
+  ], 'sidebar headings and links follow the intended order');
+  document.querySelector('a[href="#panel-mcp"]').click();
+  await flush();
+  assert.equal(document.querySelector('#panel-mcp').classList.contains('active'), true);
+  assert.match(document.querySelector('#mcp-providers').textContent, /notes/);
+  assert.match(document.querySelector('#mcp-audit').textContent, /notes__list/);
+  document.getElementById('mcp-issue').click();
+  await flush();
+  assert.equal(document.getElementById('mcp-code-box').hidden, false);
+  assert.equal(document.getElementById('mcp-code').textContent, 'TEST-CODE');
+  assert.match(document.getElementById('mcp-countdown').textContent, /120|119/);
+  const mcpCopies = [];
+  const oldClipboard = window.navigator.clipboard.writeText;
+  window.navigator.clipboard.writeText = async value => { mcpCopies.push(value); };
+  document.getElementById('mcp-copy-code').click();
+  document.querySelector('[data-mcp-copy]').click();
+  await flush();
+  assert.deepEqual(mcpCopies, ['TEST-CODE','claude mcp add --transport stdio mistl -- mistl mcp']);
+  window.navigator.clipboard.writeText = oldClipboard;
+  const mcpOrigin = {id:'pair-1',phase:'origin',state:'pending',expires_in:90,origin:'https://app.example',did:'did:key:sample',fingerprint:'abc123'};
+  fixtures['mcp.pair.status'] = [mcpOrigin];
+  document.getElementById('mcp-refresh').click(); await flush();
+  assert.equal(document.getElementById('mcp-code-box').hidden, true);
+  assert.match(document.getElementById('mcp-reviews').textContent, /abc123/);
+  assert.equal(document.querySelector('[data-mcp-grant]'), null);
+  document.querySelector('#mcp-reviews [data-i18n="mcp.approve"]').click(); await flush();
+  assert.deepEqual(calls.filter(c=>c.cmd==='mcp.pair.approve').at(-1).args, {id:'pair-1'});
+  const mcpNamespace = {...mcpOrigin,id:'namespace-1',phase:'namespace',state:'pending',namespace:'notes',catalog_digest:'digest',tools:[{name:'<img src=x>',risk:'read'},{name:'save',risk:'write'}]};
+  fixtures['mcp.pair.status'] = [mcpNamespace];
+  document.getElementById('mcp-refresh').click(); await flush();
+  const mcpWrite = document.querySelector('[data-mcp-grant="write"]');
+  assert.equal(document.querySelector('[data-mcp-grant="read"]').checked,true);
+  assert.equal(mcpWrite.checked,false);
+  const mcpDestructive = document.querySelector('[data-mcp-grant="destructive"]');
+  assert.equal(mcpDestructive.checked,false);
+  assert.equal(mcpDestructive.disabled,true);
+  assert.equal(document.querySelector('#mcp-reviews img'),null);
+  mcpWrite.click();
+  assert.equal(mcpDestructive.disabled,false);
+  mcpDestructive.click();
+  assert.equal(mcpDestructive.checked,true);
+  mcpWrite.click();
+  assert.equal(mcpDestructive.checked,false);
+  assert.equal(mcpDestructive.disabled,true);
+  mcpWrite.click();
+  document.getElementById('lang-zh-TW-btn').click(); await flush();
+  assert.match(document.querySelector('#mcp-reviews').textContent,/核准/);
+  assert.equal(mcpWrite.checked,true);
+  document.getElementById('lang-ja-btn').click(); await flush();
+  mcpNamespace.expires_in--;
+  window.__mistlViewSwitchUntil=0;
+  intervals.find(timer=>timer.ms===5000).callback(); await flush();
+  assert.equal(document.querySelector('[data-mcp-grant="write"]'),mcpWrite);
+  assert.equal(mcpWrite.checked,true);
+  document.querySelector('#mcp-reviews [data-i18n="mcp.approve"]').click(); await flush();
+  assert.deepEqual(calls.filter(c=>c.cmd==='mcp.pair.approve').at(-1).args,{id:'namespace-1',grant:{read:true,write:true,destructive:false}});
+  fixtures['mcp.pair.status'] = [{...mcpOrigin,id:'unknown-1',state:'pending'}];
+  document.getElementById('mcp-refresh').click(); await flush();
+  document.querySelector('#mcp-reviews [data-i18n="mcp.reject"]').click(); await flush();
+  assert.deepEqual(calls.filter(c=>c.cmd==='mcp.pair.reject').at(-1).args,{id:'unknown-1'});
+  const previousConfirm = window.confirm;
+  window.confirm=()=>false;
+  document.getElementById('mcp-revoke').click(); await flush();
+  assert.equal(calls.some(c=>c.cmd==='mcp.revoke_all'),false);
+  window.confirm=()=>true;
+  document.getElementById('mcp-revoke').click(); await flush();
+  assert.equal(calls.some(c=>c.cmd==='mcp.revoke_all'),true);
+  assert.equal(document.getElementById('mcp-providers-empty').hidden,false);
+  window.confirm=previousConfirm;
+  document.querySelector('a[href="#panel-store"]').click(); await flush();
   assert.equal(document.querySelector('#panel-store [data-subtab-target="files"]').getAttribute('aria-selected'), 'true');
   assert.equal(window.localStorage.getItem('mistl-subtab-panel-store'), 'files', 'Removed Nostr tab falls back to files');
   assert.equal(document.querySelectorAll('.store-file-open').length, 2);
@@ -1155,6 +1248,15 @@ try {
   }
   console.log('PASS: merged navigation, legacy links, profile focus, settings shortcuts, tab refresh and polling, version wizard, en/zh/ja labels');
 
+  // Moving the links does not change bookmarks or the active navigation state.
+  for (const id of ['panel-ai', 'panel-vm']) {
+    window.location.hash = '#' + id;await flush();
+    assert.ok(q('#' + id).classList.contains('active'));
+    const link = q('#sidenav a[href="#' + id + '"]');
+    assert.equal(q('#sidenav [aria-current="page"]'), link);
+    assert.equal(link.tabIndex, 0, 'sidebar links remain keyboard focusable');
+  }
+
   // Web: site list from web.ls, keyed cards, install polling, trust, folder publish.
   assert.equal(count('web.ls'), 0, 'Web list waits until the page is opened');
   q('#sidenav a[href="#panel-web"]').click();await flush();
@@ -1233,13 +1335,18 @@ try {
   assert.equal(webPage.querySelector('.web-result').hidden, false, 'the Play URL is shown after publishing');
   assert.equal(webPage.querySelector('.web-result a.mono').getAttribute('href'), fixtures['web.ls'].sites[0].url);
   window.XMLHttpRequest = realXHR;
-  for (const [language, nav, hint] of [
-    ['en', 'Web', "GDM World: use this URL as the work's URL."],
-    ['zh', '网站', '在 GDM World 中，请将此网址填写为作品网址。'],
-    ['ja', 'Web', 'GDM World では、この URL を作品の URL に入力してください。']
+  for (const [language, nav, hint, headings] of [
+    ['en', 'Web Apps', "GDM World: use this URL as the work's URL.", ['AI & Tools', 'Network', 'Data', 'Hosting', 'Automation', 'Manage']],
+    ['zh', 'Web 应用', '在 GDM World 中，请将此网址填写为作品网址。', ['AI 与工具', '网络', '数据', '托管', '自动化', '管理']],
+    ['zh-TW', 'Web 應用', '在 GDM World 中，请将此网址填写为作品网址。', ['AI 與工具', '網路', '資料', '託管', '自動化', '管理']],
+    ['ja', 'Web アプリ', 'GDM World では、この URL を作品の URL に入力してください。', ['AI・ツール', 'ネットワーク', 'データ', 'ホスティング', '自動化', '管理']]
   ]) {
     document.getElementById('lang-'+language+'-btn').click();await flush();
     assert.equal(q('#sidenav a[href="#panel-web"] span').textContent, nav);
+    assert.equal(q('#web-title').textContent, nav);
+    assert.deepEqual([...document.querySelectorAll('#sidenav .sidenav-group')].map(node=>node.textContent), headings);
+    assert.equal(document.documentElement.lang, language);
+    assert.equal(q('#lang-toggle [aria-pressed="true"]').dataset.lang, language);
     assert.equal(webPage.querySelector('.web-result .web-muted').textContent, hint);
     assert.equal(webPage.querySelectorAll('.web-site').length, 2);
   }

@@ -32,6 +32,7 @@ pub(super) fn spawn(state: Arc<AppState>) {
     if !state.network.permitted() {
         return;
     }
+    crate::mcp::secure::spawn_background(state.clone());
     crate::ai::spawn_http_refresh(state.clone(), None);
     // Background self-update: periodically check GitHub Releases and, if
     // enabled, stage a newer binary (applied on the next daemon start).

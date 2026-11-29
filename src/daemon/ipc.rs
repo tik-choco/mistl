@@ -2,7 +2,7 @@
 //! loopback TCP socket. The daemon writes `daemon.json` (port + random token)
 //! into the data dir; clients read it to connect and authenticate.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -123,8 +123,7 @@ pub async fn serve(state: Arc<AppState>) -> Result<IpcServer> {
             let state = state.clone();
             let token = token.clone();
             tokio::spawn(async move {
-                let _permit = permit;
-                if let Err(error) = handle_connection(socket, state, token).await {
+                if let Err(error) = handle_connection(socket, state, token, permit).await {
                     debug!(%error, "ipc connection ended with error");
                 }
             });
@@ -164,7 +163,7 @@ fn token_eq(a: &str, b: &str) -> bool {
 
 /// Reads one `\n`-terminated line of at most `max` bytes. `Ok(None)` means
 /// clean EOF; a line that exceeds `max` is an error.
-async fn read_line_limited<R>(reader: &mut R, max: usize) -> Result<Option<String>>
+pub(crate) async fn read_line_limited<R>(reader: &mut R, max: usize) -> Result<Option<String>>
 where
     R: tokio::io::AsyncBufRead + Unpin,
 {
@@ -190,6 +189,7 @@ async fn handle_connection(
     socket: tokio::net::TcpStream,
     state: Arc<AppState>,
     token: String,
+    permit: tokio::sync::OwnedSemaphorePermit,
 ) -> Result<()> {
     let (read_half, mut write_half) = socket.into_split();
     let mut reader = TokioBufReader::new(read_half);
@@ -220,6 +220,26 @@ async fn handle_connection(
                     && request.instance == crate::runtime::context().instance
                     && request.ipc_version == crate::runtime::IPC_VERSION =>
             {
+                if request.cmd == "mcp.attach" {
+                    // The stream becomes an MCP-only connection, with a
+                    // separate quota from normal daemon command requests.
+                    let agent = state.mcp.agent_permit();
+                    let response = Response {
+                        ok: agent.is_some(),
+                        data: None,
+                        error: agent
+                            .is_none()
+                            .then(|| "MCP agent connection limit reached".into()),
+                    };
+                    let mut bytes = serde_json::to_vec(&response)?;
+                    bytes.push(b'\n');
+                    write_half.write_all(&bytes).await?;
+                    let Some(agent) = agent else {
+                        return Ok(());
+                    };
+                    drop(permit);
+                    return state.mcp.serve(reader, write_half, agent).await;
+                }
                 close_after = false;
                 match crate::daemon::dispatch_as(
                     crate::daemon::Caller::Ipc,
@@ -266,6 +286,144 @@ async fn handle_connection(
 /// process which has no tokio runtime).
 pub fn client_request(cmd: &str, args: Value) -> Result<Value> {
     client_request_at(&info_path()?, cmd, args)
+}
+
+/// Open an authenticated MCP session for the built-in async agent. Do not
+/// start a daemon or send its credentials to a different instance/build.
+pub(crate) async fn mcp_attach() -> Result<(
+    TokioBufReader<tokio::net::tcp::OwnedReadHalf>,
+    tokio::net::tcp::OwnedWriteHalf,
+)> {
+    mcp_attach_at(&info_path()?).await
+}
+
+async fn mcp_attach_at(
+    path: &Path,
+) -> Result<(
+    TokioBufReader<tokio::net::tcp::OwnedReadHalf>,
+    tokio::net::tcp::OwnedWriteHalf,
+)> {
+    let info = mcp_discovery(path)?;
+    let socket = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tokio::net::TcpStream::connect(("127.0.0.1", info.port)),
+    )
+    .await
+    .context("MCP connection timed out")?
+    .context("daemon is not running")?;
+    let (read, mut write) = socket.into_split();
+    let mut reader = TokioBufReader::new(read);
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        let mut bytes = serde_json::to_vec(&mcp_attach_request(info))?;
+        bytes.push(b'\n');
+        write.write_all(&bytes).await?;
+        let line = read_line_limited(&mut reader, 4096)
+            .await?
+            .context("daemon closed MCP attach connection")?;
+        let response: Response =
+            serde_json::from_str(&line).context("invalid MCP attach response")?;
+        check_mcp_attach(response)
+    })
+    .await
+    .context("MCP attach timed out")??;
+    Ok((reader, write))
+}
+
+/// Common discovery checks for the stdio relay and built-in agent.
+fn mcp_discovery(path: &Path) -> Result<DaemonInfo> {
+    let info: DaemonInfo = serde_json::from_slice(
+        &std::fs::read(path)
+            .context("daemon is not running (start it with `mistl daemon start`)")?,
+    )
+    .context("parsing daemon.json")?;
+    if info.channel != crate::runtime::CHANNEL
+        || info.instance != crate::runtime::context().instance
+        || info.ipc_version != crate::runtime::IPC_VERSION
+    {
+        bail!("daemon identity/protocol mismatch");
+    }
+    if crate::runtime::CHANNEL == "dev" && info.build_id != crate::runtime::BUILD_ID {
+        bail!(
+            "development daemon build differs from this CLI; restart that instance with the rebuilt binary"
+        );
+    }
+    Ok(info)
+}
+
+fn mcp_attach_request(info: DaemonInfo) -> Request {
+    Request {
+        token: info.token,
+        cmd: "mcp.attach".into(),
+        args: Value::Null,
+        channel: crate::runtime::CHANNEL.into(),
+        instance: crate::runtime::context().instance.clone(),
+        ipc_version: crate::runtime::IPC_VERSION,
+    }
+}
+
+fn check_mcp_attach(response: Response) -> Result<()> {
+    if !response.ok {
+        bail!(
+            "MCP attach rejected: {}",
+            response.error.unwrap_or_default()
+        );
+    }
+    Ok(())
+}
+
+/// Attach to the existing daemon, without starting it. After the ordinary
+/// authenticated IPC handshake, relay only MCP JSON-RPC on stdio.
+pub fn mcp_stdio() -> Result<()> {
+    let info = mcp_discovery(&info_path()?)?;
+    let mut socket = TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], info.port)),
+        std::time::Duration::from_secs(5),
+    )
+    .context("daemon is not running (start it with `mistl daemon start`)")?;
+    socket.set_read_timeout(Some(std::time::Duration::from_secs(15)))?;
+    socket.set_write_timeout(Some(std::time::Duration::from_secs(15)))?;
+    let request = mcp_attach_request(info);
+    let mut bytes = serde_json::to_vec(&request)?;
+    bytes.push(b'\n');
+    socket.write_all(&bytes)?;
+    let mut reader = BufReader::new(socket.try_clone()?);
+    let mut line = String::new();
+    reader.by_ref().take(4096).read_line(&mut line)?;
+    let response: Response = serde_json::from_str(&line).context("invalid MCP attach response")?;
+    check_mcp_attach(response)?;
+    socket.set_read_timeout(None)?;
+    relay_stdio(socket, reader, std::io::stdin(), std::io::stdout().lock())
+}
+
+fn relay_stdio<R: Read + Send + 'static, W: Write>(
+    mut socket: TcpStream,
+    mut reader: BufReader<TcpStream>,
+    mut input: R,
+    mut output: W,
+) -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let eof = Arc::new(AtomicBool::new(false));
+    let input_eof = eof.clone();
+    // A blocking stdin read must not keep the process alive after the
+    // daemon closes the socket. Process exit releases the detached thread.
+    std::thread::spawn(move || {
+        let result = std::io::copy(&mut input, &mut socket);
+        input_eof.store(result.is_ok(), Ordering::Release);
+        let _ = socket.shutdown(std::net::Shutdown::Write);
+    });
+    let mut buf = [0; 8192];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        output.write_all(&buf[..n])?;
+        output.flush()?;
+    }
+    if !eof.load(Ordering::Acquire) {
+        bail!("MCP daemon connection closed");
+    }
+    Ok(())
 }
 
 fn client_request_at(path: &Path, cmd: &str, args: Value) -> Result<Value> {
@@ -374,6 +532,52 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
         }
+    }
+
+    #[tokio::test]
+    async fn agent_mcp_attach_authenticates_and_preserves_buffered_frames() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let discovery = LegacyDiscovery::new(port);
+        let info = DaemonInfo {
+            pid: std::process::id(),
+            port,
+            token: "test-token".into(),
+            channel: crate::runtime::CHANNEL.into(),
+            instance: crate::runtime::context().instance.clone(),
+            build_id: crate::runtime::BUILD_ID.into(),
+            ipc_version: crate::runtime::IPC_VERSION,
+            run_id: "test-run".into(),
+        };
+        crate::statefile::write_private(&discovery.0, &serde_json::to_vec(&info).unwrap()).unwrap();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let (read, mut write) = socket.into_split();
+            let mut reader = TokioBufReader::new(read);
+            let line = read_line_limited(&mut reader, 4096).await.unwrap().unwrap();
+            let req: Request = serde_json::from_str(&line).unwrap();
+            assert_eq!(req.cmd, "mcp.attach");
+            assert_eq!(req.token, "test-token");
+            assert_eq!(req.channel, info.channel);
+            assert_eq!(req.instance, info.instance);
+            assert_eq!(req.ipc_version, info.ipc_version);
+            write.write_all(b"{\"ok\":true}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n").await.unwrap();
+        });
+        let (mut reader, _writer) = mcp_attach_at(&discovery.0).await.unwrap();
+        let line = read_line_limited(&mut reader, 4096).await.unwrap().unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(message["method"], "notifications/tools/list_changed");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn agent_mcp_attach_missing_discovery_is_an_error() {
+        let discovery = LegacyDiscovery::new(0);
+        let path = discovery.0.clone();
+        drop(discovery);
+        let error = mcp_attach_at(&path).await.err().unwrap();
+        assert!(error.to_string().contains("daemon is not running"));
+        assert!(!path.exists());
     }
 
     #[test]

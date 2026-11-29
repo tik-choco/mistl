@@ -2,6 +2,7 @@
 
 mod config;
 mod llm;
+mod mcp;
 mod mistl_tool;
 mod process;
 mod prompt;
@@ -55,6 +56,12 @@ pub struct AgentArgs {
     /// Print model ids from mistl's local API and exit
     #[arg(long)]
     list_models: bool,
+    /// Enable tools from the local daemon's MCP Gateway
+    #[arg(long)]
+    mcp: bool,
+    /// Only expose this MCP namespace or namespace__tool (repeatable)
+    #[arg(long, requires = "mcp", value_name = "NAME")]
+    mcp_allow: Vec<String>,
 }
 
 fn parse_tool_mode(s: &str) -> Result<ToolMode, String> {
@@ -100,6 +107,8 @@ async fn run_async(cli: AgentArgs) -> Result<()> {
         approval: approval_mode(cli.yes, cli.approval)?,
         safety_model: cli.safety_model,
         safety_api: cli.safety_api.unwrap_or_default(),
+        mcp_enabled: cli.mcp,
+        mcp_allow: cli.mcp_allow,
         ..defaults
     };
 
@@ -238,6 +247,25 @@ mod tests {
     struct Cli {
         #[command(flatten)]
         agent: AgentArgs,
+    }
+
+    #[test]
+    fn mcp_flags_are_opt_in_and_repeatable() {
+        let defaults = Cli::try_parse_from(["agent"]).unwrap().agent;
+        assert!(!defaults.mcp && defaults.mcp_allow.is_empty());
+        let args = Cli::try_parse_from([
+            "agent",
+            "--mcp",
+            "--mcp-allow",
+            "app",
+            "--mcp-allow",
+            "other__read.file",
+        ])
+        .unwrap()
+        .agent;
+        assert!(args.mcp);
+        assert_eq!(args.mcp_allow, ["app", "other__read.file"]);
+        assert!(Cli::try_parse_from(["agent", "--mcp-allow", "app"]).is_err());
     }
 
     #[test]

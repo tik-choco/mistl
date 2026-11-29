@@ -28,6 +28,10 @@ pub struct Config {
     pub safety_model: Option<String>,
     /// Classifier API: chat completions, the decision API, or auto-detected.
     pub safety_api: SafetyApi,
+    /// Opt in to the local daemon's paired MCP tools for this session.
+    pub mcp_enabled: bool,
+    /// Exact namespace or public tool names; empty means all granted tools.
+    pub mcp_allow: Vec<String>,
 }
 
 impl Default for Config {
@@ -44,6 +48,8 @@ impl Default for Config {
             approval: ApprovalMode::Auto,
             safety_model: None,
             safety_api: SafetyApi::Auto,
+            mcp_enabled: false,
+            mcp_allow: Vec::new(),
         }
     }
 }

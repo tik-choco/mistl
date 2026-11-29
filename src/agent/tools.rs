@@ -120,11 +120,11 @@ pub fn specs(workspace: &Workspace) -> Vec<ToolSpec> {
     let string = json!({"type": "string"});
     let boolean = json!({"type": "boolean", "default": false});
     let integer = json!({"type": "integer", "minimum": 1});
-    let mut add = |name, description: &str, properties, required| {
+    let mut add = |name: &str, description: &str, properties, required| {
         tools.push(ToolSpec {
             kind: "function",
             function: FunctionSpec {
-                name,
+                name: name.into(),
                 description: description.into(),
                 parameters: json!({"type": "object", "properties": properties, "required": required}),
             },
@@ -197,6 +197,23 @@ fn public_recipes(workspace: &Workspace) -> impl Iterator<Item = &str> {
         .flat_map(|j| &j.recipes)
         .filter(|r| !r.private)
         .map(|r| r.name.as_str())
+}
+
+pub(super) fn is_builtin_name(name: &str) -> bool {
+    matches!(
+        name,
+        mistl_tool::TOOL_MISTL
+            | mistl_tool::TOOL_HELP
+            | "just"
+            | "list_dir"
+            | "find_files"
+            | "grep"
+            | "read_file"
+            | "shell"
+            | "process_list"
+            | "process_output"
+            | "process_stop"
+    )
 }
 
 pub fn parse_call(name: &str, arguments: &str) -> Result<Invocation> {
@@ -865,12 +882,14 @@ mod tests {
             ]
         );
         let with_mistl = names(&ws);
-        assert!(with_mistl.contains(&"mistl") && with_mistl.contains(&"mistl_help"));
+        assert!(
+            with_mistl.iter().any(|n| n == "mistl") && with_mistl.iter().any(|n| n == "mistl_help")
+        );
         ws.justfile.as_mut().unwrap().error = Some("recipe load failed".into());
-        assert!(!names(&ws).contains(&"just"));
+        assert!(!names(&ws).iter().any(|n| n == "just"));
         ws.justfile.as_mut().unwrap().error = None;
         ws.justfile.as_mut().unwrap().recipes.retain(|r| r.private);
-        assert!(!names(&ws).contains(&"just"));
+        assert!(!names(&ws).iter().any(|n| n == "just"));
         ws.justfile = None;
         assert_eq!(names(&ws).len(), 10);
     }

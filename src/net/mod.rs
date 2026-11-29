@@ -103,6 +103,7 @@ pub enum RoomUse {
     Stream,
     Bot,
     Pairing,
+    Mcp,
     Web,
 }
 
@@ -119,6 +120,7 @@ impl RoomUse {
             Self::Stream => "stream",
             Self::Bot => "bot",
             Self::Pairing => "pairing",
+            Self::Mcp => "mcp",
             Self::Web => "web",
         }
     }
@@ -808,6 +810,7 @@ mod room_tests {
             (RoomUse::Stream, "stream"),
             (RoomUse::Bot, "bot"),
             (RoomUse::Pairing, "pairing"),
+            (RoomUse::Mcp, "mcp"),
             (RoomUse::Web, "web"),
         ];
         for (use_, id) in cases {

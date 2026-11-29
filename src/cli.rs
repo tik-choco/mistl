@@ -39,6 +39,11 @@ pub enum Command {
     },
     /// Show the identity of this binary without starting a daemon.
     BuildInfo,
+    /// Connect an MCP client to the running daemon over stdio.
+    Mcp {
+        #[command(subcommand)]
+        action: Option<McpAction>,
+    },
     /// Manage the background daemon
     Daemon {
         #[command(subcommand)]
@@ -1583,6 +1588,31 @@ pub enum NetworkAction {
     Status,
 }
 
+#[derive(Subcommand)]
+pub enum McpAction {
+    /// Generate a single-use code, then review the provider and its namespace.
+    Pair {
+        #[arg(long)]
+        write: bool,
+        #[arg(long, requires = "write")]
+        destructive: bool,
+    },
+    /// List pending and recent owner approval requests.
+    PairStatus,
+    /// Approve a pending origin or namespace request.
+    Approve {
+        id: String,
+        #[arg(long)]
+        write: bool,
+        #[arg(long, requires = "write")]
+        destructive: bool,
+    },
+    /// Reject a pending request.
+    Reject { id: String },
+    /// Revoke all provider tickets and disconnect their sessions.
+    RevokeAll,
+}
+
 pub fn dispatch(cli: Cli) -> Result<()> {
     let Some(command) = cli.command else {
         // Bare `mistl` (including an Explorer double-click on the exe):
@@ -1590,6 +1620,21 @@ pub fn dispatch(cli: Cli) -> Result<()> {
         return open_dashboard();
     };
     match command {
+        Command::Mcp { action } => match action {
+            None => daemon::ipc::mcp_stdio(),
+            Some(McpAction::Pair { write, destructive }) => mcp_pair(write, destructive),
+            Some(McpAction::PairStatus) => client_call("mcp.pair.status", json!({})),
+            Some(McpAction::Approve {
+                id,
+                write,
+                destructive,
+            }) => client_call(
+                "mcp.pair.approve",
+                json!({"id":id,"grant":{"read":true,"write":write,"destructive":destructive}}),
+            ),
+            Some(McpAction::Reject { id }) => client_call("mcp.pair.reject", json!({"id":id})),
+            Some(McpAction::RevokeAll) => client_call("mcp.revoke_all", json!({})),
+        },
         Command::BuildInfo => {
             println!(
                 "{}",
@@ -3020,6 +3065,75 @@ fn stream_vrchat_url(response: &Value) -> Option<String> {
                 .and_then(Value::as_str)
                 .map(crate::stream::vrchat_url)
         })
+}
+
+fn mcp_pair(write: bool, destructive: bool) -> Result<()> {
+    use std::io::Write as _;
+    let started = daemon::ipc::client_request("mcp.pair.start", json!({}))?;
+    let id = started["id"].as_str().context("missing pairing id")?;
+    println!(
+        "Pairing code (expires in 120 seconds): {}",
+        started["code"].as_str().context("missing pairing code")?
+    );
+    let mut deadline = Instant::now() + Duration::from_secs(120);
+    let mut paired = false;
+    let mut reviewed = std::collections::HashSet::new();
+    loop {
+        let statuses = daemon::ipc::client_request("mcp.pair.status", json!({}))?;
+        for row in statuses.as_array().context("invalid pairing status")? {
+            let Some(request_id) = row["id"].as_str() else {
+                continue;
+            };
+            if request_id != id && row["pair_id"] != id {
+                continue;
+            }
+            let state = row["state"].as_str().unwrap_or("");
+            if request_id == id && state == "paired" && !paired {
+                paired = true;
+                deadline = Instant::now() + Duration::from_secs(120);
+                println!("Origin paired; waiting for namespace catalog.");
+            }
+            if matches!(state, "failed" | "rejected" | "expired" | "revoked") {
+                bail!("MCP approval {state}");
+            }
+            if row["phase"] == "namespace" && state == "approved" {
+                println!("Namespace approved: {}", row["namespace"]);
+                return Ok(());
+            }
+            if state == "pending" && reviewed.insert(request_id.to_owned()) {
+                println!("Approval request: {}", serde_json::to_string_pretty(row)?);
+                if row["phase"] == "namespace" {
+                    println!("Grant: read=true, write={write}, destructive={destructive}");
+                }
+                print!("Approve? [y/N] ");
+                std::io::stdout().flush()?;
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                std::thread::spawn(move || {
+                    let mut line = String::new();
+                    let result = std::io::stdin().read_line(&mut line).map(|_| line);
+                    let _ = tx.send(result);
+                });
+                let wait = Duration::from_secs(row["expires_in"].as_u64().unwrap_or(0));
+                let line = rx.recv_timeout(wait).context("MCP approval timed out")??;
+                let yes = matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+                daemon::ipc::client_request(
+                    if yes {
+                        "mcp.pair.approve"
+                    } else {
+                        "mcp.pair.reject"
+                    },
+                    json!({"id":request_id,"grant":{"read":true,"write":write,"destructive":destructive}}),
+                )?;
+                if !yes {
+                    bail!("MCP approval rejected");
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            bail!("MCP approval timed out");
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
 }
 
 /// Send one request to the daemon, transparently starting it first if it

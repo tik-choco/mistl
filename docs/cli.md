@@ -186,6 +186,7 @@ $ mistl agent                              # interactive TUI
 $ mistl agent -p "Is the AI network up?"    # one prompt on stdout, then exit
 $ mistl agent -m model-id --reasoning-effort high
 $ mistl agent --list-models                 # list model ids from the local API
+$ mistl agent --mcp --mcp-allow notes       # opt in to a paired app's tools
 ```
 
 Flags: `-p` / `--prompt` runs without the TUI; `-m` / `--model` selects a model;
@@ -194,6 +195,18 @@ ask|auto|yolo` selects the approval mode (default: auto; `-y` / `--yes` = yolo).
 `--tool-mode native|prompt` selects OpenAI tools or fenced tool blocks
 (default: native, with automatic fallback when the provider reports tools
 unsupported).
+
+Use `--mcp` to expose the local daemon's [MCP Gateway](mcp.md) tools to the
+agent (off by default). Repeat `--mcp-allow NAME` to restrict the catalog to
+an exact namespace or original `namespace__tool` name; without it, all tools
+granted by the gateway are eligible. These flags apply to this session only;
+there is no agent configuration file. Both native and prompt tool modes
+support MCP. In `--vm` sessions, MCP still connects to the host daemon.
+If MCP is unavailable, the agent warns and continues with its ordinary tools
+(its AI connection still requires the daemon). MCP writes ask in `ask` and
+`auto` modes; the local command safety classifier does not classify arbitrary
+app actions. `yolo` skips only the agent's confirmation, not the app's own
+per-call confirmation or the gateway's grants and validation.
 
 Read-only queries run directly. What happens to state-changing tools depends on
 the approval mode (Shift+Tab or `/approval` switches it in the TUI):

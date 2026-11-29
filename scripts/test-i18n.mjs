@@ -10,11 +10,11 @@ assert.ok(start >= 0 && end > start, 'dashboard catalog boundaries exist');
 const catalogs = vm.runInNewContext(html.slice(start, end) + '\nT;', {}, {timeout:1000});
 const placeholders = value => [...value.matchAll(/\{([^{}]+)\}/g)].map(match => match[1]).sort();
 
-function checkCatalogs(catalogs) {
+function checkCatalogs(catalogs, locales = ['en', 'zh', 'ja']) {
   const problems = [];
   const reference = catalogs.en;
   assert.ok(reference && Object.keys(reference).length, 'English reference catalog exists');
-  for (const locale of ['en', 'zh', 'ja']) {
+  for (const locale of locales) {
     const catalog = catalogs[locale];
     if (!catalog) { problems.push(locale + ': missing catalog'); continue; }
     for (const key of Object.keys(reference)) {
@@ -46,5 +46,5 @@ for (const change of [
   change(altered.zh);
   assert.ok(checkCatalogs(altered).length, 'catalog regression is detected');
 }
-assert.deepEqual(checkCatalogs(catalogs), [], 'dashboard language coverage');
-console.log('PASS: dashboard i18n; en/zh/ja, ' + Object.keys(catalogs.en).length + ' non-empty keys each, no orphans, matching placeholders');
+assert.deepEqual(checkCatalogs(catalogs, ['en', 'zh', 'ja', 'zh-TW']), [], 'dashboard language coverage');
+console.log('PASS: dashboard i18n; en/zh/ja/zh-TW, ' + Object.keys(catalogs.en).length + ' non-empty keys each, no orphans, matching placeholders');

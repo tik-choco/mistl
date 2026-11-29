@@ -360,6 +360,18 @@
   }
 
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  #panel-mcp .mcp-section { border-top: 1px solid var(--panel-border); padding-top: 16px; }
+  #panel-mcp .mcp-section h3 { margin: 0 0 8px; font-size: 14px; }
+  #panel-mcp .mcp-section p { margin: 6px 0; }
+  #panel-mcp .mcp-command, #panel-mcp .mcp-review {
+    border: 1px solid var(--panel-border); border-radius: 10px;
+    padding: 12px; margin: 8px 0; background: var(--bg-alt);
+  }
+  #panel-mcp .mcp-command code { flex: 1; overflow-wrap: anywhere; }
+  #panel-mcp .mcp-code { font-size: 22px; font-weight: 700; letter-spacing: .08em; overflow-wrap: anywhere; }
+  #panel-mcp .mcp-audit { max-height: 360px; overflow: auto; }
+  #panel-mcp .mcp-tools { max-height: 180px; overflow: auto; padding-left: 20px; overflow-wrap: anywhere; }
+  #panel-mcp .mcp-review fieldset { border: 0; padding: 0; margin: 10px 0; }
   .checkline { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13.5px; }
   .checkline input { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
   .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
@@ -1723,7 +1735,8 @@
     </button>
     <div class="lang-toggle" id="lang-toggle">
       <button type="button" id="lang-en-btn" data-lang="en">EN</button>
-      <button type="button" id="lang-zh-btn" data-lang="zh">中文</button>
+      <button type="button" id="lang-zh-btn" data-lang="zh">简体</button>
+      <button type="button" id="lang-zh-TW-btn" data-lang="zh-TW">繁體</button>
       <button type="button" id="lang-ja-btn" data-lang="ja">日本語</button>
     </div>
   </header>
@@ -1733,15 +1746,18 @@
   <nav class="sidenav" id="sidenav" aria-label="Sections">
     <a href="#panel-overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 3l9 6.5"/><path d="M5 9.5V21h14V9.5"/></svg><span data-i18n="nav.overview">Overview</span></a>
     <a href="#panel-chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span data-i18n="nav.chat">Chat</span></a>
+    <div class="sidenav-group" role="presentation" data-i18n="nav.group.aiTools">AI &amp; Tools</div>
     <a href="#panel-ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg><span data-i18n="nav.ai">AI</span></a>
-    <a href="#panel-vm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6m-3-4v4M7 8l3 3-3 3m6 0h4"/></svg><span>VM</span></a>
+    <a href="#panel-mcp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6v4M12 17a6 6 0 0 1-6-6V8"/></svg><span data-i18n="nav.mcp">MCP Gateway</span></a>
     <div class="sidenav-group" role="presentation" data-i18n="nav.group.network">Network</div>
     <a href="#panel-tunnel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 12h9"/><path d="m14 9 3 3-3 3"/><path d="m10 9-3 3 3 3"/></svg><span data-i18n="nav.tunnel">Tunnel</span></a>
     <a href="#panel-nostr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg><span data-i18n="nav.nostr">Nostr relay</span></a>
     <div class="sidenav-group" role="presentation" data-i18n="nav.group.data">Data</div>
     <a href="#panel-store"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5"/><path d="M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/></svg><span data-i18n="nav.store">Store</span></a>
     <a href="#panel-escrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span data-i18n="nav.escrow">Distributed vault</span></a>
-    <a href="#panel-web"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span data-i18n="nav.web">Web</span></a>
+    <div class="sidenav-group" role="presentation" data-i18n="nav.group.hosting">Hosting</div>
+    <a href="#panel-vm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6m-3-4v4M7 8l3 3-3 3m6 0h4"/></svg><span>VM</span></a>
+    <a href="#panel-web"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span data-i18n="nav.web">Web Apps</span></a>
     <div class="sidenav-group" role="presentation" data-i18n="nav.group.automation">Automation</div>
     <a href="#panel-scheduler"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2"/><path d="M9 2h6"/></svg><span data-i18n="nav.scheduler">Scheduler</span></a>
     <a href="#panel-bot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2"/><circle cx="9" cy="14" r="1.2"/><circle cx="15" cy="14" r="1.2"/><path d="M12 8V4"/><circle cx="12" cy="3" r="1"/><path d="M2 13h2M20 13h2"/></svg><span data-i18n="nav.bot">Bot</span></a>
@@ -1947,6 +1963,51 @@
     </div>
     <div class="topology-slot" id="topology-slot-ai"></div>
 
+  </section>
+
+  <section class="panel panel-span2" id="panel-mcp" aria-labelledby="mcp-title">
+    <h2><span id="mcp-title" data-i18n="nav.mcp">MCP Gateway</span><span class="spacer"></span>
+      <button type="button" id="mcp-refresh" data-i18n="common.refresh">Refresh</button>
+    </h2>
+    <p class="muted" data-i18n="mcp.intro"></p>
+    <div class="mcp-section">
+      <h3 data-i18n="mcp.setup"></h3>
+      <p class="muted" data-i18n="mcp.setupHint"></p>
+      <div class="row mcp-command"><strong>Claude Code</strong><code>claude mcp add --transport stdio mistl -- mistl mcp</code><button type="button" data-mcp-copy="claude mcp add --transport stdio mistl -- mistl mcp" data-i18n="mcp.copy"></button></div>
+      <div class="row mcp-command"><strong>Codex</strong><code>codex mcp add mistl -- mistl mcp</code><button type="button" data-mcp-copy="codex mcp add mistl -- mistl mcp" data-i18n="mcp.copy"></button></div>
+    </div>
+    <div class="mcp-section">
+      <h3 data-i18n="mcp.pair"></h3>
+      <p class="hint-banner" data-i18n="mcp.warning"></p>
+      <button type="button" class="primary" id="mcp-issue" data-i18n="mcp.issue"></button>
+      <div id="mcp-code-box" class="row mcp-command" hidden>
+        <code id="mcp-code" class="mcp-code"></code>
+        <button type="button" id="mcp-copy-code" data-i18n="mcp.copy"></button>
+        <span id="mcp-countdown" class="muted"></span>
+      </div>
+      <h3 style="margin-top:16px" data-i18n="mcp.pending"></h3>
+      <div id="mcp-reviews"></div>
+    </div>
+    <p id="mcp-error" role="alert" class="muted" hidden></p>
+    <div class="mcp-section">
+      <h3 data-i18n="mcp.providers"></h3>
+      <div class="table-wrap">
+        <table><thead><tr><th data-i18n="mcp.origin"></th><th data-i18n="mcp.did"></th><th data-i18n="mcp.namespace"></th><th data-i18n="mcp.tools"></th><th data-i18n="mcp.grant"></th></tr></thead><tbody id="mcp-providers"></tbody></table>
+        <div id="mcp-providers-empty" class="empty-note" data-i18n="mcp.noneProviders"></div>
+      </div>
+    </div>
+    <div class="mcp-section">
+      <h3 data-i18n="mcp.audit"></h3>
+      <div class="table-wrap mcp-audit">
+        <table><thead><tr><th data-i18n="mcp.time"></th><th data-i18n="mcp.agent"></th><th data-i18n="mcp.tool"></th><th data-i18n="mcp.outcome"></th></tr></thead><tbody id="mcp-audit"></tbody></table>
+        <div id="mcp-audit-empty" class="empty-note" data-i18n="mcp.noneAudit"></div>
+      </div>
+    </div>
+    <div class="mcp-section">
+      <h3 data-i18n="mcp.danger"></h3>
+      <p class="muted" data-i18n="mcp.revokeHint"></p>
+      <button type="button" class="danger" id="mcp-revoke" data-i18n="mcp.revoke"></button>
+    </div>
   </section>
 
   <section class="panel panel-span2" id="panel-store">
@@ -3042,6 +3103,53 @@
       "nav.overview": "Overview",
       "nav.stream": "Stream",
       "nav.ai": "AI",
+      "nav.mcp": "MCP Gateway",
+      "mcp.intro": "Let AI agents such as Claude Code use tools from paired browser apps. mistl does not persist app information.",
+      "mcp.setup": "Register with an agent",
+      "mcp.setupHint": "Start the daemon and enable external connections before pairing. Register the stdio server with one of these commands.",
+      "mcp.copy": "Copy",
+      "mcp.pair": "Pair a browser app",
+      "mcp.issue": "Generate code",
+      "mcp.warning": "Anyone you share the code with can request a connection. Reject requests you do not recognize.",
+      "mcp.expires": "{seconds}s remaining",
+      "mcp.pending": "Pending approvals",
+      "mcp.nonePending": "No pending requests.",
+      "mcp.originReview": "Approve app origin (step 1 of 2)",
+      "mcp.namespaceReview": "Approve namespace and tools (step 2 of 2)",
+      "mcp.origin": "Origin",
+      "mcp.did": "DID",
+      "mcp.fingerprint": "DID fingerprint",
+      "mcp.namespace": "Namespace",
+      "mcp.digest": "Catalog digest",
+      "mcp.tools": "Tools",
+      "mcp.grant": "Grant",
+      "mcp.read": "Read",
+      "mcp.write": "Write",
+      "mcp.destructive": "Destructive",
+      "mcp.approve": "Approve",
+      "mcp.reject": "Reject",
+      "mcp.providers": "Connected providers",
+      "mcp.noneProviders": "No connected providers.",
+      "mcp.audit": "Audit log",
+      "mcp.noneAudit": "No audit events.",
+      "mcp.time": "Time",
+      "mcp.agent": "Agent connection",
+      "mcp.tool": "Public tool name",
+      "mcp.outcome": "Outcome",
+      "mcp.outcome.success": "Success",
+      "mcp.outcome.tool_error": "Tool error",
+      "mcp.outcome.denied": "Denied",
+      "mcp.outcome.busy": "Busy",
+      "mcp.outcome.cancelled": "Cancelled",
+      "mcp.outcome.timeout": "Timed out",
+      "mcp.outcome.result_unknown": "Result unknown",
+      "mcp.outcome.error": "Error",
+      "mcp.destructiveHint": "Destructive operations require write permission.",
+      "mcp.danger": "Danger zone",
+      "mcp.revoke": "Revoke all pairings",
+      "mcp.revokeHint": "Disconnect every provider and invalidate all existing pairing credentials.",
+      "mcp.revokeConfirm": "Revoke all pairings and disconnect every provider?",
+      "mcp.refreshError": "Could not refresh MCP Gateway.",
       "vm.new": "New VM",
       "vm.pool.title": "Pool",
       "vm.pool.loading": "Checking pool…",
@@ -3142,8 +3250,8 @@
       "vm.checkpointNumber": "Backup #{seq}",
       "vm.noCheckpoints": "No backups yet.",
       "vm.backupHelp": "A backup saves the VM’s disk so you can return to that point later. Running programs are not saved. With HA, backups are taken automatically and copied to the other nodes.",
-      "nav.web": "Web",
-      "web.title": "Web",
+      "nav.web": "Web Apps",
+      "web.title": "Web Apps",
       "web.intro": "Publish a built Web App or Web Game folder. Anyone running mistl can open it.",
       "web.publish.title": "Publish a site",
       "web.drop": "Drop your build folder here",
@@ -3197,8 +3305,10 @@
       "chat.tabs.stream": "Screen share",
       "nav.store": "Storage",
       "nav.escrow": "Distributed vault",
+      "nav.group.aiTools": "AI & Tools",
       "nav.group.network": "Network",
       "nav.group.data": "Data",
+      "nav.group.hosting": "Hosting",
       "nav.group.automation": "Automation",
       "nav.group.manage": "Manage",
       "nav.scheduler": "Scheduler",
@@ -4210,6 +4320,53 @@
       "nav.overview": "概要",
       "nav.stream": "ストリーム",
       "nav.ai": "AI",
+      "nav.mcp": "MCP Gateway",
+      "mcp.intro": "Claude Code などの AI エージェントが、ペアリングしたブラウザアプリのツールを利用できます。mistl はアプリの情報を保存しません。",
+      "mcp.setup": "エージェントへの登録",
+      "mcp.setupHint": "ペアリング前にデーモンを起動し、外部接続を有効にしてください。次のいずれかで stdio サーバーを登録します。",
+      "mcp.copy": "コピー",
+      "mcp.pair": "ブラウザアプリのペアリング",
+      "mcp.issue": "コードを発行",
+      "mcp.warning": "コードを渡した相手は接続を申請できます。心当たりのない申請は拒否してください。",
+      "mcp.expires": "残り {seconds} 秒",
+      "mcp.pending": "承認待ち",
+      "mcp.nonePending": "承認待ちの申請はありません。",
+      "mcp.originReview": "アプリのオリジン承認（1/2）",
+      "mcp.namespaceReview": "名前空間とツールの承認（2/2）",
+      "mcp.origin": "オリジン",
+      "mcp.did": "DID",
+      "mcp.fingerprint": "DID フィンガープリント",
+      "mcp.namespace": "名前空間",
+      "mcp.digest": "カタログダイジェスト",
+      "mcp.tools": "ツール",
+      "mcp.grant": "権限",
+      "mcp.read": "読み取り",
+      "mcp.write": "書き込み",
+      "mcp.destructive": "破壊的操作",
+      "mcp.approve": "承認",
+      "mcp.reject": "拒否",
+      "mcp.providers": "接続中のプロバイダー",
+      "mcp.noneProviders": "接続中のプロバイダーはありません。",
+      "mcp.audit": "監査ログ",
+      "mcp.noneAudit": "監査ログはありません。",
+      "mcp.time": "時刻",
+      "mcp.agent": "エージェント接続",
+      "mcp.tool": "公開ツール名",
+      "mcp.outcome": "結果",
+      "mcp.outcome.success": "成功",
+      "mcp.outcome.tool_error": "ツールエラー",
+      "mcp.outcome.denied": "拒否",
+      "mcp.outcome.busy": "処理中",
+      "mcp.outcome.cancelled": "キャンセル済み",
+      "mcp.outcome.timeout": "タイムアウト",
+      "mcp.outcome.result_unknown": "結果不明",
+      "mcp.outcome.error": "エラー",
+      "mcp.destructiveHint": "破壊的操作には書き込み権限も必要です。",
+      "mcp.danger": "危険操作",
+      "mcp.revoke": "すべてのペアリングを失効",
+      "mcp.revokeHint": "すべてのプロバイダーを切断し、既存のペアリング資格情報を無効にします。",
+      "mcp.revokeConfirm": "すべてのペアリングを失効し、プロバイダーを切断しますか？",
+      "mcp.refreshError": "MCP Gateway の更新に失敗しました。",
       "vm.new": "新規 VM",
       "vm.pool.title": "プール",
       "vm.pool.loading": "プールを確認中…",
@@ -4310,8 +4467,8 @@
       "vm.checkpointNumber": "バックアップ #{seq}",
       "vm.noCheckpoints": "バックアップはまだありません。",
       "vm.backupHelp": "バックアップは VM のディスクを保存し、あとでその時点に戻せるようにします。実行中のプログラムは保存されません。HA を有効にすると自動でバックアップされ、ほかのノードにも複製されます。",
-      "nav.web": "Web",
-      "web.title": "Web",
+      "nav.web": "Web アプリ",
+      "web.title": "Web アプリ",
       "web.intro": "ビルド済みの Web アプリ・Web ゲームのフォルダを公開します。mistl を使っている人なら誰でも開けます。",
       "web.publish.title": "サイトを公開",
       "web.drop": "ビルドしたフォルダをここにドロップ",
@@ -4365,8 +4522,10 @@
       "chat.tabs.stream": "画面共有",
       "nav.store": "ストレージ",
       "nav.escrow": "分散保管庫",
+      "nav.group.aiTools": "AI・ツール",
       "nav.group.network": "ネットワーク",
       "nav.group.data": "データ",
+      "nav.group.hosting": "ホスティング",
       "nav.group.automation": "自動化",
       "nav.group.manage": "管理",
       "nav.scheduler": "スケジューラ",
@@ -5373,6 +5532,53 @@
       "nav.overview": "概览",
       "nav.stream": "串流",
       "nav.ai": "AI",
+      "nav.mcp": "MCP Gateway",
+      "mcp.intro": "让 Claude Code 等 AI Agent 使用已配对浏览器应用的工具。mistl 不会持久保存应用信息。",
+      "mcp.setup": "注册到 Agent",
+      "mcp.setupHint": "配对前请启动守护进程并启用外部连接。使用以下任一命令注册 stdio 服务器。",
+      "mcp.copy": "复制",
+      "mcp.pair": "配对浏览器应用",
+      "mcp.issue": "生成配对码",
+      "mcp.warning": "获得配对码的人可以申请连接。请拒绝不认识的申请。",
+      "mcp.expires": "剩余 {seconds} 秒",
+      "mcp.pending": "待审批",
+      "mcp.nonePending": "没有待审批的申请。",
+      "mcp.originReview": "审批应用来源（第 1/2 步）",
+      "mcp.namespaceReview": "审批命名空间和工具（第 2/2 步）",
+      "mcp.origin": "来源",
+      "mcp.did": "DID",
+      "mcp.fingerprint": "DID 指纹",
+      "mcp.namespace": "命名空间",
+      "mcp.digest": "目录摘要",
+      "mcp.tools": "工具",
+      "mcp.grant": "权限",
+      "mcp.read": "读取",
+      "mcp.write": "写入",
+      "mcp.destructive": "破坏性操作",
+      "mcp.approve": "批准",
+      "mcp.reject": "拒绝",
+      "mcp.providers": "已连接的提供方",
+      "mcp.noneProviders": "没有已连接的提供方。",
+      "mcp.audit": "审计日志",
+      "mcp.noneAudit": "没有审计事件。",
+      "mcp.time": "时间",
+      "mcp.agent": "Agent 连接",
+      "mcp.tool": "公开工具名称",
+      "mcp.outcome": "结果",
+      "mcp.outcome.success": "成功",
+      "mcp.outcome.tool_error": "工具错误",
+      "mcp.outcome.denied": "已拒绝",
+      "mcp.outcome.busy": "繁忙",
+      "mcp.outcome.cancelled": "已取消",
+      "mcp.outcome.timeout": "超时",
+      "mcp.outcome.result_unknown": "结果未知",
+      "mcp.outcome.error": "错误",
+      "mcp.destructiveHint": "破坏性操作需要写入权限。",
+      "mcp.danger": "危险操作",
+      "mcp.revoke": "撤销所有配对",
+      "mcp.revokeHint": "断开所有提供方并使现有配对凭据失效。",
+      "mcp.revokeConfirm": "撤销所有配对并断开所有提供方？",
+      "mcp.refreshError": "无法刷新 MCP Gateway。",
       "vm.new": "新建 VM",
       "vm.pool.title": "资源池",
       "vm.pool.loading": "正在检查资源池…",
@@ -5473,8 +5679,8 @@
       "vm.checkpointNumber": "备份 #{seq}",
       "vm.noCheckpoints": "还没有备份。",
       "vm.backupHelp": "备份会保存 VM 的磁盘，之后可以回到那个时间点。正在运行的程序不会被保存。启用 HA 后会自动备份并复制到其他节点。",
-      "nav.web": "网站",
-      "web.title": "网站",
+      "nav.web": "Web 应用",
+      "web.title": "Web 应用",
       "web.intro": "发布已构建的 Web 应用或 Web 游戏文件夹。任何运行 mistl 的人都可以打开。",
       "web.publish.title": "发布网站",
       "web.drop": "将构建好的文件夹拖到这里",
@@ -5528,8 +5734,10 @@
       "chat.tabs.stream": "屏幕共享",
       "nav.store": "存储",
       "nav.escrow": "分布式保管库",
+      "nav.group.aiTools": "AI 与工具",
       "nav.group.network": "网络",
       "nav.group.data": "数据",
+      "nav.group.hosting": "托管",
       "nav.group.automation": "自动化",
       "nav.group.manage": "管理",
       "nav.scheduler": "调度器",
@@ -6297,15 +6505,83 @@
     }
   };
 
+  // Traditional Chinese navigation; other strings retain the shared Chinese catalog.
+  T["zh-TW"] = Object.assign({}, T.zh, {
+    "nav.mcp": "MCP Gateway",
+    "mcp.intro": "讓 Claude Code 等 AI Agent 使用已配對瀏覽器應用程式的工具。mistl 不會持久保存應用程式資訊。",
+    "mcp.setup": "註冊至 Agent",
+    "mcp.setupHint": "配對前請啟動常駐程式並啟用外部連線。使用以下任一指令註冊 stdio 伺服器。",
+    "mcp.copy": "複製",
+    "mcp.pair": "配對瀏覽器應用程式",
+    "mcp.issue": "產生配對碼",
+    "mcp.warning": "取得配對碼的人可以申請連線。請拒絕不認識的申請。",
+    "mcp.expires": "剩餘 {seconds} 秒",
+    "mcp.pending": "待核准",
+    "mcp.nonePending": "沒有待核准的申請。",
+    "mcp.originReview": "核准應用程式來源（第 1/2 步）",
+    "mcp.namespaceReview": "核准命名空間和工具（第 2/2 步）",
+    "mcp.origin": "來源",
+    "mcp.did": "DID",
+    "mcp.fingerprint": "DID 指紋",
+    "mcp.namespace": "命名空間",
+    "mcp.digest": "目錄摘要",
+    "mcp.tools": "工具",
+    "mcp.grant": "權限",
+    "mcp.read": "讀取",
+    "mcp.write": "寫入",
+    "mcp.destructive": "破壞性操作",
+    "mcp.approve": "核准",
+    "mcp.reject": "拒絕",
+    "mcp.providers": "已連線的提供者",
+    "mcp.noneProviders": "沒有已連線的提供者。",
+    "mcp.audit": "稽核記錄",
+    "mcp.noneAudit": "沒有稽核事件。",
+    "mcp.time": "時間",
+    "mcp.agent": "Agent 連線",
+    "mcp.tool": "公開工具名稱",
+    "mcp.outcome": "結果",
+    "mcp.outcome.success": "成功",
+    "mcp.outcome.tool_error": "工具錯誤",
+    "mcp.outcome.denied": "已拒絕",
+    "mcp.outcome.busy": "忙碌",
+    "mcp.outcome.cancelled": "已取消",
+    "mcp.outcome.timeout": "逾時",
+    "mcp.outcome.result_unknown": "結果未知",
+    "mcp.outcome.error": "錯誤",
+    "mcp.destructiveHint": "破壞性操作需要寫入權限。",
+    "mcp.danger": "危險操作",
+    "mcp.revoke": "撤銷所有配對",
+    "mcp.revokeHint": "中斷所有提供者的連線，並使現有配對憑證失效。",
+    "mcp.revokeConfirm": "撤銷所有配對並中斷所有提供者的連線？",
+    "mcp.refreshError": "無法重新整理 MCP Gateway。",
+    "nav.overview": "概覽",
+    "nav.chat": "聊天",
+    "nav.group.aiTools": "AI 與工具",
+    "nav.group.network": "網路",
+    "nav.tunnel": "隧道",
+    "nav.nostr": "Nostr 中繼",
+    "nav.group.data": "資料",
+    "nav.store": "儲存空間",
+    "nav.escrow": "分散式保管庫",
+    "nav.group.hosting": "託管",
+    "nav.web": "Web 應用",
+    "web.title": "Web 應用",
+    "nav.group.automation": "自動化",
+    "nav.scheduler": "排程器",
+    "nav.settings": "設定"
+  });
+
   function detectBrowserLang() {
-    var lang = navigator.language || "";
+    var lang = (navigator.language || "").toLowerCase();
+    if (/^zh-(tw|hk|mo|hant)(-|$)/.test(lang)) return "zh-TW";
     if (lang.indexOf("zh") === 0) return "zh";
     if (lang.indexOf("ja") === 0) return "ja";
     return "en";
   }
 
   var currentLang = localStorage.getItem("mistl-lang") || detectBrowserLang();
-  if (currentLang !== "en" && currentLang !== "ja" && currentLang !== "zh") currentLang = "en";
+  if (currentLang === "zh-CN") currentLang = "zh";
+  if (!Object.hasOwn(T, currentLang)) currentLang = "en";
 
   function t(key, vars) {
     var dict = T[currentLang] || T.en;
@@ -6336,19 +6612,15 @@
   }
 
   function updateLangButtons() {
-    var enBtn = document.getElementById("lang-en-btn");
-    var zhBtn = document.getElementById("lang-zh-btn");
-    var jaBtn = document.getElementById("lang-ja-btn");
-    if (enBtn) enBtn.classList.toggle("active", currentLang === "en");
-    if (zhBtn) zhBtn.classList.toggle("active", currentLang === "zh");
-    if (jaBtn) jaBtn.classList.toggle("active", currentLang === "ja");
-    if (enBtn) enBtn.setAttribute("aria-pressed", currentLang === "en" ? "true" : "false");
-    if (zhBtn) zhBtn.setAttribute("aria-pressed", currentLang === "zh" ? "true" : "false");
-    if (jaBtn) jaBtn.setAttribute("aria-pressed", currentLang === "ja" ? "true" : "false");
+    document.querySelectorAll("#lang-toggle [data-lang]").forEach(function (button) {
+      var active = button.getAttribute("data-lang") === currentLang;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
   }
 
   function setLang(lang) {
-    if (lang !== "en" && lang !== "ja" && lang !== "zh") return;
+    if (!Object.hasOwn(T, lang)) return;
     currentLang = lang;
     localStorage.setItem("mistl-lang", lang);
     document.documentElement.lang = lang;
@@ -6626,6 +6898,7 @@
     renderTopology();
     renderAi();
     renderAiMedia();
+    renderMcp();
     if (aiMediaWizard && !aiMediaWizard.busy) renderAiMediaStep();
     renderChatRelayRooms(state.chatRelayRooms);
     renderStore(state.storeItems);
@@ -6654,9 +6927,9 @@
   var daemonPill = document.getElementById("daemon-pill");
   var identitySummary = document.getElementById("identity-summary");
 
-  document.getElementById("lang-en-btn").addEventListener("click", function () { setLang("en"); });
-  document.getElementById("lang-zh-btn").addEventListener("click", function () { setLang("zh"); });
-  document.getElementById("lang-ja-btn").addEventListener("click", function () { setLang("ja"); });
+  document.querySelectorAll("#lang-toggle [data-lang]").forEach(function (button) {
+    button.addEventListener("click", function () { setLang(button.getAttribute("data-lang")); });
+  });
 
   function renderDaemonPill() {
     daemonPill.innerHTML = "";
@@ -7728,7 +8001,7 @@
   var dmView = window.MistlMessenger.mount(document.getElementById("dm-app"), {
     call: api,
     peers: window.MistlPeers,
-    lang: function () { return currentLang; }
+    lang: function () { return currentLang === "zh-TW" ? "zh" : currentLang; }
   });
 
   /* ---------- tc-chat: explicit transport and configuration ports ---------- */
@@ -7736,7 +8009,7 @@
   var chatRelayView = window.MistlChat.create({
     root: document.getElementById("chat-relay-app"),
     ports: {
-      language: function () { return currentLang; },
+      language: function () { return currentLang === "zh-TW" ? "zh" : currentLang; },
       readRooms: function () { return api("chat.rooms", {}); },
       readLog: function (room, limit) { return api("chat.log", { room: room, limit: limit }); },
       formatBytes: fmtBytes,
@@ -12928,10 +13201,189 @@
     setDevMode(stored);
   }
 
+  /* ---------- MCP Gateway ---------- */
+
+  // The session-authenticated dashboard command API shares the Service API's
+  // MCP handlers. No separate manage bearer token is needed in the browser.
+  var mcpData = { reviews: [], providers: [], audit: [] };
+  var mcpPair = null, mcpPoll = null, mcpBusy = false;
+  var mcpReviewSignature = "", mcpTableSignature = "";
+  function mcpVisible() {
+    return document.getElementById("panel-mcp").classList.contains("active") && !document.hidden;
+  }
+  function renderMcpCode() {
+    var remaining = mcpPair ? Math.max(0, Math.ceil((mcpPair.deadline - Date.now()) / 1000)) : 0;
+    if (!remaining) mcpPair = null;
+    document.getElementById("mcp-code-box").hidden = !mcpPair;
+    document.getElementById("mcp-code").textContent = mcpPair ? mcpPair.code : "";
+    document.getElementById("mcp-countdown").textContent = mcpPair ? t("mcp.expires", { seconds: remaining }) : "";
+  }
+  function mcpGrantLabel(grant) {
+    return ["read", "write", "destructive"].filter(function (key) {
+      return grant && grant[key] === true;
+    }).map(function (key) { return t("mcp." + key); }).join(" / ") || "—";
+  }
+  function renderMcpTable(id, rows) {
+    var body = document.getElementById(id);
+    body.replaceChildren();
+    rows.forEach(function (values) {
+      body.appendChild(el("tr", {}, values.map(function (value) {
+        return el("td", { text: value == null ? "—" : String(value) });
+      })));
+    });
+    document.getElementById(id + "-empty").hidden = rows.length > 0;
+  }
+  function renderMcp() {
+    renderMcpCode();
+    var pending = mcpData.reviews.filter(function (r) { return r.state === "pending" && r.expires_in > 0; });
+    // Do not recreate a review (or reset checked grants) on countdown-only
+    // updates. A changed catalog must instead receive a fresh read-only review.
+    var signature = JSON.stringify(pending.map(function (r) {
+      var copy = Object.assign({}, r); delete copy.expires_in; return copy;
+    }));
+    var host = document.getElementById("mcp-reviews");
+    if (signature !== mcpReviewSignature) {
+      var previous = new Map(Array.from(host.querySelectorAll(".mcp-review")).map(function (card) {
+        return [card.dataset.review, card];
+      }));
+      host.replaceChildren();
+      pending.forEach(function (r) {
+        var review = Object.assign({}, r); delete review.expires_in;
+        var key = JSON.stringify(review);
+        var card = previous.get(key);
+        if (card) { host.appendChild(card); return; }
+        card = el("div", { class: "mcp-review" });
+        card.dataset.review = key;
+        var namespace = r.phase === "namespace";
+        var title = namespace ? "mcp.namespaceReview" : "mcp.originReview";
+        card.appendChild(el("strong", { "data-i18n": title, text: t(title) }));
+        var details = el("dl", { class: "kv" });
+        ["origin", "did", "fingerprint", "namespace", "catalog_digest"].forEach(function (field) {
+          if (r[field] == null) return;
+          var label = "mcp." + (field === "catalog_digest" ? "digest" : field);
+          details.append(el("dt", { "data-i18n": label, text: t(label) }), el("dd", { text: String(r[field]) }));
+        });
+        card.appendChild(details);
+        if (Array.isArray(r.tools)) {
+          card.appendChild(el("strong", { "data-i18n": "mcp.tools", text: t("mcp.tools") }));
+          var list = el("ul", { class: "mcp-tools" });
+          r.tools.forEach(function (tool) {
+            var item = el("li", { text: String(tool.name) + " — " });
+            var risk = "mcp." + tool.risk;
+            item.appendChild(el("span", { "data-i18n": risk, text: t(risk) }));
+            list.appendChild(item);
+          });
+          card.appendChild(list);
+        }
+        var grant = { read: true, write: false, destructive: false };
+        if (namespace) {
+          var fields = el("fieldset", {}, [el("legend", { "data-i18n": "mcp.grant", text: t("mcp.grant") })]);
+          ["read", "write", "destructive"].forEach(function (permission) {
+            var input = el("input", { type: "checkbox", "data-mcp-grant": permission });
+            input.checked = grant[permission];
+            input.disabled = permission !== "write";
+            input.addEventListener("change", function () {
+              grant[permission] = input.checked;
+              if (permission === "write") {
+                var destructive = fields.querySelector('[data-mcp-grant="destructive"]');
+                destructive.disabled = !input.checked;
+                if (!input.checked) {
+                  destructive.checked = false;
+                  grant.destructive = false;
+                }
+              }
+            });
+            var label = "mcp." + permission;
+            fields.appendChild(el("label", { class: "checkline" }, [input, el("span", { "data-i18n": label, text: t(label) })]));
+          });
+          fields.appendChild(el("p", { class: "muted", "data-i18n": "mcp.destructiveHint", text: t("mcp.destructiveHint") }));
+          card.appendChild(fields);
+        }
+        var approve = el("button", { type: "button", class: "primary", "data-i18n": "mcp.approve", text: t("mcp.approve") });
+        var reject = el("button", { type: "button", "data-i18n": "mcp.reject", text: t("mcp.reject") });
+        approve.addEventListener("click", function () {
+          mcpAction(approve, "mcp.pair.approve", namespace ? { id: r.id, grant: Object.assign({}, grant) } : { id: r.id });
+        });
+        reject.addEventListener("click", function () { mcpAction(reject, "mcp.pair.reject", { id: r.id }); });
+        card.appendChild(el("div", { class: "row" }, [approve, reject]));
+        host.appendChild(card);
+      });
+      if (!pending.length) host.appendChild(el("p", { class: "empty-note", "data-i18n": "mcp.nonePending", text: t("mcp.nonePending") }));
+      mcpReviewSignature = signature;
+    }
+    var tableSignature = JSON.stringify([currentLang, mcpData.providers, mcpData.audit]);
+    if (tableSignature !== mcpTableSignature) {
+      renderMcpTable("mcp-providers", mcpData.providers.map(function (p) {
+        return [p.origin, p.did, p.namespace, p.tools, mcpGrantLabel(p.grant)];
+      }));
+      renderMcpTable("mcp-audit", mcpData.audit.slice().reverse().map(function (event) {
+        var outcomeKey = "mcp.outcome." + event.outcome;
+        return [new Date(event.time_ms).toLocaleString(currentLang === "zh" ? "zh-CN" : currentLang), event.agent, event.tool, Object.hasOwn(T.en, outcomeKey) ? t(outcomeKey) : event.outcome];
+      }));
+      mcpTableSignature = tableSignature;
+    }
+  }
+  function pollMcp() {
+    if (mcpBusy) return Promise.resolve();
+    if (mcpPoll) return mcpPoll;
+    var error = document.getElementById("mcp-error");
+    mcpPoll = Promise.all([api("mcp.pair.status"), api("mcp.providers"), api("mcp.audit")]).then(function (result) {
+      if (mcpBusy) return;
+      mcpData = { reviews: result[0], providers: result[1], audit: result[2] };
+      if (mcpPair) {
+        var status = mcpData.reviews.find(function (r) { return r.id === mcpPair.id; });
+        if (!status || status.state !== "waiting" || status.expires_in <= 0) mcpPair = null;
+        else mcpPair.deadline = Math.min(mcpPair.deadline, Date.now() + status.expires_in * 1000);
+      }
+      error.hidden = true;
+      renderMcp();
+    }).catch(function (err) {
+      error.textContent = t("mcp.refreshError") + " " + err.message;
+      error.hidden = false;
+    }).finally(function () { mcpPoll = null; });
+    return mcpPoll;
+  }
+  function mcpAction(button, cmd, args) {
+    if (mcpBusy) return;
+    mcpBusy = true;
+    var controls = Array.from(document.querySelectorAll("#panel-mcp button:not(:disabled), #panel-mcp input:not(:disabled)"));
+    controls.forEach(function (control) { control.disabled = true; });
+    button.classList.add("busy");
+    Promise.resolve(mcpPoll).then(function () { return api(cmd, args); }).then(function (result) {
+      if (cmd === "mcp.pair.start") {
+        mcpPair = { id: result.id, code: result.code, deadline: Date.now() + result.expires_in * 1000 };
+      } else if (cmd === "mcp.revoke_all") {
+        mcpPair = null;
+        mcpData.reviews = []; mcpData.providers = [];
+      } else {
+        mcpData.reviews = mcpData.reviews.filter(function (r) { return r.id !== args.id; });
+      }
+      renderMcp();
+    }).catch(function (err) { showToast(err.message || String(err), "error"); }).finally(function () {
+      controls.forEach(function (control) { control.disabled = false; });
+      button.classList.remove("busy");
+      mcpBusy = false;
+      pollMcp();
+    });
+  }
+  document.querySelectorAll("[data-mcp-copy]").forEach(function (button) {
+    button.addEventListener("click", function () { copyToClipboard(button.dataset.mcpCopy); });
+  });
+  document.getElementById("mcp-copy-code").addEventListener("click", function () {
+    if (mcpPair && mcpPair.deadline > Date.now()) copyToClipboard(mcpPair.code);
+  });
+  document.getElementById("mcp-issue").addEventListener("click", function () { mcpAction(this, "mcp.pair.start", {}); });
+  document.getElementById("mcp-refresh").addEventListener("click", pollMcp);
+  document.addEventListener("visibilitychange", function () { if (mcpVisible()) pollMcp(); });
+  document.getElementById("mcp-revoke").addEventListener("click", function () {
+    if (window.confirm(t("mcp.revokeConfirm"))) mcpAction(this, "mcp.revoke_all", {});
+  });
+
   function pollAll() {
     pollDaemonStatus();
     pollStreamStatus();
     pollAiStatus();
+    if (mcpVisible()) pollMcp();
     pollChatRelayRooms();
     // Start escrow polling when first opened, then keep its last-known state fresh.
     if (escrowRequested) pollEscrow().catch(function () { /* retain last-known state */ });
@@ -13002,6 +13454,7 @@
       var tick = function () {
         if (state.daemon) renderDaemonPill();
         if (state.daemon) renderOverview();
+        renderMcpCode();
       };
       if (deferForViewSwitch(tick, tickPending)) return;
       tick();
@@ -13026,8 +13479,8 @@
   /* ---------- view router (single-view navigation) ---------- */
 
   var PANEL_IDS = [
-    "panel-overview", "panel-chat", "panel-ai", "panel-vm",
-    "panel-tunnel", "panel-nostr", "panel-store", "panel-escrow", "panel-web",
+    "panel-overview", "panel-chat", "panel-ai", "panel-mcp",
+    "panel-tunnel", "panel-nostr", "panel-store", "panel-escrow", "panel-vm", "panel-web",
     "panel-scheduler", "panel-bot", "panel-access", "panel-settings"
   ];
   var sideLinks = Array.prototype.slice.call(document.querySelectorAll("#sidenav a"));
@@ -13090,6 +13543,7 @@
       else a.removeAttribute("aria-current");
     });
     if (id === "panel-escrow") pollEscrow().catch(function (err) { showToast(err.message || String(err), "error"); });
+    if (id === "panel-mcp") pollMcp();
     syncVmVisibility();
     if (nostrVisible()) pollNostr();
     if (!wasActive && webVisible()) refreshWebList();

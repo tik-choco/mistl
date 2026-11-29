@@ -87,6 +87,12 @@ enum Route<'a> {
     Token(&'a str),
     Caps,
     Cap(&'a str),
+    McpProviders,
+    McpAudit,
+    McpPair,
+    McpPairId(&'a str),
+    McpPairDecision(&'a str, bool),
+    McpRevokeAll,
     Unknown,
 }
 
@@ -107,6 +113,13 @@ impl<'a> Route<'a> {
             ["tokens", id] if !id.is_empty() => Self::Token(id),
             ["caps"] => Self::Caps,
             ["caps", id] if !id.is_empty() => Self::Cap(id),
+            ["mcp", "providers"] => Self::McpProviders,
+            ["mcp", "audit"] => Self::McpAudit,
+            ["mcp", "pair"] => Self::McpPair,
+            ["mcp", "pair", id] if !id.is_empty() => Self::McpPairId(id),
+            ["mcp", "pair", id, "approve"] if !id.is_empty() => Self::McpPairDecision(id, true),
+            ["mcp", "pair", id, "reject"] if !id.is_empty() => Self::McpPairDecision(id, false),
+            ["mcp", "revoke-all"] => Self::McpRevokeAll,
             _ => Self::Unknown,
         }
     }
@@ -226,6 +239,21 @@ async fn body_args(
     Ok(args)
 }
 
+async fn optional_body_args(
+    stream: &mut TcpStream,
+    head: &RequestHead,
+    leftover: Vec<u8>,
+    allowed: &[&str],
+) -> Result<Value, ApiError> {
+    if head.header("transfer-encoding").is_some() {
+        return Err(ApiError::invalid("Transfer-Encoding is not supported"));
+    }
+    if head.header("content-length").is_none_or(|n| n == "0") {
+        return Ok(json!({}));
+    }
+    body_args(stream, head, leftover, allowed).await
+}
+
 async fn command(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Value, ApiError> {
     Ok(authz::handle(cmd, args, state).await?)
 }
@@ -270,6 +298,45 @@ async fn dispatch(
         return Err(ApiError::method());
     }
     let result = match (route, method.as_str()) {
+        (Route::McpProviders, "GET") => state.mcp.providers(),
+        (Route::McpAudit, "GET") => state.mcp.audit(),
+        (Route::McpPair, "GET") => {
+            crate::mcp::secure::command("mcp.pair.status", json!({}), state).await?
+        }
+        (Route::McpPairId(id), "GET") => {
+            let rows = crate::mcp::secure::command("mcp.pair.status", json!({}), state).await?;
+            rows.as_array()
+                .and_then(|a| a.iter().find(|row| row["id"] == id))
+                .cloned()
+                .ok_or_else(ApiError::not_found)?
+        }
+        (Route::McpPair, "POST") => {
+            optional_body_args(stream, head, leftover, &[]).await?;
+            return Ok((
+                201,
+                crate::mcp::secure::command("mcp.pair.start", json!({}), state).await?,
+            ));
+        }
+        (Route::McpPairDecision(id, approve), "POST") => {
+            let mut args = optional_body_args(
+                stream,
+                head,
+                leftover,
+                if approve { &["grant"] } else { &[] },
+            )
+            .await?;
+            args["id"] = json!(id);
+            let cmd = if approve {
+                "mcp.pair.approve"
+            } else {
+                "mcp.pair.reject"
+            };
+            crate::mcp::secure::command(cmd, args, state).await?
+        }
+        (Route::McpRevokeAll, "POST") => {
+            optional_body_args(stream, head, leftover, &[]).await?;
+            crate::mcp::secure::command("mcp.revoke_all", json!({}), state).await?
+        }
         (Route::Info, "GET") => {
             let show = command("authz.show", json!({}), state).await?;
             json!({"api": 1, "did": show["local"]["did"], "node_id": show["local"]["node"],
@@ -495,6 +562,67 @@ mod tests {
                 403,
                 "scope_required",
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_management_reads_require_manage_scope() {
+        let _lock = authz::TEST_LOCK.lock().await;
+        let _reset = ResetStore::new();
+        let (manage, _) = token(&["manage"]);
+        let (usage, _) = token(&["usage"]);
+        let (infer, _) = token(&["infer"]);
+        for path in ["/service/v1/mcp/providers", "/service/v1/mcp/audit"] {
+            assert_error(
+                request("GET", path, None, "", "").await,
+                401,
+                "unauthorized",
+            );
+            for token in [&usage, &infer] {
+                assert_error(
+                    request("GET", path, Some(token), "", "").await,
+                    403,
+                    "scope_required",
+                );
+            }
+            assert_eq!(
+                request("GET", path, Some(&manage), "", "").await,
+                (200, json!([]))
+            );
+            assert_error(
+                request("POST", path, Some(&manage), "", "").await,
+                405,
+                "method_not_allowed",
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_pairing_routes_require_manage_scope() {
+        let _lock = authz::TEST_LOCK.lock().await;
+        let _reset = ResetStore::new();
+        let (usage, _) = token(&["usage"]);
+        let (infer, _) = token(&["infer"]);
+        for (method, path) in [
+            ("POST", "/service/v1/mcp/pair"),
+            ("GET", "/service/v1/mcp/pair"),
+            ("GET", "/service/v1/mcp/pair/abc"),
+            ("POST", "/service/v1/mcp/pair/abc/approve"),
+            ("POST", "/service/v1/mcp/pair/abc/reject"),
+            ("POST", "/service/v1/mcp/revoke-all"),
+        ] {
+            assert_error(
+                request(method, path, None, "", "").await,
+                401,
+                "unauthorized",
+            );
+            for token in [&usage, &infer] {
+                assert_error(
+                    request(method, path, Some(token), "", "").await,
+                    403,
+                    "scope_required",
+                );
+            }
         }
     }
 

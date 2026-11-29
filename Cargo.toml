@@ -28,7 +28,7 @@ thiserror = "2"
 clap = { version = "4", features = ["derive"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = { version = "1", features = ["raw_value", "float_roundtrip"] }
 serde_cbor = "0.11"
 toml = "0.8"
 tracing = "0.1"
@@ -51,6 +51,11 @@ pbkdf2 = "0.12"
 sha2 = "0.10"
 hmac = "0.12"
 base64 = "0.22"
+snow = { version = "=0.9.6", default-features = false, features = ["default-resolver"] }
+hkdf = "0.12"
+zeroize = "1"
+url = "2"
+ryu = "1"
 
 # storage::folder_share (tc-storage folder-share access-grant crypto): ECDH
 # P-256 where the shared secret's raw X coordinate is used directly as an

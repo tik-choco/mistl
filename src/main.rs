@@ -13,6 +13,7 @@ mod dm;
 mod escrow;
 mod identity;
 mod install;
+mod mcp;
 mod net;
 mod network;
 mod nostr;

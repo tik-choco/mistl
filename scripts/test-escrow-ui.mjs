@@ -154,8 +154,9 @@ try {
   assert.equal(q('#panel-store [data-subtab-target="files"]').getAttribute('aria-selected'), 'true');
   assert.equal(window.localStorage.getItem('mistl-subtab-panel-store'), 'files', 'Removed escrow tab falls back to files');
   assert.deepEqual([...q('#sidenav').children].map(el=>el.getAttribute('href') || el.getAttribute('data-i18n')), [
-    '#panel-overview', '#panel-chat', '#panel-ai', '#panel-vm', 'nav.group.network', '#panel-tunnel', '#panel-nostr',
-    'nav.group.data', '#panel-store', '#panel-escrow', '#panel-web', 'nav.group.automation', '#panel-scheduler', '#panel-bot',
+    '#panel-overview', '#panel-chat', 'nav.group.aiTools', '#panel-ai', '#panel-mcp', 'nav.group.network', '#panel-tunnel', '#panel-nostr',
+    'nav.group.data', '#panel-store', '#panel-escrow', 'nav.group.hosting', '#panel-vm', '#panel-web',
+    'nav.group.automation', '#panel-scheduler', '#panel-bot',
     'nav.group.manage', '#panel-access', '#panel-settings'
   ]);
   assert.ok([...document.querySelectorAll('#sidenav .sidenav-group')].every(el=>el.tagName==='DIV' && el.getAttribute('role')==='presentation'));
@@ -231,9 +232,9 @@ try {
   }
   const enabled=q('#settings-escrow-enabled');enabled.checked=false;enabled.dispatchEvent(new window.Event('change'));await flush();assert.ok(calls.some(c=>c.cmd==='config.set'&&c.args.path==='escrow.enabled'&&c.args.value===false));
   for(const [language, groups, vault] of [
-    ['en', ['Network','Data','Automation','Manage'], 'Distributed vault'],
-    ['zh', ['网络','数据','自动化','管理'], '分布式保管库'],
-    ['ja', ['ネットワーク','データ','自動化','管理'], '分散保管庫']
+    ['en', ['AI & Tools','Network','Data','Hosting','Automation','Manage'], 'Distributed vault'],
+    ['zh', ['AI 与工具','网络','数据','托管','自动化','管理'], '分布式保管库'],
+    ['ja', ['AI・ツール','ネットワーク','データ','ホスティング','自動化','管理'], '分散保管庫']
   ]) {
     q('#lang-'+language+'-btn').click();await flush();
     assert.deepEqual([...document.querySelectorAll('#sidenav .sidenav-group')].map(el=>el.textContent), groups);

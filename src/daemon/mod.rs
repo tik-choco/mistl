@@ -16,6 +16,8 @@ use crate::config::{self, Config};
 
 /// Shared state for all daemon services.
 pub struct AppState {
+    pub mcp: Arc<crate::mcp::Gateway>,
+    pub mcp_transport: tokio::sync::OnceCell<Arc<crate::mcp::secure::Service>>,
     pub(crate) ai_external: Mutex<crate::ai::external::Store>,
     pub(crate) ai_model_discovery: crate::ai::ModelDiscovery,
     pub network: crate::network::NetworkControl,
@@ -199,6 +201,8 @@ impl AppState {
         // The receiver is dropped immediately: `watch::Sender::send` tolerates
         // having no receivers, so `request_shutdown` stays harmless in tests.
         Arc::new(Self {
+            mcp: Arc::default(),
+            mcp_transport: tokio::sync::OnceCell::new(),
             ai_external: Mutex::new(crate::ai::external::Store::default()),
             ai_model_discovery: crate::ai::ModelDiscovery::default(),
             network: crate::network::NetworkControl::for_test(),
@@ -242,6 +246,8 @@ async fn daemon_main(host_override: Option<String>) -> Result<()> {
     let config = Config::load()?;
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     let state = Arc::new(AppState {
+        mcp: Arc::default(),
+        mcp_transport: tokio::sync::OnceCell::new(),
         ai_external: Mutex::new(crate::ai::external::Store::load(&config::data_dir()?)?),
         ai_model_discovery: crate::ai::ModelDiscovery::default(),
         network: crate::network::NetworkControl::load(&config::data_dir()?),
@@ -337,6 +343,7 @@ async fn daemon_main(host_override: Option<String>) -> Result<()> {
     if let Some(gateway) = web_gateway {
         gateway.close().await;
     }
+    state.mcp.close();
     server.close().await;
     // Guests get an ACPI shutdown; their QEMU processes die with the daemon.
     crate::vm::shutdown_all().await;
@@ -626,6 +633,9 @@ fn remote_config_denied(path: &str) -> bool {
 /// External apply is IPC-only. Other restrictions below apply to remote HTTP
 /// callers; their errors name the CLI / a local browser as the way out.
 fn authorize(caller: Caller, cmd: &str, args: &Value) -> Result<()> {
+    if cmd.starts_with("mcp.") && caller == (Caller::Http { remote: true }) {
+        bail!("`{cmd}` requires a local dashboard session or a Service API management token");
+    }
     if cmd == "ai.external.apply" && caller != Caller::Ipc {
         bail!("`ai.external.apply` is available only through the local mistl CLI");
     }
@@ -792,11 +802,19 @@ pub async fn dispatch_as(
                 | "escrow.rooms.remove"
                 | "escrow.export"
                 | "escrow.import"
+                | "mcp.providers"
+                | "mcp.audit"
+                | "mcp.pair.status"
+                | "mcp.revoke_all"
         )
     {
         state.network.require_online()?;
     }
     match cmd {
+        "mcp.providers" => Ok(state.mcp.providers()),
+        "mcp.audit" => Ok(state.mcp.audit()),
+        "mcp.pair.start" | "mcp.pair.status" | "mcp.pair.approve" | "mcp.pair.reject"
+        | "mcp.revoke_all" => crate::mcp::secure::command(cmd, args, state).await,
         "network.status" => Ok(state.network.status()),
         "network.set" => {
             let enabled = args
@@ -805,6 +823,9 @@ pub async fn dispatch_as(
                 .context("network.set requires enabled: boolean")?;
             match state.network.set(enabled) {
                 Ok(true) => {
+                    if !enabled {
+                        state.mcp.close();
+                    }
                     let state = state.clone();
                     // Let IPC/HTTP deliver the pending state before stopping this process.
                     tokio::spawn(async move {
@@ -815,6 +836,7 @@ pub async fn dispatch_as(
                 Ok(false) => {}
                 Err(error) => {
                     if !enabled {
+                        state.mcp.close();
                         let state = state.clone();
                         tokio::spawn(async move {
                             tokio::time::sleep(Duration::from_millis(300)).await;

@@ -85,7 +85,7 @@ pub struct ToolSpec {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct FunctionSpec {
-    pub name: &'static str,
+    pub name: String,
     pub description: String,
     pub parameters: serde_json::Value,
 }

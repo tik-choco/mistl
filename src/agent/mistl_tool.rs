@@ -72,7 +72,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         ToolSpec {
             kind: "function",
             function: FunctionSpec {
-                name: TOOL_MISTL,
+                name: TOOL_MISTL.into(),
                 description: "Run the mistl CLI with these arguments (do not include the leading \
                     \"mistl\"), e.g. [\"store\",\"ls\"], [\"ai\",\"status\"], \
                     [\"config\",\"show\"]. Many commands print \
@@ -95,7 +95,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         ToolSpec {
             kind: "function",
             function: FunctionSpec {
-                name: TOOL_HELP,
+                name: TOOL_HELP.into(),
                 description: "Show `mistl <command> --help`. Use it to learn the exact syntax of \
                     a subcommand before running it. Omit `command` for the top-level help."
                     .into(),
