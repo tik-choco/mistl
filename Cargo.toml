@@ -202,7 +202,12 @@ mistlib-core = { path = ".mistlib-src/mistlib-core" }
 [patch."https://github.com/tik-choco-lab/mistlib-dev.git"]
 mistlib-core = { path = ".mistlib-src/mistlib-core" }
 
-# Cargo only applies patches from the root manifest. mistlib 0.7.1 needs
-# its vendored SCTP receive-buffer hook, including through webrtc's deps.
+# Cargo only applies patches from the root manifest. mistlib 0.8.0 needs
+# its vendored QUIC BBRv3 pacing/congestion callbacks for ICE+QUIC, DTLS
+# final-flight retransmission after handshake, ICE STUN binding retransmission
+# during gathering, and SCTP receive-buffer and congestion hooks.
 [patch.crates-io]
+quinn-proto = { path = ".mistlib-src/third_party/quinn-proto" }
+webrtc-dtls = { path = ".mistlib-src/third_party/webrtc-dtls" }
+webrtc-ice = { path = ".mistlib-src/third_party/webrtc-ice" }
 webrtc-sctp = { path = ".mistlib-src/third_party/webrtc-sctp" }
