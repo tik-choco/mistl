@@ -1,37 +1,36 @@
-//! Relay backend: receive a tc-chat screen share (real WebRTC media tracks
-//! over the mist p2p network) and re-serve it through the local RTSP server
+//! Relay backend: receive a tc-chat screen share (RTP over WebRTC or iq1
+//! on the mist p2p network) and re-serve it through the local RTSP server
 //! for VRChat's AVPro player -- the pipeline mistlink pioneered in Go.
 //!
 //! Flow:
-//! 1. `net::ensure_started` joins the share's room; `net::set_media_consumer`
-//!    subscribes this module to remote track arrivals (mistlib delivers
-//!    [`mistlib::MediaTrackEvent`]s: `remote_id`, `track`, `receiver`, `pc`).
-//! 2. Video track (H264, pinned by mistlib's media engine): `read_rtp` loop
+//! 1. The relay subscribes to media before `net::ensure_started` joins the
+//!    share's room. WebRTC track events and room-scoped iq1 packet events
+//!    become `media::RemoteTrack` instances (iq1 demuxes by remote, track id
+//!    and publication).
+//! 2. Video track (H264): RTP reader loop
 //!    -> depacketize (single NAL / STAP-A / FU-A) -> group into Annex-B
 //!    access units -> extract SPS/PPS -> `rtsp.update_sps/update_pps` +
-//!    `rtsp.send_video_access_unit_at(au, rtp_ts)`. Send PLI on start and
+//!    `rtsp.send_video_access_unit_at(au, rtp_ts)`. Request a keyframe on start and
 //!    periodically thereafter (browsers only emit keyframes on request; this
 //!    also bounds a late-joining viewer's or a loss-recovery's keyframe wait
-//!    to one [`PLI_INTERVAL`]). mistlib registers `nack`/`pli` RTCP feedback
-//!    in its SDP but never wires up an interceptor registry, so no NACK
-//!    retransmission or reorder/jitter buffering actually happens upstream of
-//!    `read_rtp` (see `video_task`'s handling of `awaiting_keyframe`); every
+//!    to one [`PLI_INTERVAL`]). WebRTC now has NACK/RTCP/TWCC interceptors;
+//!    iq1 has no retransmission or jitter buffer. On either link, every
 //!    RTP packet is checked for a sequence-number gap and any access unit
 //!    that might be corrupt as a result is dropped until the next IDR rather
 //!    than forwarded to `rtsp`; the gap (or a depacketizer reset) also fires
-//!    an *immediate*, [`IMMEDIATE_PLI_DEBOUNCE`]-debounced PLI so the
+//!    an *immediate*, [`IMMEDIATE_PLI_DEBOUNCE`]-debounced keyframe request so the
 //!    recovery keyframe is requested right away instead of waiting out the
 //!    periodic cadence.
-//! 3. Audio track (Opus): `read_rtp` loop -> per `AudioCodec` either decode
+//! 3. Audio track (Opus): RTP reader loop -> per `AudioCodec` either decode
 //!    Opus + encode AAC-LC (48 kHz stereo, 1024-sample frames, mistlink's
 //!    scheme) or pass Opus packets through ->
 //!    `rtsp.send_audio_frame(frame, rtp_ts)`.
 //!
 //! # Publisher lock-in
 //!
-//! A control task consumes every [`mistlib::MediaTrackEvent`] mistlib
-//! delivers (from every peer in the room, not just one publisher). It locks
-//! onto the first peer whose *video* track arrives, spawns the video/PLI
+//! A control task consumes the `RemoteTrack`s from both transports (from
+//! every peer in the room, not just one publisher). It locks onto the first
+//! peer whose *video* track arrives, spawns the video/keyframe-request
 //! tasks for it, and attaches that peer's audio track whenever it shows up
 //! (before or after the video track -- tc-chat's negotiation order isn't
 //! guaranteed, so an audio track arriving before its sibling video track is
@@ -57,13 +56,12 @@
 //! the superseded video/PLI (or audio) task and spawns fresh ones for the new
 //! track, via [`replace_task`], leaving the lock, any cascade re-broadcast,
 //! and the other media type's task untouched. The new video task starts
-//! `awaiting_keyframe`, and its PLI task requests one immediately on spawn, so
-//! output resumes as soon as the browser answers that PLI -- typically well
-//! under the PLI round trip plus one encoder keyframe, not the old
-//! [`PLI_INTERVAL`] cadence. A genuine "video track ended" notification for a
-//! track a switch has already superseded is recognized and ignored by ssrc
-//! (see `control_loop`'s `ended_rx` arm) rather than misread as the *new*
-//! track ending.
+//! `awaiting_keyframe`, and its keyframe-request task asks for one immediately
+//! on spawn, so output can resume on the next IDR rather than waiting for
+//! the old [`PLI_INTERVAL`] cadence. A genuine "video track ended" notification
+//! for a superseded track is recognized by its exact track instance (see
+//! `control_loop`'s `ended_rx` arm) rather than misread as the *new* track
+//! ending.
 //!
 //! # Cascade distribution (consensus-driven)
 //!
@@ -95,16 +93,13 @@
 //! re-publish -- so the next matching track re-establishes the lock under
 //! the new policy.
 //!
-//! ## v1 limitation: a follower's PLI is a no-op
+//! ## Cascade keyframe feedback
 //!
-//! Followers' periodic PLI (see [`PLI_INTERVAL`]) targets the leader's
-//! re-published track, and mistlib's cascade plumbing does not forward that
-//! request back to the original sharer -- only the leader's own PLI (sent
-//! directly to the sharer) can actually trigger a keyframe. This bounds a
-//! late-joining follower's keyframe latency to the leader's existing ~5s PLI
-//! cadence rather than the follower's own PLI having any effect; acceptable
-//! for v1 since it's the same order of magnitude as the pre-cascade
-//! single-relay keyframe wait.
+//! Followers can request a keyframe on the re-published video track (PLI on
+//! WebRTC, a control message on iq1). The leader forwards that request to its
+//! current source using `mistlib::app::request_keyframe`, sharing the debounce
+//! with local viewers. A late-joining follower need not wait for the leader's
+//! periodic request; that cadence is still the fallback.
 //!
 //! ## Peer authentication
 //!
@@ -112,9 +107,10 @@
 //! control plane admits only DID-verified relays (see `crate::consensus`),
 //! and [`build_policy`] re-checks the leader through
 //! [`RelayConsensus::is_verified_leader`] (which also applies the membership
-//! allowlist) before following it. Media track events carry no room id, so
+//! allowlist) before following it. WebRTC track events carry no room id, so
 //! [`room_filter_task`] drops any live track whose sender isn't a connected
-//! peer of this relay's room (`net::room_connections`).
+//! peer of this relay's room (`net::room_connections`). iq1 packet events
+//! carry `room_id` and are filtered directly by `RelayInput`.
 //!
 //! ## Audio observability
 //!
@@ -143,23 +139,17 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use mistlib::MediaTrackEvent;
-use mistlib::webrtc::Error as WebRtcError;
 use mistlib::webrtc::api::media_engine::{MIME_TYPE_H264, MIME_TYPE_OPUS};
-use mistlib::webrtc::peer_connection::RTCPeerConnection;
-use mistlib::webrtc::rtcp::packet::Packet as RtcpPacket;
-use mistlib::webrtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
 use mistlib::webrtc::rtp::codecs::h264::H264Packet;
-use mistlib::webrtc::rtp::packet::Packet;
 use mistlib::webrtc::rtp::packetizer::Depacketizer;
 use mistlib::webrtc::rtp_transceiver::rtp_codec::{RTCRtpCodecCapability, RTPCodecType};
-use mistlib::webrtc::track::track_local::TrackLocalWriter;
 use mistlib::webrtc::track::track_local::track_local_static_rtp::TrackLocalStaticRTP;
-use mistlib::webrtc::track::track_remote::TrackRemote;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
+use super::media::{self, RelayInput, RemoteTrack};
 use crate::consensus::{ConsensusRole, ConsensusView, RelayConsensus};
 use crate::daemon::AppState;
 use crate::net::RoomUse;
@@ -174,6 +164,9 @@ type RepublishTracks = (Arc<TrackLocalStaticRTP>, Arc<TrackLocalStaticRTP>);
 const NAL_TYPE_SPS: u8 = 7;
 const NAL_TYPE_PPS: u8 = 8;
 const NAL_TYPE_IDR: u8 = 5;
+
+const CASCADE_VIDEO: &str = "video";
+const CASCADE_AUDIO: &str = "audio";
 
 const VIDEO_RTP_QUEUE_CAPACITY: usize = 4096;
 const AUDIO_RTP_QUEUE_CAPACITY: usize = 512;
@@ -312,12 +305,13 @@ enum Cascade {
 /// The running relay: the control task consuming media events, plus shared
 /// state other code (`stream.status`, `stop`) needs to reach into.
 pub struct RelayCapture {
+    input: Arc<StdMutex<RelayInput>>,
     publisher: Arc<StdMutex<Option<String>>>,
     active_tasks: Arc<StdMutex<HashMap<TaskRole, JoinHandle<()>>>>,
     control_task: JoinHandle<()>,
     cascade: Cascade,
     /// Whether the locked publisher's audio track is currently attached to a
-    /// forwarding task (mirrors `control_loop`'s local `audio_attached`, see
+    /// forwarding task (mirrors `control_loop`'s current audio track, see
     /// [`Self::audio_status`]).
     audio_attached: Arc<AtomicBool>,
     /// Cumulative audio observability counters, shared with the
@@ -352,6 +346,15 @@ impl RelayCapture {
         // from. The same room id is also what the consensus control plane and
         // `mistlib::publish_local_track`/`unpublish_local_track` need as
         // their `room` -- it's the actual on-wire session id.
+        // Subscribe before joining: an existing share can arrive during setup.
+        // WebRTC events have no room id, so filter by connected peers before
+        // handing them to the control loop. iq1 packets already carry the
+        // room id and are filtered by RelayInput instead. The filter task
+        // exits once the input is dropped or its downstream receiver is gone.
+        let (rtc_tx, raw_rx) = mpsc::channel(MAX_CACHED_PEERS);
+        let (tracks, rx) = mpsc::channel(MAX_CACHED_PEERS * 2);
+        let input = RelayInput::subscribe(&room, rtc_tx, tracks.clone());
+        tokio::spawn(room_filter_task(raw_rx, tracks, room.clone()));
         crate::net::ensure_started(state, RoomUse::Stream, room.clone()).await?;
 
         let node_id = crate::identity::current(state)
@@ -376,15 +379,6 @@ impl RelayCapture {
             );
             Cascade::Disabled
         };
-
-        // Media events carry no room: filter them down to senders
-        // actually connected in this relay's room before the control loop
-        // sees them. The filter task ends on its own once `stop()` (or a
-        // later relay) replaces the media consumer and drops `tx`.
-        let (tx, raw_rx) = mpsc::unbounded_channel();
-        let (verified_tx, rx) = mpsc::unbounded_channel();
-        tokio::spawn(room_filter_task(raw_rx, verified_tx, room.clone()));
-        crate::net::set_media_consumer(Some(tx));
 
         let publisher = Arc::new(StdMutex::new(None));
         let active_tasks: Arc<StdMutex<HashMap<TaskRole, JoinHandle<()>>>> =
@@ -418,6 +412,7 @@ impl RelayCapture {
             .insert(TaskRole::Summary, summary_handle);
 
         Ok(Self {
+            input,
             publisher,
             active_tasks,
             control_task,
@@ -428,6 +423,10 @@ impl RelayCapture {
             audio_attached,
             counters,
         })
+    }
+
+    pub fn iq1_packets_dropped(&self) -> u64 {
+        self.input.lock().unwrap().dropped
     }
 
     /// Node id of the peer currently being relayed, if a share is live. In
@@ -517,8 +516,6 @@ impl RelayCapture {
         if let Cascade::Active(consensus) = &self.cascade {
             consensus.shutdown().await;
         }
-
-        crate::net::set_media_consumer(None);
     }
 }
 
@@ -760,12 +757,13 @@ fn peer_in_room(connections: &[(String, Vec<(String, String)>)], room: &str, pee
         .any(|(r, peers)| r == room && peers.iter().any(|(p, _)| p == peer))
 }
 
-/// Forwards media events whose sender is connected in `room` (retrying
-/// briefly, see [`ROOM_CHECK_TIMEOUT`]) and drops the rest. Sequential, so
-/// per-peer track order is preserved.
+/// Forwards WebRTC track events whose sender is connected in `room` (retrying
+/// briefly, see [`ROOM_CHECK_TIMEOUT`]) and drops the rest. These events have
+/// no room id, unlike iq1 packet events. Sequential, so per-peer WebRTC track
+/// order is preserved.
 async fn room_filter_task(
-    mut raw_rx: mpsc::UnboundedReceiver<MediaTrackEvent>,
-    verified_tx: mpsc::UnboundedSender<MediaTrackEvent>,
+    mut raw_rx: mpsc::Receiver<MediaTrackEvent>,
+    verified_tx: mpsc::Sender<Arc<RemoteTrack>>,
     room: String,
 ) {
     while let Some(event) = raw_rx.recv().await {
@@ -784,7 +782,11 @@ async fn room_filter_task(
             debug!(%remote_id, %room, "relay: dropping media track from a peer not connected in the relay room");
             continue;
         }
-        if verified_tx.send(event).is_err() {
+        if verified_tx
+            .send(RemoteTrack::webrtc(&room, event))
+            .await
+            .is_err()
+        {
             return; // control loop gone
         }
     }
@@ -829,7 +831,7 @@ async fn create_and_publish_republish_tracks(room: &str) -> Result<RepublishTrac
             clock_rate: 90_000,
             ..Default::default()
         },
-        "video".to_string(),
+        CASCADE_VIDEO.to_owned(),
         "mistl-cascade".to_string(),
     ));
     let audio = Arc::new(TrackLocalStaticRTP::new(
@@ -839,7 +841,7 @@ async fn create_and_publish_republish_tracks(room: &str) -> Result<RepublishTrac
             channels: 2,
             ..Default::default()
         },
-        "audio".to_string(),
+        CASCADE_AUDIO.to_owned(),
         "mistl-cascade".to_string(),
     ));
 
@@ -887,25 +889,12 @@ async fn unlock(
     }
 }
 
-/// [`MediaTrackEvent`] isn't `Clone` upstream, but every field is an `Arc`
-/// (or a cheap id), so a field-wise clone shares the same live track.
-fn clone_event(event: &MediaTrackEvent) -> MediaTrackEvent {
-    MediaTrackEvent {
-        remote_id: event.remote_id.clone(),
-        track: event.track.clone(),
-        receiver: event.receiver.clone(),
-        pc: event.pc.clone(),
-    }
-}
-
-/// Consumes every [`MediaTrackEvent`] mistlib delivers, applying the
-/// lock-in policy above, until the channel closes (i.e. `stop()` dropped the
-/// sender via `set_media_consumer(None)` -- actually the channel itself is
-/// owned here; `stop()` instead aborts this task directly, so in practice
-/// this only returns if mistlib itself drops its sender). Also reacts to
-/// cascade role/leader changes via `cascade`'s consensus handle, when active.
+/// Consumes remote tracks from both media transports, applying the same
+/// publisher lock policy until the input channel closes or `stop()` aborts
+/// the task. Also reacts to cascade role/leader changes via the consensus
+/// handle when active.
 async fn control_loop(
-    mut media_rx: mpsc::UnboundedReceiver<MediaTrackEvent>,
+    mut media_rx: mpsc::Receiver<Arc<RemoteTrack>>,
     rtsp: Arc<RtspServer>,
     audio_codec: AudioCodec,
     publisher: Arc<StdMutex<Option<String>>>,
@@ -916,39 +905,34 @@ async fn control_loop(
     republish: Arc<StdMutex<Option<RepublishTracks>>>,
     audio_attached_shared: Arc<AtomicBool>,
 ) {
-    // Carries (remote_id, video ssrc) rather than just remote_id: a screen
-    // switch replaces the video task for the same peer (see `VideoDecision::Switch`
-    // below) without going through a full unlock, so a *stale* end notification
-    // from the superseded track (if the old `read_rtp` loop ever does error out
-    // once the old track is fully torn down) must not be mistaken for the
-    // *current* track ending and unlock a perfectly healthy new one. Only an
-    // end notification whose ssrc matches `current_video_ssrc` triggers unlock.
-    let (ended_tx, mut ended_rx) = mpsc::unbounded_channel::<(String, u32)>();
+    // A screen switch (see `VideoDecision::Switch` below) replaces the video
+    // task for the same peer without unlocking. A stale end from the old
+    // reader must not unlock the healthy new track, even if a restart
+    // reuses the same track id, SSRC and payload type. Carry the exact track
+    // instance and match it against the current one by Arc identity.
+    let (ended_tx, mut ended_rx) = mpsc::channel::<Arc<RemoteTrack>>(MAX_CACHED_PEERS);
     let mut locked: Option<String> = None;
-    // The ssrc of the video task currently forwarding, so a stale "ended"
-    // notification from a track a screen-switch already superseded (see the
-    // `ended_tx` doc above) can be told apart from the current track actually
-    // ending.
-    let mut current_video_ssrc: Option<u32> = None;
-    let mut audio_attached = false;
-    let mut pending_audio: HashMap<String, MediaTrackEvent> = HashMap::new();
-    // The leader's own copy of the audio re-broadcast track, kept alongside
-    // `locked` so a sibling audio track arriving after the video lock (the
-    // common case; see `pending_audio`) still gets republished.
-    let mut audio_republish: Option<Arc<TrackLocalStaticRTP>> = None;
-    // The newest video/audio `MediaTrackEvent` seen per peer, kept around so
-    // a cascade view change that newly *accepts* a peer whose track already
-    // arrived (and was ignored under the old policy) has something to
-    // re-decide against -- mistlib fires `on_track` exactly once per track,
-    // so without this cache a takeover whose sharer/leader track predates the
-    // view change would wait forever for an event that's never coming again.
-    let mut last_video: HashMap<String, MediaTrackEvent> = HashMap::new();
-    let mut last_audio: HashMap<String, MediaTrackEvent> = HashMap::new();
+    let mut current_video: Option<Arc<RemoteTrack>> = None;
+    let mut current_audio: Option<Arc<RemoteTrack>> = None;
+    let mut pending_audio: HashMap<String, Arc<RemoteTrack>> = HashMap::new();
+    // Whether the leader has published its audio re-broadcast track for this
+    // lock. Keep this alongside `locked` so a sibling audio track arriving
+    // after the video (the common case; see `pending_audio`) still gets
+    // forwarded to the existing local publication.
+    let mut audio_republish = false;
+    // The newest video/audio RemoteTrack seen per peer, kept around so
+    // a cascade view change that newly *accepts* a previously ignored peer
+    // has something to re-decide against. WebRTC fires `on_track` once per
+    // track, and iq1 announces each publication once on its first packet;
+    // without this cache a takeover whose sharer/leader track predates the
+    // view change could wait forever. Cloning the Arc shares the live track.
+    let mut last_video: HashMap<String, Arc<RemoteTrack>> = HashMap::new();
+    let mut last_audio: HashMap<String, Arc<RemoteTrack>> = HashMap::new();
     // Synthetic events re-fed through the same decision path as a live
     // `media_rx` receive, populated from `last_video`/`last_audio` when a
     // view change makes a previously-ignored cached track relevant again
     // (see the `watch_changed` arm below).
-    let mut replay: VecDeque<MediaTrackEvent> = VecDeque::new();
+    let mut replay: VecDeque<Arc<RemoteTrack>> = VecDeque::new();
     let mut prune_tick = tokio::time::interval(CACHE_PRUNE_INTERVAL);
     prune_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -974,8 +958,7 @@ async fn control_loop(
         // same decision path as a live receive, evaluated against the
         // `policy` just rebuilt above from the already-updated
         // `current_view` -- that's what lets a cached track from before a
-        // takeover finally lock in, since mistlib never fires `on_track`
-        // twice for the same track.
+        // takeover finally lock in without a new track announcement.
         let event = if let Some(event) = replay.pop_front() {
             event
         } else {
@@ -989,35 +972,46 @@ async fn control_loop(
                     // tracks we only cached (never locked); drop them here.
                     let connections = crate::net::room_connections().await;
                     let keep = locked.as_deref();
-                    prune_to_room(&mut last_video, &connections, &room, keep);
-                    prune_to_room(&mut last_audio, &connections, &room, keep);
-                    prune_to_room(&mut pending_audio, &connections, &room, keep);
+                    for cache in [&mut last_video, &mut last_audio, &mut pending_audio] {
+                        cache.retain(|_, track| !track.ended());
+                        prune_to_room(cache, &connections, &room, keep);
+                    }
                     continue;
                 }
-                Some((ended_id, ended_ssrc)) = ended_rx.recv() => {
-                    // A dead track must never be replayed: if the ended
-                    // track is the one cached for this peer, drop the cache
-                    // entries too. If a stale one slips through anyway (e.g.
-                    // a race with a screen switch), the spawned `video_task`
-                    // for the replay just errors out immediately, fires
-                    // `ended_tx` again, and this arm cleans up on the next
-                    // pass -- self-healing, not a correctness risk.
-                    if last_video.get(&ended_id).is_some_and(|cached| cached.track.ssrc() == ended_ssrc) {
-                        last_video.remove(&ended_id);
-                        last_audio.remove(&ended_id);
+                Some(ended) = ended_rx.recv() => {
+                    // A dead track must never be replayed: evict its matching
+                    // cache entries, not newer tracks or surviving siblings.
+                    // iq1 tracks can also be recognized as ended before replay.
+                    // If an ended WebRTC track slips through the cache and its
+                    // reader fails or reaches EOF, the spawned task sends an
+                    // end notification and this arm cleans up on the next
+                    // pass -- the replay is self-healing in that case.
+                    let peer = &ended.remote_id.0;
+                    let same = |track: &Arc<RemoteTrack>| Arc::ptr_eq(track, &ended);
+                    if last_video.get(peer).is_some_and(same) {
+                        last_video.remove(peer);
                     }
-
-                    if locked.as_deref() == Some(ended_id.as_str()) && current_video_ssrc == Some(ended_ssrc) {
-                        info!(remote_id = %ended_id, "relay: publisher's video track ended; unlocking");
+                    if last_audio.get(peer).is_some_and(same) {
+                        last_audio.remove(peer);
+                    }
+                    if pending_audio.get(peer).is_some_and(same) {
+                        pending_audio.remove(peer);
+                    }
+                    if current_video.as_ref().is_some_and(same) {
+                        info!(remote_id = %peer, "relay: publisher's video track ended; unlocking");
                         unlock(&room, &publisher, &active_tasks, &republish).await;
+                        // An iq1 video can end before its replacement arrives
+                        // while its sibling audio publication keeps sending.
+                        if let Some(audio) = current_audio.take().filter(|t| !t.ended()) {
+                            bounded_insert(&mut pending_audio, peer.clone(), audio, None);
+                        }
                         locked = None;
-                        current_video_ssrc = None;
-                        audio_attached = false;
+                        current_video = None;
                         audio_attached_shared.store(false, Ordering::Relaxed);
-                        audio_republish = None;
-                        pending_audio.remove(&ended_id);
-                    } else {
-                        debug!(remote_id = %ended_id, ssrc = ended_ssrc, "relay: ignoring stale end notification for a superseded video track");
+                        audio_republish = false;
+                    } else if current_audio.as_ref().is_some_and(same) {
+                        current_audio = None;
+                        audio_attached_shared.store(false, Ordering::Relaxed);
                     }
                     continue;
                 }
@@ -1067,10 +1061,10 @@ async fn control_loop(
                                         info!("cascade: leader changed -> re-locking");
                                         unlock(&room, &publisher, &active_tasks, &republish).await;
                                         locked = None;
-                                        current_video_ssrc = None;
-                                        audio_attached = false;
+                                        current_video = None;
+                                        current_audio = None;
                                         audio_attached_shared.store(false, Ordering::Relaxed);
-                                        audio_republish = None;
+                                        audio_republish = false;
                                         pending_audio.clear();
                                     }
                                 }
@@ -1080,15 +1074,14 @@ async fn control_loop(
                                     // already arrived and been ignored under
                                     // the old policy (e.g. a follower->leader
                                     // takeover where the sharer's track
-                                    // predates this view change) -- mistlib
-                                    // never fires `on_track` again for it, so
-                                    // replay the cached event instead of
-                                    // waiting forever for one that isn't
-                                    // coming.
+                                    // predates this view change). Neither a
+                                    // live WebRTC track nor an existing iq1
+                                    // publication is announced again, so replay
+                                    // the cached track rather than waiting.
                                     let found = last_video
                                         .iter()
-                                        .find(|(id, _)| accepts_remote(id, &new_policy))
-                                        .map(|(id, event)| (id.clone(), clone_event(event)));
+                                        .find(|(id, track)| !track.ended() && accepts_remote(id, &new_policy))
+                                        .map(|(id, event)| (id.clone(), event.clone()));
                                     if let Some((id, video_event)) = found {
                                         info!(remote_id = %id, "cascade: replaying cached track from the new publisher");
                                         replay.push_back(video_event);
@@ -1100,7 +1093,7 @@ async fn control_loop(
                                         // `Replace` right after `Attach`.
                                         if !pending_audio.contains_key(&id) {
                                             if let Some(audio_event) = last_audio.get(&id) {
-                                                replay.push_back(clone_event(audio_event));
+                                                replay.push_back(audio_event.clone());
                                             }
                                         }
                                     }
@@ -1120,19 +1113,22 @@ async fn control_loop(
         };
 
         let remote_id = event.remote_id.0.clone();
-        let kind = event.track.kind();
+        if event.ended() {
+            continue;
+        }
+        debug!(%remote_id, track = %event.id, codec = %event.codec.mime_type, rate = event.codec.clock_rate, "relay: received remote track");
+        let kind = event.kind;
 
-        // Cache the newest event per peer for every incoming media event --
-        // including replays, harmlessly overwriting the entry with an
-        // identical clone -- so a future view change can replay it (see
-        // above) even though mistlib will never fire `on_track` for this
-        // track again.
+        // Cache the newest track of each kind per peer, including replays
+        // (harmlessly overwriting the entry with an Arc to the same track),
+        // so a future view change can replay it without waiting for another
+        // track announcement.
         match kind {
             RTPCodecType::Video => {
                 bounded_insert(
                     &mut last_video,
                     remote_id.clone(),
-                    clone_event(&event),
+                    event.clone(),
                     locked.as_deref(),
                 );
             }
@@ -1140,7 +1136,7 @@ async fn control_loop(
                 bounded_insert(
                     &mut last_audio,
                     remote_id.clone(),
-                    clone_event(&event),
+                    event.clone(),
                     locked.as_deref(),
                 );
             }
@@ -1157,8 +1153,8 @@ async fn control_loop(
                     *publisher.lock().expect("relay publisher lock poisoned") =
                         Some(remote_id.clone());
                     locked = Some(remote_id.clone());
-                    current_video_ssrc = Some(event.track.ssrc());
-                    audio_attached = false;
+                    current_video = Some(event.clone());
+                    current_audio = None;
                     audio_attached_shared.store(false, Ordering::Relaxed);
 
                     let is_leader = matches!(
@@ -1175,7 +1171,7 @@ async fn control_loop(
                             ..
                         }
                     );
-                    let (video_republish, new_audio_republish) = if is_leader {
+                    let video_republish = if is_leader {
                         // Lock-in happens right when the sharer's own
                         // renegotiation traffic peaks, so this publish's
                         // offer is often rejected with "signaling is not
@@ -1201,51 +1197,53 @@ async fn control_loop(
                         match published {
                             Some((video, audio)) => {
                                 *republish.lock().expect("relay republish lock poisoned") =
-                                    Some((video.clone(), audio.clone()));
+                                    Some((video, audio));
                                 info!("cascade: re-publishing share into room");
-                                (Some(video), Some(audio))
+                                true
                             }
-                            None => (None, None),
+                            None => false,
                         }
                     } else {
                         if is_follower {
                             info!("cascade: following leader {remote_id}");
                         }
-                        (None, None)
+                        false
                     };
-                    audio_republish = new_audio_republish;
+                    audio_republish = video_republish;
 
-                    let video_handle = tokio::spawn(video_task(
-                        event.track.clone(),
-                        rtsp.clone(),
-                        remote_id.clone(),
-                        ended_tx.clone(),
-                        counters.clone(),
+                    start_video(
+                        &active_tasks,
+                        event,
+                        &rtsp,
+                        &ended_tx,
+                        &counters,
                         video_republish,
-                    ));
-                    let pli_handle =
-                        tokio::spawn(pli_task(event.pc.clone(), event.track.ssrc(), rtsp.clone()));
-                    replace_task(&active_tasks, TaskRole::Video, video_handle);
-                    replace_task(&active_tasks, TaskRole::Pli, pli_handle);
+                    );
 
-                    if let Some(audio_event) = pending_audio.remove(&remote_id) {
+                    if let Some(audio_event) =
+                        pending_audio.remove(&remote_id).filter(|t| !t.ended())
+                    {
+                        current_audio = Some(audio_event.clone());
                         info!(%remote_id, codec = audio_codec.as_str(), "relay: audio track attached");
                         let audio_handle = tokio::spawn(audio_task(
-                            audio_event.track,
+                            audio_event,
                             rtsp.clone(),
                             audio_codec,
-                            remote_id.clone(),
+                            ended_tx.clone(),
                             counters.clone(),
-                            audio_republish.clone(),
+                            audio_republish,
                         ));
                         replace_task(&active_tasks, TaskRole::Audio, audio_handle);
-                        audio_attached = true;
                         audio_attached_shared.store(true, Ordering::Relaxed);
                     }
                 }
                 VideoDecision::Switch => {
+                    // WebRTC renegotiation never signals the old track's end;
+                    // its read_rtp may still be blocked. Replace the tasks now
+                    // and record the new instance before any stale end can
+                    // be processed, without unlocking the publisher.
                     info!(%remote_id, "relay: publisher republished video (screen switch); resuming on new track");
-                    current_video_ssrc = Some(event.track.ssrc());
+                    current_video = Some(event.clone());
 
                     // The leader's re-broadcast tracks (if any) are the
                     // same live `mistlib::publish_local_track`-registered
@@ -1255,48 +1253,49 @@ async fn control_loop(
                     let video_republish = republish
                         .lock()
                         .expect("relay republish lock poisoned")
-                        .as_ref()
-                        .map(|(video, _)| video.clone());
+                        .is_some();
 
-                    let video_handle = tokio::spawn(video_task(
-                        event.track.clone(),
-                        rtsp.clone(),
-                        remote_id.clone(),
-                        ended_tx.clone(),
-                        counters.clone(),
+                    start_video(
+                        &active_tasks,
+                        event,
+                        &rtsp,
+                        &ended_tx,
+                        &counters,
                         video_republish,
-                    ));
-                    let pli_handle =
-                        tokio::spawn(pli_task(event.pc.clone(), event.track.ssrc(), rtsp.clone()));
-                    replace_task(&active_tasks, TaskRole::Video, video_handle);
-                    replace_task(&active_tasks, TaskRole::Pli, pli_handle);
+                    );
                 }
             },
             RTPCodecType::Audio => {
-                match decide_audio(locked.as_deref(), &remote_id, audio_attached, &policy) {
+                match decide_audio(
+                    locked.as_deref(),
+                    &remote_id,
+                    current_audio.is_some(),
+                    &policy,
+                ) {
                     AudioDecision::Attach => {
+                        current_audio = Some(event.clone());
                         info!(%remote_id, codec = audio_codec.as_str(), "relay: audio track attached");
                         let audio_handle = tokio::spawn(audio_task(
-                            event.track,
+                            event,
                             rtsp.clone(),
                             audio_codec,
-                            remote_id.clone(),
+                            ended_tx.clone(),
                             counters.clone(),
-                            audio_republish.clone(),
+                            audio_republish,
                         ));
                         replace_task(&active_tasks, TaskRole::Audio, audio_handle);
-                        audio_attached = true;
                         audio_attached_shared.store(true, Ordering::Relaxed);
                     }
                     AudioDecision::Replace => {
+                        current_audio = Some(event.clone());
                         info!(%remote_id, codec = audio_codec.as_str(), "relay: publisher republished audio (screen switch); resuming on new track");
                         let audio_handle = tokio::spawn(audio_task(
-                            event.track,
+                            event,
                             rtsp.clone(),
                             audio_codec,
-                            remote_id.clone(),
+                            ended_tx.clone(),
                             counters.clone(),
-                            audio_republish.clone(),
+                            audio_republish,
                         ));
                         replace_task(&active_tasks, TaskRole::Audio, audio_handle);
                     }
@@ -1313,58 +1312,56 @@ async fn control_loop(
     }
 }
 
-struct RtpReader {
-    packets: mpsc::Receiver<Result<Packet, WebRtcError>>,
-    pump: JoinHandle<()>,
-}
-
-impl Drop for RtpReader {
-    fn drop(&mut self) {
-        // The consumer can be aborted while read_rtp is blocked on a silent track.
-        self.pump.abort();
-    }
-}
-
-/// TWCC timestamps packets during read_rtp, so keep reads independent of
-/// decoding and forwarding while the bounded queue has room.
-fn spawn_rtp_reader(track: Arc<TrackRemote>, capacity: usize) -> RtpReader {
-    let (tx, packets) = mpsc::channel(capacity);
-    let pump = tokio::spawn(async move {
-        loop {
-            let packet = track.read_rtp().await.map(|(packet, _)| packet);
-            let ended = packet.is_err();
-            if tx.send(packet).await.is_err() || ended {
-                break;
-            }
-        }
-    });
-    RtpReader { packets, pump }
+fn start_video(
+    tasks: &Arc<StdMutex<HashMap<TaskRole, JoinHandle<()>>>>,
+    track: Arc<RemoteTrack>,
+    rtsp: &Arc<RtspServer>,
+    ended: &mpsc::Sender<Arc<RemoteTrack>>,
+    counters: &Arc<RelayCounters>,
+    republish: bool,
+) {
+    let feedback = republish.then(|| media::keyframe_requests(&track.room, CASCADE_VIDEO));
+    replace_task(
+        tasks,
+        TaskRole::Video,
+        tokio::spawn(video_task(
+            track.clone(),
+            rtsp.clone(),
+            ended.clone(),
+            counters.clone(),
+            republish,
+        )),
+    );
+    replace_task(
+        tasks,
+        TaskRole::Pli,
+        tokio::spawn(pli_task(track, rtsp.clone(), feedback)),
+    );
 }
 
 /// Reads RTP off the locked video track, depacketizes H264 into Annex-B
 /// access units, extracts SPS/PPS, and forwards each complete AU to `rtsp`.
-/// When `republish` is `Some` (leader, cascade active), the raw RTP packet
-/// is also written straight through to it -- before depacketization, so
-/// followers receive the exact same H264 bitstream the sharer sent, no
-/// transcode. Notifies `ended_tx` with `(remote_id, ssrc)` when the track
-/// ends (read error/EOF) so the control task can clear the lock -- `ssrc`
-/// lets `control_loop` tell this track's end apart from a screen-switch
-/// having already superseded it with a new one from the same peer (see
-/// `VideoDecision::Switch`), which in practice is the common case: mistlib's
-/// WebRTC stack never signals "track ended" on renegotiation, so this arm
-/// rarely fires for a live switch at all -- it exists for genuine
-/// disconnects/EOF.
+/// When `republish` is true (cascade leader with published tracks), the raw
+/// RTP packet is written with `mistlib::app::write_local_rtp` before local
+/// depacketization, so followers get the exact sharer's H264 bitstream --
+/// no transcode. On read error/EOF, sends this track instance to `ended_tx`
+/// so the control loop can unlock only if this is still the current video.
+/// WebRTC renegotiation doesn't signal track end, so a live screen switch
+/// normally replaces the task directly (`VideoDecision::Switch`).
 async fn video_task(
-    track: Arc<TrackRemote>,
+    track: Arc<RemoteTrack>,
     rtsp: Arc<RtspServer>,
-    remote_id: String,
-    ended_tx: mpsc::UnboundedSender<(String, u32)>,
+    ended_tx: mpsc::Sender<Arc<RemoteTrack>>,
     counters: Arc<RelayCounters>,
-    republish: Option<Arc<TrackLocalStaticRTP>>,
+    republish: bool,
 ) {
-    let ssrc = track.ssrc();
-    let mut reader = spawn_rtp_reader(track, VIDEO_RTP_QUEUE_CAPACITY);
-    let mut depacketizer = H264Packet::default();
+    let remote_id = &track.remote_id.0;
+    // TWCC timestamps WebRTC packets during read_rtp. RemoteTrack's reader
+    // keeps those reads independent of depacketization and forwarding while
+    // the bounded queue has room, and aborts the pump on drop even if read_rtp
+    // is blocked on a silent track. iq1 reads its publication's packet queue.
+    let mut reader = track.reader(VIDEO_RTP_QUEUE_CAPACITY);
+    let mut depacketizer = VideoDepacketizer::default();
     let mut assembler = AuAssembler::new();
     let mut seen_first_keyframe = false;
     // No packet has been forwarded yet (nothing to reference), so gate on
@@ -1373,7 +1370,7 @@ async fn video_task(
     let mut awaiting_keyframe = true;
     let mut last_seq: Option<u16> = None;
 
-    while let Some(result) = reader.packets.recv().await {
+    while let Some(result) = reader.recv().await {
         let packet = match result {
             Ok(packet) => packet,
             Err(error) => {
@@ -1382,40 +1379,28 @@ async fn video_task(
             }
         };
 
-        if let Some(republish) = &republish {
-            if let Err(error) = republish.write_rtp(&packet).await {
-                debug!(%remote_id, %error, "cascade: republishing video RTP packet failed");
-            }
+        if republish
+            && let Err(error) =
+                mistlib::app::write_local_rtp(&track.room, CASCADE_VIDEO, &packet).await
+        {
+            debug!(%remote_id, %error, "cascade: republishing video RTP packet failed");
         }
 
         // Sequence-number continuity check -- tracked on every packet
         // (including short/padding ones, which still consume sequence
         // number space) so a gap is never masked by the padding-skip below.
-        // mistlib's `WebRtcTransport` registers `nack`/`pli` in the SDP RTCP
-        // feedback lines (see `register_h264_opus_codecs` in
-        // `.mistlib-src/mistlib-native/src/transports/webrtc.rs`) but never
-        // builds an `InterceptorRegistry` (no
-        // `register_default_interceptors`/`.with_interceptor_registry` call
-        // on the `APIBuilder`), so no NACK generator ever asks the browser to
-        // retransmit a lost packet, and `TrackRemote::read_rtp` hands packets
-        // straight through in arrival order with no jitter/reorder buffer.
-        // `H264Packet::depacketize` (rtp 0.13.0) has no idea any of this
-        // happened either -- on a lost FU-A fragment it just keeps
-        // concatenating whatever arrives next into `fua_buffer` and emits a
-        // "complete" NAL once the end bit shows up, silently truncated/
-        // corrupt in the middle. That corrupt NAL used to sail straight
-        // through to `rtsp` (and get cached as `last_idr_au` if it happened
-        // to carry an IDR type byte), which is a real freeze mechanism: a
-        // decoder fed a mangled reference frame has nothing good to show
-        // until the *next* real IDR, and a late joiner unlucky enough to
-        // land on the cached corrupt IDR would freeze immediately. Since
-        // mistlib exposes no hook to fix this upstream (no interceptor
-        // registry, no reorder buffer to plug into), the mitigation lives
-        // here: detect the discontinuity from the RTP sequence numbers we
-        // already have, discard whatever NAL/AU was in flight, and drop
-        // every subsequent access unit until a fresh IDR arrives -- solicited
-        // by an *immediate* (debounced) PLI right below, with `pli_task`'s
-        // periodic cadence as the fallback.
+        // WebRTC now has NACK/RTCP/TWCC interceptors, so retransmission can
+        // recover some losses. iq1 has no NACK/retransmission or jitter buffer;
+        // network loss or a local queue drop can leave gaps on either path.
+        // `H264Packet::depacketize` doesn't check sequence continuity: if a
+        // FU-A fragment is lost, it silently concatenates the remaining
+        // fragments into `fua_buffer` and emits a corrupt NAL on the end bit.
+        // Feeding that mangled reference frame to `rtsp` can freeze decoding
+        // until the next real IDR; if cached as `last_idr_au`, it can freeze
+        // late joiners immediately too. Discard the in-flight NAL/AU and
+        // suppress subsequent AUs until a fresh IDR arrives. Request it now
+        // via `rtsp.request_keyframe()` (debounced in `pli_task`), with the
+        // periodic cadence as a fallback.
         let seq = packet.header.sequence_number;
         let gap = last_seq.is_some_and(|last| seq != last.wrapping_add(1));
         last_seq = Some(seq);
@@ -1428,7 +1413,7 @@ async fn video_task(
                     "relay: RTP sequence gap on video track; dropping frames until next keyframe"
                 );
             }
-            depacketizer = H264Packet::default();
+            depacketizer = VideoDepacketizer::default();
             assembler = AuAssembler::new();
             awaiting_keyframe = true;
             rtsp.request_keyframe();
@@ -1448,17 +1433,17 @@ async fn video_task(
             continue;
         }
 
-        let chunk = match depacketizer.depacketize(&packet.payload) {
+        let chunk = match depacketizer.push(packet.header.timestamp, &packet.payload) {
             Ok(bytes) => bytes,
             Err(error) => {
                 warn!(%remote_id, %error, "relay: failed to depacketize H264 RTP packet");
                 // The depacketizer's own FU-A reassembly state may now be
-                // out of sync too (e.g. this packet was a stray FU-A
-                // continuation with no matching start) -- treat it the same
+                // out of sync too (e.g. a FU-A changed timestamp or grew
+                // beyond the size cap) -- treat it the same
                 // as a sequence gap rather than risk stitching a later
                 // fragment onto whatever's left in `fua_buffer`, including
-                // the same immediate (debounced) recovery PLI.
-                depacketizer = H264Packet::default();
+                // the same immediate (debounced) keyframe request.
+                depacketizer = VideoDepacketizer::default();
                 assembler = AuAssembler::new();
                 awaiting_keyframe = true;
                 rtsp.request_keyframe();
@@ -1498,12 +1483,18 @@ async fn video_task(
         }
     }
 
-    let _ = ended_tx.send((remote_id, ssrc));
+    let _ = ended_tx.send(track).await;
 }
 
-/// Sends a PictureLossIndication on lock, every [`PLI_INTERVAL`] since the
-/// last send, and on debounced keyframe requests.
-async fn pli_task(pc: Arc<RTCPeerConnection>, media_ssrc: u32, rtsp: Arc<RtspServer>) {
+/// Requests a keyframe on lock, every [`PLI_INTERVAL`] since the last send,
+/// and on debounced requests from local RTSP viewers/loss recovery or cascade
+/// followers. `mistlib::app::request_keyframe` sends PLI on WebRTC and a
+/// keyframe control message on iq1.
+async fn pli_task(
+    track: Arc<RemoteTrack>,
+    rtsp: Arc<RtspServer>,
+    mut feedback: Option<mpsc::Receiver<()>>,
+) {
     let mut interval = tokio::time::interval(PLI_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_pli = None;
@@ -1517,7 +1508,12 @@ async fn pli_task(pc: Arc<RTCPeerConnection>, media_ssrc: u32, rtsp: Arc<RtspSer
                 last_pli = Some(Instant::now());
                 deferred = None;
             }
-            _ = rtsp.wait_for_keyframe_request() => {
+            _ = async {
+                tokio::select! {
+                    _ = rtsp.wait_for_keyframe_request() => {}
+                    Some(()) = async { feedback.as_mut()?.recv().await }, if feedback.is_some() => {}
+                }
+            } => {
                 if !immediate_pli_due(&mut last_pli, Instant::now(), IMMEDIATE_PLI_DEBOUNCE) {
                     if deferred.is_none() {
                         let since = last_pli.map_or(Duration::ZERO, |last| last.elapsed());
@@ -1528,7 +1524,7 @@ async fn pli_task(pc: Arc<RTCPeerConnection>, media_ssrc: u32, rtsp: Arc<RtspSer
                     }
                     continue;
                 }
-                debug!(media_ssrc, "relay: sending immediate PLI");
+                debug!(track = %track.id, "relay: sending immediate PLI");
                 interval.reset();
             }
             _ = tokio::time::sleep_until(deferred.unwrap_or_else(tokio::time::Instant::now)),
@@ -1536,17 +1532,21 @@ async fn pli_task(pc: Arc<RTCPeerConnection>, media_ssrc: u32, rtsp: Arc<RtspSer
             {
                 deferred = None;
                 last_pli = Some(Instant::now());
-                debug!(media_ssrc, "relay: sending deferred PLI");
+                debug!(track = %track.id, "relay: sending deferred PLI");
                 interval.reset();
             }
         }
-        send_pli(&pc, media_ssrc).await;
+        if let Err(error) =
+            mistlib::app::request_keyframe(&track.room, &track.remote_id, &track.id).await
+        {
+            debug!(%error, track = %track.id, "relay: keyframe request failed");
+        }
     }
 }
 
 /// Whether an immediate PLI may be sent right now, given the
 /// time the last one went out. Updates `last` when it says yes, so callers
-/// just gate `send_pli` on the return value. Pure (time injected) so the
+/// gate the upstream request on the return value. Pure (time injected) so the
 /// debounce window is unit-testable without a live `RTCPeerConnection` or
 /// tokio time control.
 fn immediate_pli_due(last: &mut Option<Instant>, now: Instant, debounce: Duration) -> bool {
@@ -1559,118 +1559,70 @@ fn immediate_pli_due(last: &mut Option<Instant>, now: Instant, debounce: Duratio
     }
 }
 
-async fn send_pli(pc: &Arc<RTCPeerConnection>, media_ssrc: u32) {
-    let pli: Box<dyn RtcpPacket + Send + Sync> = Box::new(PictureLossIndication {
-        sender_ssrc: 0,
-        media_ssrc,
-    });
-    if let Err(error) = pc.write_rtcp(&[pli]).await {
-        warn!(%error, "relay: sending PLI failed");
-    }
-}
-
 /// Reads RTP off the locked audio (Opus) track and forwards it per
 /// `codec`: passthrough for [`AudioCodec::Opus`], transcode to AAC-LC for
-/// [`AudioCodec::Aac`]. When `republish` is `Some` (leader, cascade active),
-/// the raw Opus RTP packet is also written straight through to it, ahead of
-/// whichever local codec path `codec` takes -- followers always receive raw
-/// Opus from the leader regardless of what this leader serves over its own
-/// RTSP.
+/// [`AudioCodec::Aac`]. When `republish` is true (cascade leader with
+/// published tracks), the raw Opus RTP packet is written with
+/// `mistlib::app::write_local_rtp` ahead of either local codec path, so
+/// followers always receive raw Opus regardless of this leader's RTSP codec.
 async fn audio_task(
-    track: Arc<TrackRemote>,
+    track: Arc<RemoteTrack>,
     rtsp: Arc<RtspServer>,
     codec: AudioCodec,
-    remote_id: String,
+    ended_tx: mpsc::Sender<Arc<RemoteTrack>>,
     counters: Arc<RelayCounters>,
-    republish: Option<Arc<TrackLocalStaticRTP>>,
+    republish: bool,
 ) {
-    match codec {
-        AudioCodec::Opus => audio_task_opus(track, rtsp, remote_id, counters, republish).await,
-        AudioCodec::Aac => audio_task_aac(track, rtsp, remote_id, counters, republish).await,
-    }
-}
-
-async fn audio_task_opus(
-    track: Arc<TrackRemote>,
-    rtsp: Arc<RtspServer>,
-    remote_id: String,
-    counters: Arc<RelayCounters>,
-    republish: Option<Arc<TrackLocalStaticRTP>>,
-) {
-    let mut reader = spawn_rtp_reader(track, AUDIO_RTP_QUEUE_CAPACITY);
-    while let Some(result) = reader.packets.recv().await {
-        match result {
-            Ok(packet) => {
-                counters
-                    .audio_rtp_packets_total
-                    .fetch_add(1, Ordering::Relaxed);
-                counters
-                    .audio_rtp_bytes_total
-                    .fetch_add(packet.payload.len() as u64, Ordering::Relaxed);
-                if let Some(republish) = &republish {
-                    if let Err(error) = republish.write_rtp(&packet).await {
-                        debug!(%remote_id, %error, "cascade: republishing audio RTP packet failed");
-                    }
-                }
-                rtsp.send_audio_frame(&packet.payload, packet.header.timestamp)
-                    .await;
-                counters.audio_frames.fetch_add(1, Ordering::Relaxed);
-                counters
-                    .audio_frames_sent_total
-                    .fetch_add(1, Ordering::Relaxed);
-            }
+    let remote_id = &track.remote_id.0;
+    let mut transcoder = match codec {
+        AudioCodec::Opus => None,
+        AudioCodec::Aac => match OpusToAac::new(counters.clone()) {
+            Ok(t) => Some(t),
             Err(error) => {
-                debug!(%remote_id, %error, "relay: audio track ended");
-                break;
+                warn!(%remote_id, %error, "relay: failed to set up Opus->AAC transcoder");
+                let _ = ended_tx.send(track).await;
+                return;
             }
-        }
-    }
-}
-
-async fn audio_task_aac(
-    track: Arc<TrackRemote>,
-    rtsp: Arc<RtspServer>,
-    remote_id: String,
-    counters: Arc<RelayCounters>,
-    republish: Option<Arc<TrackLocalStaticRTP>>,
-) {
-    let mut transcoder = match OpusToAac::new(counters.clone()) {
-        Ok(t) => t,
-        Err(error) => {
-            warn!(%remote_id, %error, "relay: failed to set up Opus->AAC transcoder; audio disabled for this share");
-            return;
-        }
+        },
     };
-
-    let mut reader = spawn_rtp_reader(track, AUDIO_RTP_QUEUE_CAPACITY);
-    while let Some(result) = reader.packets.recv().await {
-        match result {
-            Ok(packet) => {
-                counters
-                    .audio_rtp_packets_total
-                    .fetch_add(1, Ordering::Relaxed);
-                counters
-                    .audio_rtp_bytes_total
-                    .fetch_add(packet.payload.len() as u64, Ordering::Relaxed);
-                if let Some(republish) = &republish {
-                    if let Err(error) = republish.write_rtp(&packet).await {
-                        debug!(%remote_id, %error, "cascade: republishing audio RTP packet failed");
-                    }
-                }
-                for (frame, ts) in transcoder.push(&packet.payload, packet.header.timestamp) {
-                    rtsp.send_audio_frame(&frame, ts).await;
-                    counters.audio_frames.fetch_add(1, Ordering::Relaxed);
-                    counters
-                        .audio_frames_sent_total
-                        .fetch_add(1, Ordering::Relaxed);
-                }
-            }
+    let mut reader = track.reader(AUDIO_RTP_QUEUE_CAPACITY);
+    while let Some(result) = reader.recv().await {
+        let packet = match result {
+            Ok(packet) => packet,
             Err(error) => {
                 debug!(%remote_id, %error, "relay: audio track ended");
                 break;
             }
+        };
+        counters
+            .audio_rtp_packets_total
+            .fetch_add(1, Ordering::Relaxed);
+        counters
+            .audio_rtp_bytes_total
+            .fetch_add(packet.payload.len() as u64, Ordering::Relaxed);
+        if republish
+            && let Err(error) =
+                mistlib::app::write_local_rtp(&track.room, CASCADE_AUDIO, &packet).await
+        {
+            debug!(%remote_id, %error, "cascade: republishing audio RTP packet failed");
         }
+        let ts = packet.header.timestamp;
+        let sent = if let Some(t) = &mut transcoder {
+            let frames = t.push(&packet.payload, ts);
+            for (frame, ts) in &frames {
+                rtsp.send_audio_frame(frame, *ts).await;
+            }
+            frames.len() as u64
+        } else {
+            rtsp.send_audio_frame(&packet.payload, ts).await;
+            1
+        };
+        counters.audio_frames.fetch_add(sent, Ordering::Relaxed);
+        counters
+            .audio_frames_sent_total
+            .fetch_add(sent, Ordering::Relaxed);
     }
+    let _ = ended_tx.send(track).await;
 }
 
 /// Logs one INFO-level throughput summary every [`SUMMARY_INTERVAL`] -- the
@@ -1743,6 +1695,39 @@ async fn summary_task(
             }
             None => info!("relay: waiting for a screen share in the room"),
         }
+    }
+}
+
+/// The RTP crate buffers FU-A fragments internally, before the AU size
+/// check. Bound that partial NAL too and require a fresh start after loss.
+#[derive(Default)]
+struct VideoDepacketizer {
+    h264: H264Packet,
+    fragment: Option<(u32, usize)>,
+}
+
+impl VideoDepacketizer {
+    fn push(&mut self, timestamp: u32, payload: &bytes::Bytes) -> Result<bytes::Bytes> {
+        if payload.len() > 2 && payload[0] & 0x1f == 28 {
+            if payload[1] & 0x80 != 0 {
+                self.h264 = H264Packet::default();
+                self.fragment = Some((timestamp, 0));
+            }
+            let Some((ts, size)) = self.fragment.as_mut() else {
+                return Ok(bytes::Bytes::new());
+            };
+            *size += payload.len() - 2;
+            anyhow::ensure!(
+                *ts == timestamp && *size <= MAX_AU_BYTES,
+                "invalid H264 fragment sequence"
+            );
+            if payload[1] & 0x40 != 0 {
+                self.fragment = None;
+            }
+        } else if self.fragment.take().is_some() {
+            self.h264 = H264Packet::default();
+        }
+        Ok(self.h264.depacketize(payload)?)
     }
 }
 
@@ -1878,7 +1863,7 @@ struct OpusToAac {
     encoder: fdk_aac::enc::Encoder,
     ring: VecDeque<i16>,
     next_ts: Option<u32>,
-    /// Shared with `audio_task_aac`'s counters so a decode/encode failure
+    /// Shared with the audio task's counters so a decode/encode failure
     /// here shows up in `stream.status`'s `audio.transcode_errors` -- see
     /// [`RelayCounters`]'s doc for why that field exists.
     counters: Arc<RelayCounters>,
@@ -2024,6 +2009,22 @@ mod tests {
     }
 
     // --- immediate loss-triggered PLI debounce ------------------------------
+
+    #[test]
+    fn partial_fu_is_bounded_before_au_assembly() {
+        use bytes::Bytes;
+        let mut d = VideoDepacketizer::default();
+        let start = Bytes::from_static(&[0x7c, 0x85, 0x33]);
+        let end = Bytes::from_static(&[0x7c, 0x45, 0x44]);
+        assert!(d.push(1, &end).unwrap().is_empty());
+        assert!(d.push(1, &start).unwrap().is_empty());
+        assert_eq!(
+            &d.push(1, &end).unwrap()[..],
+            &[0, 0, 0, 1, 0x65, 0x33, 0x44]
+        );
+        d.fragment = Some((2, MAX_AU_BYTES));
+        assert!(d.push(2, &end).is_err());
+    }
 
     #[test]
     fn immediate_pli_due_allows_the_first_send_and_debounces_the_burst() {

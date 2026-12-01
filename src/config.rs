@@ -94,14 +94,25 @@ impl WebConfig {
 
 /// Peer-authentication policy shared by every room protocol (see
 /// `crate::net::peer_auth`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NetworkConfig {
+    /// Allow mistlib to negotiate ICE+QUIC with capable native peers.
+    pub ice_quic: bool,
     /// did:key identities allowed to be "members" for the modules that
     /// consult `peer_auth::admitted` (e.g. consensus). Empty (the default)
     /// means open: any DID-verified peer is admitted. Applied live by
     /// `config.set` and at daemon startup.
     pub membership_allowlist: Vec<String>,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            ice_quic: true,
+            membership_allowlist: Vec::new(),
+        }
+    }
 }
 
 impl NetworkConfig {
@@ -1708,10 +1719,10 @@ pub fn set_by_path(config: &Config, path: &str, value: serde_json::Value) -> Res
 /// and dashboard. This is also the dispatcher's source of truth for scheduling
 /// a debounced, idle-only self-restart. Live settings are read each tick or
 /// applied by config.set; remaining service settings are read on next start.
-/// The dashboard listener alone requires an explicit daemon restart.
+/// Engine transport settings and the dashboard listener take effect after a daemon restart.
 pub fn applies_when(path: &str) -> &'static str {
     match path {
-        "ui.enabled" | "ui.listen" => "daemon restart",
+        "ui.enabled" | "ui.listen" | "network.ice_quic" => "daemon restart",
         path if path.starts_with("escrow.") => "auto restart",
         // The web host is a process-lifetime OnceCell (state, room, port).
         "web.enabled" | "web.listen" => "auto restart",
@@ -2916,7 +2927,7 @@ mod tests {
         for path in next_service_start {
             assert_eq!(applies_when(path), "next service start", "path: {path}");
         }
-        for path in ["ui.enabled", "ui.listen"] {
+        for path in ["ui.enabled", "ui.listen", "network.ice_quic"] {
             assert_eq!(applies_when(path), "daemon restart", "path: {path}");
         }
         for path in auto_restart {
@@ -2937,8 +2948,12 @@ mod tests {
             set_by_path(&cfg, "web.listen", serde_json::json!(ok)).unwrap();
         }
         for bad in [
-            "0.0.0.0:6490", "192.168.1.2:6490", "localhost:6490", "6490",
-            "127.0.0.1:0", "[::1]:0",
+            "0.0.0.0:6490",
+            "192.168.1.2:6490",
+            "localhost:6490",
+            "6490",
+            "127.0.0.1:0",
+            "[::1]:0",
         ] {
             assert!(
                 set_by_path(&cfg, "web.listen", serde_json::json!(bad)).is_err(),
@@ -3701,6 +3716,14 @@ mod tests {
 
     fn did_ok() -> String {
         crate::identity::did_for_seed(1)
+    }
+
+    #[test]
+    fn ice_quic_defaults_on_and_accepts_an_explicit_opt_out() {
+        let old: Config = toml::from_str("[network]\nmembership_allowlist = []").unwrap();
+        assert!(old.network.ice_quic);
+        let updated = set_by_path(&old, "network.ice_quic", json!(false)).unwrap();
+        assert!(!updated.network.ice_quic);
     }
 
     #[test]

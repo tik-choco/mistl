@@ -8,6 +8,33 @@ worse), so the next investigation doesn't repeat it.
 
 For the basic how-to-verify workflow see [stream-verify.md](stream-verify.md).
 
+## Native ICE+QUIC media (2026-12-01)
+
+Native peers that negotiate mistlib's `iq1` link carry RTP in QUIC datagrams.
+Browsers and peers that do not advertise iq1 use WebRTC. Set
+`network.ice_quic = false` and restart the daemon to force WebRTC.
+Native shares packetize H264 at 1024 bytes including the RTP header. Local
+RTSP keeps its 1400-byte budget. Cascade forwards original RTP, including
+larger browser packets that mistlib can fragment on extended iq1 links.
+
+The relay accepts H264 at 90 kHz and Opus at 48 kHz over iq1. Each track
+has a bounded packet queue. There is no iq1 NACK, jitter buffer, or RTP
+reordering. A video sequence gap triggers a keyframe request and RTSP waits
+for an IDR. Cascade viewers can request one from the current upstream source.
+A native share coalesces feedback and can force an IDR on the next captured
+frame, at most once per 500 ms.
+
+Unpublishing or closing the iq1 link ends the remote track. After 30 seconds
+without RTP the relay also retires it, and the next packet creates a fresh
+track. Older iq1 peers without the media extension can still use single
+datagrams. They lack keyframe control, fragmentation, and individual track
+ends until disconnect.
+
+On the relay, `mistl stream status` reports `iq1_packets_dropped` for local
+admission and queue drops. `publisher_link` reads the publisher's
+`nodes[].link` from mistlib's cached `get_stats`. Use one shared room for
+this check because mistlib aggregates the link field by node across rooms.
+
 ## The pipeline and where quality can be lost
 
 ```

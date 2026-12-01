@@ -28,6 +28,7 @@
 
 mod capture;
 mod ingest;
+pub(crate) mod media;
 #[cfg(windows)]
 mod native;
 mod relay;
@@ -485,8 +486,12 @@ async fn status() -> Result<Value> {
             if let Some(room) = &pipeline.room {
                 value["room"] = json!(room);
                 if let Backend::Relay(relay) = &pipeline.backend {
-                    value["publisher"] = json!(relay.publisher());
+                    let publisher = relay.publisher();
+                    value["publisher_link"] =
+                        json!(publisher.as_deref().and_then(media::peer_link));
+                    value["publisher"] = json!(publisher);
                     value["cascade"] = relay.cascade_status();
+                    value["iq1_packets_dropped"] = json!(relay.iq1_packets_dropped());
                     // Audio-pipeline observability (attached/rtp_packets/
                     // rtp_bytes/frames_sent/transcode_errors) -- see
                     // `RelayCapture::audio_status`'s doc for how to read

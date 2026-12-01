@@ -11,11 +11,14 @@
 //! a clone of every encoded Annex-B access unit alongside the copy that
 //! still goes straight to the local RTSP server. [`publish_loop`]
 //! RTP-packetizes that copy with [`rtp_out::H264Rtp`] (the same STAP-A/FU-A
-//! payloader `rtsp.rs` uses for its own RTP output) and writes each packet to
-//! a `TrackLocalStaticRTP` published into the room via
-//! `mistlib::publish_local_track` -- the identical native-side publish
-//! surface `relay.rs`'s cascade leader uses to re-broadcast a share it
-//! received from someone else.
+//! payloader `rtsp.rs` uses for its own RTP output) and writes each packet
+//! with `mistlib::app::write_local_rtp` to a `TrackLocalStaticRTP` published
+//! into the room via `mistlib::publish_local_track` -- the identical
+//! native-side publish surface `relay.rs`'s cascade leader uses to
+//! re-broadcast a share it received from someone else. `write_local_rtp`
+//! reaches WebRTC viewers through the track and native viewers carried by
+//! mistlib's ICE+QUIC (iq1) link as QUIC datagrams, so packets are sized to
+//! `mistlib::ICE_QUIC_SINGLE_DATAGRAM_RTP_HINT` to avoid fragmentation.
 //!
 //! # Loopback
 //!
@@ -77,7 +80,6 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use mistlib::webrtc::api::media_engine::MIME_TYPE_H264;
 use mistlib::webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecCapability;
-use mistlib::webrtc::track::track_local::TrackLocalWriter;
 use mistlib::webrtc::track::track_local::track_local_static_rtp::TrackLocalStaticRTP;
 use rand::RngCore;
 use rtp::header::Header;
@@ -143,6 +145,7 @@ impl ShareCapture {
             STREAM_ID.to_string(),
         ));
 
+        let feedback = super::media::keyframe_requests(&room, &track_id);
         mistlib::publish_local_track(&room, video_track.clone())
             .await
             .context("share: publishing video track into room")?;
@@ -151,12 +154,20 @@ impl ShareCapture {
         let packets_sent = Arc::new(AtomicU64::new(0));
         let publish_task = tokio::spawn(publish_loop(
             au_rx,
-            video_track.clone(),
+            room.clone(),
+            track_id.clone(),
             frame_rate,
             packets_sent.clone(),
         ));
 
-        let native = match NativeCapture::spawn(frame_rate, max_width, rtsp, Some(au_tx)).await {
+        let native = match NativeCapture::spawn(
+            frame_rate,
+            max_width,
+            rtsp,
+            Some((au_tx, feedback)),
+        )
+        .await
+        {
             Ok(native) => native,
             Err(error) => {
                 publish_task.abort();
@@ -206,22 +217,21 @@ impl ShareCapture {
 
 /// Receives Annex-B access units from the reused native capture pipeline,
 /// RTP-packetizes each with [`H264Rtp`] (STAP-A/single-NALU/FU-A, matching
-/// `rtsp.rs`'s own RTP output), and writes every resulting packet straight
-/// to `track` via `TrackLocalWriter::write_rtp`. Sequence numbers and the
-/// 90kHz timestamp are owned entirely by this loop (unlike `relay.rs`'s
-/// cascade republish, which forwards already-timestamped RTP it read off a
-/// remote track, this loop originates fresh RTP from raw NALs) --
-/// `TrackLocalStaticRTP::write_rtp` overwrites only `ssrc`/`payload_type` per
-/// peer binding to match what was actually negotiated with each viewer
-/// (`webrtc::track::track_local::track_local_static_rtp`), so the values put
-/// here are placeholders that never reach the wire unchanged.
+/// `rtsp.rs`'s own RTP output), and writes every resulting packet with
+/// `write_local_rtp`. Sequence numbers and the 90kHz timestamp are owned
+/// entirely by this loop (unlike `relay.rs`'s cascade republish, which
+/// forwards already-timestamped RTP it read off a remote track, this loop
+/// originates fresh RTP from raw NALs). WebRTC bindings overwrite only
+/// `ssrc`/`payload_type` with what was negotiated with each viewer; iq1
+/// peers receive the headers as written here.
 async fn publish_loop(
     mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
-    track: Arc<TrackLocalStaticRTP>,
+    room: String,
+    track_id: String,
     frame_rate: u32,
     packets_sent: Arc<AtomicU64>,
 ) {
-    let mut payloader = H264Rtp::new();
+    let mut payloader = H264Rtp::with_mtu(mistlib::ICE_QUIC_SINGLE_DATAGRAM_RTP_HINT);
     let mut seq: u16 = 0;
     let mut ts: u32 = 0;
     let step = rtp_out::CLOCK_RATE / frame_rate.max(1);
@@ -244,7 +254,7 @@ async fn publish_loop(
                     payload: payload.clone(),
                 };
                 seq = seq.wrapping_add(1);
-                match track.write_rtp(&packet).await {
+                match mistlib::app::write_local_rtp(&room, &track_id, &packet).await {
                     Ok(_) => {
                         packets_sent.fetch_add(1, Ordering::Relaxed);
                     }
@@ -290,24 +300,15 @@ mod tests {
 
     #[tokio::test]
     async fn publish_loop_ends_when_the_sender_is_dropped() {
-        // No real TrackLocalStaticRTP writer is exercised here (that needs a
-        // bound peer connection, covered by mistlib-native's own
-        // `loopback_media` tests) -- this just proves the loop is a normal
-        // "drain until closed" consumer, matching `native.rs::forward_loop`'s
-        // shape, so `ShareCapture::stop`'s `publish_task.abort()` isn't the
-        // only way this task ever ends.
-        let track = Arc::new(TrackLocalStaticRTP::new(
-            RTCRtpCodecCapability {
-                mime_type: MIME_TYPE_H264.to_owned(),
-                clock_rate: rtp_out::CLOCK_RATE,
-                ..Default::default()
-            },
-            "test-track".to_string(),
-            STREAM_ID.to_string(),
-        ));
         let (tx, rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let packets_sent = Arc::new(AtomicU64::new(0));
-        let handle = tokio::spawn(publish_loop(rx, track, 30, packets_sent));
+        let handle = tokio::spawn(publish_loop(
+            rx,
+            "room".into(),
+            "track".into(),
+            30,
+            packets_sent,
+        ));
         drop(tx);
         tokio::time::timeout(std::time::Duration::from_secs(5), handle)
             .await

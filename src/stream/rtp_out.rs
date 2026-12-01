@@ -171,12 +171,18 @@ pub fn serialize_sender_report(
 /// built on pion/rtp).
 pub struct H264Rtp {
     payloader: H264Payloader,
+    payload_mtu: usize,
 }
 
 impl H264Rtp {
     pub fn new() -> Self {
+        Self::with_mtu(RTP_MTU)
+    }
+
+    pub fn with_mtu(packet_mtu: usize) -> Self {
         Self {
             payloader: H264Payloader::default(),
+            payload_mtu: packet_mtu.saturating_sub(12),
         }
     }
 
@@ -184,11 +190,8 @@ impl H264Rtp {
     /// responsible for wrapping each chunk in an RTP header and setting the
     /// marker bit only on the last chunk.
     pub fn payload(&mut self, annex_b: &[u8]) -> Vec<Bytes> {
-        // The payloader's `mtu` bounds the RTP *payload*, so the 12-byte RTP
-        // header is excluded up front to keep whole packets within RTP_MTU.
-        let mtu = RTP_MTU.saturating_sub(12);
         self.payloader
-            .payload(mtu, &Bytes::copy_from_slice(annex_b))
+            .payload(self.payload_mtu, &Bytes::copy_from_slice(annex_b))
             .unwrap_or_default()
     }
 }
@@ -285,6 +288,19 @@ mod tests {
         assert_eq!(&bytes[16..20], &0x9900_1122u32.to_be_bytes());
         assert_eq!(&bytes[20..24], &42u32.to_be_bytes());
         assert_eq!(&bytes[24..28], &12_345u32.to_be_bytes());
+    }
+
+    #[test]
+    fn fragmentation_respects_the_full_packet_budget() {
+        let mut au = vec![0, 0, 0, 1, 0x65];
+        au.extend_from_slice(&[0x33; 3000]);
+        for mtu in [RTP_MTU, mistlib::ICE_QUIC_SINGLE_DATAGRAM_RTP_HINT] {
+            let packets = H264Rtp::with_mtu(mtu).payload(&au);
+            assert_eq!(packets[0].len() + 12, mtu);
+            assert!(packets.iter().all(|p| p.len() + 12 <= mtu));
+            assert_eq!(packets.iter().map(|p| p.len() - 2).sum::<usize>(), 3000);
+        }
+        assert_eq!(H264Rtp::new().payload(&au)[0].len() + 12, RTP_MTU);
     }
 
     #[test]

@@ -69,14 +69,16 @@ impl NativeCapture {
         frame_rate: u32,
         max_width: u32,
         rtsp: Arc<RtspServer>,
-        share: Option<mpsc::UnboundedSender<Vec<u8>>>,
+        share: Option<(mpsc::UnboundedSender<Vec<u8>>, mpsc::Receiver<()>)>,
     ) -> Result<Self> {
+        let (share, requests) = share.unzip();
         let (tx, rx) = mpsc::unbounded_channel::<EncodedAu>();
         let forward_task = tokio::spawn(forward_loop(rx, rtsp, share));
 
         let flags = NativeFlags {
             frame_rate: frame_rate.max(1),
             max_width,
+            requests,
             tx,
         };
 
@@ -140,6 +142,7 @@ fn start_capture(flags: NativeFlags) -> Result<CaptureControl<Capturer, BoxError
 
 /// Flags passed through [`Settings`] into [`Capturer::new`].
 struct NativeFlags {
+    requests: Option<mpsc::Receiver<()>>,
     frame_rate: u32,
     max_width: u32,
     tx: mpsc::UnboundedSender<EncodedAu>,
@@ -190,6 +193,33 @@ struct Capturer {
     max_width: u32,
     frame_interval: Duration,
     last_encoded_at: Option<Instant>,
+    keyframes: KeyframeGate,
+}
+
+/// Leave a request pending during the cooldown so viewers get the next eligible frame.
+struct KeyframeGate {
+    requests: Option<mpsc::Receiver<()>>,
+    last: Option<Instant>,
+}
+
+impl KeyframeGate {
+    fn take(&mut self, now: Instant) -> bool {
+        if self
+            .last
+            .is_some_and(|last| now.duration_since(last) < Duration::from_millis(500))
+        {
+            return false;
+        }
+        if self
+            .requests
+            .as_mut()
+            .is_some_and(|rx| rx.try_recv().is_ok())
+        {
+            self.last = Some(now);
+            return true;
+        }
+        false
+    }
 }
 
 impl GraphicsCaptureApiHandler for Capturer {
@@ -221,6 +251,10 @@ impl GraphicsCaptureApiHandler for Capturer {
             max_width: ctx.flags.max_width,
             frame_interval: Duration::from_secs_f64(1.0 / f64::from(frame_rate)),
             last_encoded_at: None,
+            keyframes: KeyframeGate {
+                requests: ctx.flags.requests,
+                last: None,
+            },
         })
     }
 
@@ -254,6 +288,9 @@ impl GraphicsCaptureApiHandler for Capturer {
         let yuv_bytes = bgra_to_i420(raw, width, height, row_pitch, out_w, out_h);
         let yuv = YUVBuffer::from_vec(yuv_bytes, out_w as usize, out_h as usize);
 
+        if self.keyframes.take(now) && self.last_encoded_at.is_some() {
+            self.encoder.force_intra_frame();
+        }
         let stream = self.encoder.encode(&yuv)?;
         let unit = access_unit_from_stream(&stream);
         drop(stream);
@@ -453,6 +490,23 @@ mod tests {
         assert_eq!(scaled_dimensions(1920, 1080, 1920), (1920, 1080));
         assert_eq!(scaled_dimensions(1921, 1081, 1921), (1920, 1080));
         assert_eq!(scaled_dimensions(2561, 1441, 1920), (1920, 1080));
+    }
+
+    #[test]
+    fn keyframe_request_inside_cooldown_is_deferred() {
+        let (tx, rx) = mpsc::channel(1);
+        let mut gate = KeyframeGate {
+            requests: Some(rx),
+            last: None,
+        };
+        let start = Instant::now();
+        assert!(!gate.take(start));
+        tx.try_send(()).unwrap();
+        assert!(gate.take(start));
+        tx.try_send(()).unwrap();
+        assert!(!gate.take(start + Duration::from_millis(499)));
+        assert!(gate.take(start + Duration::from_millis(500)));
+        assert!(!gate.take(start + Duration::from_secs(1)));
     }
 
     #[test]

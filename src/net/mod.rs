@@ -171,24 +171,6 @@ static ROOMS: LazyLock<Mutex<HashMap<String, RoomHolds>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static HANDLERS: RwLock<Vec<EventHandler>> = RwLock::new(Vec::new());
 
-/// Optional consumer of remote WebRTC media tracks (the stream relay).
-/// mistlib delivers track events from engine start; while no consumer is
-/// registered they are dropped here, so a relay started later only sees
-/// tracks from peers that (re)negotiate after it subscribed -- which is the
-/// normal case, since tc-chat renegotiates whenever a share starts.
-static MEDIA_CONSUMER: RwLock<
-    Option<tokio::sync::mpsc::UnboundedSender<mistlib::MediaTrackEvent>>,
-> = RwLock::new(None);
-
-/// Route media track events to `tx` (or drop them again when `None`).
-pub fn set_media_consumer(
-    tx: Option<tokio::sync::mpsc::UnboundedSender<mistlib::MediaTrackEvent>>,
-) {
-    *MEDIA_CONSUMER
-        .write()
-        .expect("media consumer lock poisoned") = tx;
-}
-
 /// Ensure the shared transport is up and `room` is joined, then return a
 /// [`Transport`] describing that room.
 ///
@@ -492,24 +474,14 @@ unsafe extern "C" fn dispatch_room_event(
     }
 }
 
-/// One-time process-wide setup: identity load, engine init, media-track
-/// handler, raw handler. Does *not* join any room -- that's [`ensure_started`]'s
-/// job on every call, first or not.
-async fn start_engine(state: &Arc<AppState>) -> Result<Arc<Engine>> {
-    let identity = crate::identity::current(state)
-        .await
-        .context("net: loading identity")?;
-    let node_id = identity.node_id();
+/// Capacity of the bounded mistlib media notice queues (track ends and
+/// keyframe requests).
+const MEDIA_NOTICE_QUEUE: usize = 256;
 
-    // Same shape tc-storage's mistStorage.ts uses: Nostr signaling with no
-    // relay override, which falls back to mistlib's default public relay
-    // list (NostrSignalingConfig::effective_relay_list_url). `nostr_auto`
-    // (mistlib >= 0.7.3-beta.4) tries loopback relays in `relays` first and
-    // only then the rest; with no inline relays it behaves like `nostr`. inviteSalt
-    // / inviteCode are set explicitly to this family's shared namespace --
-    // see MIST_INVITE_SALT's doc comment for why the engine default can't be
-    // trusted here.
-    let config_json = json!({
+// Partial configs use mistlib's flat spelling for webrtc.iceQuic.
+fn engine_config(ice_quic: bool) -> String {
+    json!({
+        "webrtcIceQuic": ice_quic,
         "signaling": {
             "mode": "nostr_auto",
             "nostr": {
@@ -519,7 +491,19 @@ async fn start_engine(state: &Arc<AppState>) -> Result<Arc<Engine>> {
             }
         }
     })
-    .to_string();
+    .to_string()
+}
+
+/// One-time process-wide setup: identity load, engine init, media-track
+/// handler, raw handler. Does *not* join any room -- that's [`ensure_started`]'s
+/// job on every call, first or not.
+async fn start_engine(state: &Arc<AppState>) -> Result<Arc<Engine>> {
+    let identity = crate::identity::current(state)
+        .await
+        .context("net: loading identity")?;
+    let node_id = identity.node_id();
+
+    let config_json = engine_config(state.config().network.ice_quic);
 
     // mistlib's sync app entry points block_on its internal runtime, which
     // panics on a tokio worker thread -- run them on a blocking thread.
@@ -537,24 +521,34 @@ async fn start_engine(state: &Arc<AppState>) -> Result<Arc<Engine>> {
         .context("net: initializing mistlib engine")?;
     }
 
-    // Wire up media-track delivery before joining any room so every peer
-    // gets the handler (mistlib only wires peers created after this call).
-    // register_media_track_handler block_ons the engine runtime, so it needs
-    // a blocking thread like the init call above.
-    let (media_tx, mut media_rx) = tokio::sync::mpsc::unbounded_channel();
+    // Room sessions inherit the global handlers. Install all of them before
+    // the first join so native peers can negotiate iq1 from the outset.
+    use crate::stream::media;
+    let (rtc_tx, mut rtc_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (packet_tx, packet_rx) = tokio::sync::mpsc::unbounded_channel();
+    // mistlib try_sends ends and keyframe requests into these bounded queues
+    // and counts what overflows; relay tracks also expire on inactivity.
+    let (end_tx, end_rx) = tokio::sync::mpsc::channel(MEDIA_NOTICE_QUEUE);
+    let (feedback_tx, mut feedback_rx) = tokio::sync::mpsc::channel(MEDIA_NOTICE_QUEUE);
     tokio::task::spawn_blocking(move || {
-        if let Err(error) = mistlib::app::register_media_track_handler(media_tx) {
-            warn!(%error, "net: media track handler registration failed; stream relay unavailable");
+        if let Err(error) = mistlib::app::register_media_track_handler(rtc_tx) {
+            warn!(%error, "net: media track handler registration failed; WebRTC stream input unavailable");
         }
+        mistlib::app::register_media_track_ended_handler(end_tx);
+        mistlib::app::register_media_feedback_handler(feedback_tx);
+        mistlib::app::register_media_packet_handler(packet_tx);
     })
     .await
-    .context("net: registering media track handler")?;
+    .context("net: registering media handlers")?;
     tokio::spawn(async move {
-        while let Some(event) = media_rx.recv().await {
-            let consumer = MEDIA_CONSUMER.read().expect("media consumer lock poisoned");
-            if let Some(tx) = consumer.as_ref() {
-                let _ = tx.send(event);
-            }
+        while let Some(track) = rtc_rx.recv().await {
+            media::receive_webrtc(track);
+        }
+    });
+    tokio::spawn(media::receive_iq1(packet_rx, end_rx));
+    tokio::spawn(async move {
+        while let Some(request) = feedback_rx.recv().await {
+            media::receive_feedback(request);
         }
     });
 
@@ -729,6 +723,15 @@ pub async fn send_broadcast(room: &str, bytes: Vec<u8>) -> Result<()> {
 #[cfg(test)]
 mod room_tests {
     use super::*;
+
+    #[test]
+    fn partial_engine_config_preserves_ice_quic_opt_out() {
+        for enabled in [false, true] {
+            let mut config = mistlib_core::config::Config::new_default();
+            config.update_from_json(&engine_config(enabled)).unwrap();
+            assert_eq!(config.webrtc.ice_quic, enabled);
+        }
+    }
 
     #[test]
     fn shared_room_stays_held_until_the_last_feature_leaves() {
