@@ -1,0 +1,8 @@
+[package]
+name = "signal-sim"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Signaling relay message-count and churn simulator"
+
+[workspace]

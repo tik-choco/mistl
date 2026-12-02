@@ -15,6 +15,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
+
+use super::event::Event;
 use super::filter::Filter;
 
 /// Merged filters kept at most; extra groups are dropped (logged by callers).
@@ -22,6 +25,147 @@ pub const MAX_FILTERS: usize = 8;
 /// Values per tag letter in one merged filter: the parser's own cap, so a
 /// merged filter always re-parses (over the mesh and on upstream relays).
 pub const MAX_TAG_VALUES: usize = super::filter::MAX_FILTER_VALUES;
+
+/// Only this ephemeral kind is interest-routed. Discovery remains sequenced.
+pub const ROUTED_KIND: u32 = 25050;
+pub const MAX_DELIVERY_FILTERS: usize = 64;
+pub const MAX_DELIVERY_VALUES: usize = 256;
+const MAX_DELIVERY_TAG_BYTES: usize = 8 * 1024;
+pub const MAX_DELIVERY_WIRE_BYTES: usize = 16 * 1024;
+
+/// The exact #p/#d projection of one subscription filter. The two conditions
+/// are ANDed; separate filters are ORed. Other conditions are deliberately
+/// ignored: they may admit extra deliveries, but never exclude a match.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeliveryFilter {
+    pub p: Option<Vec<String>>,
+    pub d: Option<Vec<String>>,
+}
+
+impl DeliveryFilter {
+    fn matches(&self, event: &Event) -> bool {
+        [("p", &self.p), ("d", &self.d)]
+            .into_iter()
+            .all(|(name, values)| {
+                values.as_ref().is_none_or(|values| {
+                    event
+                        .tag_values(name)
+                        .any(|tag| values.iter().any(|v| v == tag))
+                })
+            })
+    }
+}
+
+/// Unlike upstream mirroring, delivery interest must never truncate. An
+/// unconstrained filter or any exceeded budget makes the entire report All.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeliveryInterest {
+    All,
+    Filters(Vec<DeliveryFilter>),
+}
+
+impl DeliveryInterest {
+    pub fn empty() -> Self {
+        Self::Filters(Vec::new())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Filters(filters) if filters.is_empty())
+    }
+
+    pub fn matches(&self, event: &Event) -> bool {
+        match self {
+            Self::All => true,
+            Self::Filters(filters) => filters.iter().any(|filter| filter.matches(event)),
+        }
+    }
+
+    /// The same validator is used for local construction and remote reports.
+    pub fn bounded(filters: &[DeliveryFilter]) -> bool {
+        if filters.len() > MAX_DELIVERY_FILTERS {
+            return false;
+        }
+        let mut count = 0;
+        let mut bytes = 0;
+        for filter in filters {
+            if filter.p.is_none() && filter.d.is_none() {
+                return false;
+            }
+            for value in [&filter.p, &filter.d].into_iter().flatten().flatten() {
+                count += 1;
+                bytes += value.len();
+                if count > MAX_DELIVERY_VALUES
+                    || bytes > MAX_DELIVERY_TAG_BYTES
+                    || value.len() > 1024
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// All actual local subscriptions, even ones that aren't mirrored.
+    pub fn from_filters(filters: &[Filter]) -> Self {
+        let mut builder = DeliveryBuilder::default();
+        for filter in filters.iter().filter(|filter| {
+            filter
+                .kinds
+                .as_ref()
+                .is_none_or(|kinds| kinds.contains(&ROUTED_KIND))
+        }) {
+            let projected = DeliveryFilter {
+                p: filter.tags.get(&'p').cloned(),
+                d: filter.tags.get(&'d').cloned(),
+            };
+            if !builder.add(projected) {
+                return Self::All;
+            }
+        }
+        builder.finish()
+    }
+
+    /// Union of per-connection projections, retaining the filter boundaries.
+    pub fn combine<'a>(sources: impl IntoIterator<Item = &'a Self>) -> Self {
+        let mut builder = DeliveryBuilder::default();
+        for source in sources {
+            let Self::Filters(filters) = source else {
+                return Self::All;
+            };
+            for filter in filters {
+                if !builder.add(filter.clone()) {
+                    return Self::All;
+                }
+            }
+        }
+        builder.finish()
+    }
+}
+
+#[derive(Default)]
+struct DeliveryBuilder {
+    filters: Vec<DeliveryFilter>,
+}
+
+impl DeliveryBuilder {
+    fn add(&mut self, mut filter: DeliveryFilter) -> bool {
+        for values in [&mut filter.p, &mut filter.d].into_iter().flatten() {
+            values.sort_unstable();
+            values.dedup();
+        }
+        if self.filters.contains(&filter) {
+            return true;
+        }
+        self.filters.push(filter);
+        DeliveryInterest::bounded(&self.filters)
+    }
+
+    fn finish(mut self) -> DeliveryInterest {
+        self.filters.sort_unstable();
+        DeliveryInterest::Filters(self.filters)
+    }
+}
 
 /// Whether `filter` is mirrored: it names kinds and all of them are in
 /// `kinds`, and it does not pin ids (a one-off lookup, not a feed).
@@ -141,5 +285,78 @@ mod tests {
             .map(|i| f(json!({"kinds": [25049], "#d": [format!("{i}")]})))
             .collect();
         assert_eq!(merge(&wide)[0].tags[&'d'].len(), MAX_TAG_VALUES);
+    }
+
+    fn signal(p: &str, d: &str) -> Event {
+        super::super::event::test_event(
+            &[1; 32],
+            100,
+            ROUTED_KIND,
+            vec![vec!["p".into(), p.into()], vec!["d".into(), d.into()]],
+            "signal",
+        )
+    }
+
+    #[test]
+    fn delivery_preserves_filter_pairs_and_includes_non_mirrored_subscriptions() {
+        let filters = [
+            f(json!({"kinds": [25050, 1], "#p": ["a", "sentinel"], "#d": ["one"]})),
+            f(json!({"#p": ["b"], "#d": ["two"], "since": 200})),
+            f(json!({"kinds": [25049], "#p": ["c"]})),
+        ];
+        let delivery = DeliveryInterest::from_filters(&filters);
+        assert!(delivery.matches(&signal("a", "one")));
+        assert!(delivery.matches(&signal("sentinel", "one")));
+        assert!(delivery.matches(&signal("b", "two"))); // ignores since
+        assert!(!delivery.matches(&signal("a", "two")));
+        assert!(!delivery.matches(&signal("b", "one")));
+        assert!(!delivery.matches(&signal("c", "one")));
+        assert!(
+            DeliveryInterest::from_filters(&[f(json!({"#p": ["a"]}))]).matches(&signal("a", "any"))
+        );
+        assert!(
+            DeliveryInterest::from_filters(&[f(json!({"#d": ["one"]}))])
+                .matches(&signal("any", "one"))
+        );
+        let mut reordered = filters.clone();
+        reordered.reverse();
+        assert_eq!(DeliveryInterest::from_filters(&reordered), delivery);
+    }
+
+    #[test]
+    fn delivery_never_truncates_or_excludes_unconstrained_filters() {
+        for wildcard in [
+            json!({}),
+            json!({"kinds": [25050], "#e": ["other"]}),
+            json!({"kinds": [25050], "ids": ["a".repeat(64)]}),
+        ] {
+            assert_eq!(
+                DeliveryInterest::from_filters(&[f(wildcard)]),
+                DeliveryInterest::All
+            );
+        }
+        assert!(DeliveryInterest::from_filters(&[f(json!({"kinds": [25049]}))]).is_empty());
+        let many: Vec<_> = (0..=MAX_DELIVERY_FILTERS)
+            .map(|i| f(json!({"#p": [format!("{i}")]})))
+            .collect();
+        assert_eq!(DeliveryInterest::from_filters(&many), DeliveryInterest::All);
+        let sources: Vec<_> = many
+            .iter()
+            .map(|filter| DeliveryInterest::from_filters(std::slice::from_ref(filter)))
+            .collect();
+        assert_eq!(DeliveryInterest::combine(&sources), DeliveryInterest::All);
+        let wide =
+            f(json!({"#d": (0..=MAX_DELIVERY_VALUES).map(|i| i.to_string()).collect::<Vec<_>>()}));
+        assert_eq!(
+            DeliveryInterest::from_filters(&[wide]),
+            DeliveryInterest::All
+        );
+        let too_large = f(
+            json!({"#p": (0..10).map(|i| format!("{i}{}", "x".repeat(1023))).collect::<Vec<_>>()}),
+        );
+        assert_eq!(
+            DeliveryInterest::from_filters(&[too_large]),
+            DeliveryInterest::All
+        );
     }
 }

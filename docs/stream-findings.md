@@ -157,6 +157,55 @@ FFmpeg decoded the measured run without errors (`-v error -xerror -i
 clock; the MFT's input/output sample timestamps and capture-clock RTP
 timestamps follow the configured/captured cadence.
 
+### Native sender end to end, window capture (2026-12-02)
+
+`just stream-lab --sender native` captures a lab pattern window (`--window`)
+instead of the monitor. 30 s runs, relay RTSP read over UDP and TCP; the
+monitor's work area capped "1080p" at 1820x1024:
+
+| Size / encoder | Decoded fps | Payload | PTS jumps | Freezes | Latency p50/p95 |
+| --- | --- | --- | --- | --- | --- |
+| 1080p hardware | 30.01 | 3.98 Mbit/s | 0 | 0 | 93 / 117 ms |
+| 1080p OpenH264 | 28.2 | 1.44 Mbit/s | 4 | 0 | 110 / 152 ms |
+| 720p hardware | 29.84 | 3.93 Mbit/s | 0 | 0 | 79 / 97 ms |
+| 720p OpenH264 | 29.99 | 0.98 Mbit/s | 0 | 0 | 78 / 92 ms |
+
+Sharer stages at 1080p: map ~3 ms, convert ~3-6 ms, encode ~14 ms
+(hardware, includes the async MFT round trip) vs ~33 ms (OpenH264). GPU map
+is cheap, so GPU-side colour conversion (stage 2) is not needed for now.
+
+- A later rerun measured only ~3.7 fps everywhere, and the standalone
+  `stream-probe window` saw the same rate from WGC while the page drew
+  30 fps. That is a host state (display power/occlusion), not mistl. Check WGC
+  delivery with the probe before trusting a native run.
+- Crash fixed: stopping a capture could release the process's last COM MTA
+  reference, and the next WGC session then crashed (0xC0000005) in the
+  windows crate's cached WinRT factory. `ensure_capture_mta` keeps one
+  `CoIncrementMTAUsage` reference for the process lifetime.
+
+### Media Foundation RTSP playback buffers ~5 s (2026-12-02)
+
+`stream-probe mf-rtsp` (Media Foundation Source Reader, the backend AVPro
+Video uses on Windows) on mistl's RTSP output, 10 s over TCP:
+
+| | Default | `--buffer-secs 0` |
+| --- | --- | --- |
+| First frame | 5.23 s | 1.14 s |
+| Frames received | 125 (in one 37 ms burst, then none) | 263 |
+| Steady rate | stalled | 29.7 fps |
+
+- The cause is the MF network source's buffering (`MFNETSOURCE_BUFFERINGTIME`),
+  not mistl: ffprobe sees a continuous ~30 fps video stream from the same
+  server. Players that keep MF's default buffering will start ~5 s late.
+  AVPro's own buffering settings in VRChat are outside mistl's control.
+- The `stream selftest` source also sent AAC at ~33-35 packets/s instead of
+  ~46.9, with ~0.8 s audio PTS jumps about every 3 s: relative sleeps let
+  Windows timer oversleep accumulate. Fixed by pacing audio with an absolute
+  `tokio::time::interval` (`MissedTickBehavior::Burst`) and video against
+  `start + n * interval`; ffprobe now reads 47.0 AAC packets/s, 30.0 fps and
+  no PTS jump over 100 ms. Whether the old drift contributed to MF's stall
+  after the burst is unproven.
+
 ## The pipeline and where quality can be lost
 
 ```

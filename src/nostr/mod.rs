@@ -6,9 +6,9 @@
 //! relays in the same mistl rooms (`[nostr] rooms`) form a cluster per room
 //! ([`mesh`]): a Raft leader is elected, every node hands the events it
 //! accepts to the leader, and the leader re-distributes them to the whole
-//! room in one sequence, so a client connected to any node sees the events
-//! published through all of them. Only a leader (or a standalone relay)
-//! connects to external relays (`[nostr] upstreams`, [`upstream`]).
+//! room in one sequence, except for ephemeral signaling messages (kind
+//! 25050), which use unsequenced interest-routed delivery. Only a leader (or
+//! a standalone relay) connects to external relays (`[nostr] upstreams`, [`upstream`]).
 //!
 //! Layout:
 //! - [`event`] / [`filter`]: NIP-01 event model, id + signature checks,
@@ -55,6 +55,7 @@ use crate::daemon::AppState;
 
 use event::{Event, EventError};
 use filter::Filter;
+use interest::DeliveryInterest;
 use store::{Insert, Store, StoreLimits};
 
 /// How often new / removed events are written to disk.
@@ -105,6 +106,35 @@ const MAX_INTEREST_SOURCES: usize = 2048;
 struct InterestEntry {
     filters: Vec<Filter>,
     expires: Option<Instant>,
+}
+
+/// Separate from the mirrored-interest map: even subscriptions that are not
+/// mirrored (wildcard kinds, ids, mixed kinds, etc.) affect local delivery.
+#[derive(Default)]
+struct LocalDelivery {
+    sources: HashMap<u64, DeliveryInterest>,
+    /// If a configured connection limit exceeds our source budget, we can no
+    /// longer prove that we know every subscription. Fail open until restart.
+    overflowed: bool,
+}
+
+impl LocalDelivery {
+    fn set(&mut self, conn: u64, filters: &[Filter]) -> DeliveryInterest {
+        if self.overflowed {
+            return DeliveryInterest::All;
+        }
+        let projected = DeliveryInterest::from_filters(filters);
+        if projected.is_empty() {
+            self.sources.remove(&conn);
+        } else if self.sources.len() >= MAX_INTEREST_SOURCES && !self.sources.contains_key(&conn) {
+            self.overflowed = true;
+            self.sources.clear();
+            return DeliveryInterest::All;
+        } else {
+            self.sources.insert(conn, projected);
+        }
+        DeliveryInterest::combine(self.sources.values())
+    }
 }
 
 /// Result of [`Relay::submit`], mapped 1:1 onto a NIP-01 `OK` message.
@@ -185,6 +215,8 @@ pub struct Relay {
     /// Merged interest of local connections only (what this node reports
     /// to its cluster leader).
     interest_local: watch::Sender<Arc<Vec<Filter>>>,
+    delivery_sources: Mutex<LocalDelivery>,
+    delivery_local: watch::Sender<Arc<DeliveryInterest>>,
     next_conn: AtomicU64,
 }
 
@@ -215,6 +247,8 @@ impl Relay {
             interest: Mutex::new(HashMap::new()),
             interest_all: watch::channel(Arc::new(Vec::new())).0,
             interest_local: watch::channel(Arc::new(Vec::new())).0,
+            delivery_sources: Mutex::new(LocalDelivery::default()),
+            delivery_local: watch::channel(Arc::new(DeliveryInterest::empty())).0,
             next_conn: AtomicU64::new(0),
         }
     }
@@ -225,9 +259,25 @@ impl Relay {
     }
 
     /// Replaces `source`'s mirrored subscriptions (filters outside
-    /// `[nostr] mirror_kinds` are ignored; none left removes the source).
+    /// `[nostr] mirror_kinds` are ignored; none left removes the source),
+    /// and, for local clients, updates the separate delivery projection.
     /// Peer sources should pass a `ttl` and refresh before it runs out.
     pub fn set_interest(&self, source: InterestSource, filters: &[Filter], ttl: Option<Duration>) {
+        if let InterestSource::Conn(conn) = &source {
+            let mut sources = self
+                .delivery_sources
+                .lock()
+                .expect("nostr delivery interest poisoned");
+            let delivery = sources.set(*conn, filters);
+            self.delivery_local.send_if_modified(|current| {
+                if **current == delivery {
+                    false
+                } else {
+                    *current = Arc::new(delivery);
+                    true
+                }
+            });
+        }
         let kept: Vec<Filter> = filters
             .iter()
             .filter(|f| interest::mirrored(f, &self.cfg.mirror_kinds))
@@ -293,6 +343,11 @@ impl Relay {
     /// Merged interest of this node's own clients.
     pub fn local_interest(&self) -> watch::Receiver<Arc<Vec<Filter>>> {
         self.interest_local.subscribe()
+    }
+
+    /// Local delivery interest from all client filters, not the lossy mirror.
+    pub fn local_delivery(&self) -> watch::Receiver<Arc<DeliveryInterest>> {
+        self.delivery_local.subscribe()
     }
 
     pub fn cfg(&self) -> &NostrConfig {
@@ -839,5 +894,51 @@ mod tests {
         assert_eq!(live.try_recv().unwrap().id, ev.id);
         assert!(live.try_recv().is_err());
         assert_eq!(relay.event_count(), 0);
+    }
+
+    #[test]
+    fn local_delivery_tracks_full_client_interest_and_withdrawal_not_peers() {
+        let relay = relay(NostrConfig {
+            mirror_kinds: vec![],
+            ..NostrConfig::default()
+        });
+        let local = relay.local_delivery();
+        let target = Filter::parse(&json!({"kinds": [25050, 1], "#p": ["target"]})).unwrap();
+        relay.set_interest(InterestSource::Conn(1), std::slice::from_ref(&target), None);
+        let precise = DeliveryInterest::from_filters(std::slice::from_ref(&target));
+        assert_eq!(*local.borrow().as_ref(), precise);
+        assert!(relay.local_interest().borrow().is_empty());
+        relay.set_interest(InterestSource::Conn(2), &[Filter::default()], None);
+        assert_eq!(*local.borrow().as_ref(), DeliveryInterest::All);
+        relay.set_interest(InterestSource::Conn(2), &[], None);
+        assert_eq!(*local.borrow().as_ref(), precise);
+        relay.set_interest(
+            InterestSource::Peer {
+                room: "room".into(),
+                peer: "peer".into(),
+            },
+            &[Filter::default()],
+            Some(Duration::from_secs(180)),
+        );
+        assert_eq!(*local.borrow().as_ref(), precise);
+        relay.set_interest(InterestSource::Conn(1), &[], None);
+        assert!(local.borrow().is_empty());
+    }
+
+    #[test]
+    fn local_delivery_source_overflow_fails_open_without_retaining_extra_connections() {
+        let filter = Filter::parse(&json!({"#p": ["target"]})).unwrap();
+        let projected = DeliveryInterest::from_filters(std::slice::from_ref(&filter));
+        let mut local = LocalDelivery::default();
+        for conn in 0..MAX_INTEREST_SOURCES {
+            local.sources.insert(conn as u64, projected.clone());
+        }
+        assert_eq!(
+            local.set(MAX_INTEREST_SOURCES as u64, &[filter]),
+            DeliveryInterest::All
+        );
+        assert!(local.sources.is_empty());
+        // Cannot prove all untracked connections have closed.
+        assert_eq!(local.set(0, &[]), DeliveryInterest::All);
     }
 }

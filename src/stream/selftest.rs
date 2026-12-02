@@ -301,9 +301,9 @@ fn spawn_video(rtsp: Arc<RtspServer>, opts: &SelfTestOpts) -> Result<JoinHandle<
 
     std::thread::spawn(move || {
         let frame_interval = Duration::from_secs_f64(1.0 / f64::from(frame_rate));
+        let start = Instant::now();
         let mut frame_index: u64 = 0;
         loop {
-            let start = Instant::now();
             let au = match encoder.encode_frame(frame_index) {
                 Ok(au) => au,
                 Err(error) => {
@@ -316,10 +316,10 @@ fn spawn_video(rtsp: Arc<RtspServer>, opts: &SelfTestOpts) -> Result<JoinHandle<
             }
             frame_index = frame_index.wrapping_add(1);
 
-            let elapsed = start.elapsed();
-            if elapsed < frame_interval {
-                std::thread::sleep(frame_interval - elapsed);
-            }
+            // Keep the deadline on the original timeline even after an
+            // oversleep or a slow encode.
+            let next = start + frame_interval.mul_f64(frame_index as f64);
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
         }
     });
 
@@ -427,6 +427,37 @@ fn spawn_audio(rtsp: Arc<RtspServer>, codec: AudioCodec) -> JoinHandle<()> {
     }
 }
 
+/// Pace audio against an absolute schedule, catching up after a late wakeup
+/// instead of adding it to every subsequent frame's deadline. RTP timestamps
+/// advance in samples, independently of timer jitter.
+struct AudioPacer {
+    interval: tokio::time::Interval,
+    timestamp: u32,
+    samples_per_frame: u32,
+}
+
+impl AudioPacer {
+    fn new(samples_per_frame: usize) -> Self {
+        let duration = Duration::from_secs_f64(
+            samples_per_frame as f64 / f64::from(rtp_out::AUDIO_CLOCK_RATE),
+        );
+        let mut interval = tokio::time::interval(duration);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Burst);
+        Self {
+            interval,
+            timestamp: 0,
+            samples_per_frame: samples_per_frame as u32,
+        }
+    }
+
+    async fn tick(&mut self) -> u32 {
+        self.interval.tick().await;
+        let timestamp = self.timestamp;
+        self.timestamp = timestamp.wrapping_add(self.samples_per_frame);
+        timestamp
+    }
+}
+
 /// Generates a sine tone, encodes it to AAC-LC 1024-sample frames, and sends
 /// them to `rtsp`, paced to one frame (~21.33ms) per iteration.
 async fn audio_loop_aac(rtsp: Arc<RtspServer>) {
@@ -438,25 +469,17 @@ async fn audio_loop_aac(rtsp: Arc<RtspServer>) {
         }
     };
     let mut tone = SineWaveGenerator::new(rtp_out::AUDIO_CLOCK_RATE, TONE_HZ);
-    let frame_duration =
-        Duration::from_secs_f64(AAC_FRAME_SAMPLES as f64 / f64::from(rtp_out::AUDIO_CLOCK_RATE));
-    let mut ts: u32 = 0;
+    let mut pacer = AudioPacer::new(AAC_FRAME_SAMPLES);
 
     info!("selftest: audio generator started (codec=aac)");
 
     loop {
-        let start = Instant::now();
+        let ts = pacer.tick().await;
         let pcm = tone.next_chunk(AAC_FRAME_SAMPLES);
         match encoder.encode_chunk(&pcm) {
             Ok(Some(frame)) => rtsp.send_audio_frame(&frame, ts).await,
             Ok(None) => {}
             Err(error) => warn!(%error, "selftest: AAC encode failed, dropping frame"),
-        }
-        ts = ts.wrapping_add(AAC_FRAME_SAMPLES as u32);
-
-        let elapsed = start.elapsed();
-        if elapsed < frame_duration {
-            tokio::time::sleep(frame_duration - elapsed).await;
         }
     }
 }
@@ -476,24 +499,17 @@ async fn audio_loop_opus(rtsp: Arc<RtspServer>) {
         }
     };
     let mut tone = SineWaveGenerator::new(rtp_out::AUDIO_CLOCK_RATE, TONE_HZ);
-    let frame_duration = Duration::from_millis(20);
-    let mut ts: u32 = 0;
+    let mut pacer = AudioPacer::new(OPUS_FRAME_SAMPLES);
     let mut buf = vec![0u8; 4000];
 
     info!("selftest: audio generator started (codec=opus)");
 
     loop {
-        let start = Instant::now();
+        let ts = pacer.tick().await;
         let pcm = tone.next_chunk(OPUS_FRAME_SAMPLES);
         match encoder.encode(&pcm, &mut buf) {
             Ok(len) => rtsp.send_audio_frame(&buf[..len], ts).await,
             Err(error) => warn!(%error, "selftest: Opus encode failed, dropping frame"),
-        }
-        ts = ts.wrapping_add(OPUS_FRAME_SAMPLES as u32);
-
-        let elapsed = start.elapsed();
-        if elapsed < frame_duration {
-            tokio::time::sleep(frame_duration - elapsed).await;
         }
     }
 }
@@ -519,6 +535,25 @@ mod tests {
             }
         }
         types
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn audio_pacing_catches_up_without_timestamp_jumps() {
+        for samples in [AAC_FRAME_SAMPLES, OPUS_FRAME_SAMPLES] {
+            let mut pacer = AudioPacer::new(samples);
+            let period = pacer.interval.period();
+            assert_eq!(period, Duration::from_secs_f64(samples as f64 / 48_000.0));
+            assert_eq!(pacer.tick().await, 0);
+
+            // Simulate a late wakeup: the overdue ticks must be delivered
+            // immediately, with one frame's worth of RTP samples per tick.
+            tokio::time::advance(period * 4).await;
+            let now = tokio::time::Instant::now();
+            for frame in 1..=3 {
+                assert_eq!(pacer.tick().await, frame * samples as u32);
+                assert_eq!(tokio::time::Instant::now(), now);
+            }
+        }
     }
 
     #[test]
