@@ -26,8 +26,27 @@ pub const MAX_FILTERS: usize = 8;
 /// merged filter always re-parses (over the mesh and on upstream relays).
 pub const MAX_TAG_VALUES: usize = super::filter::MAX_FILTER_VALUES;
 
-/// Only this ephemeral kind is interest-routed. Discovery remains sequenced.
 pub const ROUTED_KIND: u32 = 25050;
+pub const DISCOVERY_KIND: u32 = 25049;
+
+/// Independent delivery reports: stage-1 relays only understand Signal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliveryKind {
+    Signal,
+    Discovery,
+}
+
+impl DeliveryKind {
+    pub const ALL: [Self; 2] = [Self::Signal, Self::Discovery];
+
+    pub fn of(kind: u32) -> Option<Self> {
+        match kind {
+            ROUTED_KIND => Some(Self::Signal),
+            DISCOVERY_KIND => Some(Self::Discovery),
+            _ => None,
+        }
+    }
+}
 pub const MAX_DELIVERY_FILTERS: usize = 64;
 pub const MAX_DELIVERY_VALUES: usize = 256;
 const MAX_DELIVERY_TAG_BYTES: usize = 8 * 1024;
@@ -140,6 +159,81 @@ impl DeliveryInterest {
             }
         }
         builder.finish()
+    }
+
+    /// Discovery subscriptions need only a union of their rotating #d scopes.
+    /// All other conditions are ignored, including #p and timestamps.
+    pub fn from_scope_filters(filters: &[Filter]) -> Self {
+        let mut builder = ScopeBuilder::default();
+        for filter in filters {
+            let Some(kinds) = &filter.kinds else {
+                return Self::All;
+            };
+            if !kinds.contains(&DISCOVERY_KIND) {
+                continue;
+            }
+            let Some(scopes) = filter.tags.get(&'d') else {
+                return Self::All;
+            };
+            if !builder.add(scopes) {
+                return Self::All;
+            }
+        }
+        builder.finish()
+    }
+
+    pub fn combine_scopes<'a>(sources: impl IntoIterator<Item = &'a Self>) -> Self {
+        let mut builder = ScopeBuilder::default();
+        for source in sources {
+            let Self::Filters(filters) = source else {
+                return Self::All;
+            };
+            for filter in filters {
+                let Some(scopes) = &filter.d else {
+                    return Self::All;
+                };
+                if !builder.add(scopes) {
+                    return Self::All;
+                }
+            }
+        }
+        builder.finish()
+    }
+}
+
+#[derive(Default)]
+struct ScopeBuilder {
+    scopes: BTreeSet<String>,
+    bytes: usize,
+}
+
+impl ScopeBuilder {
+    fn add(&mut self, values: &[String]) -> bool {
+        for value in values {
+            if !self.scopes.contains(value) {
+                self.bytes += value.len();
+                if self.scopes.len() == MAX_DELIVERY_VALUES
+                    || self.bytes > MAX_DELIVERY_TAG_BYTES
+                    || value.len() > 1024
+                    || value == "*"
+                {
+                    return false;
+                }
+                self.scopes.insert(value.clone());
+            }
+        }
+        true
+    }
+
+    fn finish(self) -> DeliveryInterest {
+        if self.scopes.is_empty() {
+            DeliveryInterest::empty()
+        } else {
+            DeliveryInterest::Filters(vec![DeliveryFilter {
+                p: None,
+                d: Some(self.scopes.into_iter().collect()),
+            }])
+        }
     }
 }
 
@@ -357,6 +451,80 @@ mod tests {
         assert_eq!(
             DeliveryInterest::from_filters(&[too_large]),
             DeliveryInterest::All
+        );
+    }
+
+    #[test]
+    fn discovery_projects_only_scopes_and_unions_across_connections() {
+        let first = DeliveryInterest::from_scope_filters(&[
+            f(json!({"kinds": [25049], "#d": ["prev", "current", "next"], "since": 200})),
+            f(json!({"kinds": [25050], "#d": ["signal-only"]})),
+        ]);
+        let second = DeliveryInterest::from_scope_filters(&[f(json!({
+            "kinds": [25049, 1], "#d": ["current", "other"], "#p": ["ignored"]
+        }))]);
+        let combined = DeliveryInterest::combine_scopes([&first, &second]);
+        assert_eq!(
+            combined,
+            DeliveryInterest::Filters(vec![DeliveryFilter {
+                p: None,
+                d: Some(
+                    ["current", "next", "other", "prev"]
+                        .map(String::from)
+                        .to_vec()
+                ),
+            }])
+        );
+        for scope in ["prev", "current", "next", "other", "signal-only"] {
+            let event = super::super::event::test_event(
+                &[1; 32],
+                100,
+                DISCOVERY_KIND,
+                vec![vec!["d".into(), scope.into()]],
+                "ad",
+            );
+            assert_eq!(combined.matches(&event), scope != "signal-only");
+        }
+        assert!(DeliveryInterest::from_scope_filters(&[f(json!({"kinds": [25050]}))]).is_empty());
+        assert!(
+            DeliveryInterest::from_scope_filters(&[f(json!({"kinds": [25049], "#d": []}))])
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn discovery_wildcard_and_overflow_are_all_not_truncated() {
+        for filter in [
+            json!({}),
+            json!({"#d": ["scope"]}),
+            json!({"kinds": [25049], "#p": ["ignored"]}),
+            json!({"kinds": [25049], "#d": ["*"]}),
+            json!({"kinds": [25049], "#d": (0..=MAX_DELIVERY_VALUES).map(|i| i.to_string()).collect::<Vec<_>>()}),
+            json!({"kinds": [25049], "#d": (0..9).map(|i| format!("{i}{}", "x".repeat(1023))).collect::<Vec<_>>()}),
+        ] {
+            assert_eq!(
+                DeliveryInterest::from_scope_filters(&[f(filter)]),
+                DeliveryInterest::All
+            );
+        }
+        let sources: Vec<_> = (0..=MAX_DELIVERY_VALUES)
+            .map(|i| {
+                DeliveryInterest::from_scope_filters(&[f(
+                    json!({"kinds": [25049], "#d": [i.to_string()]}),
+                )])
+            })
+            .collect();
+        assert_eq!(
+            DeliveryInterest::combine_scopes(&sources),
+            DeliveryInterest::All
+        );
+        // Repeated scopes don't spend the budget again.
+        assert_eq!(
+            DeliveryInterest::combine_scopes(std::iter::repeat_n(
+                &sources[0],
+                MAX_DELIVERY_VALUES + 1
+            )),
+            sources[0]
         );
     }
 }

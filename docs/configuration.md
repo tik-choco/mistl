@@ -141,7 +141,7 @@ Relays in the same mistl room elect a Raft leader for that room. Every node
 forwards accepted events to the leader, which redistributes them to all nodes
 in one sequence so their state converges. Nodes re-fetch gaps and catch up after
 leader changes; without an elected leader, they fall back to direct broadcast.
-Ephemeral kind 25050 signaling messages instead use unsequenced interest-routed delivery.
+Ephemeral kinds 25050 (signaling) and 25049 (discovery scope) instead use unsequenced interest-routed delivery, with delivery fallback for legacy or unreported peers.
 An empty `rooms` list keeps the relay standalone. `write_pubkeys` restricts
 writes from both clients and mesh peers to the listed hexadecimal Nostr public
 keys; an empty list allows any author.

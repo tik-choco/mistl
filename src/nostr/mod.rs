@@ -6,8 +6,8 @@
 //! relays in the same mistl rooms (`[nostr] rooms`) form a cluster per room
 //! ([`mesh`]): a Raft leader is elected, every node hands the events it
 //! accepts to the leader, and the leader re-distributes them to the whole
-//! room in one sequence, except for ephemeral signaling messages (kind
-//! 25050), which use unsequenced interest-routed delivery. Only a leader (or
+//! room in one sequence, except for ephemeral signaling messages (kinds
+//! 25049 and 25050), which use unsequenced interest-routed delivery. Only a leader (or
 //! a standalone relay) connects to external relays (`[nostr] upstreams`, [`upstream`]).
 //!
 //! Layout:
@@ -55,7 +55,7 @@ use crate::daemon::AppState;
 
 use event::{Event, EventError};
 use filter::Filter;
-use interest::DeliveryInterest;
+use interest::{DeliveryInterest, DeliveryKind};
 use store::{Insert, Store, StoreLimits};
 
 /// How often new / removed events are written to disk.
@@ -119,11 +119,14 @@ struct LocalDelivery {
 }
 
 impl LocalDelivery {
-    fn set(&mut self, conn: u64, filters: &[Filter]) -> DeliveryInterest {
+    fn set(&mut self, kind: DeliveryKind, conn: u64, filters: &[Filter]) -> DeliveryInterest {
         if self.overflowed {
             return DeliveryInterest::All;
         }
-        let projected = DeliveryInterest::from_filters(filters);
+        let projected = match kind {
+            DeliveryKind::Signal => DeliveryInterest::from_filters(filters),
+            DeliveryKind::Discovery => DeliveryInterest::from_scope_filters(filters),
+        };
         if projected.is_empty() {
             self.sources.remove(&conn);
         } else if self.sources.len() >= MAX_INTEREST_SOURCES && !self.sources.contains_key(&conn) {
@@ -133,7 +136,10 @@ impl LocalDelivery {
         } else {
             self.sources.insert(conn, projected);
         }
-        DeliveryInterest::combine(self.sources.values())
+        match kind {
+            DeliveryKind::Signal => DeliveryInterest::combine(self.sources.values()),
+            DeliveryKind::Discovery => DeliveryInterest::combine_scopes(self.sources.values()),
+        }
     }
 }
 
@@ -215,8 +221,8 @@ pub struct Relay {
     /// Merged interest of local connections only (what this node reports
     /// to its cluster leader).
     interest_local: watch::Sender<Arc<Vec<Filter>>>,
-    delivery_sources: Mutex<LocalDelivery>,
-    delivery_local: watch::Sender<Arc<DeliveryInterest>>,
+    delivery_sources: Mutex<[LocalDelivery; 2]>,
+    delivery_local: [watch::Sender<Arc<DeliveryInterest>>; 2],
     next_conn: AtomicU64,
 }
 
@@ -247,8 +253,10 @@ impl Relay {
             interest: Mutex::new(HashMap::new()),
             interest_all: watch::channel(Arc::new(Vec::new())).0,
             interest_local: watch::channel(Arc::new(Vec::new())).0,
-            delivery_sources: Mutex::new(LocalDelivery::default()),
-            delivery_local: watch::channel(Arc::new(DeliveryInterest::empty())).0,
+            delivery_sources: Mutex::new(Default::default()),
+            delivery_local: std::array::from_fn(|_| {
+                watch::channel(Arc::new(DeliveryInterest::empty())).0
+            }),
             next_conn: AtomicU64::new(0),
         }
     }
@@ -268,15 +276,17 @@ impl Relay {
                 .delivery_sources
                 .lock()
                 .expect("nostr delivery interest poisoned");
-            let delivery = sources.set(*conn, filters);
-            self.delivery_local.send_if_modified(|current| {
-                if **current == delivery {
-                    false
-                } else {
-                    *current = Arc::new(delivery);
-                    true
-                }
-            });
+            for kind in DeliveryKind::ALL {
+                let delivery = sources[kind as usize].set(kind, *conn, filters);
+                self.delivery_local[kind as usize].send_if_modified(|current| {
+                    if **current == delivery {
+                        false
+                    } else {
+                        *current = Arc::new(delivery);
+                        true
+                    }
+                });
+            }
         }
         let kept: Vec<Filter> = filters
             .iter()
@@ -346,8 +356,8 @@ impl Relay {
     }
 
     /// Local delivery interest from all client filters, not the lossy mirror.
-    pub fn local_delivery(&self) -> watch::Receiver<Arc<DeliveryInterest>> {
-        self.delivery_local.subscribe()
+    pub fn local_delivery(&self, kind: DeliveryKind) -> watch::Receiver<Arc<DeliveryInterest>> {
+        self.delivery_local[kind as usize].subscribe()
     }
 
     pub fn cfg(&self) -> &NostrConfig {
@@ -902,7 +912,7 @@ mod tests {
             mirror_kinds: vec![],
             ..NostrConfig::default()
         });
-        let local = relay.local_delivery();
+        let local = relay.local_delivery(DeliveryKind::Signal);
         let target = Filter::parse(&json!({"kinds": [25050, 1], "#p": ["target"]})).unwrap();
         relay.set_interest(InterestSource::Conn(1), std::slice::from_ref(&target), None);
         let precise = DeliveryInterest::from_filters(std::slice::from_ref(&target));
@@ -926,6 +936,42 @@ mod tests {
     }
 
     #[test]
+    fn local_discovery_delivery_is_independent_of_signaling_and_upstream_mirror() {
+        let relay = relay(NostrConfig {
+            mirror_kinds: vec![],
+            ..NostrConfig::default()
+        });
+        let signal = relay.local_delivery(DeliveryKind::Signal);
+        let discovery = relay.local_delivery(DeliveryKind::Discovery);
+        let scopes =
+            Filter::parse(&json!({"kinds": [25049], "#d": ["prev", "now", "next"]})).unwrap();
+        let expected = DeliveryInterest::from_scope_filters(std::slice::from_ref(&scopes));
+        relay.set_interest(InterestSource::Conn(1), std::slice::from_ref(&scopes), None);
+        assert_eq!(**discovery.borrow(), expected);
+        assert!(signal.borrow().is_empty());
+        assert!(relay.local_interest().borrow().is_empty());
+        relay.set_interest(
+            InterestSource::Conn(2),
+            &[Filter::parse(&json!({"kinds": [25050], "#p": ["target"]})).unwrap()],
+            None,
+        );
+        assert_eq!(**discovery.borrow(), expected);
+        assert!(!signal.borrow().is_empty());
+        relay.set_interest(
+            InterestSource::Peer {
+                room: "room".into(),
+                peer: "peer".into(),
+            },
+            &[Filter::default()],
+            Some(Duration::from_secs(180)),
+        );
+        assert_eq!(**discovery.borrow(), expected);
+        relay.set_interest(InterestSource::Conn(1), &[], None);
+        assert!(discovery.borrow().is_empty());
+        assert!(!signal.borrow().is_empty());
+    }
+
+    #[test]
     fn local_delivery_source_overflow_fails_open_without_retaining_extra_connections() {
         let filter = Filter::parse(&json!({"#p": ["target"]})).unwrap();
         let projected = DeliveryInterest::from_filters(std::slice::from_ref(&filter));
@@ -934,11 +980,14 @@ mod tests {
             local.sources.insert(conn as u64, projected.clone());
         }
         assert_eq!(
-            local.set(MAX_INTEREST_SOURCES as u64, &[filter]),
+            local.set(DeliveryKind::Signal, MAX_INTEREST_SOURCES as u64, &[filter]),
             DeliveryInterest::All
         );
         assert!(local.sources.is_empty());
         // Cannot prove all untracked connections have closed.
-        assert_eq!(local.set(0, &[]), DeliveryInterest::All);
+        assert_eq!(
+            local.set(DeliveryKind::Signal, 0, &[]),
+            DeliveryInterest::All
+        );
     }
 }
