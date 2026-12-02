@@ -46,6 +46,7 @@ cert_path = ""                               # with TLS: PEM chain; empty genera
 key_path = ""                                # PEM private key; set together with cert_path
 tls_hosts = []                               # extra DNS names or IPs on the self-signed certificate
 rooms = []                                   # mistl rooms for the Nostr relay cluster
+origin_routing = true                        # direct signaling/discovery when all peers support it
 upstreams = []                               # external ws:// or wss:// relay URLs
 upstream_filters = []                        # JSON filter strings; empty disables subscriptions
 upstream_publish = true                      # publish accepted events to upstream relays
@@ -141,7 +142,7 @@ Relays in the same mistl room elect a Raft leader for that room. Every node
 forwards accepted events to the leader, which redistributes them to all nodes
 in one sequence so their state converges. Nodes re-fetch gaps and catch up after
 leader changes; without an elected leader, they fall back to direct broadcast.
-Ephemeral kinds 25050 (signaling) and 25049 (discovery scope) instead use unsequenced interest-routed delivery, with delivery fallback for legacy or unreported peers.
+Ephemeral kinds 25050 (signaling) and 25049 (discovery scope) instead use unsequenced interest-routed delivery, directly from the origin when all peers have fresh compatible reports; otherwise they use the leader path. Recent discovery ads may be replayed peer-to-peer on newly reported scope interest.
 An empty `rooms` list keeps the relay standalone. `write_pubkeys` restricts
 writes from both clients and mesh peers to the listed hexadecimal Nostr public
 keys; an empty list allows any author.

@@ -1323,6 +1323,8 @@ pub struct NostrConfig {
     /// re-distributes them to every relay in the room, so all converge.
     /// Empty means a standalone relay.
     pub rooms: Vec<String>,
+    /// Route signaling and discovery directly when every room peer supports it.
+    pub origin_routing: bool,
     /// External (non-mistl) relays, `ws://` or `wss://` URLs. Only the
     /// cluster leader connects to them (a standalone relay always does);
     /// the other nodes get those events through the cluster.
@@ -1377,6 +1379,7 @@ impl Default for NostrConfig {
             key_path: String::new(),
             tls_hosts: Vec::new(),
             rooms: Vec::new(),
+            origin_routing: true,
             upstreams: Vec::new(),
             upstream_filters: Vec::new(),
             upstream_publish: true,

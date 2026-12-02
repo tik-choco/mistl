@@ -7,8 +7,9 @@
 //! ([`mesh`]): a Raft leader is elected, every node hands the events it
 //! accepts to the leader, and the leader re-distributes them to the whole
 //! room in one sequence, except for ephemeral signaling messages (kinds
-//! 25049 and 25050), which use unsequenced interest-routed delivery. Only a leader (or
-//! a standalone relay) connects to external relays (`[nostr] upstreams`, [`upstream`]).
+//! 25049 and 25050), which use unsequenced interest-routed delivery directly
+//! from the origin when all peers support it. Only a leader (or a standalone
+//! relay) connects to external relays (`[nostr] upstreams`, [`upstream`]).
 //!
 //! Layout:
 //! - [`event`] / [`filter`]: NIP-01 event model, id + signature checks,
@@ -78,6 +79,8 @@ pub enum Origin {
     Client,
     /// A mistl peer, identified by the transport sender in `room`.
     Mesh { room: String, peer: String },
+    /// Unsequenced routed delivery, already distributed in its source room.
+    MeshDelivery { room: String, peer: String },
     /// An external relay this node is connected to as the gateway.
     Upstream { url: String },
 }
@@ -431,9 +434,9 @@ impl Relay {
                     .insert(&ev.id);
                 let _ = self.live.send(ev.clone());
                 if let Some(tx) = &self.mesh_tx {
-                    // Mesh input goes back to the cluster too: the leader
-                    // re-distributes what followers hand it, and events
-                    // cross rooms; `seen` + the store stop the echo.
+                    // The mesh distinguishes forwarded events from terminal
+                    // room deliveries. Both may cross rooms; `seen` + the
+                    // store stop the echo.
                     let _ = tx.try_send(Fresh {
                         event: ev.clone(),
                         origin: origin.clone(),
@@ -450,7 +453,7 @@ impl Relay {
             Insert::Obsolete => Submitted::ok(false, "duplicate: a newer version is stored"),
             Insert::Deleted => Submitted::rejected("blocked: this event was deleted by its author"),
         };
-        if let Origin::Mesh { room, peer } = origin
+        if let Origin::Mesh { room, peer } | Origin::MeshDelivery { room, peer } = origin
             && !result.accepted
         {
             tracing::debug!(%room, %peer, id = %ev.id, message = %result.message, "nostr: mesh event not accepted");

@@ -54,6 +54,11 @@ const ENTROPY_WINDOW: u64 = 86_400;
 const INTEREST_DEBOUNCE: Duration = Duration::from_secs(1);
 const INTEREST_REFRESH: Duration = Duration::from_secs(60);
 const INTEREST_TTL: Duration = Duration::from_secs(180);
+const AD_TTL: Duration = Duration::from_secs(60);
+const AD_CACHE_ENTRIES: usize = 256;
+const AD_CACHE_BYTES: usize = 1024 * 1024;
+const AD_REPLAY_ENTRIES: usize = 16;
+const AD_REPLAY_BYTES: usize = 128 * 1024;
 type Peer = (String, String);
 
 static REGISTER: Once = Once::new();
@@ -63,7 +68,7 @@ static LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[derive(Debug)]
 enum Wire {
     Want(Vec<Filter>),
-    Cap(DeliveryKind, DeliveryInterest),
+    Cap(DeliveryKind, DeliveryInterest, DeliveryCaps),
     Event(Value),
     Forward(Value),
     Sequence {
@@ -178,6 +183,10 @@ fn decode(bytes: &[u8]) -> Option<Wire> {
                 } else {
                     DeliveryInterest::Filters(filters)
                 },
+                DeliveryCaps {
+                    origin: caps.iter().any(|cap| cap.as_str() == Some("origin1")),
+                    publish: caps.iter().any(|cap| cap.as_str() == Some("publish1")),
+                },
             ))
         }
         "want" => {
@@ -274,11 +283,24 @@ fn want_bytes(filters: &[Filter]) -> Option<Vec<u8>> {
     (bytes.len() <= MAX_WIRE_BYTES).then_some(bytes)
 }
 
-fn cap_bytes(kind: DeliveryKind, delivery: &DeliveryInterest) -> Vec<u8> {
-    let (op, caps) = match kind {
-        DeliveryKind::Signal => ("cap", &["route1", "route2"][..]),
-        DeliveryKind::Discovery => ("cap2", &["route2"][..]),
+#[derive(Debug, Clone, Copy, Default)]
+struct DeliveryCaps {
+    origin: bool,
+    /// This relay can publish this kind externally when it is the gateway.
+    publish: bool,
+}
+
+fn cap_bytes(kind: DeliveryKind, delivery: &DeliveryInterest, flags: DeliveryCaps) -> Vec<u8> {
+    let (op, mut caps) = match kind {
+        DeliveryKind::Signal => ("cap", vec!["route1", "route2"]),
+        DeliveryKind::Discovery => ("cap2", vec!["route2"]),
     };
+    if flags.origin {
+        caps.push("origin1");
+    }
+    if flags.publish {
+        caps.push("publish1");
+    }
     if let DeliveryInterest::Filters(filters) = delivery
         && DeliveryInterest::bounded(filters)
     {
@@ -297,35 +319,124 @@ fn cap_bytes(kind: DeliveryKind, delivery: &DeliveryInterest) -> Vec<u8> {
 }
 
 struct SentDelivery {
-    leader: String,
     delivery: Arc<DeliveryInterest>,
     at: Instant,
 }
 
 fn should_send_delivery(
     last: Option<&SentDelivery>,
-    leader: &str,
     delivery: &DeliveryInterest,
     now: Instant,
 ) -> bool {
     last.is_none_or(|last| {
-        last.leader != leader
-            || *last.delivery != *delivery
-            || now.saturating_duration_since(last.at) >= INTEREST_REFRESH
+        *last.delivery != *delivery || now.saturating_duration_since(last.at) >= INTEREST_REFRESH
     })
 }
 
 struct PeerDelivery {
     interest: DeliveryInterest,
     expires: Instant,
+    caps: DeliveryCaps,
+    replay: Bucket,
 }
 
 #[derive(Default)]
 struct RoomDelivery {
-    sent: Option<SentDelivery>,
-    /// Only complete, live reports held by the current leader, keyed by
-    /// authenticated transport sender. Missing reports always fail open.
+    sent: HashMap<String, SentDelivery>,
+    /// Complete, live reports keyed by authenticated transport sender.
+    /// Missing reports always fail open.
     peers: HashMap<String, PeerDelivery>,
+}
+
+struct CachedAd {
+    event: Arc<Event>,
+    bytes: Vec<u8>,
+    at: Instant,
+}
+
+#[derive(Default)]
+struct AdCache {
+    entries: VecDeque<CachedAd>,
+    bytes: usize,
+}
+
+impl AdCache {
+    fn prune(&mut self, now: Instant) {
+        let wall = now_secs();
+        self.entries.retain(|ad| {
+            let keep = now.saturating_duration_since(ad.at) < AD_TTL
+                && ad.event.created_at.saturating_add(AD_TTL.as_secs()) > wall
+                && ad.event.expiration().is_none_or(|expires| expires > wall);
+            if !keep {
+                self.bytes -= ad.bytes.len();
+            }
+            keep
+        });
+    }
+
+    fn remember(&mut self, event: Arc<Event>, now: Instant) {
+        if event.kind != interest::DISCOVERY_KIND {
+            return;
+        }
+        self.prune(now);
+        let wall = now_secs();
+        if event.created_at.saturating_add(AD_TTL.as_secs()) <= wall
+            || event.expiration().is_some_and(|expires| expires <= wall)
+            || self.entries.iter().any(|ad| ad.event.id == event.id)
+        {
+            return;
+        }
+        let Some(bytes) = event_bytes(&event) else {
+            return;
+        };
+        self.bytes += bytes.len();
+        self.entries.push_back(CachedAd {
+            event,
+            bytes,
+            at: now,
+        });
+        while self.entries.len() > AD_CACHE_ENTRIES || self.bytes > AD_CACHE_BYTES {
+            if let Some(ad) = self.entries.pop_front() {
+                self.bytes -= ad.bytes.len();
+            }
+        }
+    }
+
+    /// Select newly covered ads only, newest first. The per-peer bucket
+    /// also bounds repeated report changes, independently of inbound rate.
+    fn new_matches(
+        &self,
+        old: Option<&DeliveryInterest>,
+        new: &DeliveryInterest,
+        now: Instant,
+        budget: &mut Bucket,
+    ) -> Vec<Vec<u8>> {
+        if old == Some(new) || new.is_empty() {
+            return Vec::new();
+        }
+        let wall = now_secs();
+        let mut bytes = 0;
+        let mut result = Vec::new();
+        for ad in self.entries.iter().rev() {
+            if now.saturating_duration_since(ad.at) >= AD_TTL
+                || ad.event.created_at.saturating_add(AD_TTL.as_secs()) <= wall
+                || ad.event.expiration().is_some_and(|expires| expires <= wall)
+                || old.is_some_and(|interest| interest.matches(&ad.event))
+                || !new.matches(&ad.event)
+            {
+                continue;
+            }
+            if result.len() >= AD_REPLAY_ENTRIES
+                || bytes + ad.bytes.len() > AD_REPLAY_BYTES
+                || !budget.take(1, 32.0, 4.0, now)
+            {
+                break;
+            }
+            bytes += ad.bytes.len();
+            result.push(ad.bytes.clone());
+        }
+        result
+    }
 }
 
 struct SentInterest {
@@ -364,10 +475,14 @@ enum Route {
     Sequence,
     Forward(String),
     Broadcast,
+    Origin(Vec<String>),
     Skip,
 }
 
 fn route(leader: Option<&str>, self_id: &str, room: &str, origin: &Origin) -> Route {
+    if matches!(origin, Origin::MeshDelivery { room: source, .. } if source == room) {
+        return Route::Skip;
+    }
     match leader {
         Some(peer) if peer == self_id => Route::Sequence,
         Some(peer) => {
@@ -567,7 +682,14 @@ impl RoomState {
         }
         self.catch_up = Some(previous_seen.unwrap_or(now).saturating_sub(CATCH_UP_MARGIN));
         self.interest_sent = None;
-        self.delivery = Default::default();
+        // Reports are room-wide, not tied to the elected leader. Force a
+        // fresh send (including to a newly elected legacy leader).
+        for report in &mut self.delivery {
+            report.sent.clear();
+            // Legacy reports may have been addressed only to this node
+            // when it previously led; they are not room-wide snapshots.
+            report.peers.retain(|_, peer| peer.caps.origin);
+        }
         self.leader = leader;
         self.tracker = Tracker::default();
         let leading = self.leader.as_deref() == Some(self_id);
@@ -581,22 +703,67 @@ impl RoomState {
         kind: DeliveryKind,
         from: &str,
         delivery: DeliveryInterest,
+        caps: DeliveryCaps,
         now: Instant,
-    ) {
+        ads: &AdCache,
+        replay_allowed: bool,
+    ) -> Vec<Vec<u8>> {
         let peers = &mut self.delivery[kind as usize].peers;
         if !peers.contains_key(from) && peers.len() >= MAX_PEERS {
             peers.retain(|_, report| now < report.expires);
             if peers.len() >= MAX_PEERS {
-                return;
+                return Vec::new();
             }
         }
+        let previous = peers.remove(from);
+        let old = previous.as_ref().filter(|report| now < report.expires);
+        let mut budget = previous
+            .as_ref()
+            .map(|p| p.replay.clone())
+            .unwrap_or_else(|| Bucket::new(32.0, now));
+        let replay = if kind == DeliveryKind::Discovery && replay_allowed {
+            ads.new_matches(old.map(|p| &p.interest), &delivery, now, &mut budget)
+        } else {
+            Vec::new()
+        };
         peers.insert(
             from.to_string(),
             PeerDelivery {
                 interest: delivery,
                 expires: now + INTEREST_TTL,
+                caps,
+                replay: budget,
             },
         );
+        replay
+    }
+
+    /// None means use the existing leader path. Only an admitted, fully
+    /// reported room with a known leader can skip that path.
+    fn origin_send(
+        &self,
+        event: &Event,
+        peers: &[String],
+        self_id: &str,
+        now: Instant,
+    ) -> Option<Vec<String>> {
+        let kind = DeliveryKind::of(event.kind)?;
+        let leader = self.leader.as_deref()?;
+        if leader != self_id && !peers.iter().any(|peer| peer == leader) {
+            return None;
+        }
+        let reports = &self.delivery[kind as usize].peers;
+        let mut selected = Vec::new();
+        for peer in peers {
+            let report = reports.get(peer)?;
+            if now >= report.expires || !report.caps.origin {
+                return None;
+            }
+            if report.interest.matches(event) || (peer == leader && report.caps.publish) {
+                selected.push(peer.clone());
+            }
+        }
+        Some(selected)
     }
 
     fn leader_send(
@@ -728,6 +895,7 @@ fn pack_batches(events: &[Event], full: bool) -> Vec<Vec<u8>> {
     batches
 }
 
+#[derive(Clone)]
 struct Bucket {
     tokens: f64,
     updated: Instant,
@@ -876,6 +1044,7 @@ struct Inner {
     cluster: Mutex<HashMap<String, RoomState>>,
     interest_changed: Notify,
     delivery_changed: Notify,
+    ads: Mutex<AdCache>,
     gateway: watch::Sender<bool>,
     runtime: Handle,
     inbound: mpsc::Sender<Inbound>,
@@ -895,6 +1064,9 @@ struct Inner {
     discovery_routed: AtomicU64,
     discovery_skipped: AtomicU64,
     discovery_fallback_broadcasts: AtomicU64,
+    origin_routed: AtomicU64,
+    origin_fallback: AtomicU64,
+    replayed_ads: AtomicU64,
 }
 
 fn admitted(room: &str, peer: &str) -> bool {
@@ -915,6 +1087,7 @@ impl Inner {
             cluster: Mutex::new(cluster),
             interest_changed: Notify::new(),
             delivery_changed: Notify::new(),
+            ads: Mutex::new(AdCache::default()),
             gateway: watch::channel(false).0,
             runtime: Handle::current(),
             inbound,
@@ -933,6 +1106,9 @@ impl Inner {
             discovery_routed: AtomicU64::new(0),
             discovery_skipped: AtomicU64::new(0),
             discovery_fallback_broadcasts: AtomicU64::new(0),
+            origin_routed: AtomicU64::new(0),
+            origin_fallback: AtomicU64::new(0),
+            replayed_ads: AtomicU64::new(0),
         }
     }
 
@@ -974,21 +1150,54 @@ impl Inner {
         }
     }
 
+    fn delivery_caps(&self, kind: DeliveryKind) -> DeliveryCaps {
+        let cfg = self.relay.cfg();
+        let kind = match kind {
+            DeliveryKind::Signal => interest::ROUTED_KIND,
+            DeliveryKind::Discovery => interest::DISCOVERY_KIND,
+        };
+        DeliveryCaps {
+            origin: cfg.origin_routing,
+            // Match upstream::Connection::publishes, including explicit
+            // relays carrying the bridge when upstream_publish is false.
+            publish: (!cfg.upstreams.is_empty() && cfg.upstream_publish)
+                || (cfg.signaling_bridge && cfg.mirror_kinds.contains(&kind)),
+        }
+    }
+
     fn receive_delivery(
         &self,
         kind: DeliveryKind,
         room: &str,
         from: &str,
         delivery: DeliveryInterest,
+        caps: DeliveryCaps,
         now: Instant,
-    ) {
+    ) -> Vec<Reply> {
         let mut cluster = self.cluster.lock().expect("nostr mesh cluster poisoned");
-        if let Some(state) = cluster.get_mut(room)
-            && self.running_in(room)
-            && state.leader.as_deref() == Some(self.node_id.as_str())
-        {
-            state.receive_delivery(kind, from, delivery, now);
-        }
+        let Some(state) = cluster.get_mut(room).filter(|_| self.running_in(room)) else {
+            return Vec::new();
+        };
+        // Legacy peers only expect delivery from the leader. A capable
+        // peer can receive replay directly from any relay in the room.
+        let replay_allowed = caps.origin || state.leader.as_deref() == Some(self.node_id.as_str());
+        state
+            .receive_delivery(
+                kind,
+                from,
+                delivery,
+                caps,
+                now,
+                &self.ads.lock().expect("nostr mesh ad cache poisoned"),
+                replay_allowed,
+            )
+            .into_iter()
+            .map(|bytes| Reply {
+                room: room.to_string(),
+                peer: from.to_string(),
+                bytes,
+            })
+            .collect()
     }
 
     /// A reconnect can mean a restarted relay (possibly an older version).
@@ -996,16 +1205,11 @@ impl Inner {
     fn forget_delivery(&self, room: &str, peer: &str) {
         let mut cluster = self.cluster.lock().expect("nostr mesh cluster poisoned");
         if let Some(state) = cluster.get_mut(room) {
-            let leader_reconnected = state.leader.as_deref() == Some(peer);
             for report in &mut state.delivery {
                 report.peers.remove(peer);
-                if leader_reconnected {
-                    report.sent = None;
-                }
+                report.sent.remove(peer);
             }
-            if leader_reconnected {
-                self.delivery_changed.notify_waiters();
-            }
+            self.delivery_changed.notify_waiters();
         }
     }
 
@@ -1055,6 +1259,10 @@ impl Inner {
 
     fn prune_interest(&self, now: Instant) {
         self.relay.prune_interest(now);
+        self.ads
+            .lock()
+            .expect("nostr mesh ad cache poisoned")
+            .prune(now);
         let mut cluster = self.cluster.lock().expect("nostr mesh cluster poisoned");
         for (room, state) in cluster.iter_mut() {
             for delivery in &mut state.delivery {
@@ -1121,6 +1329,41 @@ impl Inner {
         self.active.load(Ordering::Acquire) && self.rooms.iter().any(|joined| joined == room)
     }
 
+    fn room_peers(&self, room: &str) -> Vec<String> {
+        crate::net::peer_auth::verified_peers()
+            .into_iter()
+            .filter(|(joined, peer, did)| {
+                joined == room && peer != &self.node_id && crate::net::peer_auth::admitted(did)
+            })
+            .map(|(_, peer, _)| peer)
+            .collect()
+    }
+
+    fn plan_route(
+        &self,
+        state: &RoomState,
+        room: &str,
+        event: &Event,
+        origin: &Origin,
+        peers: &[String],
+        now: Instant,
+    ) -> Route {
+        if self.relay.cfg().origin_routing
+            && matches!(origin, Origin::Client | Origin::Upstream { .. })
+            && DeliveryKind::of(event.kind).is_some()
+            // A control-plane member whose transport verification has
+            // not landed (or has expired) cannot count as capable.
+            && self.consensus.get(room).is_none_or(|consensus| {
+                consensus.relay_peers().iter().all(|peer| peer == &self.node_id || peers.contains(peer))
+            })
+        {
+            if let Some(selected) = state.origin_send(event, peers, &self.node_id, now) {
+                return Route::Origin(selected);
+            }
+        }
+        route(state.leader.as_deref(), &self.node_id, room, origin)
+    }
+
     fn delivery_report(&self, local: Arc<DeliveryInterest>) -> Arc<DeliveryInterest> {
         // The existing mesh also propagates events across rooms. A relay
         // shared by several rooms is a transit node, so its local clients
@@ -1184,22 +1427,25 @@ impl Inner {
         let key = (room.to_string(), from.to_string());
         let now = Instant::now();
         match wire {
-            Wire::Cap(kind, delivery) => {
+            Wire::Cap(kind, delivery, caps) => {
                 self.refresh_room(room);
-                self.receive_delivery(kind, room, from, delivery, now);
-                Vec::new()
+                self.receive_delivery(kind, room, from, delivery, caps, now)
             }
             Wire::Want(filters) => {
                 self.refresh_room(room);
                 self.receive_interest(room, from, &filters, now);
                 Vec::new()
             }
-            Wire::Event(event) | Wire::Forward(event) => {
-                self.submit(room, from, &event);
+            Wire::Event(event) => {
+                self.submit(room, from, &event, true);
+                Vec::new()
+            }
+            Wire::Forward(event) => {
+                self.submit(room, from, &event, false);
                 Vec::new()
             }
             Wire::Sequence { epoch, n, event } => {
-                self.submit(room, from, &event);
+                self.submit(room, from, &event, false);
                 self.refresh_room(room);
                 let action = {
                     let mut cluster = self.cluster.lock().expect("nostr mesh cluster poisoned");
@@ -1326,28 +1572,32 @@ impl Inner {
                     if !self.running_in(room) {
                         break;
                     }
-                    self.submit(room, from, &event);
+                    self.submit(room, from, &event, false);
                 }
                 Vec::new()
             }
         }
     }
 
-    fn submit(&self, room: &str, from: &str, value: &Value) {
+    fn submit(&self, room: &str, from: &str, value: &Value, delivered: bool) {
         let Ok(event) = Event::parse(value) else {
             return;
         };
         if self.relay.knows(&event.id) {
             return;
         }
-        let result = self.relay.submit(
-            event,
-            &Origin::Mesh {
+        let origin = if delivered && DeliveryKind::of(event.kind).is_some() {
+            Origin::MeshDelivery {
                 room: room.to_string(),
                 peer: from.to_string(),
-            },
-            now_secs(),
-        );
+            }
+        } else {
+            Origin::Mesh {
+                room: room.to_string(),
+                peer: from.to_string(),
+            }
+        };
+        let result = self.relay.submit(event, &origin, now_secs());
         if result.fresh {
             self.received.fetch_add(1, Ordering::Relaxed);
         }
@@ -1389,7 +1639,10 @@ impl Inner {
         if !self.running_in(&reply.room) || !admitted(&reply.room, &reply.peer) {
             return;
         }
-        let is_sync = matches!(decode(&reply.bytes), Some(Wire::Sync { .. }));
+        let wire = decode(&reply.bytes);
+        let is_sync = matches!(wire, Some(Wire::Sync { .. }));
+        // Event replies to cap2 are discovery replays.
+        let is_replay = matches!(wire, Some(Wire::Event(_)));
         match tokio::time::timeout(
             SEND_TIMEOUT,
             crate::net::send_direct(&reply.room, &reply.peer, reply.bytes),
@@ -1399,6 +1652,10 @@ impl Inner {
             Ok(Ok(())) => {
                 if is_sync {
                     self.sync_requests.fetch_add(1, Ordering::Relaxed);
+                }
+                if is_replay {
+                    self.replayed_ads.fetch_add(1, Ordering::Relaxed);
+                    self.sent.fetch_add(1, Ordering::Relaxed);
                 }
             }
             result => {
@@ -1466,6 +1723,15 @@ async fn receive(inner: Arc<Inner>, mut inbound: mpsc::Receiver<Inbound>) {
 async fn broadcast(inner: Arc<Inner>, mut outbound: mpsc::Receiver<Fresh>) {
     while let Some(Fresh { event, origin }) = outbound.recv().await {
         let kind = DeliveryKind::of(event.kind);
+        if kind == Some(DeliveryKind::Discovery) {
+            // Cache before planning any send, so a concurrent scope report
+            // either affects the live plan or sees the ad in the cache.
+            inner
+                .ads
+                .lock()
+                .expect("nostr mesh ad cache poisoned")
+                .remember(event.clone(), Instant::now());
+        }
         let (routed, skipped_count, fallback_count) = if kind == Some(DeliveryKind::Discovery) {
             (
                 &inner.discovery_routed,
@@ -1484,34 +1750,67 @@ async fn broadcast(inner: Arc<Inner>, mut outbound: mpsc::Receiver<Fresh>) {
                 return;
             }
             inner.refresh_room(room);
+            let peers = if kind.is_some() {
+                inner.room_peers(room)
+            } else {
+                Vec::new()
+            };
+            let total = peers.len();
             let (decision, leader_send) = {
                 let mut cluster = inner.cluster.lock().expect("nostr mesh cluster poisoned");
                 let Some(state) = cluster.get_mut(room) else {
                     continue;
                 };
-                let decision = route(state.leader.as_deref(), &inner.node_id, room, &origin);
+                let now = Instant::now();
+                let decision = inner.plan_route(state, room, &event, &origin, &peers, now);
                 let send = if decision == Route::Sequence {
-                    let peers = if kind.is_some() {
-                        crate::net::peer_auth::verified_peers()
-                            .into_iter()
-                            .filter(|(joined, peer, did)| {
-                                joined == room
-                                    && peer != &inner.node_id
-                                    && crate::net::peer_auth::admitted(did)
-                            })
-                            .map(|(_, peer, _)| peer)
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
-                    state.leader_send(&event, peers, Instant::now())
+                    state.leader_send(&event, peers, now)
                 } else {
                     None
                 };
                 (decision, send)
             };
+            if kind.is_some()
+                && matches!(origin, Origin::Client | Origin::Upstream { .. })
+                && inner.relay.cfg().origin_routing
+                && !matches!(decision, Route::Origin(_))
+            {
+                inner.origin_fallback.fetch_add(1, Ordering::Relaxed);
+            }
             let (bytes, fallback) = match decision {
                 Route::Skip => continue,
+                Route::Origin(peers) => {
+                    let Some(bytes) = event_bytes(&event) else {
+                        continue;
+                    };
+                    inner.origin_routed.fetch_add(1, Ordering::Relaxed);
+                    skipped_count.fetch_add((total - peers.len()) as u64, Ordering::Relaxed);
+                    let mut failed = false;
+                    for peer in peers {
+                        if admitted(room, &peer)
+                            && matches!(
+                                tokio::time::timeout(
+                                    SEND_TIMEOUT,
+                                    crate::net::send_direct(room, &peer, bytes.clone())
+                                )
+                                .await,
+                                Ok(Ok(()))
+                            )
+                        {
+                            routed.fetch_add(1, Ordering::Relaxed);
+                            inner.sent.fetch_add(1, Ordering::Relaxed);
+                        } else {
+                            failed = true;
+                        }
+                    }
+                    if !failed {
+                        continue;
+                    }
+                    // The gateway may already have deduped a direct copy.
+                    // Broadcast on send failure rather than fwd to it again.
+                    inner.origin_fallback.fetch_add(1, Ordering::Relaxed);
+                    (Some(bytes), true)
+                }
                 Route::Sequence => match leader_send {
                     Some(LeaderSend::Broadcast { bytes, fallback }) => (Some(bytes), fallback),
                     Some(LeaderSend::Routed {
@@ -1607,44 +1906,48 @@ async fn report_delivery(inner: Arc<Inner>, kind: DeliveryKind) {
         let mut encoded = None;
         for room in &inner.rooms {
             inner.refresh_room(room);
-            let leader = {
-                let cluster = inner.cluster.lock().expect("nostr mesh cluster poisoned");
-                let Some(state) = cluster.get(room) else {
+            let peers = inner.room_peers(room);
+            let pending = {
+                let mut cluster = inner.cluster.lock().expect("nostr mesh cluster poisoned");
+                let Some(state) = cluster.get_mut(room) else {
                     continue;
                 };
-                let Some(leader) = state.leader.as_deref().filter(|id| *id != inner.node_id) else {
-                    continue;
-                };
-                if !should_send_delivery(
-                    state.delivery[kind as usize].sent.as_ref(),
-                    leader,
-                    &delivery,
-                    now,
-                ) {
+                let sent = &mut state.delivery[kind as usize].sent;
+                sent.retain(|peer, _| peers.contains(peer));
+                let mut pending = peers
+                    .into_iter()
+                    .filter(|peer| should_send_delivery(sent.get(peer), &delivery, now))
+                    .collect::<Vec<_>>();
+                // The legacy fallback depends on the leader learning the
+                // report too; send to it first when it is remote.
+                pending.sort_by_key(|peer| state.leader.as_deref() != Some(peer.as_str()));
+                pending
+            };
+            for peer in pending {
+                if !admitted(room, &peer) {
                     continue;
                 }
-                leader.to_string()
-            };
-            if !admitted(room, &leader) {
-                continue;
-            }
-            let bytes = encoded
-                .get_or_insert_with(|| cap_bytes(kind, &delivery))
-                .clone();
-            if matches!(
-                tokio::time::timeout(SEND_TIMEOUT, crate::net::send_direct(room, &leader, bytes))
-                    .await,
-                Ok(Ok(()))
-            ) {
-                let mut cluster = inner.cluster.lock().expect("nostr mesh cluster poisoned");
-                if let Some(state) = cluster.get_mut(room)
-                    && state.leader.as_deref() == Some(leader.as_str())
-                {
-                    state.delivery[kind as usize].sent = Some(SentDelivery {
-                        leader,
-                        delivery: delivery.clone(),
-                        at: Instant::now(),
-                    });
+                let bytes = encoded
+                    .get_or_insert_with(|| cap_bytes(kind, &delivery, inner.delivery_caps(kind)))
+                    .clone();
+                if matches!(
+                    tokio::time::timeout(SEND_TIMEOUT, crate::net::send_direct(room, &peer, bytes))
+                        .await,
+                    Ok(Ok(()))
+                ) {
+                    let mut cluster = inner.cluster.lock().expect("nostr mesh cluster poisoned");
+                    if let Some(state) = cluster.get_mut(room) {
+                        let sent = &mut state.delivery[kind as usize].sent;
+                        if sent.len() < MAX_PEERS || sent.contains_key(&peer) {
+                            sent.insert(
+                                peer,
+                                SentDelivery {
+                                    delivery: delivery.clone(),
+                                    at: Instant::now(),
+                                },
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -1793,17 +2096,6 @@ async fn synchronize(inner: Arc<Inner>) {
         };
         for (key, give_up) in joins {
             if admitted(&key.0, &key.1) {
-                if inner.leader(&key.0).as_deref() != Some(key.1.as_str()) {
-                    // Announce to the new peer, without assuming it is the
-                    // leader. Selective reports go only to the known leader.
-                    inner
-                        .send(Reply {
-                            room: key.0.clone(),
-                            peer: key.1.clone(),
-                            bytes: cap_bytes(DeliveryKind::Signal, &DeliveryInterest::All),
-                        })
-                        .await;
-                }
                 let preferred = inner
                     .leader(&key.0)
                     .filter(|leader| leader != &inner.node_id && admitted(&key.0, leader));
@@ -2041,6 +2333,9 @@ impl Mesh {
             "discovery_routed": self.inner.discovery_routed.load(Ordering::Relaxed),
             "discovery_skipped": self.inner.discovery_skipped.load(Ordering::Relaxed),
             "discovery_fallback_broadcasts": self.inner.discovery_fallback_broadcasts.load(Ordering::Relaxed),
+            "origin_routed": self.inner.origin_routed.load(Ordering::Relaxed),
+            "origin_fallback": self.inner.origin_fallback.load(Ordering::Relaxed),
+            "replayed_ads": self.inner.replayed_ads.load(Ordering::Relaxed),
             "sync_requests": self.inner.sync_requests.load(Ordering::Relaxed),
             "sync_served": self.inner.sync_served.load(Ordering::Relaxed)})
     }
@@ -2055,6 +2350,17 @@ mod tests {
     use super::*;
     use crate::config::NostrConfig;
     use DeliveryKind::{Discovery, Signal};
+
+    fn cap_bytes(kind: DeliveryKind, delivery: &DeliveryInterest) -> Vec<u8> {
+        super::cap_bytes(
+            kind,
+            delivery,
+            DeliveryCaps {
+                origin: true,
+                publish: false,
+            },
+        )
+    }
 
     fn event(created_at: u64, content: &str) -> Event {
         test_event(&[1; 32], created_at, 1, vec![], content)
@@ -2123,14 +2429,14 @@ mod tests {
     fn advertise_kind(kind: DeliveryKind, leader: &Inner, follower: &Inner, now: Instant) {
         let delivery =
             follower.delivery_report(follower.relay.local_delivery(kind).borrow().clone());
-        let bytes = cap_bytes(kind, &delivery);
+        let bytes = super::cap_bytes(kind, &delivery, follower.delivery_caps(kind));
         assert!(leader.gate("room", &follower.node_id, &bytes, &|_, _| true));
         // The test provides the elected leader, rather than starting Raft.
-        let Some(Wire::Cap(decoded_kind, delivery)) = decode(&bytes) else {
+        let Some(Wire::Cap(decoded_kind, delivery, caps)) = decode(&bytes) else {
             panic!("cap expected")
         };
         assert_eq!(decoded_kind, kind);
-        leader.receive_delivery(kind, "room", &follower.node_id, delivery, now);
+        leader.receive_delivery(kind, "room", &follower.node_id, delivery, caps, now);
     }
 
     fn discovery(scope: &str, content: &str) -> Event {
@@ -2141,6 +2447,488 @@ mod tests {
             vec![vec!["d".into(), scope.into()]],
             content,
         )
+    }
+
+    fn routed_relay(
+        id: &str,
+        cfg: NostrConfig,
+    ) -> (Inner, mpsc::Receiver<Fresh>, mpsc::Receiver<Arc<Event>>) {
+        let (mesh_tx, mesh_rx) = mpsc::channel(64);
+        let (upstream_tx, upstream_rx) = mpsc::channel(64);
+        let relay = Arc::new(Relay::new(
+            cfg,
+            Store::open(None, StoreLimits { max_events: 1000 }, 0).unwrap(),
+            None,
+            Some(mesh_tx),
+            Some(upstream_tx),
+        ));
+        let (tx, _) = mpsc::channel(256);
+        let mut inner = Inner::new(relay, vec!["room".into()], tx);
+        inner.node_id = id.into();
+        (inner, mesh_rx, upstream_rx)
+    }
+
+    fn no_bridge() -> NostrConfig {
+        NostrConfig {
+            signaling_bridge: false,
+            ..NostrConfig::default()
+        }
+    }
+
+    fn origin_plan(
+        origin: &Inner,
+        event: &Event,
+        source: &Origin,
+        peers: &[String],
+        now: Instant,
+    ) -> Route {
+        origin.plan_route(
+            &origin.cluster.lock().unwrap()["room"],
+            "room",
+            event,
+            source,
+            peers,
+            now,
+        )
+    }
+
+    #[tokio::test]
+    async fn follower_origin_delivers_directly_without_leader_ingest_or_ev_reforward() {
+        let (leader, mut leader_out, _) = routed_relay("leader", no_bridge());
+        let (sender, mut sender_out, _) = routed_relay("sender", no_bridge());
+        let (target, mut target_out, _) = routed_relay("target", no_bridge());
+        for relay in [&leader, &sender, &target] {
+            relay.update_room("room", Some("leader".into()));
+        }
+        target.relay.set_interest(
+            InterestSource::Conn(1),
+            &[signal_filter(&["target"], "scope")],
+            None,
+        );
+        let now = Instant::now();
+        for (a, b) in [
+            (&sender, &leader),
+            (&sender, &target),
+            (&target, &sender),
+            (&target, &leader),
+            (&leader, &sender),
+            (&leader, &target),
+        ] {
+            advertise_kind(Signal, a, b, now);
+        }
+        let peers = vec!["leader".into(), "target".into()];
+        let mut live = target.relay.subscribe();
+        let mut leader_live = leader.relay.subscribe();
+        let event = signal("target", "scope", "direct");
+        assert!(
+            sender
+                .relay
+                .submit(event.clone(), &Origin::Client, now_secs())
+                .fresh
+        );
+        let fresh = sender_out.try_recv().unwrap();
+        let Route::Origin(recipients) =
+            origin_plan(&sender, &fresh.event, &fresh.origin, &peers, now)
+        else {
+            panic!("origin route expected");
+        };
+        assert_eq!(recipients, ["target"]);
+        let bytes = event_bytes(&fresh.event).unwrap();
+        assert!(ingest(&target, "room", "sender", &bytes).is_empty());
+        assert_eq!(live.try_recv().unwrap().id, event.id);
+        let received = target_out.try_recv().unwrap();
+        assert!(matches!(received.origin, Origin::MeshDelivery { .. }));
+        assert_eq!(
+            origin_plan(
+                &target,
+                &received.event,
+                &received.origin,
+                &["leader".into(), "sender".into()],
+                now
+            ),
+            Route::Skip
+        );
+        // Replays and duplicate transport deliveries do not produce another event.
+        assert!(ingest(&target, "room", "sender", &bytes).is_empty());
+        assert!(target_out.try_recv().is_err());
+        assert!(live.try_recv().is_err());
+        assert!(leader_live.try_recv().is_err());
+        assert!(leader_out.try_recv().is_err());
+        assert_eq!(leader.received.load(Ordering::Relaxed), 0);
+        assert!(!leader.relay.knows(&event.id));
+    }
+
+    #[tokio::test]
+    async fn origin_requires_all_current_reports_and_flag_for_each_kind() {
+        let (sender, _, _) = routed_relay("sender", no_bridge());
+        let (leader, _, _) = routed_relay("leader", no_bridge());
+        let (target, _, _) = routed_relay("target", no_bridge());
+        sender.update_room("room", Some("leader".into()));
+        target.relay.set_interest(
+            InterestSource::Conn(1),
+            &[
+                signal_filter(&["target"], "scope"),
+                interest_filter("scope"),
+            ],
+            None,
+        );
+        let peers = vec!["leader".into(), "target".into()];
+        let now = Instant::now();
+        for (kind, event) in [
+            (Signal, signal("target", "scope", "signal")),
+            (Discovery, discovery("scope", "ad")),
+        ] {
+            let plan = |at| origin_plan(&sender, &event, &Origin::Client, &peers, at);
+            let fallback = Route::Forward("leader".into());
+            advertise_kind(kind, &sender, &leader, now);
+            assert_eq!(plan(now), fallback); // no target report
+            // Legacy decoder accepts the same caps shape, but no origin1.
+            let report = target.delivery_report(target.relay.local_delivery(kind).borrow().clone());
+            let legacy = super::cap_bytes(kind, &report, DeliveryCaps::default());
+            let Some(Wire::Cap(_, report, flags)) = decode(&legacy) else {
+                panic!("legacy cap");
+            };
+            sender.receive_delivery(kind, "room", "target", report, flags, now);
+            assert_eq!(plan(now), fallback);
+            advertise_kind(kind, &sender, &target, now);
+            assert_eq!(plan(now), Route::Origin(vec!["target".into()]));
+            assert_eq!(
+                origin_plan(
+                    &sender,
+                    &event,
+                    &Origin::Client,
+                    &["leader".into(), "target".into(), "unknown".into()],
+                    now
+                ),
+                fallback
+            );
+            advertise_kind(kind, &sender, &leader, now + INTEREST_TTL);
+            assert_eq!(plan(now + INTEREST_TTL), fallback); // stale target, fresh gateway
+            advertise_kind(kind, &sender, &target, now + INTEREST_TTL);
+            assert_eq!(
+                plan(now + INTEREST_TTL),
+                Route::Origin(vec!["target".into()])
+            );
+            sender.forget_delivery("room", "target");
+            assert_eq!(plan(now + INTEREST_TTL), fallback);
+        }
+        let (disabled, _, _) = routed_relay(
+            "disabled",
+            NostrConfig {
+                origin_routing: false,
+                ..no_bridge()
+            },
+        );
+        disabled.update_room("room", Some("leader".into()));
+        advertise_kind(Signal, &disabled, &leader, now);
+        advertise_kind(Signal, &disabled, &target, now);
+        assert!(!disabled.delivery_caps(Signal).origin);
+        assert_eq!(
+            origin_plan(
+                &disabled,
+                &signal("target", "scope", "disabled"),
+                &Origin::Client,
+                &peers,
+                now
+            ),
+            Route::Forward("leader".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn origin_includes_gateway_for_upstream_publication_even_without_interest() {
+        let (sender, _, _) = routed_relay("sender", no_bridge());
+        // Different configs are valid: the origin learns the gateway's
+        // publish policy from its report, not from its own configuration.
+        let (gateway, mut outbound, mut upstream) = routed_relay(
+            "gateway",
+            NostrConfig {
+                upstreams: vec!["ws://relay.example.test".into()],
+                upstream_publish: true,
+                ..no_bridge()
+            },
+        );
+        let (target, _, _) = routed_relay("target", no_bridge());
+        for relay in [&sender, &gateway, &target] {
+            relay.update_room("room", Some("gateway".into()));
+        }
+        target.relay.set_interest(
+            InterestSource::Conn(1),
+            &[
+                signal_filter(&["target"], "scope"),
+                interest_filter("scope"),
+            ],
+            None,
+        );
+        let peers = vec!["gateway".into(), "target".into()];
+        let now = Instant::now();
+        for (kind, event) in [
+            (Signal, signal("target", "scope", "to upstream")),
+            (Discovery, discovery("scope", "to upstream")),
+        ] {
+            advertise_kind(kind, &sender, &gateway, now);
+            advertise_kind(kind, &sender, &target, now);
+            assert_eq!(
+                origin_plan(&sender, &event, &Origin::Client, &peers, now),
+                Route::Origin(peers.clone())
+            );
+            assert!(ingest(&gateway, "room", "sender", &event_bytes(&event).unwrap()).is_empty());
+            assert_eq!(upstream.try_recv().unwrap().id, event.id);
+            let received = outbound.try_recv().unwrap();
+            assert_eq!(
+                origin_plan(
+                    &gateway,
+                    &received.event,
+                    &received.origin,
+                    &["sender".into(), "target".into()],
+                    now
+                ),
+                Route::Skip
+            );
+            // When the gateway itself receives from upstream, no echo to itself.
+            advertise_kind(kind, &gateway, &sender, now);
+            advertise_kind(kind, &gateway, &target, now);
+            let source = Origin::Upstream {
+                url: "ws://relay.example.test".into(),
+            };
+            assert_eq!(
+                origin_plan(
+                    &gateway,
+                    &event,
+                    &source,
+                    &["sender".into(), "target".into()],
+                    now
+                ),
+                Route::Origin(vec!["target".into()])
+            );
+        }
+        let (bridge, _, _) = routed_relay(
+            "bridge",
+            NostrConfig {
+                upstream_publish: false,
+                mirror_kinds: vec![interest::DISCOVERY_KIND],
+                ..NostrConfig::default()
+            },
+        );
+        assert!(bridge.delivery_caps(Discovery).publish);
+        assert!(!bridge.delivery_caps(Signal).publish);
+    }
+
+    #[tokio::test]
+    async fn discovery_replay_is_peer_only_new_scope_and_bounded() {
+        let (sender, _, _) = routed_relay("sender", no_bridge());
+        let (target, _, _) = routed_relay("target", no_bridge());
+        let now = Instant::now();
+        let mut local = sender.relay.subscribe();
+        let ad = discovery("new", "missed");
+        let old = discovery("old", "already covered");
+        let flags = target.delivery_caps(Discovery);
+        let report = |scopes: &[&str]| {
+            DeliveryInterest::from_scope_filters(&[Filter::parse(
+                &json!({"kinds":[25049], "#d":scopes}),
+            )
+            .unwrap()])
+        };
+        // Start on an old scope before the ads were sent.
+        let previous = report(&["old"]);
+        assert!(
+            sender
+                .receive_delivery(Discovery, "room", "target", previous, flags, now)
+                .is_empty()
+        );
+        {
+            let mut cache = sender.ads.lock().unwrap();
+            for event in [&ad, &old, &discovery("other", "irrelevant")] {
+                cache.remember(Arc::new(event.clone()), now);
+            }
+        }
+        let bytes = super::cap_bytes(Discovery, &report(&["old", "new"]), flags);
+        assert!(
+            sender
+                .process("room", "denied", &bytes, &|_, _| false)
+                .is_empty()
+        );
+        let replies = ingest(&sender, "room", "target", &bytes);
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].peer, "target");
+        assert_eq!(replies[0].room, "room");
+        assert_eq!(replies[0].bytes, event_bytes(&ad).unwrap());
+        assert!(ingest(&sender, "room", "target", &bytes).is_empty());
+        assert!(local.try_recv().is_err()); // never a local NIP-01 history replay
+        assert_eq!(sender.relay.event_count(), 0);
+        let mut live = target.relay.subscribe();
+        assert!(ingest(&target, "room", "sender", &replies[0].bytes).is_empty());
+        assert_eq!(live.try_recv().unwrap().id, ad.id);
+
+        let mut cache = sender.ads.lock().unwrap();
+        for i in 0..AD_CACHE_ENTRIES + 5 {
+            cache.remember(Arc::new(discovery("many", &i.to_string())), now);
+        }
+        assert_eq!(cache.entries.len(), AD_CACHE_ENTRIES);
+        assert!(cache.bytes <= AD_CACHE_BYTES);
+        drop(cache);
+        for _ in 0..2 {
+            let replies =
+                sender.receive_delivery(Discovery, "room", "target", report(&["many"]), flags, now);
+            assert!(replies.len() <= AD_REPLAY_ENTRIES);
+            assert!(replies.iter().map(|r| r.bytes.len()).sum::<usize>() <= AD_REPLAY_BYTES);
+            sender.receive_delivery(
+                Discovery,
+                "room",
+                "target",
+                DeliveryInterest::empty(),
+                flags,
+                now,
+            );
+        }
+        assert!(
+            sender
+                .receive_delivery(Discovery, "room", "target", report(&["many"]), flags, now)
+                .is_empty()
+        ); // exhausted peer bucket
+        assert!(
+            sender
+                .receive_delivery(
+                    Discovery,
+                    "room",
+                    "late",
+                    report(&["many"]),
+                    flags,
+                    now + AD_TTL
+                )
+                .is_empty()
+        );
+        sender.ads.lock().unwrap().prune(now + AD_TTL);
+        assert!(sender.ads.lock().unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn ad_cache_bounds_bytes_and_respects_expiration() {
+        let now = Instant::now();
+        let wall = now_secs();
+        let mut cache = AdCache::default();
+        let expired = test_event(
+            &[1; 32],
+            wall,
+            interest::DISCOVERY_KIND,
+            vec![
+                vec!["d".into(), "scope".into()],
+                vec!["expiration".into(), wall.to_string()],
+            ],
+            "expired",
+        );
+        cache.remember(Arc::new(expired), now);
+        let old = test_event(
+            &[1; 32],
+            wall.saturating_sub(60),
+            interest::DISCOVERY_KIND,
+            vec![vec!["d".into(), "scope".into()]],
+            "old",
+        );
+        cache.remember(Arc::new(old), now);
+        assert!(cache.entries.is_empty());
+        for i in 0..30 {
+            cache.remember(
+                Arc::new(discovery("scope", &format!("{i}{}", "x".repeat(50_000)))),
+                now,
+            );
+        }
+        assert!(cache.bytes <= AD_CACHE_BYTES);
+        assert!(cache.entries.len() < 30);
+        let replies = cache.new_matches(
+            None,
+            &DeliveryInterest::All,
+            now,
+            &mut Bucket::new(32.0, now),
+        );
+        assert_eq!(replies.len(), 2);
+        assert!(replies.iter().map(Vec::len).sum::<usize>() <= AD_REPLAY_BYTES);
+    }
+
+    #[test]
+    fn mesh_delivery_skips_only_its_source_room_and_config_defaults_on() {
+        let from = Origin::MeshDelivery {
+            room: "room".into(),
+            peer: "sender".into(),
+        };
+        assert_eq!(route(Some("self"), "self", "room", &from), Route::Skip);
+        assert_eq!(route(Some("leader"), "self", "room", &from), Route::Skip);
+        assert_eq!(route(None, "self", "room", &from), Route::Skip);
+        assert_eq!(
+            route(Some("leader"), "self", "other", &from),
+            Route::Forward("leader".into())
+        );
+        assert!(
+            serde_json::from_value::<NostrConfig>(json!({}))
+                .unwrap()
+                .origin_routing
+        );
+    }
+
+    #[tokio::test]
+    async fn twenty_relay_origin_routing_removes_leader_ingest_and_extra_hop() {
+        let nodes: Vec<_> = (0..20)
+            .map(|i| routed_relay(&format!("peer-{i}"), no_bridge()).0)
+            .collect();
+        let now = Instant::now();
+        for (index, relay) in nodes.iter().enumerate() {
+            relay.update_room("room", Some("peer-0".into()));
+            relay.relay.set_interest(
+                InterestSource::Conn(1),
+                &[signal_filter(&[&format!("peer-{index}")], "scope")],
+                None,
+            );
+        }
+        let sender = &nodes[1];
+        let leader = &nodes[0];
+        let peers: Vec<_> = nodes
+            .iter()
+            .filter(|r| r.node_id != sender.node_id)
+            .map(|r| r.node_id.clone())
+            .collect();
+        for relay in nodes.iter().filter(|r| r.node_id != sender.node_id) {
+            advertise_kind(Signal, sender, relay, now);
+        }
+        for relay in nodes.iter().skip(1) {
+            advertise_kind(Signal, leader, relay, now);
+        }
+        let mut old_sends = 0;
+        let mut new_sends = 0;
+        for index in 2..20 {
+            let target = &nodes[index];
+            let event = signal(&target.node_id, "scope", &format!("old {index}"));
+            // Stage 1: one fwd to the leader, one routed ev to recipient.
+            let bytes = event_envelope(json!({"t":TAG,"op":"fwd","ev":event})).unwrap();
+            assert!(ingest(leader, "room", &sender.node_id, &bytes).is_empty());
+            let followers: Vec<_> = nodes.iter().skip(1).collect();
+            old_sends += 1 + deliver(leader, &followers, &event, now).len();
+        }
+        assert_eq!(leader.received.load(Ordering::Relaxed), 18);
+        for index in 2..20 {
+            let target = &nodes[index];
+            let event = signal(&target.node_id, "scope", &format!("new {index}"));
+            let Route::Origin(recipients) =
+                origin_plan(sender, &event, &Origin::Client, &peers, now)
+            else {
+                panic!("origin route");
+            };
+            assert_eq!(recipients, [target.node_id.clone()]);
+            new_sends += recipients.len();
+            assert!(
+                ingest(
+                    target,
+                    "room",
+                    &sender.node_id,
+                    &event_bytes(&event).unwrap()
+                )
+                .is_empty()
+            );
+            assert!(target.relay.knows(&event.id));
+            assert!(!leader.relay.knows(&event.id));
+        }
+        assert_eq!(leader.received.load(Ordering::Relaxed), 18);
+        assert_eq!((old_sends, new_sends), (36, 18));
+        eprintln!("M=20: leader ingest 1 -> 0; sends per targeted event 2 -> 1");
     }
 
     // Exercise the production delivery planner, then emulate the room's
@@ -2515,10 +3303,18 @@ mod tests {
         let now = Instant::now();
         // A genuine stage-1 report has no route2 capability.
         let legacy_cap = json!({"t": TAG, "op": "cap", "caps": ["route1"], "all": false, "f": []});
-        let Some(Wire::Cap(Signal, report)) = decode(legacy_cap.to_string().as_bytes()) else {
+        let Some(Wire::Cap(Signal, report, caps)) = decode(legacy_cap.to_string().as_bytes())
+        else {
             panic!("stage-1 report rejected");
         };
-        leader.receive_delivery(Signal, "room", &route1.node_id, report, now + INTEREST_TTL);
+        leader.receive_delivery(
+            Signal,
+            "room",
+            &route1.node_id,
+            report,
+            caps,
+            now + INTEREST_TTL,
+        );
         // Advertising route2 in cap without a complete cap2 is also fallback.
         advertise(&leader, &missing, now + INTEREST_TTL);
         advertise_kind(Discovery, &leader, &expired, now);
@@ -2575,8 +3371,24 @@ mod tests {
         let mut leader = RoomState::default();
         leader.update(Some("leader".into()), "leader", 1);
         let now = Instant::now();
-        leader.receive_delivery(Signal, "other", DeliveryInterest::empty(), now);
-        leader.receive_delivery(Discovery, "other", DeliveryInterest::empty(), now);
+        leader.receive_delivery(
+            Signal,
+            "other",
+            DeliveryInterest::empty(),
+            DeliveryCaps::default(),
+            now,
+            &AdCache::default(),
+            false,
+        );
+        leader.receive_delivery(
+            Discovery,
+            "other",
+            DeliveryInterest::empty(),
+            DeliveryCaps::default(),
+            now,
+            &AdCache::default(),
+            false,
+        );
         let mut follower = Tracker::default();
         for (expected, kind) in [(1, 1), (2, 2)] {
             let event = test_event(&[1; 32], 1, kind, vec![], "sequenced");
@@ -2732,10 +3544,10 @@ mod tests {
     fn cap_wire_is_strict_and_bounded_and_encoding_overflow_advertises_all() {
         let precise = DeliveryInterest::from_filters(&[signal_filter(&["target"], "scope")]);
         let bytes = cap_bytes(Signal, &precise);
-        assert!(matches!(decode(&bytes), Some(Wire::Cap(Signal, got)) if got == precise));
+        assert!(matches!(decode(&bytes), Some(Wire::Cap(Signal, got, _)) if got == precise));
         for report in [DeliveryInterest::All, DeliveryInterest::empty()] {
             assert!(
-                matches!(decode(&cap_bytes(Signal, &report)), Some(Wire::Cap(Signal, got)) if got == report)
+                matches!(decode(&cap_bytes(Signal, &report)), Some(Wire::Cap(Signal, got, _)) if got == report)
             );
         }
         let value: Value = serde_json::from_slice(&bytes).unwrap();
@@ -2782,7 +3594,7 @@ mod tests {
         }
         let mut exact = bytes;
         exact.resize(interest::MAX_DELIVERY_WIRE_BYTES, b' ');
-        assert!(matches!(decode(&exact), Some(Wire::Cap(Signal, _))));
+        assert!(matches!(decode(&exact), Some(Wire::Cap(Signal, _, _))));
         exact.push(b' ');
         assert!(decode(&exact).is_none());
         let escaped = DeliveryInterest::Filters(vec![DeliveryFilter {
@@ -2795,7 +3607,7 @@ mod tests {
         }]);
         assert!(matches!(
             decode(&cap_bytes(Signal, &escaped)),
-            Some(Wire::Cap(Signal, DeliveryInterest::All))
+            Some(Wire::Cap(Signal, DeliveryInterest::All, _))
         ));
     }
 
@@ -2852,18 +3664,36 @@ mod tests {
             DeliveryInterest::All,
             DeliveryInterest::empty(),
         ] {
-            let bytes = cap_bytes(Signal, &report);
+            let bytes = super::cap_bytes(
+                Signal,
+                &report,
+                DeliveryCaps {
+                    origin: true,
+                    publish: true,
+                },
+            );
             assert_eq!(stage1_cap(&bytes), Some(report.clone()));
+            assert!(matches!(
+                decode(&bytes),
+                Some(Wire::Cap(
+                    Signal,
+                    _,
+                    DeliveryCaps {
+                        origin: true,
+                        publish: true
+                    }
+                ))
+            ));
             let mut legacy: Value = serde_json::from_slice(&bytes).unwrap();
             legacy["caps"] = json!(["route1"]);
             assert!(
-                matches!(decode(legacy.to_string().as_bytes()), Some(Wire::Cap(Signal, got)) if got == report)
+                matches!(decode(legacy.to_string().as_bytes()), Some(Wire::Cap(Signal, got, _)) if got == report)
             );
         }
         let scope = DeliveryInterest::from_scope_filters(&[interest_filter("scope")]);
         let bytes = cap_bytes(Discovery, &scope);
         assert!(stage1_cap(&bytes).is_none());
-        assert!(matches!(decode(&bytes), Some(Wire::Cap(Discovery, got)) if got == scope));
+        assert!(matches!(decode(&bytes), Some(Wire::Cap(Discovery, got, _)) if got == scope));
         // Stage-1 leaders can still send sequenced discovery to new relays.
         let bytes = Sequencer::new()
             .issue(&discovery("scope", "stage1 seq"))
@@ -2875,10 +3705,10 @@ mod tests {
     fn cap2_wire_is_strict_bounded_and_fails_open_on_encoding_overflow() {
         let scope = DeliveryInterest::from_scope_filters(&[interest_filter("scope")]);
         let bytes = cap_bytes(Discovery, &scope);
-        assert!(matches!(decode(&bytes), Some(Wire::Cap(Discovery, got)) if got == scope));
+        assert!(matches!(decode(&bytes), Some(Wire::Cap(Discovery, got, _)) if got == scope));
         for report in [DeliveryInterest::All, DeliveryInterest::empty()] {
             assert!(
-                matches!(decode(&cap_bytes(Discovery, &report)), Some(Wire::Cap(Discovery, got)) if got == report)
+                matches!(decode(&cap_bytes(Discovery, &report)), Some(Wire::Cap(Discovery, got, _)) if got == report)
             );
         }
         let value: Value = serde_json::from_slice(&bytes).unwrap();
@@ -2908,12 +3738,12 @@ mod tests {
         })).unwrap()]);
         assert!(matches!(
             decode(&cap_bytes(Discovery, &escaped)),
-            Some(Wire::Cap(Discovery, DeliveryInterest::All))
+            Some(Wire::Cap(Discovery, DeliveryInterest::All, _))
         ));
     }
 
     #[tokio::test]
-    async fn cap_reports_are_leader_room_and_transport_bound_with_expiring_peer_cap() {
+    async fn cap_reports_are_room_and_transport_bound_with_expiring_peer_cap() {
         for kind in DeliveryKind::ALL {
             let mut leader = inner(NostrConfig::default());
             leader.node_id = "leader".into();
@@ -2924,12 +3754,20 @@ mod tests {
             let bytes = cap_bytes(kind, &precise);
             let now = Instant::now();
             leader.update_room("room", Some("other-leader".into()));
-            leader.receive_delivery(kind, "room", "peer", precise.clone(), now);
-            assert!(
-                leader.cluster.lock().unwrap()["room"].delivery[kind as usize]
-                    .peers
-                    .is_empty()
+            leader.receive_delivery(
+                kind,
+                "room",
+                "peer",
+                precise.clone(),
+                DeliveryCaps::default(),
+                now,
             );
+            assert_eq!(
+                leader.cluster.lock().unwrap()["room"].delivery[kind as usize].peers["peer"]
+                    .interest,
+                precise
+            );
+            leader.forget_delivery("room", "peer");
             leader.update_room("room", Some("leader".into()));
             assert!(!leader.gate("room", "denied", &bytes, &|_, _| false));
             leader.process("room", "denied", &bytes, &|_, _| false);
@@ -2939,11 +3777,11 @@ mod tests {
                     .is_empty()
             );
             assert!(leader.gate("room", "transport", &bytes, &|_, _| true));
-            let Some(Wire::Cap(decoded_kind, decoded)) = decode(&bytes) else {
+            let Some(Wire::Cap(decoded_kind, decoded, caps)) = decode(&bytes) else {
                 panic!("cap expected")
             };
             assert_eq!(decoded_kind, kind);
-            leader.receive_delivery(kind, "room", "transport", decoded, now);
+            leader.receive_delivery(kind, "room", "transport", decoded, caps, now);
             {
                 let mut rooms = leader.cluster.lock().unwrap();
                 assert!(rooms["other"].delivery[kind as usize].peers.is_empty());
@@ -2954,10 +3792,25 @@ mod tests {
                     precise
                 );
                 for i in 1..MAX_PEERS {
-                    state.receive_delivery(kind, &format!("peer-{i}"), DeliveryInterest::All, now);
+                    state.receive_delivery(
+                        kind,
+                        &format!("peer-{i}"),
+                        DeliveryInterest::All,
+                        DeliveryCaps::default(),
+                        now,
+                        &AdCache::default(),
+                        false,
+                    );
                 }
             }
-            leader.receive_delivery(kind, "room", "overflow", DeliveryInterest::empty(), now);
+            leader.receive_delivery(
+                kind,
+                "room",
+                "overflow",
+                DeliveryInterest::empty(),
+                DeliveryCaps::default(),
+                now,
+            );
             assert_eq!(
                 leader.cluster.lock().unwrap()["room"].delivery[kind as usize]
                     .peers
@@ -2974,6 +3827,7 @@ mod tests {
                 "room",
                 "overflow",
                 DeliveryInterest::empty(),
+                DeliveryCaps::default(),
                 now + INTEREST_TTL,
             );
             assert_eq!(
@@ -2986,7 +3840,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn leader_change_and_reconnect_reset_selectivity_and_force_fresh_cap_even_when_empty() {
+    async fn leader_change_preserves_reports_and_reconnect_forces_fresh_cap_even_when_empty() {
         for kind in DeliveryKind::ALL {
             let old = local_relay("old");
             let new = local_relay("new");
@@ -2997,31 +3851,30 @@ mod tests {
             follower.update_room("room", Some("old".into()));
             let delivery = follower.relay.local_delivery(kind).borrow().clone();
             assert!(delivery.is_empty());
-            assert!(should_send_delivery(None, "old", &delivery, now));
+            assert!(should_send_delivery(None, &delivery, now));
             advertise_kind(kind, &old, &follower, now);
             {
                 let mut rooms = follower.cluster.lock().unwrap();
                 let state = rooms.get_mut("room").unwrap();
-                state.delivery[kind as usize].sent = Some(SentDelivery {
-                    leader: "old".into(),
-                    delivery: delivery.clone(),
-                    at: now,
-                });
+                state.delivery[kind as usize].sent.insert(
+                    "old".into(),
+                    SentDelivery {
+                        delivery: delivery.clone(),
+                        at: now,
+                    },
+                );
                 assert!(!should_send_delivery(
-                    state.delivery[kind as usize].sent.as_ref(),
-                    "old",
+                    state.delivery[kind as usize].sent.get("old"),
                     &delivery,
                     now
                 ));
                 assert!(should_send_delivery(
-                    state.delivery[kind as usize].sent.as_ref(),
-                    "old",
+                    state.delivery[kind as usize].sent.get("old"),
                     &delivery,
                     now + INTEREST_REFRESH
                 ));
                 assert!(should_send_delivery(
-                    state.delivery[kind as usize].sent.as_ref(),
-                    "old",
+                    state.delivery[kind as usize].sent.get("old"),
                     &DeliveryInterest::All,
                     now
                 ));
@@ -3037,12 +3890,12 @@ mod tests {
             assert!(
                 old.cluster.lock().unwrap()["room"].delivery[kind as usize]
                     .peers
-                    .is_empty()
+                    .contains_key("follower")
             );
             assert!(
                 follower.cluster.lock().unwrap()["room"].delivery[kind as usize]
                     .sent
-                    .is_none()
+                    .is_empty()
             );
             // Until the new leader receives a complete cap, delivery is open.
             assert_eq!(deliver(&new, &[&follower], &ev, now), ["follower"]);
@@ -3055,17 +3908,14 @@ mod tests {
                 .get_mut("room")
                 .unwrap()
                 .delivery[kind as usize]
-                .sent = Some(SentDelivery {
-                leader: "new".into(),
-                delivery,
-                at: now,
-            });
+                .sent
+                .insert("new".into(), SentDelivery { delivery, at: now });
             new.forget_delivery("room", "follower");
             follower.forget_delivery("room", "new");
             assert!(
                 follower.cluster.lock().unwrap()["room"].delivery[kind as usize]
                     .sent
-                    .is_none()
+                    .is_empty()
             );
             assert_eq!(deliver(&new, &[&follower], &ev, now), ["follower"]);
             advertise_kind(kind, &new, &follower, now);
@@ -3601,6 +4451,9 @@ mod tests {
         assert_eq!(status["skipped_peers"], 0);
         assert_eq!(status["fallback_broadcasts"], 0);
         assert_eq!(status["discovery_routed"], 0);
+        assert_eq!(status["origin_routed"], 0);
+        assert_eq!(status["origin_fallback"], 0);
+        assert_eq!(status["replayed_ads"], 0);
         assert_eq!(status["discovery_skipped"], 0);
         assert_eq!(status["discovery_fallback_broadcasts"], 0);
         for room in status["rooms"].as_array().unwrap() {
