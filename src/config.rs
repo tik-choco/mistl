@@ -92,13 +92,15 @@ impl WebConfig {
     }
 }
 
-/// Peer-authentication policy shared by every room protocol (see
-/// `crate::net::peer_auth`).
+/// Shared mistlib transport settings and peer-authentication policy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NetworkConfig {
     /// Allow mistlib to negotiate ICE+QUIC with capable native peers.
     pub ice_quic: bool,
+    /// Explicit WebSocket signaling relays, replacing the public list.
+    /// Read when the process-wide mistlib engine starts.
+    pub signaling_relays: Vec<String>,
     /// did:key identities allowed to be "members" for the modules that
     /// consult `peer_auth::admitted` (e.g. consensus). Empty (the default)
     /// means open: any DID-verified peer is admitted. Applied live by
@@ -110,19 +112,35 @@ impl Default for NetworkConfig {
     fn default() -> Self {
         Self {
             ice_quic: true,
+            signaling_relays: Vec::new(),
             membership_allowlist: Vec::new(),
         }
     }
 }
 
 impl NetworkConfig {
-    /// Validates the allowlist entries (Ed25519 did:key: 56 chars, `z6Mk`
-    /// multibase prefix).
+    /// Validates signaling relay URLs and the membership allowlist.
     pub fn validate(&self) -> Result<()> {
+        self.validate_signaling_relays()?;
         for did in &self.membership_allowlist {
             if did.len() != 56 || !did.starts_with("did:key:z6Mk") {
                 anyhow::bail!(
                     "network.membership_allowlist: {did:?} is not a valid Ed25519 did:key (expected 56 chars starting with \"did:key:z6Mk\")"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_signaling_relays(&self) -> Result<()> {
+        const MAX_RELAYS: usize = 16;
+        if self.signaling_relays.len() > MAX_RELAYS {
+            anyhow::bail!("network.signaling_relays: at most {MAX_RELAYS} entries");
+        }
+        for (index, relay) in self.signaling_relays.iter().enumerate() {
+            if !valid_signaling_relay(relay) {
+                anyhow::bail!(
+                    "network.signaling_relays[{index}]: expected a ws:// or wss:// URL with a host, without credentials or a fragment"
                 );
             }
         }
@@ -137,6 +155,26 @@ impl NetworkConfig {
             Some(self.membership_allowlist.clone())
         });
     }
+}
+
+/// Syntax only; parsing a relay URL must not involve DNS or a connection.
+pub(crate) fn valid_signaling_relay(relay: &str) -> bool {
+    let Some(authority) = relay
+        .strip_prefix("ws://")
+        .or_else(|| relay.strip_prefix("wss://"))
+        .and_then(|rest| rest.split(['/', '?', '#']).next())
+    else {
+        return false;
+    };
+    !authority.is_empty()
+        && !authority.contains('@')
+        && relay.len() <= 2048
+        && !relay.contains(char::is_whitespace)
+        && !relay.contains('\\')
+        && !relay.contains(char::is_control)
+        && url::Url::parse(relay).is_ok_and(|url| {
+            url.host().is_some() && url.port() != Some(0) && url.fragment().is_none()
+        })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1739,6 +1777,9 @@ pub fn set_by_path(config: &Config, path: &str, value: serde_json::Value) -> Res
 pub fn applies_when(path: &str) -> &'static str {
     match path {
         "ui.enabled" | "ui.listen" | "network.ice_quic" => "daemon restart",
+        // Signaling relays redirect outbound connections and are read once
+        // per engine lifetime; use the idle-only restart path, local-only.
+        "network.signaling_relays" => "auto restart",
         path if path.starts_with("escrow.") => "auto restart",
         // The web host is a process-lifetime OnceCell (state, room, port).
         "web.enabled" | "web.listen" => "auto restart",
@@ -1877,6 +1918,7 @@ impl Config {
             }
         }
         let mut config: Self = tree.try_into()?;
+        config.network.validate_signaling_relays()?;
         config.escrow.validate()?;
         config.web.validate()?;
         config.ai.discard_invalid_options();
@@ -3778,6 +3820,45 @@ mod tests {
             );
         }
         assert!(Config::default().network.membership_allowlist.is_empty());
+    }
+
+    #[test]
+    fn signaling_relays_default_empty_and_round_trip() {
+        let (old, _) = Config::parse_loaded("[network]\nice_quic = true").unwrap();
+        assert!(old.network.signaling_relays.is_empty());
+        let relays = ["ws://192.0.2.1:7447", "wss://relay.example/nostr"];
+        let updated = set_by_path(&old, "network.signaling_relays", json!(relays)).unwrap();
+        assert_eq!(updated.network.signaling_relays, relays);
+        let (loaded, _) = Config::parse_loaded(&toml::to_string(&updated).unwrap()).unwrap();
+        assert_eq!(loaded.network.signaling_relays, relays);
+        assert_eq!(applies_when("network.signaling_relays"), "auto restart");
+    }
+
+    #[test]
+    fn signaling_relays_reject_invalid_urls_and_excess_entries() {
+        let config = Config::default();
+        for bad in [
+            "",
+            "https://relay.example",
+            "ws://",
+            "ws:///relay.example",
+            "ws://relay.example:99999",
+            "ws://relay.example:0",
+            "ws://relay.example/with space",
+            "wss://relay.example/#fragment",
+            "wss://user:password@relay.example",
+        ] {
+            assert!(
+                set_by_path(&config, "network.signaling_relays", json!([bad])).is_err(),
+                "{bad}"
+            );
+            let text = format!("[network]\nsignaling_relays = [{bad:?}]");
+            assert!(Config::parse_loaded(&text).is_err(), "{bad}");
+        }
+        let mut relays = vec!["ws://127.0.0.1:7447"; 16];
+        assert!(set_by_path(&config, "network.signaling_relays", json!(relays)).is_ok());
+        relays.push("wss://relay.example");
+        assert!(set_by_path(&config, "network.signaling_relays", json!(relays)).is_err());
     }
 
     #[test]

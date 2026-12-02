@@ -32,6 +32,7 @@ use serde_json::json;
 use tokio::sync::{Mutex, OnceCell};
 use tracing::warn;
 
+use crate::config::{Config, NostrConfig, valid_signaling_relay};
 use crate::daemon::AppState;
 
 pub mod peer_auth;
@@ -478,20 +479,80 @@ unsafe extern "C" fn dispatch_room_event(
 /// keyframe requests).
 const MEDIA_NOTICE_QUEUE: usize = 256;
 
+/// The embedded relay's client address. Wildcard binds also accept
+/// loopback connections; a specific interface bind must use that interface.
+/// A fixed port is required since the engine config is built before joining.
+fn embedded_signaling_relay(config: &NostrConfig) -> Option<String> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+    if !config.enabled {
+        return None;
+    }
+    let scheme = if config.tls { "wss" } else { "ws" };
+    let listen = if let Ok(addr) = config.listen.parse::<SocketAddr>() {
+        let ip = match addr.ip() {
+            IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+            ip => ip,
+        };
+        SocketAddr::new(ip, addr.port()).to_string()
+    } else {
+        // Hostname binds are supported by the relay as well. Do not resolve
+        // them here, and require a port rather than a URL path or query.
+        let (host, port) = config.listen.rsplit_once(':')?;
+        if host.contains(['/', '?', '#']) || port.parse::<u16>().ok()? == 0 {
+            return None;
+        }
+        config.listen.clone()
+    };
+    let relay = format!("{scheme}://{listen}");
+    valid_signaling_relay(&relay).then_some(relay)
+}
+
 // Partial configs use mistlib's flat spelling for webrtc.iceQuic.
-fn engine_config(ice_quic: bool) -> String {
-    json!({
-        "webrtcIceQuic": ice_quic,
+fn engine_config(config: &Config) -> String {
+    use mistlib_core::config::DEFAULT_NOSTR_RELAY_LIST_URL;
+    use mistlib_core::signaling::nostr::is_local_relay;
+
+    let mut relays = Vec::new();
+    if let Some(relay) = embedded_signaling_relay(&config.nostr) {
+        relays.push(relay);
+    }
+    for relay in &config.network.signaling_relays {
+        if !relays.contains(relay) {
+            relays.push(relay.clone());
+        }
+    }
+
+    // With no seeds, preserve local-first signaling and the embedded relay's
+    // public bridge. Explicit seeds must not be skipped on local success:
+    // plain Nostr mode attempts all configured relays instead.
+    let mode = if config.network.signaling_relays.is_empty()
+        && relays.iter().all(|relay| is_local_relay(relay))
+    {
+        "nostr_auto"
+    } else {
+        "nostr"
+    };
+    let mut value = json!({
+        "webrtcIceQuic": config.network.ice_quic,
         "signaling": {
-            "mode": "nostr_auto",
+            "mode": mode,
             "nostr": {
-                "relays": [],
+                "relays": relays,
                 "inviteSalt": MIST_INVITE_SALT,
                 "inviteCode": MIST_INVITE_CODE,
             }
         }
-    })
-    .to_string()
+    });
+    // mistlib only implies the default list URL with an empty inline list.
+    // Keep it as a fallback for an embedded relay, but intentionally omit
+    // it for explicit seeds: plain Nostr waits for the fetch before dialing,
+    // and the fetch timeout would exceed mistl's room-join deadline.
+    if !relays.is_empty() && config.network.signaling_relays.is_empty() {
+        value["signaling"]["nostr"]["relayListUrl"] = json!(DEFAULT_NOSTR_RELAY_LIST_URL);
+    }
+    value.to_string()
 }
 
 /// One-time process-wide setup: identity load, engine init, media-track
@@ -503,7 +564,11 @@ async fn start_engine(state: &Arc<AppState>) -> Result<Arc<Engine>> {
         .context("net: loading identity")?;
     let node_id = identity.node_id();
 
-    let config_json = engine_config(state.config().network.ice_quic);
+    let config = state.config();
+    if config.nostr.enabled && embedded_signaling_relay(&config.nostr).is_none() {
+        warn!("net: embedded signaling relay needs a valid listen address with a nonzero port");
+    }
+    let config_json = engine_config(&config);
 
     // mistlib's sync app entry points block_on its internal runtime, which
     // panics on a tokio worker thread -- run them on a blocking thread.
@@ -512,7 +577,7 @@ async fn start_engine(state: &Arc<AppState>) -> Result<Arc<Engine>> {
         tokio::task::spawn_blocking(move || {
             if !mistlib::app::init_with_config(node_id.clone(), config_json.as_bytes()) {
                 warn!(
-                    "net: init_with_config rejected the default signaling config; falling back to init()"
+                    "net: init_with_config rejected the signaling config; falling back to init()"
                 );
                 mistlib::app::init(node_id, String::new());
             }
@@ -727,9 +792,82 @@ mod room_tests {
     #[test]
     fn partial_engine_config_preserves_ice_quic_opt_out() {
         for enabled in [false, true] {
+            let mut app = Config::default();
+            app.network.ice_quic = enabled;
             let mut config = mistlib_core::config::Config::new_default();
-            config.update_from_json(&engine_config(enabled)).unwrap();
+            config.update_from_json(&engine_config(&app)).unwrap();
             assert_eq!(config.webrtc.ice_quic, enabled);
+        }
+    }
+
+    #[test]
+    fn signaling_config_maps_inline_relays_and_optional_default_list() {
+        use mistlib_core::config::{DEFAULT_NOSTR_RELAY_LIST_URL, SignalingMode};
+
+        for (embedded, seeds, expected_mode, expected_relays, expected_list_url) in [
+            (false, vec![], SignalingMode::NostrAuto, vec![], None),
+            (
+                true,
+                vec![],
+                SignalingMode::NostrAuto,
+                vec!["ws://127.0.0.1:7447"],
+                Some(DEFAULT_NOSTR_RELAY_LIST_URL),
+            ),
+            (
+                false,
+                vec!["wss://relay.example/nostr"],
+                SignalingMode::Nostr,
+                vec!["wss://relay.example/nostr"],
+                None,
+            ),
+            (
+                true,
+                vec!["wss://relay.example/nostr", "ws://127.0.0.1:7447"],
+                SignalingMode::Nostr,
+                vec!["ws://127.0.0.1:7447", "wss://relay.example/nostr"],
+                None,
+            ),
+        ] {
+            let mut app = Config::default();
+            app.nostr.enabled = embedded;
+            app.network.signaling_relays = seeds.into_iter().map(str::to_owned).collect();
+            app.network.validate().unwrap();
+
+            let mut config = mistlib_core::config::Config::new_default();
+            config.update_from_json(&engine_config(&app)).unwrap();
+            assert_eq!(config.signaling.mode, expected_mode);
+            let nostr = config.signaling.nostr.unwrap();
+            assert_eq!(nostr.relays, expected_relays);
+            assert_eq!(nostr.relay_list_url.as_deref(), expected_list_url);
+            assert_eq!(
+                nostr.effective_relay_list_url(),
+                if app.network.signaling_relays.is_empty() {
+                    Some(DEFAULT_NOSTR_RELAY_LIST_URL)
+                } else {
+                    None
+                }
+            );
+            assert_eq!(nostr.invite_salt, MIST_INVITE_SALT);
+            assert_eq!(nostr.invite_code, MIST_INVITE_CODE);
+        }
+    }
+
+    #[test]
+    fn embedded_signaling_relay_uses_configured_address_and_scheme() {
+        for (listen, tls, expected) in [
+            ("0.0.0.0:8123", false, "ws://127.0.0.1:8123"),
+            ("[::]:8124", true, "wss://[::1]:8124"),
+            ("127.0.0.2:9000", true, "wss://127.0.0.2:9000"),
+            ("localhost:7448", false, "ws://localhost:7448"),
+            ("192.0.2.1:7449", false, "ws://192.0.2.1:7449"),
+        ] {
+            let nostr = NostrConfig {
+                enabled: true,
+                listen: listen.into(),
+                tls,
+                ..Default::default()
+            };
+            assert_eq!(embedded_signaling_relay(&nostr).as_deref(), Some(expected));
         }
     }
 

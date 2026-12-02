@@ -38,6 +38,9 @@ cascade = true                               # cascade distribution across relay
 enabled = false                              # join configured tc-chat rooms at daemon start (requires restart)
 rooms = []                                   # tc-chat room(s) to relay (requires restart)
 
+[network]
+signaling_relays = []                        # override public signaling list with up to 16 ws:// or wss:// URLs
+
 [nostr]
 enabled = false                              # start the relay with the daemon
 listen = "127.0.0.1:7447"                    # loopback by default
@@ -163,8 +166,22 @@ upstreams = ["wss://relay.example.com"]
 upstream_filters = ['{"kinds":[1],"authors":["<hex>"]}']
 ```
 
+With `nostr.enabled = true`, mistl includes the embedded relay's configured address
+in signaling at engine startup (wildcard listens use loopback; use a fixed port
+and a client-trusted certificate for TLS). It can therefore bootstrap locally
+without fetching the public relay list when the address is loopback. Without
+explicit seeds, mistlib retains its `nostr_auto` local-first policy for loopback
+binds and falls back to the public list; specific non-loopback binds are tried
+alongside that list.
+
+Set `network.signaling_relays` to up to 16 `ws://` or `wss://` seed URLs
+(no credentials or fragments) to replace the fetched public list for mistlib
+clients. Seeds and the enabled embedded relay are all attempted without a
+list fetch; the relay's own signaling bridge is unchanged. A change through
+local Settings/CLI schedules an idle-only daemon restart.
+
 The signaling bridge is enabled by default. With `nostr_auto`, mistlib prefers
-its local relay at `ws://localhost:7447` when available, so the gateway must
+its local relay when available, so the gateway must
 bridge signaling to external relays for peers on other machines to discover
 each other. It mirrors the cluster clients' signaling subscriptions using merged
 filters, rather than subscribing to every signaling event, and publishes only
@@ -177,11 +194,10 @@ signaling subscriptions when the bridge is enabled, and remain open according
 to their upstream settings even when there is no signaling interest. Configure
 the bridge on each relay that may become a gateway.
 
-Set `signaling_bridge = false` to disable the bridge. This does not change
-mistlib's local-first behavior: if a relay still listens on port 7447, mistlib
-continues to use it, and cross-machine signaling needs another bridge. When no
-local relay is reachable (for example, the relay on port 7447 is stopped),
-mistlib can instead use the public relays directly.
+Set `signaling_bridge = false` to disable the bridge. Without explicit
+signaling seeds, this does not change mistlib's local-first behavior:
+cross-machine signaling from a loopback relay needs another bridge. When no
+local relay is reachable, mistlib can instead use the public relays directly.
 
 `upstreams`, `upstream_filters`, `upstream_publish`, `signaling_bridge`,
 `bridge_relays`, and `mirror_kinds` cannot be changed from a remote dashboard
