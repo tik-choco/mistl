@@ -401,7 +401,9 @@ impl SessionContext {
                         "peer must allow this connection first"
                     );
                     ensure!(
-                        node.forwards.iter().any(|f| f["target"] == target
+                        node.forwards.iter().any(|f| f["target"]
+                            .as_str()
+                            .is_some_and(|advertised| advertised_matches(advertised, &target))
                             && f["proto"] == proto
                             && f["direction"] == "serve"),
                         "published service is no longer available"
@@ -599,6 +601,21 @@ impl SessionContext {
     }
 }
 
+/// A peer advertises its served targets as written locally: unscoped
+/// (`tcp:22`, e.g. from `tunnel serve`) or already scoped to itself. A connect
+/// request always carries the node scope (`tcp:22@<peer>`), so an unscoped
+/// advertisement matches when scoped to the peer it came from.
+fn advertised_matches(advertised: &str, requested: &str) -> bool {
+    if advertised == requested {
+        return true;
+    }
+    let (base, peer) = super::forward_args::split_node_scope(requested);
+    match (super::forward_args::split_node_scope(advertised), peer) {
+        ((adv_base, None), Some(_)) => adv_base == base,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -623,6 +640,15 @@ pub(crate) mod tests {
         };
         *ctx.manager.graph().path.write().await = Some(dir.join("graph.json"));
         (ctx, dir)
+    }
+
+    #[test]
+    fn unscoped_advertised_service_matches_node_scoped_request() {
+        assert!(super::advertised_matches("tcp:22", "tcp:22@node-b"));
+        assert!(super::advertised_matches("tcp:22@node-b", "tcp:22@node-b"));
+        assert!(!super::advertised_matches("tcp:22@node-c", "tcp:22@node-b"));
+        assert!(!super::advertised_matches("tcp:2222", "tcp:22@node-b"));
+        assert!(!super::advertised_matches("tcp:22", "tcp:23@node-b"));
     }
 
     #[tokio::test]

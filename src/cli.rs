@@ -2243,12 +2243,18 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 request("tunnel.start", json!({}))?;
                 for f in &forwards {
                     let (proto, listen_port, target) = forward_args::parse_connect_forward(f);
+                    // Record the loopback address the listener binds by default.
+                    let addr = if listen_port > 0 {
+                        format!("127.0.0.1:{listen_port}")
+                    } else {
+                        String::new()
+                    };
                     request(
                         "tunnel.forward.add",
                         json!({
                             "direction": "connect",
                             "proto": proto,
-                            "addr": "",
+                            "addr": addr,
                             "listen_port": listen_port,
                             "target": target,
                         }),
