@@ -65,6 +65,51 @@ static REGISTER: Once = Once::new();
 static CURRENT: RwLock<Option<Arc<Inner>>> = RwLock::new(None);
 static LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Independent room duties, currently all assigned to the advisory Raft leader.
+#[derive(Clone, Copy)]
+enum ClusterRole {
+    /// Connect to and publish via external relays.
+    UpstreamGateway,
+    /// Issue sequence numbers and handle sequence gap repair.
+    Sequencer,
+    /// Distribute events on the legacy forwarding path.
+    Forwarder,
+    /// Receive peer wants and aggregate mirrored interest.
+    WantAggregator,
+    /// Collect on election and serve as the preferred history sync peer.
+    SyncCoordinator,
+    /// Eligible for the larger inbound event budget.
+    HighRateSender,
+}
+
+/// Resolve roles against one election snapshot. T is either a borrowed node
+/// ID (room state) or an owned one (a live consensus read).
+#[derive(Clone, Copy)]
+struct RoleAssignment<T> {
+    leader: Option<T>,
+}
+
+impl<T: AsRef<str>> RoleAssignment<T> {
+    fn new(leader: Option<T>) -> Self {
+        Self { leader }
+    }
+
+    fn holder(self, role: ClusterRole) -> Option<T> {
+        match role {
+            ClusterRole::UpstreamGateway
+            | ClusterRole::Sequencer
+            | ClusterRole::Forwarder
+            | ClusterRole::WantAggregator
+            | ClusterRole::SyncCoordinator
+            | ClusterRole::HighRateSender => self.leader,
+        }
+    }
+
+    fn holds(self, role: ClusterRole, node_id: &str) -> bool {
+        self.holder(role).as_ref().map(AsRef::as_ref) == Some(node_id)
+    }
+}
+
 #[derive(Debug)]
 enum Wire {
     Want(Vec<Filter>),
@@ -440,18 +485,18 @@ impl AdCache {
 }
 
 struct SentInterest {
-    leader: String,
+    aggregator: String,
     filters: Arc<Vec<Filter>>,
     at: Instant,
 }
 
 fn should_send_interest(
     last: Option<&SentInterest>,
-    leader: &str,
+    aggregator: &str,
     filters: &[Filter],
     now: Instant,
 ) -> bool {
-    let previous = last.filter(|last| last.leader == leader);
+    let previous = last.filter(|last| last.aggregator == aggregator);
     if filters.is_empty() {
         return previous.is_some_and(|last| !last.filters.is_empty());
     }
@@ -472,19 +517,19 @@ fn event_envelope(value: Value) -> Option<Vec<u8>> {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Route {
-    Sequence,
+    Distribute,
     Forward(String),
     Broadcast,
     Origin(Vec<String>),
     Skip,
 }
 
-fn route(leader: Option<&str>, self_id: &str, room: &str, origin: &Origin) -> Route {
+fn route(forwarder: Option<&str>, self_id: &str, room: &str, origin: &Origin) -> Route {
     if matches!(origin, Origin::MeshDelivery { room: source, .. } if source == room) {
         return Route::Skip;
     }
-    match leader {
-        Some(peer) if peer == self_id => Route::Sequence,
+    match forwarder {
+        Some(peer) if peer == self_id => Route::Distribute,
         Some(peer) => {
             if matches!(origin, Origin::Mesh { room: source, peer: sender } if source == room && sender == peer)
             {
@@ -554,8 +599,8 @@ impl Sequencer {
         Some(bytes)
     }
 
-    fn fetch(&self, leading: bool, epoch: &str, from: u64) -> Vec<Vec<u8>> {
-        if leading && epoch == self.epoch {
+    fn fetch(&self, sequencing: bool, epoch: &str, from: u64) -> Vec<Vec<u8>> {
+        if sequencing && epoch == self.epoch {
             self.ring.fetch(from)
         } else {
             Vec::new()
@@ -659,7 +704,7 @@ struct RoomState {
     delivery: [RoomDelivery; 2],
 }
 
-enum LeaderSend {
+enum ForwardSend {
     Broadcast {
         bytes: Vec<u8>,
         fallback: bool,
@@ -672,14 +717,23 @@ enum LeaderSend {
 }
 
 impl RoomState {
+    // Use the room's cached election snapshot while holding the cluster lock.
+    fn roles(&self) -> RoleAssignment<&str> {
+        RoleAssignment::new(self.leader.as_deref())
+    }
+
     fn update(&mut self, leader: Option<String>, self_id: &str, now: u64) -> bool {
         let previous_seen = self.leader_seen_at;
-        if leader.is_some() {
+        if RoleAssignment::new(leader.as_deref())
+            .holder(ClusterRole::Sequencer)
+            .is_some()
+        {
             self.leader_seen_at = Some(now);
         }
         if self.leader == leader {
             return false;
         }
+        // For now all roles change together on an election transition.
         self.catch_up = Some(previous_seen.unwrap_or(now).saturating_sub(CATCH_UP_MARGIN));
         self.interest_sent = None;
         // Reports are room-wide, not tied to the elected leader. Force a
@@ -692,10 +746,12 @@ impl RoomState {
         }
         self.leader = leader;
         self.tracker = Tracker::default();
-        let leading = self.leader.as_deref() == Some(self_id);
-        self.sequencer = leading.then(Sequencer::new);
-        self.aggregate = leading;
-        leading
+        let roles = self.roles();
+        let sequencing = roles.holds(ClusterRole::Sequencer, self_id);
+        let aggregate = roles.holds(ClusterRole::SyncCoordinator, self_id);
+        self.sequencer = sequencing.then(Sequencer::new);
+        self.aggregate = aggregate;
+        sequencing
     }
 
     fn receive_delivery(
@@ -738,8 +794,8 @@ impl RoomState {
         replay
     }
 
-    /// None means use the existing leader path. Only an admitted, fully
-    /// reported room with a known leader can skip that path.
+    /// None means use the existing forwarding path. Only an admitted, fully
+    /// reported room with a known forwarder can skip that path.
     fn origin_send(
         &self,
         event: &Event,
@@ -748,10 +804,12 @@ impl RoomState {
         now: Instant,
     ) -> Option<Vec<String>> {
         let kind = DeliveryKind::of(event.kind)?;
-        let leader = self.leader.as_deref()?;
-        if leader != self_id && !peers.iter().any(|peer| peer == leader) {
+        let roles = self.roles();
+        let forwarder = roles.holder(ClusterRole::Forwarder)?;
+        if forwarder != self_id && !peers.iter().any(|peer| peer == forwarder) {
             return None;
         }
+        let gateway = roles.holder(ClusterRole::UpstreamGateway);
         let reports = &self.delivery[kind as usize].peers;
         let mut selected = Vec::new();
         for peer in peers {
@@ -759,22 +817,26 @@ impl RoomState {
             if now >= report.expires || !report.caps.origin {
                 return None;
             }
-            if report.interest.matches(event) || (peer == leader && report.caps.publish) {
+            if report.interest.matches(event)
+                || (gateway == Some(peer.as_str()) && report.caps.publish)
+            {
                 selected.push(peer.clone());
             }
         }
         Some(selected)
     }
 
-    fn leader_send(
+    fn forward_send(
         &mut self,
         event: &Event,
         peers: Vec<String>,
         now: Instant,
-    ) -> Option<LeaderSend> {
-        let sequence = self.sequencer.as_mut()?;
+    ) -> Option<ForwardSend> {
         let Some(kind) = DeliveryKind::of(event.kind) else {
-            return Some(LeaderSend::Broadcast {
+            // Stored events still combine forwarding with sequencing. Routed
+            // events below do not need the sequence state.
+            let sequence = self.sequencer.as_mut()?;
+            return Some(ForwardSend::Broadcast {
                 bytes: sequence.issue(event)?,
                 fallback: false,
             });
@@ -796,12 +858,12 @@ impl RoomState {
         if skipped == 0 {
             // No selective benefit: keep the efficient room broadcast,
             // including old relays and peers still advertising interest.
-            Some(LeaderSend::Broadcast {
+            Some(ForwardSend::Broadcast {
                 bytes,
                 fallback: true,
             })
         } else {
-            Some(LeaderSend::Routed {
+            Some(ForwardSend::Routed {
                 bytes,
                 peers,
                 skipped,
@@ -811,13 +873,13 @@ impl RoomState {
 
     fn on_seq(
         &mut self,
-        leader: Option<&str>,
+        sequencer: Option<&str>,
         from: &str,
         epoch: &str,
         n: u64,
         now: Instant,
     ) -> TrackerAction {
-        if leader == Some(from) {
+        if sequencer == Some(from) {
             self.tracker.on_seq(epoch, n, now)
         } else {
             TrackerAction::None
@@ -924,7 +986,7 @@ impl Bucket {
 
 struct PeerRate {
     events: Bucket,
-    leader_events: Bucket,
+    high_rate_events: Bucket,
     syncs: Bucket,
     last: Instant,
 }
@@ -942,7 +1004,7 @@ impl Rates {
         key: &Peer,
         count: usize,
         sync: bool,
-        leader: bool,
+        high_rate_sender: bool,
         now: Instant,
     ) -> bool {
         if !self.0.contains_key(key) && self.0.len() >= MAX_PEERS {
@@ -954,15 +1016,15 @@ impl Rates {
         }
         let rate = self.0.entry(key.clone()).or_insert_with(|| PeerRate {
             events: Bucket::new(2000.0, now),
-            leader_events: Bucket::new(16000.0, now),
+            high_rate_events: Bucket::new(16000.0, now),
             syncs: Bucket::new(3.0, now),
             last: now,
         });
         rate.last = now;
         if sync {
             rate.syncs.take(count, 3.0, 0.1, now)
-        } else if leader {
-            rate.leader_events.take(count, 16000.0, 1600.0, now)
+        } else if high_rate_sender {
+            rate.high_rate_events.take(count, 16000.0, 1600.0, now)
         } else {
             rate.events.take(count, 2000.0, 200.0, now)
         }
@@ -1118,14 +1180,19 @@ impl Inner {
             .and_then(|consensus| consensus.leader())
     }
 
+    // Live election snapshot, for decisions that already read consensus.
+    fn roles(&self, room: &str) -> RoleAssignment<String> {
+        RoleAssignment::new(self.leader(room))
+    }
+
     fn refresh_room(&self, room: &str) {
         self.update_room(room, self.leader(room));
         self.gateway.send_if_modified(|gateway| {
             let value = self.active.load(Ordering::Acquire)
-                && self
-                    .consensus
-                    .values()
-                    .any(|consensus| consensus.leader().as_deref() == Some(self.node_id.as_str()));
+                && self.consensus.values().any(|consensus| {
+                    RoleAssignment::new(consensus.leader())
+                        .holds(ClusterRole::UpstreamGateway, &self.node_id)
+                });
             if *gateway == value {
                 false
             } else {
@@ -1140,7 +1207,10 @@ impl Inner {
         if let Some(state) = cluster.get_mut(room) {
             let changed = state.leader != leader;
             state.update(leader, &self.node_id, now_secs());
-            if state.leader.as_deref() != Some(self.node_id.as_str()) {
+            if !state
+                .roles()
+                .holds(ClusterRole::WantAggregator, &self.node_id)
+            {
                 self.clear_peer_interest(room, state);
             }
             if changed {
@@ -1180,7 +1250,8 @@ impl Inner {
         };
         // Legacy peers only expect delivery from the leader. A capable
         // peer can receive replay directly from any relay in the room.
-        let replay_allowed = caps.origin || state.leader.as_deref() == Some(self.node_id.as_str());
+        let replay_allowed =
+            caps.origin || state.roles().holds(ClusterRole::Forwarder, &self.node_id);
         state
             .receive_delivery(
                 kind,
@@ -1231,7 +1302,11 @@ impl Inner {
         let Some(state) = cluster.get_mut(room) else {
             return;
         };
-        if !self.running_in(room) || state.leader.as_deref() != Some(self.node_id.as_str()) {
+        if !self.running_in(room)
+            || !state
+                .roles()
+                .holds(ClusterRole::WantAggregator, &self.node_id)
+        {
             return;
         }
         let nonempty = filters
@@ -1361,7 +1436,12 @@ impl Inner {
                 return Route::Origin(selected);
             }
         }
-        route(state.leader.as_deref(), &self.node_id, room, origin)
+        route(
+            state.roles().holder(ClusterRole::Forwarder),
+            &self.node_id,
+            room,
+            origin,
+        )
     }
 
     fn delivery_report(&self, local: Arc<DeliveryInterest>) -> Arc<DeliveryInterest> {
@@ -1405,7 +1485,7 @@ impl Inner {
             &(room.to_string(), from.to_string()),
             1,
             false,
-            self.leader(room).as_deref() == Some(from),
+            self.roles(room).holds(ClusterRole::HighRateSender, from),
             Instant::now(),
         )
     }
@@ -1451,8 +1531,11 @@ impl Inner {
                     let mut cluster = self.cluster.lock().expect("nostr mesh cluster poisoned");
                     match cluster.get_mut(room) {
                         Some(state) => {
-                            let leader = state.leader.clone();
-                            state.on_seq(leader.as_deref(), from, &epoch, n, now)
+                            let sequencer = state
+                                .roles()
+                                .holder(ClusterRole::Sequencer)
+                                .map(str::to_string);
+                            state.on_seq(sequencer.as_deref(), from, &epoch, n, now)
                         }
                         _ => TrackerAction::None,
                     }
@@ -1473,7 +1556,9 @@ impl Inner {
                 }
             }
             Wire::Fetch { epoch, from: first } => {
-                if self.leader(room).as_deref() != Some(self.node_id.as_str())
+                if !self
+                    .roles(room)
+                    .holds(ClusterRole::Sequencer, &self.node_id)
                     || !self
                         .rates
                         .lock()
@@ -1489,7 +1574,8 @@ impl Inner {
                     .and_then(|state| state.sequencer.as_ref())
                     .map(|sequence| {
                         sequence.fetch(
-                            self.leader(room).as_deref() == Some(self.node_id.as_str()),
+                            self.roles(room)
+                                .holds(ClusterRole::Sequencer, &self.node_id),
                             &epoch,
                             first,
                         )
@@ -1756,15 +1842,15 @@ async fn broadcast(inner: Arc<Inner>, mut outbound: mpsc::Receiver<Fresh>) {
                 Vec::new()
             };
             let total = peers.len();
-            let (decision, leader_send) = {
+            let (decision, forward_send) = {
                 let mut cluster = inner.cluster.lock().expect("nostr mesh cluster poisoned");
                 let Some(state) = cluster.get_mut(room) else {
                     continue;
                 };
                 let now = Instant::now();
                 let decision = inner.plan_route(state, room, &event, &origin, &peers, now);
-                let send = if decision == Route::Sequence {
-                    state.leader_send(&event, peers, now)
+                let send = if decision == Route::Distribute {
+                    state.forward_send(&event, peers, now)
                 } else {
                     None
                 };
@@ -1811,9 +1897,9 @@ async fn broadcast(inner: Arc<Inner>, mut outbound: mpsc::Receiver<Fresh>) {
                     inner.origin_fallback.fetch_add(1, Ordering::Relaxed);
                     (Some(bytes), true)
                 }
-                Route::Sequence => match leader_send {
-                    Some(LeaderSend::Broadcast { bytes, fallback }) => (Some(bytes), fallback),
-                    Some(LeaderSend::Routed {
+                Route::Distribute => match forward_send {
+                    Some(ForwardSend::Broadcast { bytes, fallback }) => (Some(bytes), fallback),
+                    Some(ForwardSend::Routed {
                         bytes,
                         peers,
                         skipped,
@@ -1920,7 +2006,7 @@ async fn report_delivery(inner: Arc<Inner>, kind: DeliveryKind) {
                     .collect::<Vec<_>>();
                 // The legacy fallback depends on the leader learning the
                 // report too; send to it first when it is remote.
-                pending.sort_by_key(|peer| state.leader.as_deref() != Some(peer.as_str()));
+                pending.sort_by_key(|peer| !state.roles().holds(ClusterRole::Forwarder, peer));
                 pending
             };
             for peer in pending {
@@ -2001,23 +2087,32 @@ async fn report_interest(inner: Arc<Inner>) {
         let mut encoded = None;
         for room in &inner.rooms {
             inner.refresh_room(room);
-            let leader = {
+            let aggregator = {
                 let cluster = inner.cluster.lock().expect("nostr mesh cluster poisoned");
                 let Some(state) = cluster.get(room) else {
                     continue;
                 };
-                let Some(leader) = state.leader.as_deref().filter(|id| *id != inner.node_id) else {
+                let Some(aggregator) = state
+                    .roles()
+                    .holder(ClusterRole::WantAggregator)
+                    .filter(|id| *id != inner.node_id)
+                else {
                     continue;
                 };
                 // A new leader learns our current interest even during a burst.
                 if (debouncing && !(leadership_changed && state.interest_sent.is_none()))
-                    || !should_send_interest(state.interest_sent.as_ref(), leader, &filters, now)
+                    || !should_send_interest(
+                        state.interest_sent.as_ref(),
+                        aggregator,
+                        &filters,
+                        now,
+                    )
                 {
                     continue;
                 }
-                leader.to_string()
+                aggregator.to_string()
             };
-            if !admitted(room, &leader) {
+            if !admitted(room, &aggregator) {
                 continue;
             }
             let Some(bytes) = encoded.get_or_insert_with(|| want_bytes(&filters)).as_ref() else {
@@ -2027,17 +2122,19 @@ async fn report_interest(inner: Arc<Inner>) {
             if matches!(
                 tokio::time::timeout(
                     SEND_TIMEOUT,
-                    crate::net::send_direct(room, &leader, bytes.clone()),
+                    crate::net::send_direct(room, &aggregator, bytes.clone()),
                 )
                 .await,
                 Ok(Ok(()))
             ) {
                 let mut cluster = inner.cluster.lock().expect("nostr mesh cluster poisoned");
                 if let Some(state) = cluster.get_mut(room)
-                    && state.leader.as_deref() == Some(leader.as_str())
+                    && state
+                        .roles()
+                        .holds(ClusterRole::WantAggregator, &aggregator)
                 {
                     state.interest_sent = Some(SentInterest {
-                        leader,
+                        aggregator,
                         filters: filters.clone(),
                         at: Instant::now(),
                     });
@@ -2068,7 +2165,12 @@ async fn synchronize(inner: Arc<Inner>) {
                     state
                         .tracker
                         .expired(now)
-                        .then(|| state.leader.clone())
+                        .then(|| {
+                            state
+                                .roles()
+                                .holder(ClusterRole::Sequencer)
+                                .map(str::to_string)
+                        })
                         .flatten()
                 })
             };
@@ -2097,8 +2199,9 @@ async fn synchronize(inner: Arc<Inner>) {
         for (key, give_up) in joins {
             if admitted(&key.0, &key.1) {
                 let preferred = inner
-                    .leader(&key.0)
-                    .filter(|leader| leader != &inner.node_id && admitted(&key.0, leader));
+                    .roles(&key.0)
+                    .holder(ClusterRole::SyncCoordinator)
+                    .filter(|peer| peer != &inner.node_id && admitted(&key.0, peer));
                 let key = (key.0, preferred.unwrap_or(key.1));
                 if let Some(reply) = inner.begin_sync(key, inner.since(), now) {
                     inner.send(reply).await;
@@ -2119,8 +2222,9 @@ async fn synchronize(inner: Arc<Inner>) {
             let peers = crate::net::peer_auth::verified_peers();
             for room in &inner.rooms {
                 let peer = inner
-                    .leader(room)
-                    .filter(|leader| leader != &inner.node_id && admitted(room, leader))
+                    .roles(room)
+                    .holder(ClusterRole::SyncCoordinator)
+                    .filter(|peer| peer != &inner.node_id && admitted(room, peer))
                     .or_else(|| {
                         peers
                             .iter()
@@ -2351,6 +2455,26 @@ mod tests {
     use crate::config::NostrConfig;
     use DeliveryKind::{Discovery, Signal};
 
+    #[test]
+    fn cluster_roles_follow_the_advisory_leader() {
+        for role in [
+            ClusterRole::UpstreamGateway,
+            ClusterRole::Sequencer,
+            ClusterRole::Forwarder,
+            ClusterRole::WantAggregator,
+            ClusterRole::SyncCoordinator,
+            ClusterRole::HighRateSender,
+        ] {
+            let elected = RoleAssignment::new(Some("elected"));
+            assert_eq!(elected.holder(role), Some("elected"));
+            assert!(elected.holds(role, "elected"));
+            assert!(!elected.holds(role, "other"));
+
+            let unknown = RoleAssignment::<&str>::new(None);
+            assert_eq!(unknown.holder(role), None);
+            assert!(!unknown.holds(role, "elected"));
+        }
+    }
     fn cap_bytes(kind: DeliveryKind, delivery: &DeliveryInterest) -> Vec<u8> {
         super::cap_bytes(
             kind,
@@ -2944,14 +3068,14 @@ mod tests {
             .unwrap()
             .get_mut("room")
             .unwrap()
-            .leader_send(event, peers.clone(), now)
+            .forward_send(event, peers.clone(), now)
             .unwrap();
         let (bytes, recipients) = match plan {
-            LeaderSend::Broadcast { bytes, fallback } => {
+            ForwardSend::Broadcast { bytes, fallback } => {
                 assert!(fallback);
                 (bytes, peers)
             }
-            LeaderSend::Routed {
+            ForwardSend::Routed {
                 bytes,
                 peers: selected,
                 skipped,
@@ -3015,7 +3139,7 @@ mod tests {
         );
         assert_eq!(
             route(Some("x"), "x", "room", &fresh.origin),
-            Route::Sequence
+            Route::Distribute
         );
         assert_eq!(upstream.try_recv().unwrap().id, first.id);
         assert_eq!(leader_live.try_recv().unwrap().id, first.id);
@@ -3179,7 +3303,7 @@ mod tests {
                     peer: "leader".into()
                 }
             ),
-            Route::Sequence
+            Route::Distribute
         );
     }
 
@@ -3392,10 +3516,10 @@ mod tests {
         let mut follower = Tracker::default();
         for (expected, kind) in [(1, 1), (2, 2)] {
             let event = test_event(&[1; 32], 1, kind, vec![], "sequenced");
-            let Some(LeaderSend::Broadcast {
+            let Some(ForwardSend::Broadcast {
                 bytes,
                 fallback: false,
-            }) = leader.leader_send(&event, vec!["other".into()], now)
+            }) = leader.forward_send(&event, vec!["other".into()], now)
             else {
                 panic!("seq expected")
             };
@@ -3415,11 +3539,11 @@ mod tests {
                 signal("target", "scope", "skipped"),
                 discovery("scope", "skipped"),
             ] {
-                let Some(LeaderSend::Routed {
+                let Some(ForwardSend::Routed {
                     peers,
                     skipped: 1,
                     bytes,
-                }) = leader.leader_send(&event, vec!["other".into()], now)
+                }) = leader.forward_send(&event, vec!["other".into()], now)
                 else {
                     panic!("routed expected")
                 };
@@ -3469,8 +3593,8 @@ mod tests {
                 .unwrap()
                 .get_mut("room")
                 .unwrap()
-                .leader_send(&discovery, peers, now),
-            Some(LeaderSend::Broadcast {
+                .forward_send(&discovery, peers, now),
+            Some(ForwardSend::Broadcast {
                 fallback: false,
                 ..
             })
@@ -3986,7 +4110,7 @@ mod tests {
         assert!(!should_send_interest(None, "leader", &[], now));
         assert!(should_send_interest(None, "leader", &filters, now));
         let sent = SentInterest {
-            leader: "leader".into(),
+            aggregator: "leader".into(),
             filters: filters.clone(),
             at: now,
         };
@@ -4018,7 +4142,7 @@ mod tests {
         assert!(should_send_interest(Some(&sent), "leader", &[], now));
         assert!(!should_send_interest(Some(&sent), "new-leader", &[], now));
         let withdrawn = SentInterest {
-            leader: "leader".into(),
+            aggregator: "leader".into(),
             filters: Arc::new(vec![]),
             at: now,
         };
@@ -4172,7 +4296,10 @@ mod tests {
             },
         ];
         for origin in &origins {
-            assert_eq!(route(Some("self"), "self", "room", origin), Route::Sequence);
+            assert_eq!(
+                route(Some("self"), "self", "room", origin),
+                Route::Distribute
+            );
             assert_eq!(
                 route(Some("leader"), "self", "room", origin),
                 Route::Forward("leader".into())
@@ -4188,7 +4315,7 @@ mod tests {
         );
         assert_eq!(
             route(Some("self"), "self", "room", &from_leader),
-            Route::Sequence
+            Route::Distribute
         );
         assert_eq!(
             route(None, "self", "room", &Origin::Client),
