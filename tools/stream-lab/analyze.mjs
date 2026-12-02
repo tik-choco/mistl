@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
@@ -164,12 +164,16 @@ function measureMediaClock(frames, wallSpanMs, expectedFps) {
   };
 }
 
-export function summarizeFrames(frames, { startedAt, expectedFps = 30 } = {}) {
+export function summarizeFrames(frames, { startedAt, expectedFps = 30, continuityEnd, monotonic = false,
+  excludeStartup = true } = {}) {
   const firstFrameAt = frames[0]?.receivedAt ?? null;
-  const startup = measureStartup(frames);
-  const steadyFrames = frames.slice(startup.staleFrames);
+  // Keep wall time for band latency, but use the independent elapsed clock
+  // for sample intervals when the probe supplies one.
+  const timedFrames = monotonic ? frames.map(f => ({ ...f, receivedAt: f.monotonicMs })) : frames;
+  const startup = excludeStartup ? measureStartup(timedFrames) : { staleFrames: 0, jumpFrames: 0 };
+  const steadyFrames = timedFrames.slice(startup.staleFrames);
   const wallSpanMs = steadyFrames.length ? Math.max(0, steadyFrames.at(-1).receivedAt - steadyFrames[0].receivedAt) : 0;
-  const continuity = measureCounterContinuity(steadyFrames, undefined, expectedFps);
+  const continuity = measureCounterContinuity(steadyFrames, continuityEnd, expectedFps);
   const resolution = { distribution: {}, changes: 0 };
   let previousSize;
   let framesIdentified = 0;
@@ -197,6 +201,7 @@ export function summarizeFrames(frames, { startedAt, expectedFps = 30 } = {}) {
     ...continuity,
     wallSpanMs,
     fps: wallSpanMs > 0 ? Math.max(0, continuity.uniqueFrames - 1) * 1000 / wallSpanMs : 0,
+    decodedFps: wallSpanMs > 0 ? Math.max(0, steadyFrames.length - 1) * 1000 / wallSpanMs : 0,
     mediaClock: { firstPts: frames[0]?.ptsTime ?? null, ...measureMediaClock(steadyFrames, wallSpanMs, expectedFps) },
     resolution,
     latencyMs: {
@@ -205,6 +210,81 @@ export function summarizeFrames(frames, { startedAt, expectedFps = 30 } = {}) {
       max: latencies.reduce((max, latency) => max == null ? latency : Math.max(max, latency), null),
     },
   };
+}
+
+// A probe reports a terminal summary even when its source worker is blocked.
+// Do not discard that evidence if it exits nonzero (e.g. no usable frames).
+export function summarizeProbe(jsonl, { startedAt, expectedFps = 30 } = {}) {
+  const records = jsonl.split(/\r?\n/).filter(line => line.trim()).map(line => JSON.parse(line));
+  const summary = records.at(-1);
+  if (summary?.type !== 'summary' || !['mf-rtsp', 'window'].includes(summary.mode)) {
+    throw new Error('Missing terminal live probe summary');
+  }
+  const frames = records.filter(record => record.type === 'frame');
+  const events = records.filter(record => record.type === 'event');
+  const metrics = summarizeFrames(frames, {
+    startedAt, expectedFps, continuityEnd: summary.durationMs, monotonic: true,
+    excludeStartup: summary.mode !== 'window',
+  });
+  const durationSec = summary.durationMs / 1000;
+  // FPS over the complete observation prevents a short buffered burst from
+  // looking like successful real-time playback. Retain the arrival-span FPS.
+  const wallFps = durationSec > 0 ? metrics.uniqueFrames / durationSec : 0;
+  const sampleFreezes = measureCounterContinuity(
+    frames.map((f, counter) => ({ counter, receivedAt: f.monotonicMs })),
+    summary.durationMs, expectedFps,
+  ).freezes;
+  const window = summary.mode === 'window';
+  return {
+    ...metrics,
+    firstSampleMs: summary.firstFrameMs,
+    firstIdentifiedMs: summary.firstIdentifiedMs,
+    firstFrameAt: window ? metrics.firstFrameAt : summary.firstFrameAt,
+    startupMs: (window ? metrics.firstFrameAt : summary.firstFrameAt) != null && startedAt != null
+      ? (window ? metrics.firstFrameAt : summary.firstFrameAt) - startedAt : null,
+    framesDecoded: summary.frames,
+    unidentifiedFrames: summary.unreadable,
+    duplicates: summary.repeats,
+    durationMs: summary.durationMs,
+    wallFps,
+    sampleWallFps: summary.wallFps,
+    decodedFps: window ? summary.fps : metrics.decodedFps,
+    // When no band is readable, MF still has meaningful sample delivery gaps.
+    freezes: !window && metrics.framesIdentified === 0 ? sampleFreezes : metrics.freezes,
+    sampleFreezes: window ? null : sampleFreezes,
+    decodeErrors: { count: summary.errors, samples: events.filter(e => ['error', 'sampleError'].includes(e.event)).slice(0, 10) },
+    bitrateKbps: { mean: null },
+    probeSummary: summary,
+    probeEvents: events,
+  };
+}
+
+export async function analyzeProbe({ probe, url, transport, durationMs, startedAt, expectedFps, outDir,
+  title, roi, lowLatency, bufferSecs }) {
+  const window = title != null;
+  const forcedUrl = window ? null : url.replace(/^rtsp:/, transport === 'udp' ? 'rtspu:' : 'rtspt:');
+  const args = window ? ['window', '--title', title] : ['mf-rtsp', forcedUrl];
+  if (window && roi) args.push('--roi', roi);
+  if (!window && lowLatency) args.push('--low-latency');
+  if (!window && bufferSecs != null) args.push('--buffer-secs', String(bufferSecs));
+  await mkdir(outDir, { recursive: true });
+  const out = join(outDir, 'probe.jsonl');
+  args.push('--duration', String(durationMs / 1000), '--out', out);
+  const child = spawn(probe, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  const stderr = pipeline(child.stderr, createWriteStream(join(outDir, 'probe.stderr.log')));
+  const exited = new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', code => resolve(code ?? 1));
+  });
+  const timer = setTimeout(() => child.kill('SIGKILL'), durationMs + 5000);
+  try {
+    const [probeExit] = await Promise.all([exited, stderr]);
+    const metrics = summarizeProbe(await readFile(out, 'utf8'), { startedAt, expectedFps });
+    return { ...metrics, transport, url: forcedUrl, probeExit };
+  } finally {
+    clearTimeout(timer);
+    if (child.exitCode == null && child.signalCode == null && child.pid) child.kill('SIGKILL');
+  }
 }
 
 export function createFrameReader(onFrame) {
@@ -225,7 +305,29 @@ export function createFrameReader(onFrame) {
 
 const decodeError = /error (?:while )?decod|error submitting packet to decoder|decod\w*.*\berror\b|invalid nal|non-existing pps|no frame!|corrupt decoded frame|could not find ref with poc|concealing \d+ .*errors/i;
 
-export async function analyzeRtsp({ url, transport, durationMs, startedAt, expectedFps = 30, outDir, ffmpeg = 'ffmpeg' }) {
+// WGC includes the native app's non-client frame. Try the measured viewport
+// within the captured frame (DWM can exclude a few invisible resize pixels).
+// Validate the clock as well as the checksum when searching for the bands.
+export function decodeWindowPattern(frame, geometry, receivedAt) {
+  const { outerWidth, outerHeight, innerWidth, innerHeight } = geometry;
+  const insetX = (1 - innerWidth / outerWidth) * WIDTH / 2;
+  const insetY = (1 - innerHeight / outerHeight) * HEIGHT;
+  const bottom = insetX * outerWidth / outerHeight * HEIGHT / WIDTH;
+  const top = Math.max(0, insetY - bottom);
+  for (const dx of [0, -1, 1, -2, 2]) {
+    for (const dy of [0, -1, 1, -2, 2, -3, 3, -4, 4]) {
+      const pattern = decodeBands((x, y) => {
+        const px = Math.max(0, Math.min(WIDTH - 1, Math.round(insetX + dx + x * (1 - 2 * insetX / WIDTH))));
+        const py = Math.max(0, Math.min(HEIGHT - 1, Math.round(top + dy + y * (1 - insetY / HEIGHT))));
+        return frame[py * WIDTH + px];
+      }, WIDTH, HEIGHT);
+      if (pattern && Math.abs(receivedAt - expandClock(pattern.clockLow32, receivedAt)) < 60_000) return pattern;
+    }
+  }
+  return null;
+}
+
+export async function analyzeRtsp({ url, transport, durationMs, startedAt, expectedFps = 30, outDir, ffmpeg = 'ffmpeg', windowGeometry }) {
   if (!Number.isFinite(durationMs) || durationMs <= 0) {
     throw new RangeError('durationMs must be positive and finite');
   }
@@ -235,8 +337,12 @@ export async function analyzeRtsp({ url, transport, durationMs, startedAt, expec
   if (outDir) await mkdir(outDir, { recursive: true });
 
   const inputOptions = ['-fflags', 'nobuffer', '-flags', 'low_delay'];
+  // Native shares publish video only. A relay still advertises audio, so
+  // FFmpeg's usual five-second stream probe wastes most of a short run.
+  if (windowGeometry) inputOptions.push('-analyzeduration', '1000000', '-probesize', '65536');
   if (transport != null) inputOptions.push('-rtsp_transport', transport);
   if (transport === 'udp') inputOptions.push('-max_delay', '0', '-reorder_queue_size', '0');
+  const readerStartedAt = Date.now();
   const child = spawn(ffmpeg, [
     '-hide_banner', '-nostats', '-stdin', '-loglevel', 'repeat+info', ...inputOptions, '-i', url,
     '-map', '0:v:0', '-vf', `showinfo,scale=${WIDTH}:${HEIGHT},format=gray`,
@@ -257,7 +363,9 @@ export async function analyzeRtsp({ url, transport, durationMs, startedAt, expec
   });
   child.stdout.on('data', createFrameReader(frame => {
     const receivedAt = Date.now();
-    const pattern = decodeBands((x, y) => frame[y * WIDTH + x], WIDTH, HEIGHT);
+    const pattern = windowGeometry
+      ? decodeWindowPattern(frame, windowGeometry, receivedAt)
+      : decodeBands((x, y) => frame[y * WIDTH + x], WIDTH, HEIGHT);
     frames.push({ receivedAt, counter: pattern?.counter ?? null, clockLow32: pattern?.clockLow32 ?? null });
   }));
   const lines = createInterface({ input: child.stderr, crlfDelay: Infinity });
@@ -293,9 +401,14 @@ export async function analyzeRtsp({ url, transport, durationMs, startedAt, expec
       await writeFile(join(outDir, 'frames.csv'), csv.join('\n') + '\n');
     }
     const metrics = summarizeFrames(frames, { startedAt, expectedFps });
+    const firstIdentified = frames.find(frame => frame.counter != null);
     return {
       transport, url, durationMs,
       ...metrics,
+      firstSampleMs: metrics.firstFrameAt == null ? null : metrics.firstFrameAt - readerStartedAt,
+      firstIdentifiedMs: firstIdentified ? firstIdentified.receivedAt - readerStartedAt : null,
+      wallFps: metrics.uniqueFrames * 1000 / durationMs,
+      sampleWallFps: metrics.framesDecoded * 1000 / durationMs,
       bitrateKbps: bitratePerSecond(packets, frames[metrics.startup.staleFrames]?.receivedAt, metrics.wallSpanMs),
       decodeErrors,
       ffmpegExit,

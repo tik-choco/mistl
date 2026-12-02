@@ -8,12 +8,90 @@ import {
   analyzeRtsp,
   bitratePerSecond,
   createFrameReader,
+  decodeWindowPattern,
   measureCounterContinuity,
   parseFramecrcSize,
   parseShowinfo,
   percentile,
   summarizeFrames,
+  summarizeProbe,
 } from './analyze.mjs';
+import { encodeBands } from './pattern.mjs';
+
+function probeJsonl(mode, records, summary) {
+  return [...records, { type: 'summary', mode, ...summary }].map(r => JSON.stringify(r)).join('\n');
+}
+
+test('MF JSONL distinguishes a buffered burst from real-time sample delivery and includes the trailing freeze', () => {
+  const startedAt = 1796183760000;
+  const frames = [0, 1, 2, 3].map((counter, i) => ({
+    type: 'frame', mode: 'mf-rtsp', receivedAt: startedAt + 5500 + i,
+    monotonicMs: 5500 + i, ptsTime: i / 30, w: 640, h: 368,
+    counter, clockLow32: (startedAt + i * 33) >>> 0,
+  }));
+  frames.push({ ...frames.at(-1), counter: null, clockLow32: null, monotonicMs: 5510, ptsTime: 1 });
+  const m = summarizeProbe(probeJsonl('mf-rtsp', frames, {
+    durationMs: 10000, firstFrameAt: startedAt + 5500, firstFrameMs: 5500,
+    firstIdentifiedMs: 5500, frames: 5, unreadable: 1, repeats: 0, errors: 0, wallFps: 0.5,
+  }), { startedAt });
+  assert.equal(m.startupMs, 5500);
+  assert.equal(m.firstSampleMs, 5500);
+  assert.equal(m.framesDecoded, 5);
+  assert.equal(m.unidentifiedFrames, 1);
+  assert.equal(m.wallFps, 0.4);
+  assert.equal(m.sampleWallFps, 0.5);
+  assert.equal(m.fps, 300);
+  assert.equal(m.freezes.events, 1);
+  assert.equal(m.freezes.maxMs, 4497);
+  assert.equal(m.mediaClock.jumps, 1);
+  assert.equal(m.latencyMs.p50, 5452);
+});
+
+test('window JSONL counts changed identities, captures and unreadable frames separately using monotonic time', () => {
+  const t = 1796183760000;
+  // Wall clock steps between callbacks; the freeze is based on monotonic time.
+  const frames = [100, 133, 533].map((ms, i) => ({
+    type: 'frame', mode: 'window', receivedAt: t + ms + (i === 2 ? 500 : 0),
+    monotonicMs: ms, ptsTime: null, w: 960, h: 600, counter: i,
+    clockLow32: (t + ms + (i === 2 ? 500 : 0) - 20) >>> 0,
+  }));
+  const m = summarizeProbe(probeJsonl('window', frames, {
+    durationMs: 1000, firstFrameAt: t + 10, firstFrameMs: 10, firstIdentifiedMs: 100,
+    frames: 30, unreadable: 7, repeats: 20, errors: 0, wallFps: 30, fps: 32,
+  }));
+  assert.equal(m.framesDecoded, 30);
+  assert.equal(m.framesIdentified, 3);
+  assert.equal(m.unidentifiedFrames, 7);
+  assert.equal(m.duplicates, 20);
+  assert.equal(m.wallFps, 3);
+  assert.equal(m.sampleWallFps, 30);
+  assert.equal(m.firstFrameAt, t + 100);
+  assert.equal(m.firstIdentifiedMs, 100);
+  assert.equal(m.freezes.events, 2);
+  assert.equal(m.freezes.totalMs, 867);
+  assert.equal(m.mediaClock.rate, null);
+  assert.equal(m.latencyMs.p95, 20);
+  assert.throws(() => summarizeProbe(JSON.stringify(frames[0])), /terminal live probe summary/);
+});
+
+test('native window pattern decoding accounts for non-client app chrome', () => {
+  const frame = Buffer.alloc(320 * 180, 100);
+  const now = Date.now();
+  const bands = encodeBands(12345, now - 100);
+  // 320x180 downscaled window; viewport starts below the title and URL bars.
+  for (const [band, bits] of bands.entries()) {
+    for (const [bit, value] of bits.entries()) {
+      for (let y = 21 + band * 13; y < 21 + (band + 1) * 13; y++) {
+        for (let x = bit * 10; x < (bit + 1) * 10; x++) frame[y * 320 + x] = value ? 255 : 0;
+      }
+    }
+  }
+  const geometry = { outerWidth: 1280, outerHeight: 720, innerWidth: 1264, innerHeight: 625 };
+  assert.deepEqual(decodeWindowPattern(frame, geometry, now), {
+    counter: 12345, clockLow32: (now - 100) >>> 0,
+  });
+  assert.equal(decodeWindowPattern(Buffer.alloc(frame.length), geometry, now), null);
+});
 
 function csvFrames(rows) {
   return rows.trim().split('\n').map(row => {

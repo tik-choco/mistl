@@ -5,10 +5,10 @@
 //! - `"native"` (default): in-process capture and encode, no external
 //!   tools. `native.rs` grabs BGRA frames off the primary monitor with
 //!   Windows Graphics Capture (the `windows-capture` crate), converts them
-//!   to I420, encodes with OpenH264, and hands the resulting Annex-B access
-//!   units directly to the RTSP server below -- mirroring mistlink's Go
-//!   pipeline (GDI capture + OpenH264 via `pion/mediadevices`), but without
-//!   MPEG-TS or a UDP hop in between. Windows-only; `stream.start` returns a
+//!   to NV12 for hardware Media Foundation encoding or I420 for OpenH264
+//!   (selected by `stream.encoder`), and hands Annex-B access units directly
+//!   to the RTSP server without an MPEG-TS/UDP hop. Windows-only;
+//!   `stream.start` returns a
 //!   clear error on other platforms.
 //! - `"ffmpeg"`: the pre-v0.2 pipeline -- ffmpeg (gdigrab) -> MPEG-TS over
 //!   local UDP -> H264 NAL extraction -> RTP packetization -> RTSP server.
@@ -29,6 +29,8 @@
 mod capture;
 mod ingest;
 pub(crate) mod media;
+#[cfg(windows)]
+mod mf_encoder;
 #[cfg(windows)]
 mod native;
 mod relay;
@@ -146,6 +148,7 @@ struct Pipeline {
     /// The room this pipeline's backend joined, if it joined one at all
     /// (`Relay` and `Share`; `Native`/`Ffmpeg`/`SelfTest` have none).
     room: Option<String>,
+    window: Option<String>,
 }
 
 /// Module-internal state: at most one pipeline runs at a time.
@@ -161,7 +164,7 @@ pub async fn is_running() -> bool {
 }
 
 /// Handle `stream.*` IPC commands:
-/// - `stream.start` `{room?}` -> `{rtsp_url, vrchat_url, room?}` (local screen capture,
+/// - `stream.start` `{room?, window?}` -> `{rtsp_url, vrchat_url, room?}` (local screen capture,
 ///   idempotent: returns the existing URL if already running. Deliberately
 ///   does *not* fall back to `stream.room` like `relay`/`share` below do --
 ///   this is the generic entry point, so an explicit `room` is required to
@@ -174,7 +177,7 @@ pub async fn is_running() -> bool {
 ///   module doc, especially its "Loopback" section)
 /// - `stream.relay.start` `{room?}` -> `{rtsp_url, vrchat_url, room}` (tc-chat share relay)
 /// - `stream.selftest.start` -> `{rtsp_url, vrchat_url}` (synthetic test feed)
-/// - `stream.share.start` `{room?}` -> `{rtsp_url, vrchat_url, room}` (back-compat alias
+/// - `stream.share.start` `{room?, window?}` -> `{rtsp_url, vrchat_url, room}` (back-compat alias
 ///   for `stream.start` that, unlike it, falls back to `stream.room` and
 ///   errors instead of starting local-only when neither is given)
 /// - `stream.share.stop` `{}` -> `{stopped: bool}` (identical to `stream.stop`;
@@ -190,11 +193,12 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
     match cmd {
         "stream.start" => {
             let room = args.get("room").and_then(Value::as_str).map(str::to_string);
+            let window = parse_window(&args)?;
             match room {
-                Some(room) => start(state, CaptureBackend::Share, Some(room), None).await,
+                Some(room) => start(state, CaptureBackend::Share, Some(room), None, window).await,
                 None => {
                     let backend = CaptureBackend::parse(&state.config().stream.capture_backend)?;
-                    start(state, backend, None, None).await
+                    start(state, backend, None, None, window).await
                 }
             }
         }
@@ -210,11 +214,11 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
                      tc-chat room id of the screen share"
                 );
             };
-            start(state, CaptureBackend::Relay, Some(room), None).await
+            start(state, CaptureBackend::Relay, Some(room), None, None).await
         }
         "stream.selftest.start" => {
             let opts = parse_selftest_opts(&args)?;
-            start(state, CaptureBackend::SelfTest, None, Some(opts)).await
+            start(state, CaptureBackend::SelfTest, None, Some(opts), None).await
         }
         "stream.share.start" => {
             let room = args
@@ -225,12 +229,27 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             let Some(room) = room else {
                 bail!("share requires a room: pass --room or set stream.room");
             };
-            start(state, CaptureBackend::Share, Some(room), None).await
+            start(
+                state,
+                CaptureBackend::Share,
+                Some(room),
+                None,
+                parse_window(&args)?,
+            )
+            .await
         }
         "stream.share.stop" => stop().await,
         "stream.stop" => stop().await,
         "stream.status" => status().await,
         _ => bail!("`{cmd}` is not implemented yet"),
+    }
+}
+
+fn parse_window(args: &Value) -> Result<Option<String>> {
+    match args.get("window") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(title)) if !title.trim().is_empty() => Ok(Some(title.clone())),
+        _ => bail!("window must be a non-empty title substring"),
     }
 }
 
@@ -270,7 +289,11 @@ async fn start(
     backend_kind: CaptureBackend,
     room: Option<String>,
     selftest_opts: Option<selftest::SelfTestOpts>,
+    window: Option<String>,
 ) -> Result<Value> {
+    if window.is_some() && !matches!(backend_kind, CaptureBackend::Native | CaptureBackend::Share) {
+        bail!("window capture requires the native capture backend");
+    }
     let mut guard = pipeline().lock().await;
     if let Some(existing) = guard.as_ref() {
         if existing.backend_kind != backend_kind {
@@ -281,6 +304,11 @@ async fn start(
         }
         if backend_kind == CaptureBackend::Share {
             bail!("already sharing; run `stream stop` (or `stream.share.stop`) first");
+        }
+        if existing.window != window {
+            bail!(
+                "stream already running with a different capture target; run `stream stop` first"
+            );
         }
         return Ok(json!({
             "rtsp_url": existing.rtsp_url,
@@ -319,7 +347,7 @@ async fn start(
 
     let backend = match backend_kind {
         CaptureBackend::Ffmpeg => start_ffmpeg_backend(cfg, &rtsp).await,
-        CaptureBackend::Native => start_native_backend(cfg, &rtsp).await,
+        CaptureBackend::Native => start_native_backend(cfg, &rtsp, window.clone()).await,
         CaptureBackend::Relay => {
             let room = room.clone().expect("relay backend requires a room");
             let codec = audio.expect("relay backend always has an audio codec");
@@ -339,7 +367,7 @@ async fn start(
         }
         CaptureBackend::Share => {
             let room = room.clone().expect("share backend requires a room");
-            start_share_backend(state, cfg, room, &rtsp).await
+            start_share_backend(state, cfg, room, &rtsp, window.clone()).await
         }
     };
 
@@ -365,14 +393,45 @@ async fn start(
         response["room"] = json!(room);
     }
 
+    let started_at = Instant::now();
+    #[cfg(windows)]
+    let watch_window = window.is_some();
     *guard = Some(Pipeline {
         backend,
         backend_kind,
         rtsp,
         rtsp_url: rtsp_url.clone(),
-        started_at: Instant::now(),
+        started_at,
         room,
+        window,
     });
+
+    #[cfg(windows)]
+    if watch_window {
+        // Closing the target ends WGC. Retire this exact pipeline, including
+        // its RTSP server and any published share, without stopping a newer one.
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                let mut guard = pipeline().lock().await;
+                let Some(active) = guard.as_ref().filter(|p| p.started_at == started_at) else {
+                    break;
+                };
+                let finished = match &active.backend {
+                    Backend::Native(native) => native.is_finished(),
+                    Backend::Share(share) => share.is_finished(),
+                    _ => false,
+                };
+                if finished {
+                    let active = guard.take().expect("same active pipeline");
+                    active.backend.stop().await;
+                    active.rtsp.stop().await;
+                    tracing::info!("window capture pipeline stopped");
+                    break;
+                }
+            }
+        });
+    }
 
     Ok(response)
 }
@@ -403,16 +462,28 @@ async fn start_ffmpeg_backend(cfg: &StreamConfig, rtsp: &Arc<rtsp::RtspServer>) 
 }
 
 #[cfg(windows)]
-async fn start_native_backend(cfg: &StreamConfig, rtsp: &Arc<rtsp::RtspServer>) -> Result<Backend> {
-    native::NativeCapture::spawn(cfg.frame_rate, cfg.max_width, rtsp.clone(), None)
-        .await
-        .map(Backend::Native)
+async fn start_native_backend(
+    cfg: &StreamConfig,
+    rtsp: &Arc<rtsp::RtspServer>,
+    window: Option<String>,
+) -> Result<Backend> {
+    native::NativeCapture::spawn(
+        cfg.frame_rate,
+        cfg.max_width,
+        cfg.encoder,
+        window,
+        rtsp.clone(),
+        None,
+    )
+    .await
+    .map(Backend::Native)
 }
 
 #[cfg(not(windows))]
 async fn start_native_backend(
     _cfg: &StreamConfig,
     _rtsp: &Arc<rtsp::RtspServer>,
+    _window: Option<String>,
 ) -> Result<Backend> {
     bail!(
         "stream.capture_backend = \"native\" is only supported on Windows; set \
@@ -426,10 +497,19 @@ async fn start_share_backend(
     cfg: &StreamConfig,
     room: String,
     rtsp: &Arc<rtsp::RtspServer>,
+    window: Option<String>,
 ) -> Result<Backend> {
-    share::ShareCapture::spawn(state, room, cfg.frame_rate, cfg.max_width, rtsp.clone())
-        .await
-        .map(Backend::Share)
+    share::ShareCapture::spawn(
+        state,
+        room,
+        cfg.frame_rate,
+        cfg.max_width,
+        cfg.encoder,
+        window,
+        rtsp.clone(),
+    )
+    .await
+    .map(Backend::Share)
 }
 
 #[cfg(not(windows))]
@@ -438,6 +518,7 @@ async fn start_share_backend(
     _cfg: &StreamConfig,
     _room: String,
     _rtsp: &Arc<rtsp::RtspServer>,
+    _window: Option<String>,
 ) -> Result<Backend> {
     bail!("stream share (screen capture) is only supported on Windows")
 }
@@ -499,11 +580,19 @@ async fn status() -> Result<Value> {
                     value["audio"] = relay.audio_status();
                 }
             }
+            if let Some(window) = &pipeline.window {
+                value["window"] = json!(window);
+            }
             // `share` is always present (active: false when this pipeline
             // isn't a share) so a caller can check it without first checking
             // `backend`.
             #[cfg(windows)]
             {
+                match &pipeline.backend {
+                    Backend::Native(native) => value["encoder"] = json!(native.encoder_name()),
+                    Backend::Share(share) => value["encoder"] = json!(share.encoder_name()),
+                    _ => {}
+                }
                 value["share"] = match &pipeline.backend {
                     Backend::Share(share) => share.status(),
                     _ => json!({ "active": false }),
@@ -541,6 +630,18 @@ fn lan_ip() -> Option<IpAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_is_an_explicit_nonempty_command_argument() {
+        assert_eq!(parse_window(&json!({})).unwrap(), None);
+        assert_eq!(parse_window(&json!({"window": null})).unwrap(), None);
+        assert_eq!(
+            parse_window(&json!({"window": "Stream Lab"})).unwrap(),
+            Some("Stream Lab".into())
+        );
+        assert!(parse_window(&json!({"window": "  "})).is_err());
+        assert!(parse_window(&json!({"window": 42})).is_err());
+    }
 
     #[test]
     fn vrchat_url_changes_only_the_scheme() {

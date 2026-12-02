@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
@@ -16,6 +17,9 @@ const script = fileURLToPath(import.meta.url);
 const labDir = fileURLToPath(new URL('.', import.meta.url));
 const repoDir = resolve(labDir, '../..');
 const npmDir = join(repoDir, 'target', 'stream-lab', 'npm');
+const probeTarget = join(repoDir, 'target', 'stream-probe');
+const probeBin = join(probeTarget, 'release', 'stream-probe.exe');
+const viewerTitles = { vrchat: 'VRChat', 'lab-pattern': 'Stream Probe Test Pattern' };
 const defaultMistlibTag = 'beta';
 const exec = promisify(execFile);
 const lockTimeoutMs = 60_000;
@@ -49,10 +53,18 @@ const pageFlags = {
 
 const usage = `Usage: node tools/stream-lab/run.mjs [options]
 
-  --bin <exe>                         default: target/release/mistl[.exe]
+  --bin <exe>                         default: newest lab/release binary
   --duration <seconds>                default: 30
+  --sender browser|native             default: browser
+  --encoder auto|hardware|software   native sender only; default: auto
   --order browser-first|native-first|both
   --transport udp|tcp|both            both order and transport default to both
+  --readers ffmpeg,mf                 default: ffmpeg; MF rows informational
+  --mf-low-latency                    set MF_LOW_LATENCY on the Source Reader
+  --mf-buffer-secs <seconds>          override network source startup buffer
+  --viewer vrchat|lab-pattern         opt-in window observation (Windows only)
+  --roi x,y,w,h                       full video rectangle in captured pixels
+  --wait-secs <seconds>                wait after printing URLs instead of prompt
   --w <pixels> --h <pixels> --fps <rate>
   --capture tab|canvas --audio 0|1
   --max-bitrate <bps> --max-fps <rate>
@@ -95,7 +107,8 @@ function choice(flag, value, choices) {
 
 export function parseOptions(args, now = new Date()) {
   const strings = [
-    'bin', 'duration', 'order', 'transport', 'mistlib', 'mistlib-web', 'mistlib-tag', 'label', 'out',
+    'bin', 'duration', 'sender', 'encoder', 'order', 'transport', 'readers', 'mf-buffer-secs',
+    'viewer', 'roi', 'wait-secs', 'mistlib', 'mistlib-web', 'mistlib-tag', 'label', 'out',
     ...Object.keys(pageFlags), ...Object.keys(thresholdFlags),
   ];
   const { values } = parseArgs({
@@ -105,6 +118,7 @@ export function parseOptions(args, now = new Date()) {
       headed: { type: 'boolean' },
       keep: { type: 'boolean' },
       'refresh-npm': { type: 'boolean' },
+      'mf-low-latency': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -125,6 +139,22 @@ export function parseOptions(args, now = new Date()) {
   }
   page.audio = numberOption('audio', page.audio, { max: 1, integer: true });
   page.maxBitrate = numberOption('max-bitrate', page.maxBitrate, { integer: true });
+  const sender = choice('sender', values.sender ?? 'browser', ['browser', 'native']);
+  const readers = [...new Set((values.readers ?? 'ffmpeg').split(',').map(v => choice('readers', v, ['ffmpeg', 'mf'])))];
+  const viewer = values.viewer === undefined ? null : choice('viewer', values.viewer, Object.keys(viewerTitles));
+  if (!viewer && (values.roi !== undefined || values['wait-secs'] !== undefined)) {
+    throw new Error('--roi and --wait-secs require --viewer');
+  }
+  if (values.roi !== undefined) {
+    const parts = values.roi.split(',');
+    if (parts.length !== 4 || !parts.every((v, i) => /^\d+$/.test(v) && Number(v) <= 0xffffffff && (i < 2 || Number(v) > 0))) {
+      throw new Error('--roi must be x,y,w,h with nonnegative coordinates and positive dimensions');
+    }
+  }
+  if (!readers.includes('mf') && (values['mf-low-latency'] || values['mf-buffer-secs'] !== undefined)) {
+    throw new Error('MF options require --readers mf or ffmpeg,mf');
+  }
+  if (sender === 'native' && !Number.isInteger(page.fps)) throw new Error('Native --fps must be an integer');
   choice('capture', page.capture, ['tab', 'canvas']);
   choice('hint', page.hint, ['', 'detail', 'motion', 'text']);
   choice('degradation', page.degradation, ['', 'balanced', 'maintain-framerate', 'maintain-resolution']);
@@ -141,8 +171,17 @@ export function parseOptions(args, now = new Date()) {
     // `just stream-lab` builds the fast-rebuilding `lab` profile first.
     bin: resolve(values.bin ?? defaultBin(repoDir, windows)),
     durationMs: numberOption('duration', values.duration ?? 30, { min: 0.001 }) * 1000,
-    order: choice('order', values.order ?? 'both', [...Object.keys(signaling), 'both']),
+    sender,
+    encoder: choice('encoder', values.encoder ?? 'auto', ['auto', 'hardware', 'software']),
+    order: choice('order', values.order ?? (viewer ? 'browser-first' : 'both'), [...Object.keys(signaling), 'both']),
     transport: choice('transport', values.transport ?? 'both', ['udp', 'tcp', 'both']),
+    readers,
+    mfLowLatency: values['mf-low-latency'] ?? false,
+    mfBufferSecs: values['mf-buffer-secs'] === undefined ? null
+      : numberOption('mf-buffer-secs', values['mf-buffer-secs'], { integer: true, max: 0x7fffffff }),
+    viewer,
+    roi: values.roi,
+    waitSecs: values['wait-secs'] === undefined ? null : numberOption('wait-secs', values['wait-secs']),
     mistlib: values.mistlib,
     mistlibWeb: values['mistlib-web'],
     mistlibTag: values['mistlib-tag'] ?? defaultMistlibTag,
@@ -177,16 +216,19 @@ export async function resolveMistlibPackages(options = {}, env = process.env, si
   if (options.refreshNpm || await readOptional(tagFile) !== `${tag}\n` || !manifests.every(existsSync)) {
     await mkdir(npmDir, { recursive: true });
     await rm(tagFile, { force: true });
-    const npmArgs = [
-      'install', '--no-save', '--no-audit', '--no-fund', '--prefix', npmDir,
-      `@tik-choco/mistlib@${tag}`, `@tik-choco/mistlib-web@${tag}`,
-    ];
     // Windows cannot run npm.cmd directly without a shell.
     const npmCli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    const npm = args => exec(windows ? process.execPath : 'npm', windows ? [npmCli, ...args] : args,
+      { windowsHide: true, signal });
     console.error(`stream-lab: installing mistlib packages with npm tag ${tag}`);
     try {
-      await exec(windows ? process.execPath : 'npm', windows ? [npmCli, ...npmArgs] : npmArgs,
-        { windowsHide: true, signal });
+      // The two dist-tags do not necessarily move together. Honor the
+      // wrapper's published WASM peer dependency instead of forcing npm
+      // past an incompatible pair.
+      const { stdout } = await npm(['view', `@tik-choco/mistlib-web@${tag}`, 'peerDependencies', '--json']);
+      const peer = JSON.parse(stdout.trim() || '{}')['@tik-choco/mistlib'] ?? tag;
+      await npm(['install', '--no-save', '--no-audit', '--no-fund', '--prefix', npmDir,
+        `@tik-choco/mistlib@${peer}`, `@tik-choco/mistlib-web@${tag}`]);
     } catch (error) {
       signal?.throwIfAborted();
       throw new Error(`npm install failed: ${error.stderr?.trim() || error.message}`, { cause: error });
@@ -218,11 +260,40 @@ export function firstSignalingState(log, nodeId) {
   return null;
 }
 
+const dropFields = ['frames_arrived', 'frames_encoded', 'frames_dropped', 'paced_or_invalid',
+  'mailbox_replaced', 'encoder_skipped', 'forward_full', 'share_dropped'];
+
+export function parseNativeCapture(log, activeEncoder) {
+  const samples = [];
+  for (const line of log.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/)) {
+    if (!line.includes('native capture summary')) continue;
+    const encoder = line.match(/\bencoder=(.*?)\s+\w+=/)?.[1]?.replace(/^"|"$/g, '');
+    const sample = { encoder };
+    for (const [, key, value] of line.matchAll(/\b(\w+)=([\d.]+(?:e[-+]?\d+)?)(?=\s|$)/gi)) sample[key] = Number(value);
+    if (sample.interval_secs > 0) samples.push(sample);
+  }
+  const totals = {};
+  if (samples.length) {
+    for (const field of [...dropFields, 'interval_secs']) {
+      totals[field] = samples.reduce((sum, sample) => sum + (sample[field] ?? 0), 0);
+    }
+    totals.achieved_fps = totals.frames_encoded / totals.interval_secs;
+    for (const stage of ['map', 'convert', 'encode']) {
+      const count = samples.reduce((sum, sample) => sum + (sample[`${stage}_count`] ?? 0), 0);
+      const time = samples.reduce((sum, sample) => sum + (sample[`${stage}_count`] ?? 0) * (sample[`${stage}_avg_ms`] ?? 0), 0);
+      totals[`${stage}_avg_ms`] = count ? time / count : null;
+      totals[`${stage}_max_ms`] = Math.max(...samples.map(sample => sample[`${stage}_max_ms`] ?? 0));
+    }
+  }
+  return { encoder: activeEncoder ?? samples.at(-1)?.encoder ?? null, samples, totals };
+}
+
 function transportFailures(scenario, result, fps, thresholds) {
   const failures = [];
   if (scenario.status !== 'ok') failures.push(scenario.status);
   if (!scenario.locked) failures.push('publisher lock');
-  if (scenario.observedSignalingState !== signaling[scenario.order]) failures.push('offer order');
+  if (scenario.order !== 'native' && scenario.observedSignalingState !== signaling[scenario.order]) failures.push('offer order');
+  if (scenario.order === 'native' && !scenario.nativeCapture?.encoder) failures.push('encoder status');
   if (result?.error) failures.push('analyzer error');
   const metrics = result?.metrics;
   if (!metrics) return [...failures, 'no metrics'];
@@ -247,16 +318,22 @@ function transportFailures(scenario, result, fps, thresholds) {
 
 export function summarize(report) {
   const { scenarios, params } = report;
+  const native = params.sender === 'native';
   const transports = params.transport === 'both' ? ['udp', 'tcp'] : [params.transport];
   const cell = (value, digits = 2) => Number.isFinite(value) ? String(Number(value.toFixed(digits))) : '—';
   const lines = [
     '# Stream lab', '',
-    '| Scenario | Transport | Observed offer | Lock | Startup (ms) | Startup stale / jump frames | FPS | Decoded | Unique | Missing | Sender skips | Freezes | Resolution changes | Kbps | Decode errors | Latency p50 / p95 (ms) | Wall span (ms) | PTS start (s) / rate / jumps | Result |',
-    '| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
+    `| Scenario | Transport | Observed offer | Lock | Startup (ms) | Startup stale / jump frames | FPS | ${native ? 'Decoded FPS | ' : ''}Decoded | Unique | Missing | Sender skips | Freezes | Resolution changes | Kbps | Decode errors | Latency p50 / p95 (ms) | Wall span (ms) | PTS start (s) / rate / jumps | Result |`,
+    `| --- | --- | --- | --- | ---: | ---: | ---: | ${native ? '---: | ' : ''}---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |`,
   ];
   let passed = scenarios.length > 0;
+  const readers = params.readers ?? ['ffmpeg'];
   for (const scenario of scenarios) {
+    if (scenario.status !== 'ok' || !scenario.locked
+        || (scenario.order !== 'native' && scenario.observedSignalingState !== signaling[scenario.order])
+        || (scenario.order === 'native' && !scenario.nativeCapture?.encoder)) passed = false;
     for (const transport of transports) {
+      if (!readers.includes('ffmpeg')) continue;
       const result = scenario.transports[transport];
       const metrics = result?.metrics;
       const failures = transportFailures(scenario, result, params.page.fps, params.thresholds);
@@ -266,7 +343,7 @@ export function summarize(report) {
       const row = [
         scenario.order, transport, scenario.observedOrder ?? '—', scenario.locked ? 'yes' : 'no',
         cell(metrics?.startupMs), `${cell(metrics?.startup?.staleFrames)} / ${cell(metrics?.startup?.jumpFrames)}`,
-        cell(metrics?.fps), cell(metrics?.framesDecoded), cell(metrics?.uniqueFrames),
+        cell(metrics?.fps), ...(native ? [cell(metrics?.decodedFps)] : []), cell(metrics?.framesDecoded), cell(metrics?.uniqueFrames),
         cell(metrics?.gaps.missingFrames), cell(metrics?.senderSkips), cell(metrics?.freezes.events),
         cell(metrics?.resolution.changes),
         cell(metrics?.bitrateKbps.mean), cell(metrics?.decodeErrors.count), `${cell(latency?.p50)} / ${cell(latency?.p95)}`,
@@ -276,7 +353,56 @@ export function summarize(report) {
       lines.push(`| ${row.join(' | ')} |`);
     }
   }
+  if (readers.includes('mf') || params.viewer) {
+    lines.push('', '### Reader comparison (MF and window observations are informational)', '',
+      '| Scenario | Reader | Transport | From publish (ms) | First sample / identity (ms from reader start) | Arrival-span identity / sample FPS | Wall identity FPS | Wall sample FPS | Samples / unreadable | Freezes (after first frame) | PTS rate / jumps | Latency p50 / p95 (ms) | Result |',
+      '| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |');
+    for (const scenario of scenarios) {
+      const jobs = readers.flatMap(reader => transports.map(transport => ({
+        reader, transport, key: reader === 'ffmpeg' ? transport : `mf-${transport}`,
+      })));
+      if (params.viewer) jobs.push({
+        reader: params.viewer === 'vrchat' ? 'VRChat window' : 'Lab pattern window (local fixture)',
+        transport: 'manual', key: 'viewer',
+      });
+      for (const { reader, transport, key } of jobs) {
+        const result = scenario.transports[key];
+        const m = result?.metrics;
+        const info = reader !== 'ffmpeg';
+        const failures = transportFailures(scenario, result, params.page.fps, params.thresholds);
+        if (info && m?.probeExit !== 0 && m) failures.push('probe exit');
+        const resultText = info ? `INFO${failures.length && key !== 'viewer' ? ` (${failures.join(', ')})` : ''}`
+          : failures.length ? `FAIL (${failures.join(', ')})` : 'PASS';
+        const viewerFailed = key === 'viewer' && (!m || m.probeExit !== 0);
+        const row = [
+          scenario.order, reader, transport, cell(key === 'viewer' ? null : m?.startupMs),
+          `${cell(m?.firstSampleMs)} / ${cell(m?.firstIdentifiedMs)}`,
+          `${cell(m?.fps)} / ${cell(m?.decodedFps)}`, cell(m?.wallFps), cell(m?.sampleWallFps),
+          `${cell(m?.framesDecoded)} / ${cell(m?.unidentifiedFrames)}`,
+          cell(m?.freezes?.events),
+          `${cell(m?.mediaClock?.rate, 3)} / ${cell(m?.mediaClock?.firstPts == null ? null : m.mediaClock.jumps)}`,
+          `${cell(m?.latencyMs?.p50)} / ${cell(m?.latencyMs?.p95)}`,
+          viewerFailed ? 'INFO (no usable window observation)' : resultText,
+        ];
+        lines.push(`| ${row.join(' | ')} |`);
+      }
+    }
+    lines.push('', 'Wall FPS includes startup and stalls; arrival-span FPS can be inflated by bursts. Window samples are WGC callbacks, not presented video frames.');
+  }
   if (report.error) passed = false;
+  if (native) {
+    lines.push('', '### Native capture', '',
+      '| Requested encoder | Active encoder | Requested / actual window | Decoded resolution (reader) | Achieved FPS | Map / convert / encode avg (ms) | Paced/invalid | Mailbox replaced | Encoder skipped | Forward full | Share dropped |',
+      '| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+    for (const scenario of scenarios) {
+      const capture = scenario.nativeCapture;
+      const totals = capture?.totals;
+      const sizes = [...new Set(Object.values(scenario.transports).flatMap(result =>
+        Object.keys(result.metrics?.resolution.distribution ?? {})))].join(', ');
+      const bounds = scenario.window;
+      lines.push(`| ${params.encoder} | ${capture?.encoder ?? '—'} | ${params.page.w}x${params.page.h} / ${bounds ? `${bounds.outerWidth}x${bounds.outerHeight}` : '—'} | ${sizes || '—'} | ${cell(totals?.achieved_fps)} | ${cell(totals?.map_avg_ms)} / ${cell(totals?.convert_avg_ms)} / ${cell(totals?.encode_avg_ms)} | ${cell(totals?.paced_or_invalid)} | ${cell(totals?.mailbox_replaced)} | ${cell(totals?.encoder_skipped)} | ${cell(totals?.forward_full)} | ${cell(totals?.share_dropped)} |`);
+    }
+  }
   return { passed, markdown: [...lines, '', `Overall: **${passed ? 'PASS' : 'FAIL'}**`, ''].join('\n') };
 }
 
@@ -330,9 +456,9 @@ function withAbort(promise, signal) {
   return Promise.race([promise, interrupted]).finally(() => listener[Symbol.dispose]());
 }
 
-export function createDaemon(bin, stateDir, outDir) {
-  const args = ['--state-dir', stateDir, '--instance', 'lab', '--no-tray'];
-  const logPath = join(outDir, 'daemon.log');
+export function createDaemon(bin, stateDir, outDir, instance = 'lab', logName = 'daemon.log') {
+  const args = ['--state-dir', stateDir, '--instance', instance, '--no-tray'];
+  const logPath = join(outDir, logName);
   const foregroundLog = join(stateDir, 'foreground.log');
   let foreground;
   let stateLog;
@@ -363,9 +489,10 @@ export function createDaemon(bin, stateDir, outDir) {
     cli,
     // mistl's own IPC timeout for joining a room is 30 seconds.
     relay: (room, signal) => invoke(['stream', 'relay', '--room', room], { timeout: 35_000, signal }),
+    share: (room, title, signal) => invoke(['stream', 'share', '--room', room, '--window', title], { timeout: 35_000, signal }),
     async start(signal) {
       const build = await cli('build-info');
-      stateLog = join(stateDir, build.channel, 'lab', 'data', 'daemon.log');
+      stateLog = join(stateDir, build.channel, instance, 'data', 'daemon.log');
       signal.throwIfAborted();
       const log = openSync(foregroundLog, 'w', 0o600);
       try {
@@ -449,8 +576,9 @@ const mimeTypes = {
 };
 
 export async function serveLab({ mistlib, mistlibWeb }, directory = labDir) {
-  const roots = await Promise.all([join(directory, 'page'), mistlib, mistlibWeb].map(root => realpath(root)));
-  const mounts = new Map([['page', roots[0]], ['mistlib', roots[1]], ['mistlib-web', roots[2]]]);
+  const mounts = new Map([['page', await realpath(join(directory, 'page'))]]);
+  if (mistlib) mounts.set('mistlib', await realpath(mistlib));
+  if (mistlibWeb) mounts.set('mistlib-web', await realpath(mistlibWeb));
   const server = createServer(async (request, response) => {
     try {
       const { pathname } = new URL(request.url, 'http://127.0.0.1');
@@ -513,10 +641,10 @@ async function analyzerWorker() {
   process.once('message', async jobs => {
     const results = await Promise.all(jobs.map(async job => {
       try {
-        const { analyzeRtsp } = await import('./analyze.mjs');
-        return [job.transport, { metrics: await analyzeRtsp(job) }];
+        const { analyzeRtsp, analyzeProbe } = await import('./analyze.mjs');
+        return [job.key ?? job.transport, { metrics: await (job.reader === 'ffmpeg' ? analyzeRtsp(job) : analyzeProbe(job)) }];
       } catch (error) {
-        return [job.transport, { error: error.message }];
+        return [job.key ?? job.transport, { error: error.message }];
       }
     }));
     if (!stopping && process.connected) {
@@ -591,7 +719,52 @@ const browserInfo = `(async () => ({
   fullVersionList: (await navigator.userAgentData?.getHighEntropyValues(['fullVersionList']))?.fullVersionList,
 }))()`;
 
+async function setRtspPort(daemon) {
+  // Independent loopback ports avoid disturbing the user's stable stream
+  // or colliding with the other daemon's local RTSP server.
+  const listener = createServer();
+  await new Promise((resolve, reject) => {
+    listener.once('error', reject);
+    listener.listen(0, '127.0.0.1', resolve);
+  });
+  const { port } = listener.address();
+  await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
+  await daemon.cli('config', 'set', 'stream.rtsp_url', `rtsp://127.0.0.1:${port}/stream`);
+}
+
+async function ensureProbe(signal) {
+  if (!windows) throw new Error('MF and window readers require Windows');
+  if (!existsSync(probeBin)) {
+    console.error('stream-lab: building the standalone stream-probe');
+    await exec('cargo', ['build', '--release', '--locked', '--manifest-path',
+      join(repoDir, 'tools', 'stream-probe', 'Cargo.toml'), '--target-dir', probeTarget],
+    { cwd: repoDir, windowsHide: true, signal });
+  }
+  return probeBin;
+}
+
+async function waitForViewer(options, url, transports, signal) {
+  console.error('stream-lab: relay is ready. Open the pattern in the viewer manually:');
+  for (const transport of transports) {
+    console.error(`  ${transport}: ${url.replace(/^rtsp:/, transport === 'udp' ? 'rtspu:' : 'rtspt:')}`);
+  }
+  console.error(`  automatic: ${url}`);
+  console.error(`stream-lab: will observe only the "${viewerTitles[options.viewer]}" window; keep the video front-facing and visible.`);
+  if (options.waitSecs !== null) {
+    await delay(options.waitSecs * 1000, undefined, { signal });
+  } else {
+    if (!process.stdin.isTTY) throw new Error('Viewer mode without a terminal requires --wait-secs');
+    const prompt = createInterface({ input: process.stdin, output: process.stderr });
+    try {
+      await prompt.question('Press Enter when the pattern is visible (Ctrl+C to abort): ', { signal });
+    } finally {
+      prompt.close();
+    }
+  }
+}
+
 async function runScenario(order, options, signal) {
+  const native = options.sender === 'native';
   const outDir = join(options.out, order);
   const scenario = {
     order,
@@ -601,16 +774,19 @@ async function runScenario(order, options, signal) {
     status: 'error',
     locked: false,
     room: randomUUID(),
-    browserNodeId: browserNodeId(order),
+    browserNodeId: native ? null : browserNodeId(order),
     streamSamples: [],
     transports: {},
   };
   let stateDir;
   let daemon;
+  let sharer;
+  let sharerStateDir;
   let browser;
   let server;
   let page;
   let analyzers;
+  let viewerAnalyzer;
   try {
     await mkdir(outDir, { recursive: true });
     stateDir = await mkdtemp(join(tmpdir(), 'mistl-stream-lab-'));
@@ -619,10 +795,14 @@ async function runScenario(order, options, signal) {
     scenario.mistl = await daemon.start(signal);
     const { did } = await daemon.cli('key', 'did');
     scenario.nativeNodeId = createHash('sha256').update(did).digest('hex').slice(0, 16);
-    const ordered = order === 'browser-first'
-      ? scenario.browserNodeId < scenario.nativeNodeId
-      : scenario.nativeNodeId < scenario.browserNodeId;
-    if (!ordered) throw new Error('Could not choose a UUID that sorts after this native node ID. Retry with a fresh identity.');
+    if (!native) {
+      const ordered = order === 'browser-first'
+        ? scenario.browserNodeId < scenario.nativeNodeId
+        : scenario.nativeNodeId < scenario.browserNodeId;
+      if (!ordered) throw new Error('Could not choose a UUID that sorts after this native node ID. Retry with a fresh identity.');
+    } else {
+      await setRtspPort(daemon);
+    }
     const relay = await daemon.relay(scenario.room, signal);
     scenario.rtspUrl = relay.rtsp_url;
     if (!scenario.rtspUrl?.startsWith('rtsp://')) throw new Error('Relay did not return an rtsp_url');
@@ -631,31 +811,57 @@ async function runScenario(order, options, signal) {
     const { findBrowserExecutable, launchBrowser, openPage } = await import('./browser.mjs');
     server = await serveLab(options);
     const executable = findBrowserExecutable();
+    const url = new URL('/page/index.html', server.origin);
+    const title = native ? `Stream Lab ${randomUUID()}` : undefined;
+    url.search = new URLSearchParams(native
+      ? { ...options.page, sender: 'native', title }
+      : { ...options.page, room: scenario.room, node: scenario.browserNodeId });
     browser = await launchBrowser({
       executable,
-      headless: !options.headed,
+      headless: !native && !options.headed,
       userDataDir: join(stateDir, 'browser'),
       extraArgs: [`--window-size=${options.page.w},${options.page.h}`],
+      appUrl: native ? url.href : undefined,
     });
     signal.throwIfAborted();
-    const url = new URL('/page/index.html', server.origin);
-    url.search = new URLSearchParams({ ...options.page, room: scenario.room, node: scenario.browserNodeId });
-    page = await withAbort(openPage(browser, url.href), signal);
+    page = await withAbort(openPage(browser, url.href, { app: native }), signal);
     scenario.browser = { executable, ...await withAbort(page.evaluate(browserInfo), signal) };
     const senderSignal = AbortSignal.any([signal, AbortSignal.timeout(lockTimeoutMs)]);
-    const ready = await withAbort(page.waitFor(
-      `['joined', 'error'].includes(window.__lab?.state) && window.__lab.state`, lockTimeoutMs,
-    ), senderSignal);
-    if (ready === 'error') throw new Error(await withAbort(page.evaluate('window.__lab.error'), senderSignal));
-    await withAbort(page.evaluate('window.__lab.startCapture()', { userGesture: true }), senderSignal);
-    const sender = await withAbort(page.evaluate(
-      '({ state: window.__lab.state, error: window.__lab.error, publishedAt: window.__lab.publishedAt })',
-    ), senderSignal);
-    if (sender.error || !Number.isFinite(sender.publishedAt)) {
-      throw new Error(sender.error ?? 'Sender did not publish a video track');
+    if (native) {
+      const ready = await withAbort(page.waitFor(
+        `['drawing', 'error'].includes(window.__lab?.state) && window.__lab.state`, lockTimeoutMs,
+      ), senderSignal);
+      if (ready === 'error') throw new Error(await withAbort(page.evaluate('window.__lab.error'), senderSignal));
+      scenario.window = await page.fitWindow(options.page.w, options.page.h);
+      scenario.window.title = title;
+      sharerStateDir = await mkdtemp(join(tmpdir(), 'mistl-stream-lab-sharer-'));
+      if (options.keep) scenario.sharerStateDir = sharerStateDir;
+      sharer = createDaemon(options.bin, sharerStateDir, outDir, 'lab-sharer', 'sharer.log');
+      await sharer.start(signal);
+      const { did } = await sharer.cli('key', 'did');
+      scenario.sharerNodeId = createHash('sha256').update(did).digest('hex').slice(0, 16);
+      await setRtspPort(sharer);
+      await sharer.cli('config', 'set', 'stream.encoder', options.encoder);
+      await sharer.cli('config', 'set', 'stream.frame_rate', String(options.page.fps));
+      await sharer.cli('config', 'set', 'stream.max_width', String(options.page.w));
+      scenario.publishedAt = Date.now();
+      await sharer.share(scenario.room, title, signal);
+      scenario.sharerStatus = await sharer.cli('stream', 'status');
+    } else {
+      const ready = await withAbort(page.waitFor(
+        `['joined', 'error'].includes(window.__lab?.state) && window.__lab.state`, lockTimeoutMs,
+      ), senderSignal);
+      if (ready === 'error') throw new Error(await withAbort(page.evaluate('window.__lab.error'), senderSignal));
+      await withAbort(page.evaluate('window.__lab.startCapture()', { userGesture: true }), senderSignal);
+      const sender = await withAbort(page.evaluate(
+        '({ state: window.__lab.state, error: window.__lab.error, publishedAt: window.__lab.publishedAt })',
+      ), senderSignal);
+      if (sender.error || !Number.isFinite(sender.publishedAt)) {
+        throw new Error(sender.error ?? 'Sender did not publish a video track');
+      }
+      scenario.publishedAt = sender.publishedAt;
     }
-    scenario.publishedAt = sender.publishedAt;
-    const lock = await waitForLock(daemon, scenario.browserNodeId, scenario.streamSamples, signal);
+    const lock = await waitForLock(daemon, native ? scenario.sharerNodeId : scenario.browserNodeId, scenario.streamSamples, signal);
     if (!lock) {
       scenario.status = 'no_lock';
       return scenario;
@@ -664,14 +870,18 @@ async function runScenario(order, options, signal) {
     scenario.lockedAt = lock.t;
 
     const transports = options.transport === 'both' ? ['udp', 'tcp'] : [options.transport];
-    const jobs = await Promise.all(transports.map(async transport => {
-      const outDirForTransport = join(outDir, transport);
+    const jobs = await Promise.all(options.readers.flatMap(reader => transports.map(async transport => {
+      const key = reader === 'ffmpeg' ? transport : `mf-${transport}`;
+      const outDirForTransport = join(outDir, key);
       await mkdir(outDirForTransport, { recursive: true });
       return {
+        key, reader,
         url: scenario.rtspUrl, transport, durationMs: options.durationMs,
         startedAt: scenario.publishedAt, expectedFps: options.page.fps, outDir: outDirForTransport,
+        windowGeometry: scenario.window,
+        probe: options.probe, lowLatency: options.mfLowLatency, bufferSecs: options.mfBufferSecs,
       };
-    }));
+    })));
     signal.throwIfAborted();
     analyzers = startAnalyzers(jobs);
     const sampling = new AbortController();
@@ -679,10 +889,23 @@ async function runScenario(order, options, signal) {
       if (!sampling.signal.aborted) scenario.streamSampleError = error.message;
     });
     try {
-      const { results, error } = await withAbort(analyzers.result, signal);
+      // Start automatic readers at lock, as in an unattended run. Human
+      // interaction time must not inflate their publication-to-frame startup.
+      const automatic = withAbort(analyzers.result, signal);
+      const viewer = options.viewer ? (async () => {
+        await waitForViewer(options, scenario.rtspUrl, transports, signal);
+        viewerAnalyzer = startAnalyzers([{
+          key: 'viewer', reader: 'window', title: viewerTitles[options.viewer], roi: options.roi,
+          probe: options.probe, durationMs: options.durationMs, expectedFps: options.page.fps,
+          outDir: join(outDir, 'viewer'),
+        }]);
+        return withAbort(viewerAnalyzer.result, signal);
+      })() : Promise.resolve({ results: {} });
+      const [{ results, error }, observation] = await Promise.all([automatic, viewer]);
       if (!results) throw new Error(error);
-      scenario.transports = results;
+      scenario.transports = { ...results, ...(observation.results ?? { viewer: { error: observation.error } }) };
       scenario.status = 'ok';
+      if (sharer) scenario.sharerStatus = await sharer.cli('stream', 'status');
     } finally {
       sampling.abort();
       await sampleTask;
@@ -712,17 +935,29 @@ async function runScenario(order, options, signal) {
     }
     await Promise.all([
       cleanup('analyzers', () => analyzers?.close()),
-      cleanup('browser', () => browser?.close()),
+      cleanup('viewer analyzer', () => viewerAnalyzer?.close()),
+      cleanup('sharer', () => sharer?.close()),
       cleanup('daemon', () => daemon?.close()),
     ]);
+    await cleanup('browser', () => browser?.close());
     await cleanup('HTTP server', () => server?.close());
     if (daemon) {
       await cleanup('daemon log', async () => {
-        scenario.observedSignalingState = firstSignalingState(await daemon.collectLog(), scenario.browserNodeId);
+        const log = await daemon.collectLog();
+        if (native) return;
+        scenario.observedSignalingState = firstSignalingState(log, scenario.browserNodeId);
         scenario.observedOrder = Object.keys(signaling).find(
           order => signaling[order] === scenario.observedSignalingState,
         ) ?? null;
       });
+    }
+    if (sharer) {
+      await cleanup('sharer log', async () => {
+        scenario.nativeCapture = parseNativeCapture(await sharer.collectLog(), scenario.sharerStatus?.encoder);
+      });
+    }
+    if (sharerStateDir && !options.keep) {
+      await cleanup('sharer state directory', () => rm(sharerStateDir, { recursive: true, force: true, maxRetries: 5 }));
     }
     if (stateDir && !options.keep) {
       await cleanup('state directory', () => rm(stateDir, { recursive: true, force: true, maxRetries: 5 }));
@@ -763,9 +998,15 @@ async function main(args) {
       scenarios: [],
     };
     try {
-      Object.assign(options, await resolveMistlibPackages(options, process.env, controller.signal));
-      report.environment.mistlib = await readVersions(options);
-      const orders = options.order === 'both' ? Object.keys(signaling) : [options.order];
+      if (options.readers.includes('mf') || options.viewer) options.probe = await ensureProbe(controller.signal);
+      if (options.sender === 'native') {
+        if (!windows) throw new Error('Native window capture requires Windows');
+      } else {
+        Object.assign(options, await resolveMistlibPackages(options, process.env, controller.signal));
+        report.environment.mistlib = await readVersions(options);
+      }
+      const orders = options.sender === 'native' ? ['native']
+        : options.order === 'both' ? Object.keys(signaling) : [options.order];
       for (const order of orders) {
         controller.signal.throwIfAborted();
         console.error(`stream-lab: ${order}`);

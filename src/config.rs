@@ -291,6 +291,16 @@ where
     deserializer.deserialize_any(RoomIdsVisitor)
 }
 
+/// Native screen-capture encoder selection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StreamEncoder {
+    #[default]
+    Auto,
+    Hardware,
+    Software,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StreamConfig {
@@ -300,9 +310,11 @@ pub struct StreamConfig {
     pub frame_rate: u32,
     /// Capture audio alongside video.
     pub audio_capture: bool,
-    /// Capture backend: "native" (built-in screen capture + OpenH264, no
-    /// external tools) or "ffmpeg" (spawns ffmpeg, the pre-v0.2 pipeline).
+    /// Capture backend: "native" (built-in capture/encode, no external tools)
+    /// or "ffmpeg" (spawns ffmpeg, the pre-v0.2 pipeline).
     pub capture_backend: String,
+    /// Native encoder: auto (hardware with software fallback), hardware, or software.
+    pub encoder: StreamEncoder,
     /// Native backend only: downscale captured frames wider than this.
     pub max_width: u32,
     /// Room joined by both `stream relay` (to receive a tc-chat screen
@@ -344,6 +356,7 @@ impl Default for StreamConfig {
             frame_rate: 30,
             audio_capture: false,
             capture_backend: "native".into(),
+            encoder: StreamEncoder::Auto,
             max_width: 1920,
             room: None,
             relay_room: None,
@@ -2433,6 +2446,28 @@ mod tests {
     }
 
     #[test]
+    fn stream_encoder_defaults_and_validates() {
+        assert_eq!(StreamConfig::default().encoder, StreamEncoder::Auto);
+        assert_eq!(
+            toml::from_str::<StreamConfig>("").unwrap().encoder,
+            StreamEncoder::Auto
+        );
+        for (name, expected) in [
+            ("auto", StreamEncoder::Auto),
+            ("hardware", StreamEncoder::Hardware),
+            ("software", StreamEncoder::Software),
+        ] {
+            let config = set_by_path(&Config::default(), "stream.encoder", json!(name)).unwrap();
+            assert_eq!(config.stream.encoder, expected);
+            assert_eq!(
+                serde_json::to_value(&config.stream).unwrap()["encoder"],
+                name
+            );
+        }
+        assert!(set_by_path(&Config::default(), "stream.encoder", json!("unknown")).is_err());
+    }
+
+    #[test]
     fn set_by_path_rejects_wrong_type_and_unknown_fields() {
         let config = Config::default();
         assert!(set_by_path(&config, "stream.frame_rate", json!("fast")).is_err());
@@ -2472,6 +2507,7 @@ mod tests {
             ("stream.rtsp_url", json!("rtsp://127.0.0.1:8554/stream")),
             ("stream.frame_rate", json!(30)),
             ("stream.capture_backend", json!("ffmpeg")),
+            ("stream.encoder", json!("hardware")),
             ("stream.max_width", json!(1920)),
             ("stream.room", json!("room-a")),
             ("stream.audio_codec", json!("opus")),

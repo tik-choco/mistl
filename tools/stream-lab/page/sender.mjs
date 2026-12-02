@@ -9,6 +9,7 @@ const encoding = params.get('encoding') ?? '1';
 const hint = params.get('hint') ?? '';
 const degradation = params.get('degradation') ?? '';
 const canvas = document.querySelector('canvas');
+const native = params.get('sender') === 'native';
 const pcs = new Set();
 let node;
 let engine;
@@ -130,21 +131,42 @@ function startDrawing() {
     }
     drawBands(ctx, width, height, counter, clock);
 
-    const now = performance.now();
-    next = next + interval > now ? next + interval : now + interval;
-    setTimeout(draw, next - now);
+    if (!native) {
+      const now = performance.now();
+      next = next + interval > now ? next + interval : now + interval;
+      setTimeout(draw, next - now);
+    }
   }
-  draw();
+  if (native) {
+    // Draw on the visible window's compositor cadence. Timer-only drawing
+    // can miss presentation opportunities even at 30 FPS on a 60 Hz display.
+    function animate(now) {
+      if (now + 1 >= next) {
+        draw();
+        next += interval * Math.max(1, Math.floor((now - next) / interval) + 1);
+      }
+      requestAnimationFrame(animate);
+    }
+    requestAnimationFrame(animate);
+  } else {
+    draw();
+  }
 }
 
 async function join() {
-  if (!room || !nodeId) throw new Error('Both room and node query parameters are required');
+  if (!native && (!room || !nodeId)) throw new Error('Both room and node query parameters are required');
   if (!['tab', 'canvas'].includes(capture)) throw new Error(`Invalid capture mode: ${capture}`);
   width = numberParam('w', 1920, 32, 16384);
   height = numberParam('h', 1080, 12, 16384);
   fps = numberParam('fps', 30, 1, 1000, false);
   maxBitrate = numberParam('maxBitrate', 8000000, 0, 0xffffffff);
   maxFps = numberParam('maxFps', 30, 1, 1000, false);
+  if (native) {
+    document.title = params.get('title') ?? 'Stream Lab Native';
+    startDrawing();
+    lab.state = 'drawing';
+    return;
+  }
   startDrawing();
   setTimeout(sampleStats, 1000);
 

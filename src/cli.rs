@@ -581,6 +581,9 @@ pub enum StreamAction {
         /// Native capture only (Windows).
         #[arg(short, long)]
         room: Option<String>,
+        /// Capture the unique window whose title contains this text (Windows native capture).
+        #[arg(long)]
+        window: Option<String>,
     },
     /// Relay a tc-chat screen share to VRChat (p2p -> RTSP, video + audio)
     Relay {
@@ -619,6 +622,9 @@ pub enum StreamAction {
         /// mistlib room id to publish into (default: stream.room)
         #[arg(short, long)]
         room: Option<String>,
+        /// Capture the unique window whose title contains this text instead of the primary monitor.
+        #[arg(long)]
+        window: Option<String>,
     },
     /// Stop the RTSP server
     Stop,
@@ -1830,8 +1836,8 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             }
         },
         Command::Stream { action } => match action {
-            StreamAction::Start { room } => {
-                let response = request("stream.start", json!({ "room": room }))?;
+            StreamAction::Start { room, window } => {
+                let response = request("stream.start", json!({ "room": room, "window": window }))?;
                 println!("{}", serde_json::to_string_pretty(&response)?);
                 if let Some(url) = stream_vrchat_url(&response) {
                     println!();
@@ -1882,8 +1888,11 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 }
                 Ok(())
             }
-            StreamAction::Share { room } => {
-                let response = request("stream.share.start", json!({ "room": room }))?;
+            StreamAction::Share { room, window } => {
+                let response = request(
+                    "stream.share.start",
+                    json!({ "room": room, "window": window }),
+                )?;
                 println!("{}", serde_json::to_string_pretty(&response)?);
                 if let Some(url) = stream_vrchat_url(&response) {
                     println!();

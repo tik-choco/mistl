@@ -5,7 +5,7 @@
 //! mistlib's own (Nostr) signaling, the same as every other module in this
 //! crate.
 //!
-//! Reuses [`super::native`]'s Windows Graphics Capture + OpenH264 pipeline
+//! Reuses [`super::native`]'s Windows Graphics Capture + H.264 pipeline
 //! (`native::NativeCapture`) rather than running a second capture/encode
 //! loop: `NativeCapture::spawn`'s optional `share` channel hands this module
 //! a clone of every encoded Annex-B access unit alongside the copy that
@@ -92,7 +92,7 @@ use tracing::{debug, warn};
 use crate::daemon::AppState;
 use crate::net::RoomUse;
 
-use super::native::NativeCapture;
+use super::native::{AU_QUEUE_CAPACITY, CaptureRtpClock, CapturedAu, NativeCapture};
 use super::rtp_out::{self, H264Rtp};
 use super::rtsp::RtspServer;
 
@@ -128,6 +128,8 @@ impl ShareCapture {
         room: String,
         frame_rate: u32,
         max_width: u32,
+        encoder: crate::config::StreamEncoder,
+        window: Option<String>,
         rtsp: Arc<RtspServer>,
     ) -> Result<Self> {
         crate::net::ensure_started(state, RoomUse::Stream, room.clone())
@@ -150,19 +152,20 @@ impl ShareCapture {
             .await
             .context("share: publishing video track into room")?;
 
-        let (au_tx, au_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (au_tx, au_rx) = mpsc::channel::<CapturedAu>(AU_QUEUE_CAPACITY);
         let packets_sent = Arc::new(AtomicU64::new(0));
         let publish_task = tokio::spawn(publish_loop(
             au_rx,
             room.clone(),
             track_id.clone(),
-            frame_rate,
             packets_sent.clone(),
         ));
 
         let native = match NativeCapture::spawn(
             frame_rate,
             max_width,
+            encoder,
+            window,
             rtsp,
             Some((au_tx, feedback)),
         )
@@ -201,6 +204,14 @@ impl ShareCapture {
         }
     }
 
+    pub(super) fn encoder_name(&self) -> String {
+        self.native.encoder_name()
+    }
+
+    pub(super) fn is_finished(&self) -> bool {
+        self.native.is_finished()
+    }
+
     /// `stream.status`'s `share` field.
     pub fn status(&self) -> Value {
         json!({
@@ -223,22 +234,23 @@ impl ShareCapture {
 /// forwards already-timestamped RTP it read off a remote track, this loop
 /// originates fresh RTP from raw NALs). WebRTC bindings overwrite only
 /// `ssrc`/`payload_type` with what was negotiated with each viewer; iq1
-/// peers receive the headers as written here.
+/// peers receive the headers as written here. Use the original capture
+/// time, so a skipped frame leaves a gap in media time rather than slowing
+/// down the RTP clock.
 async fn publish_loop(
-    mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
+    mut rx: mpsc::Receiver<CapturedAu>,
     room: String,
     track_id: String,
-    frame_rate: u32,
     packets_sent: Arc<AtomicU64>,
 ) {
     let mut payloader = H264Rtp::with_mtu(mistlib::ICE_QUIC_SINGLE_DATAGRAM_RTP_HINT);
     let mut seq: u16 = 0;
-    let mut ts: u32 = 0;
-    let step = rtp_out::CLOCK_RATE / frame_rate.max(1);
+    let mut clock = CaptureRtpClock::default();
 
     while let Some(au) = rx.recv().await {
-        let payloads = payloader.payload(&au);
+        let payloads = payloader.payload(&au.annex_b);
         if !payloads.is_empty() {
+            let ts = clock.timestamp(au.capture_time);
             let last = payloads.len() - 1;
             for (i, payload) in payloads.iter().enumerate() {
                 let packet = Packet {
@@ -264,7 +276,6 @@ async fn publish_loop(
                 }
             }
         }
-        ts = ts.wrapping_add(step);
     }
 }
 
@@ -300,13 +311,12 @@ mod tests {
 
     #[tokio::test]
     async fn publish_loop_ends_when_the_sender_is_dropped() {
-        let (tx, rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (tx, rx) = mpsc::channel::<CapturedAu>(AU_QUEUE_CAPACITY);
         let packets_sent = Arc::new(AtomicU64::new(0));
         let handle = tokio::spawn(publish_loop(
             rx,
             "room".into(),
             "track".into(),
-            30,
             packets_sent,
         ));
         drop(tx);

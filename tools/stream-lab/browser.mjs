@@ -109,7 +109,7 @@ async function connectCdp(url) {
   };
 }
 
-export async function launchBrowser({ executable, headless = true, userDataDir, extraArgs = [] } = {}) {
+export async function launchBrowser({ executable, headless = true, userDataDir, extraArgs = [], appUrl } = {}) {
   executable ??= findBrowserExecutable();
   const temporary = userDataDir === undefined;
   const profile = temporary ? await mkdtemp(join(tmpdir(), 'stream-lab-browser-')) : resolve(userDataDir);
@@ -132,7 +132,7 @@ export async function launchBrowser({ executable, headless = true, userDataDir, 
     ...extraArgs,
     '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
-    'about:blank',
+    ...(appUrl ? [`--app=${appUrl}`] : ['about:blank']),
   ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: headless });
   let stderr = '';
   proc.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-8192); });
@@ -187,9 +187,20 @@ export async function launchBrowser({ executable, headless = true, userDataDir, 
   }
 }
 
-export async function openPage(browser, url) {
+export async function openPage(browser, url, { app = false } = {}) {
   const { cdp } = browser;
-  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  let targetId;
+  if (app) {
+    const deadline = Date.now() + 10000;
+    while (!targetId && Date.now() < deadline) {
+      const { targetInfos } = await cdp.send('Target.getTargets');
+      targetId = targetInfos.find(target => target.type === 'page' && target.url === url)?.targetId;
+      if (!targetId) await delay(100);
+    }
+    if (!targetId) throw new Error('Could not find the launched app window');
+  } else {
+    ({ targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' }));
+  }
   const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
   const send = (method, params, timeout) => cdp.send(method, params, sessionId, timeout);
   const consoleMessages = [];
@@ -215,8 +226,10 @@ export async function openPage(browser, url) {
   try {
     await Promise.all([send('Runtime.enable'), send('Log.enable'), send('Page.enable')]);
     await cdp.send('Target.activateTarget', { targetId });
-    const { errorText } = await send('Page.navigate', { url });
-    if (errorText) throw new Error(`Could not open ${url}: ${errorText}`);
+    if (!app) {
+      const { errorText } = await send('Page.navigate', { url });
+      if (errorText) throw new Error(`Could not open ${url}: ${errorText}`);
+    }
   } catch (error) {
     unsubscribe();
     await cdp.send('Target.closeTarget', { targetId }).catch(() => {});
@@ -241,5 +254,22 @@ export async function openPage(browser, url) {
     throw new Error(`Timed out after ${timeoutMs} ms waiting for ${expr}`);
   }
 
-  return { evaluate, waitFor, consoleMessages };
+  async function fitWindow(width, height) {
+    const screen = await evaluate('({width: screen.availWidth, height: screen.availHeight, left: screen.availLeft, top: screen.availTop})');
+    const scale = Math.min(1, screen.width / width, screen.height / height);
+    const bounds = {
+      width: Math.floor(width * scale), height: Math.floor(height * scale),
+      left: screen.left ?? 0, top: screen.top ?? 0,
+    };
+    const { windowId } = await cdp.send('Browser.getWindowForTarget', { targetId });
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds });
+    await delay(500);
+    return {
+      screen, requested: { width, height }, bounds,
+      ...await evaluate('({outerWidth, outerHeight, innerWidth, innerHeight, devicePixelRatio})'),
+    };
+  }
+
+  return { evaluate, waitFor, consoleMessages, fitWindow };
 }

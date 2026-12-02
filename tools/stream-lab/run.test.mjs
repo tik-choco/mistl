@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
-import { browserNodeId, defaultThresholds, firstSignalingState, parseOptions, selectMistlibPaths, summarize } from './run.mjs';
+import { browserNodeId, defaultThresholds, firstSignalingState, parseNativeCapture, parseOptions, selectMistlibPaths, summarize } from './run.mjs';
 
 function metrics(overrides = {}) {
   return {
@@ -172,4 +172,67 @@ test('package flags override environment paths independently, with missing paths
     mistlib: undefined, mistlibWeb: undefined,
   });
   assert.equal(parseOptions(['--help']), null);
+});
+
+test('native sender options are explicit and native mode does not require a browser offer order', () => {
+  const options = parseOptions(['--sender', 'native', '--encoder', 'hardware', '--fps', '30']);
+  assert.equal(options.sender, 'native');
+  assert.equal(options.encoder, 'hardware');
+  assert.throws(() => parseOptions(['--sender', 'native', '--fps', '29.97']), /integer/);
+  assert.throws(() => parseOptions(['--encoder', 'invalid']), /--encoder/);
+  const native = scenario('native', {
+    observedOrder: null, observedSignalingState: null,
+    nativeCapture: { encoder: 'Example MFT', totals: { achieved_fps: 30, map_avg_ms: 1 } },
+  });
+  const summary = summarize(report([native], { sender: 'native', encoder: 'hardware' }));
+  assert.equal(summary.passed, true);
+  assert.match(summary.markdown, /Example MFT/);
+  assert.match(summary.markdown, /Native capture/);
+});
+
+test('native summary parses encoder names and weights timings by actual counts', () => {
+  const log = [
+    'INFO native capture summary encoder=Example H.264 MFT interval_secs=5 frames_arrived=151 frames_encoded=140 paced_or_invalid=10 mailbox_replaced=1 map_count=141 map_avg_ms=2 convert_count=140 convert_avg_ms=1 encode_count=140 encode_avg_ms=10 share_dropped=2',
+    'INFO native capture summary encoder=Example H.264 MFT interval_secs=5 frames_arrived=150 frames_encoded=150 paced_or_invalid=0 map_count=150 map_avg_ms=1 convert_count=150 convert_avg_ms=2 encode_count=150 encode_avg_ms=5 share_dropped=0',
+  ].join('\n');
+  const capture = parseNativeCapture(log);
+  assert.equal(capture.encoder, 'Example H.264 MFT');
+  assert.equal(capture.samples.length, 2);
+  assert.equal(capture.totals.achieved_fps, 29);
+  assert.equal(capture.totals.share_dropped, 2);
+  assert.equal(capture.totals.paced_or_invalid, 10);
+  assert.equal(capture.totals.encode_avg_ms, (140 * 10 + 150 * 5) / 290);
+  assert.equal(parseNativeCapture('', 'OpenH264').encoder, 'OpenH264');
+});
+
+test('MF and viewer arguments are opt-in, with no arbitrary capture target', () => {
+  assert.deepEqual(parseOptions([]).readers, ['ffmpeg']);
+  const options = parseOptions(['--readers', 'ffmpeg,mf', '--mf-low-latency', '--mf-buffer-secs', '0',
+    '--viewer', 'vrchat', '--roi', '120,120,640,360', '--wait-secs', '5']);
+  assert.deepEqual(options.readers, ['ffmpeg', 'mf']);
+  assert.equal(options.mfLowLatency, true);
+  assert.equal(options.mfBufferSecs, 0);
+  assert.equal(options.viewer, 'vrchat');
+  assert.equal(options.order, 'browser-first');
+  assert.equal(options.waitSecs, 5);
+  assert.throws(() => parseOptions(['--reader', 'unknown']));
+  assert.throws(() => parseOptions(['--readers', 'unknown']), /--readers/);
+  assert.throws(() => parseOptions(['--viewer', 'desktop']), /--viewer/);
+  assert.throws(() => parseOptions(['--roi', '0,0,100,100']), /require --viewer/);
+  assert.throws(() => parseOptions(['--viewer', 'vrchat', '--roi', '0,0,0,100']), /--roi/);
+  assert.throws(() => parseOptions(['--mf-buffer-secs', '1']), /MF options require/);
+});
+
+test('MF failures and window observations do not gate the ffmpeg result', () => {
+  const s = scenario('browser-first', { transports: {
+    udp: { metrics: metrics() }, tcp: { metrics: metrics() },
+    'mf-udp': { metrics: metrics({ fps: 1, freezes: { events: 2 }, probeExit: 1 }) },
+    'mf-tcp': { error: 'MF unavailable' },
+    viewer: { metrics: metrics({ probeExit: 0 }) },
+  } });
+  const result = summarize(report([s], { readers: ['ffmpeg', 'mf'], viewer: 'vrchat' }));
+  assert.equal(result.passed, true);
+  assert.match(result.markdown, /\| mf \| udp \|.*INFO \(fps, freezes, probe exit\)/);
+  assert.match(result.markdown, /\| mf \| tcp \|.*INFO \(analyzer error, no metrics\)/);
+  assert.match(result.markdown, /\| VRChat window \| manual \|/);
 });
