@@ -1,6 +1,7 @@
 use std::{env, fs, io, path::PathBuf};
 
 mod churn;
+mod discovery;
 mod sampled;
 mod steady;
 use steady::*;
@@ -65,6 +66,7 @@ impl Default for Config {
 }
 
 const HELP: &str = "signal-sim [options]\n\
+    --discovery                       Run the Nostr discovery comparison (see --discovery --help)\n\
     --m 10,30,100,300,1000,3000,10000   Relay counts\n\
     --k 20                            Clients per relay\n\
     --g 8[,16]                        Hierarchy group sizes\n\
@@ -273,6 +275,9 @@ fn workload(m: usize, c: &Config, ring: &Ring) -> Vec<Room> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args.iter().any(|v| v == "--discovery") {
+        return discovery::run_args(args);
+    }
     if args.iter().any(|v| v == "--help" || v == "-h") {
         println!("{HELP}");
         return Ok(());
