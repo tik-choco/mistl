@@ -1,5 +1,11 @@
 //! tc-storage-compatible identity transfer and local replacement backups.
 
+use std::path::Path;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use ed25519_dalek::pkcs8::DecodePrivateKey;
+
 use super::*;
 use crate::storage::crypto::{EncryptedPayload, decrypt_json_async, encrypt_json};
 
@@ -97,7 +103,14 @@ pub(super) fn import_into(
     force: bool,
     dry_run: bool,
 ) -> Result<Value> {
-    let previous = load_identity_in(dir)?;
+    // Held throughout, so concurrent imports cannot overwrite one another's
+    // snapshot of the previous identity.
+    let _guard = store::lock();
+    let previous = match store::inspect(dir)? {
+        store::State::Empty => None,
+        store::State::Found(stored, _) => Some(stored.identity),
+        store::State::Unrecoverable => return Err(store::unrecoverable(dir, !dry_run)),
+    };
     let previous_did = previous.as_ref().map(Identity::did);
     let changed = previous_did != Some(identity.did());
     if changed && previous.is_some() && !force && !dry_run {
@@ -115,19 +128,12 @@ pub(super) fn import_into(
         return Ok(result);
     }
 
-    let der = identity
-        .signing_key
-        .to_pkcs8_der()
-        .context("encoding PKCS8 key")?;
-    let meta = IdentityMeta {
-        did: identity.did().to_string(),
-        method: "did:key".into(),
-        key_type: "Ed25519".into(),
-        public_key_multibase: identity.did().strip_prefix("did:key:").unwrap().to_string(),
-        created_at: identity.created_at().to_string(),
-    };
-    let meta_bytes = serde_json::to_vec_pretty(&meta)?;
     if previous.is_some() {
+        // Recover or migrate first, so the files copied below are the
+        // previous identity. A failure here stops the import.
+        if let store::State::Found(stored, source) = store::inspect(dir)? {
+            store::repair(dir, &stored, source)?;
+        }
         let backup = dir
             .join("backup")
             .join(Utc::now().format("%Y%m%dT%H%M%SZ").to_string());
@@ -153,19 +159,20 @@ pub(super) fn import_into(
                 std::fs::read(dir.join(name)).with_context(|| format!("reading old {name}"))?;
             crate::statefile::write_private(&backup.join(name), &bytes)?;
         }
+        // Make the new directory entries durable before replacing anything.
+        store::sync_dir(backup.parent().unwrap())?;
+        store::sync_dir(dir)?;
         result["backup_dir"] = json!(backup);
     }
-    crate::statefile::write_private(
-        &dir.join("key.pkcs8.b64"),
-        BASE64.encode(der.as_bytes()).as_bytes(),
-    )?;
-    crate::statefile::write_private(&dir.join("meta.json"), &meta_bytes)?;
+    store::commit(dir, identity)?;
     Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::store::load_identity_in;
     use super::*;
+    use ed25519_dalek::pkcs8::EncodePrivateKey;
 
     struct TestDir(PathBuf);
 
