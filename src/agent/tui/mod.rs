@@ -124,6 +124,7 @@ async fn event_loop(
     mut handle: AgentHandle,
 ) -> Result<()> {
     let mut app = app::App::new(&info);
+    app.pending = handle.pending.clone();
     let mut events = EventStream::new();
     // Only one clipboard/export task at a time, bounding queued transcript copies.
     let mut copying = false;

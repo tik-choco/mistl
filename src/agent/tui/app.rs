@@ -17,6 +17,7 @@ use super::clipboard::Method;
 use super::input::InputBuffer;
 use super::text::{str_width, truncate_text};
 use crate::agent::config::normalize_effort;
+use crate::agent::session::PendingQueue;
 use crate::agent::types::{
     AgentEvent, Approval, ApprovalMode, MistlOp, ToolMode, UserCommand, WorkspaceSummary,
 };
@@ -211,6 +212,8 @@ pub struct App {
     pub entries: Vec<Entry>,
     pub input: InputBuffer,
     pub busy: bool,
+    pub pending: PendingQueue,
+    cancel_requested: bool,
     pub expand_tools: bool,
     /// `None` = follow the bottom; `Some(top_line)` = pinned view.
     pub scroll_top: Option<usize>,
@@ -240,9 +243,11 @@ pub struct App {
 
 pub const HELP: &str = "\
 Keys:
-  Enter            send message
+  Enter            send message (while running: steer the current turn)
+  Tab              while running: queue a follow-up for after the turn
+  Alt+Up           edit the last pending message (empty input)
   Alt+Enter/Ctrl+J newline
-  Esc              cancel the running turn
+  Esc              cancel the running turn (pending messages return to the input)
   Wheel/PgUp/PgDn  scroll (Shift+wheel scrolls by page)
   Ctrl+Up/Down     scroll by line (Shift+Up/Down too)
   Ctrl+Home/End    top / follow bottom (Home/End too on empty input)
@@ -295,6 +300,8 @@ impl App {
             entries: Vec::new(),
             input: InputBuffer::default(),
             busy: false,
+            pending: PendingQueue::default(),
+            cancel_requested: false,
             expand_tools: false,
             scroll_top: None,
             last_total: 0,
@@ -582,6 +589,11 @@ impl App {
                 }),
             },
             AgentEvent::AssistantDone => self.close_assistant(),
+            AgentEvent::Steered(texts) => {
+                self.close_assistant();
+                self.entries
+                    .extend(texts.iter().map(|t| Entry::User(t.trim().to_string())));
+            }
             AgentEvent::ToolStart { id, title } => {
                 self.close_assistant();
                 self.entries.push(Entry::Tool {
@@ -692,7 +704,33 @@ impl App {
                     self.pending_mistl_info -= 1;
                 } else {
                     self.close_assistant();
+                    if !self.busy {
+                        return;
+                    }
                     self.busy = false;
+                    let texts = {
+                        let mut pending = self.pending.lock().unwrap();
+                        let mut texts = std::mem::take(&mut pending.steer);
+                        texts.append(&mut pending.follow_up);
+                        texts
+                    };
+                    let cancelled = std::mem::take(&mut self.cancel_requested);
+                    if !texts.is_empty() {
+                        if cancelled {
+                            let mut restored = texts.join("\n\n");
+                            if !self.input.is_empty() {
+                                restored.push_str("\n\n");
+                                restored.push_str(self.input.text());
+                            }
+                            self.input.set(&restored);
+                            self.hist_idx = None;
+                            self.draft.clear();
+                            self.suggest_sel = 0;
+                            self.suggest_hidden = false;
+                        } else {
+                            self.send_messages(texts);
+                        }
+                    }
                 }
             }
         }
@@ -927,7 +965,7 @@ impl App {
     /// that a second press within [`QUIT_CONFIRM_TICKS`] exits.
     fn on_ctrl_c(&mut self) {
         if self.busy || self.fetching {
-            self.effects.push(Effect::CancelTurn);
+            self.cancel_turn();
         } else if self.selection.is_some() {
             let text = self.selected_text();
             self.clear_selection();
@@ -945,6 +983,13 @@ impl App {
             self.quit_armed = Some(self.tick);
             self.set_hint("Press Ctrl+C again to quit (or /quit).");
         }
+    }
+
+    fn cancel_turn(&mut self) {
+        if self.busy {
+            self.cancel_requested = true;
+        }
+        self.effects.push(Effect::CancelTurn);
     }
 
     fn on_input_key(&mut self, key: KeyEvent) {
@@ -971,13 +1016,26 @@ impl App {
             KeyCode::Esc => {
                 if self.busy || self.fetching {
                     self.pending_picker = false;
-                    self.effects.push(Effect::CancelTurn);
+                    self.cancel_turn();
                 }
             }
             KeyCode::PageUp => self.scroll_up(page),
             KeyCode::PageDown => self.scroll_down(page),
             KeyCode::Up if ctrl || shift => self.scroll_up(1),
             KeyCode::Down if ctrl || shift => self.scroll_down(1),
+            KeyCode::Up if alt && self.input.is_empty() => {
+                let text = {
+                    let mut pending = self.pending.lock().unwrap();
+                    pending.follow_up.pop().or_else(|| pending.steer.pop())
+                };
+                if let Some(text) = text {
+                    self.input.set(&text);
+                    self.hist_idx = None;
+                    self.draft.clear();
+                } else {
+                    self.history_prev();
+                }
+            }
             KeyCode::Up => {
                 if self.input.is_multiline() {
                     self.input.up();
@@ -1005,6 +1063,14 @@ impl App {
             }
             KeyCode::Backspace => self.input.backspace(),
             KeyCode::Delete => self.input.delete(),
+            KeyCode::Tab
+                if self.busy
+                    && !self.input.text().trim().is_empty()
+                    && !self.input.text().trim_start().starts_with('/')
+                    && !self.input.text().starts_with('!') =>
+            {
+                self.queue_input(true);
+            }
             KeyCode::Tab => self.input.insert_str("  "),
             KeyCode::Char(c) if !ctrl && !alt => self.input.insert_char(c),
             _ => {}
@@ -1180,7 +1246,7 @@ impl App {
             self.picker = None;
             if self.pending_picker {
                 self.pending_picker = false;
-                self.effects.push(Effect::CancelTurn);
+                self.cancel_turn();
             }
         } else if key.code == KeyCode::Enter {
             if self.busy {
@@ -1192,7 +1258,7 @@ impl App {
                 let picker = self.picker.take().unwrap();
                 if self.pending_picker {
                     self.pending_picker = false;
-                    self.effects.push(Effect::CancelTurn);
+                    self.cancel_turn();
                 }
                 match picker.kind {
                     PickerKind::Model => self.set_model(choice),
@@ -1248,6 +1314,10 @@ impl App {
             self.slash(cmd.trim());
             return;
         }
+        if self.busy && !shell_mode {
+            self.queue_input(false);
+            return;
+        }
         if self.busy || self.fetching {
             self.set_hint("A turn is running. Wait for it to finish, or press Esc to cancel.");
             return;
@@ -1262,6 +1332,7 @@ impl App {
             self.input.clear();
             self.remember(&text);
             self.busy = true;
+            self.cancel_requested = false;
             self.scroll_top = None;
             self.effects
                 .push(Effect::Command(UserCommand::Shell(command)));
@@ -1269,10 +1340,32 @@ impl App {
         }
         self.input.clear();
         self.remember(&text);
-        self.entries.push(Entry::User(text.clone()));
+        self.send_messages(vec![typed]);
+    }
+
+    fn queue_input(&mut self, follow_up: bool) {
+        let typed = self.input.text().to_string();
+        self.input.clear();
+        self.remember(typed.trim());
+        let mut pending = self.pending.lock().unwrap();
+        if follow_up {
+            pending.follow_up.push(typed);
+        } else {
+            pending.steer.push(typed);
+        }
+    }
+
+    fn send_messages(&mut self, texts: Vec<String>) {
+        self.entries.extend(
+            texts
+                .iter()
+                .map(|text| Entry::User(text.trim().to_string())),
+        );
         self.busy = true;
+        self.cancel_requested = false;
         self.scroll_top = None;
-        self.effects.push(Effect::Command(UserCommand::Send(typed)));
+        self.effects
+            .push(Effect::Command(UserCommand::Send(texts.join("\n\n"))));
     }
 
     fn remember(&mut self, text: &str) {
@@ -1381,6 +1474,8 @@ impl App {
                 self.busy = op != MistlOp::Info;
                 if op == MistlOp::Info {
                     self.pending_mistl_info += 1;
+                } else {
+                    self.cancel_requested = false;
                 }
                 self.effects.push(Effect::Command(UserCommand::Mistl(op)));
             }
@@ -1681,10 +1776,21 @@ mod tests {
         command(&mut app, "/mistl");
         command(&mut app, "question");
         assert!(app.busy);
+        command(&mut app, "steer");
+        app.take_effects();
         app.on_agent_event(AgentEvent::TurnDone);
         assert!(app.busy);
+        assert!(app.take_effects().is_empty());
         app.on_agent_event(AgentEvent::TurnDone);
         assert!(app.busy);
+        assert!(app.take_effects().is_empty());
+        assert_eq!(app.pending.lock().unwrap().steer, ["steer"]);
+        app.on_agent_event(AgentEvent::TurnDone);
+        assert!(app.busy);
+        assert!(matches!(
+            app.take_effects().as_slice(),
+            [Effect::Command(UserCommand::Send(text))] if text == "steer"
+        ));
         app.on_agent_event(AgentEvent::TurnDone);
         assert!(!app.busy);
     }
@@ -1829,7 +1935,7 @@ mod tests {
     }
 
     #[test]
-    fn send_busy_and_release_ignored() {
+    fn send_busy_steers_and_release_ignored() {
         let mut a = App::new(&info());
         a.on_key(key(
             KeyCode::Char('h'),
@@ -1847,9 +1953,136 @@ mod tests {
         a.on_paste("again");
         press(&mut a, KeyCode::Enter);
         assert!(a.take_effects().is_empty());
-        assert!(a.hint.is_some());
+        assert!(a.busy);
+        assert!(a.input.is_empty());
+        assert_eq!(a.history.last().unwrap(), "again");
+        assert_eq!(a.pending.lock().unwrap().steer, ["again"]);
+        // The agent consumes and reports the steering message.
+        let texts = std::mem::take(&mut a.pending.lock().unwrap().steer);
+        a.on_agent_event(AgentEvent::Steered(texts));
         a.on_agent_event(AgentEvent::TurnDone);
         assert!(!a.busy);
+        assert!(a.take_effects().is_empty());
+    }
+
+    #[test]
+    fn tab_queues_follow_up_without_breaking_completion() {
+        let mut app = App::new(&info());
+        command(&mut app, "question");
+        app.take_effects();
+        app.input.set("/mo");
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(app.input.text(), "/model");
+        app.input.set("next\nline");
+        press(&mut app, KeyCode::Tab);
+        assert!(app.busy);
+        assert!(app.input.is_empty());
+        assert!(app.take_effects().is_empty());
+        assert_eq!(app.history.last().unwrap(), "next\nline");
+        let pending = app.pending.lock().unwrap();
+        assert!(pending.steer.is_empty());
+        assert_eq!(pending.follow_up, ["next\nline"]);
+    }
+
+    #[test]
+    fn steered_closes_assistant_and_adds_user_entries() {
+        let mut app = App::new(&info());
+        app.on_agent_event(AgentEvent::TextDelta("working".into()));
+        app.on_agent_event(AgentEvent::Steered(vec!["first".into(), "second".into()]));
+        assert_eq!(
+            &app.entries[app.entries.len() - 3..],
+            [
+                Entry::Assistant {
+                    text: "working".into(),
+                    done: true
+                },
+                Entry::User("first".into()),
+                Entry::User("second".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn turn_done_sends_leftovers_as_one_turn_and_preserves_draft() {
+        let mut app = App::new(&info());
+        command(&mut app, "question");
+        app.take_effects();
+        app.input.set("next");
+        press(&mut app, KeyCode::Tab);
+        command(&mut app, "steer");
+        app.input.set("draft");
+        app.on_agent_event(AgentEvent::TurnDone);
+        assert!(app.busy);
+        assert_eq!(app.input.text(), "draft");
+        assert!(matches!(
+            app.take_effects().as_slice(),
+            [Effect::Command(UserCommand::Send(text))] if text == "steer\n\nnext"
+        ));
+        assert_eq!(
+            &app.entries[app.entries.len() - 2..],
+            [Entry::User("steer".into()), Entry::User("next".into())]
+        );
+        let pending = app.pending.lock().unwrap();
+        assert!(pending.steer.is_empty() && pending.follow_up.is_empty());
+        drop(pending);
+        app.on_agent_event(AgentEvent::TurnDone);
+        assert!(!app.busy);
+        assert!(app.take_effects().is_empty());
+    }
+
+    #[test]
+    fn cancelled_turn_restores_leftovers_before_draft() {
+        for cancel in [
+            key(KeyCode::Esc, KeyModifiers::NONE, KeyEventKind::Press),
+            key(
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL,
+                KeyEventKind::Press,
+            ),
+        ] {
+            let mut app = App::new(&info());
+            command(&mut app, "question");
+            app.take_effects();
+            command(&mut app, "steer");
+            app.input.set("next");
+            press(&mut app, KeyCode::Tab);
+            app.input.set("draft");
+            app.on_key(cancel);
+            assert!(matches!(
+                app.take_effects().as_slice(),
+                [Effect::CancelTurn]
+            ));
+            assert!(app.busy && !app.quit);
+            app.on_agent_event(AgentEvent::TurnDone);
+            assert!(!app.busy && !app.cancel_requested);
+            assert!(app.take_effects().is_empty());
+            assert_eq!(app.input.text(), "steer\n\nnext\n\ndraft");
+            let pending = app.pending.lock().unwrap();
+            assert!(pending.steer.is_empty() && pending.follow_up.is_empty());
+        }
+    }
+
+    #[test]
+    fn alt_up_edits_last_pending_with_empty_input() {
+        let mut app = App::new(&info());
+        command(&mut app, "question");
+        app.take_effects();
+        command(&mut app, "steer");
+        for text in ["first next", "last next"] {
+            app.input.set(text);
+            press(&mut app, KeyCode::Tab);
+        }
+        app.input.set("draft");
+        app.on_key(key(KeyCode::Up, KeyModifiers::ALT, KeyEventKind::Press));
+        assert_eq!(app.pending.lock().unwrap().follow_up.len(), 2);
+        app.input.clear();
+        for expected in ["last next", "first next", "steer"] {
+            app.on_key(key(KeyCode::Up, KeyModifiers::ALT, KeyEventKind::Press));
+            assert_eq!(app.input.text(), expected);
+            app.input.clear();
+        }
+        let pending = app.pending.lock().unwrap();
+        assert!(pending.steer.is_empty() && pending.follow_up.is_empty());
     }
 
     #[test]
@@ -1952,6 +2185,18 @@ mod tests {
                 assert!(app.history.is_empty());
             }
         }
+        app.input.set("ordinary request");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.input.text(), "ordinary request");
+        assert!(
+            app.hint
+                .as_ref()
+                .unwrap()
+                .0
+                .starts_with("A turn is running.")
+        );
+        assert!(app.take_effects().is_empty());
+        assert!(app.pending.lock().unwrap().steer.is_empty());
         app.fetching = false;
         app.input.set(" !echo hello");
         press(&mut app, KeyCode::Enter);

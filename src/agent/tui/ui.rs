@@ -225,18 +225,48 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     let width = area.width as usize;
     let (rows, cursor) = app.input.layout(width.saturating_sub(4).max(2));
     let shown_rows = rows.len().clamp(1, MAX_INPUT_ROWS);
-    let input_h = shown_rows as u16 + 2;
+    let input_h = (shown_rows as u16 + 2).min(area.height.saturating_sub(3).max(3));
+    let pending_lines = {
+        let pending = app.pending.lock().unwrap();
+        pending
+            .steer
+            .iter()
+            .map(|text| ("↳ steer: ", text))
+            .chain(pending.follow_up.iter().map(|text| ("⏎ next: ", text)))
+            .map(|(prefix, text)| {
+                let preview = match text.split_once('\n') {
+                    Some((first, _)) => format!("{}…", plain_text(first)),
+                    None => plain_text(text),
+                };
+                Line::styled(truncate_text(&format!("{prefix}{preview}"), width), dim())
+            })
+            .collect::<Vec<_>>()
+    };
+    // Keep room for the transcript and composer even with a long queue.
+    let pending_h = pending_lines
+        .len()
+        .min(area.height.saturating_sub(input_h + 3) as usize) as u16;
 
-    let [header, body, input_area, footer] = Layout::vertical([
+    let [header, body, pending_area, input_area, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
-        Constraint::Length(input_h.min(area.height.saturating_sub(3).max(3))),
+        Constraint::Length(pending_h),
+        Constraint::Length(input_h),
         Constraint::Length(1),
     ])
     .areas(area);
 
     draw_header(f, app, header);
     draw_transcript(f, app, body);
+    if pending_h > 0 {
+        let mut lines = pending_lines;
+        if lines.len() > pending_h as usize {
+            let hidden = lines.len() - pending_h as usize + 1;
+            lines.truncate(pending_h as usize - 1);
+            lines.push(Line::styled(format!("… {hidden} more pending"), dim()));
+        }
+        f.render_widget(Paragraph::new(lines), pending_area);
+    }
     draw_input(f, app, input_area, &rows, cursor);
     draw_footer(f, app, footer);
     if !app.modal_open() {
@@ -718,6 +748,32 @@ mod tests {
         assert!(!text.contains("show keys and commands"));
         // Tiny terminals skip the popup instead of panicking.
         render(&mut app, 12, 6);
+    }
+
+    #[test]
+    fn pending_preview_reserves_transcript_rows_and_truncates() {
+        let mut app = App::new(&UiInfo::from_config(&Config::default()));
+        command(&mut app, "question");
+        render(&mut app, 40, 15);
+        let original_height = app.last_height;
+        command(&mut app, "steer first line\nnot visible");
+        app.input.set(&"next ".repeat(20));
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        let (text, cursor) = render(&mut app, 40, 15);
+        assert!(text.contains("↳ steer: steer first line…"));
+        assert!(text.contains("⏎ next: next next"));
+        assert!(!text.contains("not visible"));
+        assert_eq!(app.last_height, original_height - 2);
+        assert_eq!(app.transcript_rect.height as usize, app.last_height);
+        assert!(cursor);
+        // Too many pending lines must not crowd out the composer.
+        for _ in 0..10 {
+            command(&mut app, "another steer");
+        }
+        let (text, cursor) = render(&mut app, 40, 8);
+        assert!(text.contains("more pending"));
+        assert!(app.last_height >= 1);
+        assert!(cursor);
     }
 
     #[test]

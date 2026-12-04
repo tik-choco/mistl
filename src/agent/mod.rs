@@ -211,7 +211,7 @@ async fn headless(cfg: config::Config, ws: workspace::Workspace, prompt: String)
                 eprintln!("[error] {m}");
                 failed = true;
             }
-            AgentEvent::Models { .. } => {}
+            AgentEvent::Models { .. } | AgentEvent::Steered(_) => {}
             AgentEvent::AutoReview {
                 title,
                 allowed,

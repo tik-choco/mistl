@@ -178,6 +178,8 @@ pub enum AgentEvent {
     TextDelta(String),
     /// The assistant finished one completion (before any tool runs).
     AssistantDone,
+    /// User messages injected at a model-call boundary.
+    Steered(Vec<String>),
     /// A tool is about to run (after approval, if any).
     ToolStart {
         id: String,

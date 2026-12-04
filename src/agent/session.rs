@@ -22,9 +22,18 @@ use crate::agent::types::{
 };
 use crate::agent::workspace::Workspace;
 
+#[derive(Default)]
+pub struct Pending {
+    pub steer: Vec<String>,
+    pub follow_up: Vec<String>,
+}
+
+pub type PendingQueue = Arc<Mutex<Pending>>;
+
 pub struct AgentHandle {
     pub commands: mpsc::UnboundedSender<UserCommand>,
     pub events: mpsc::UnboundedReceiver<AgentEvent>,
+    pub pending: PendingQueue,
     cancel: Arc<Mutex<CancellationToken>>,
 }
 
@@ -48,6 +57,7 @@ struct Agent {
     approval: ApprovalMode,
     guard: Guard,
     user_requests: Vec<String>,
+    pending: PendingQueue,
     endpoint: Endpoint,
     tx: mpsc::UnboundedSender<AgentEvent>,
     model_catalog: Option<CachedModels>,
@@ -199,6 +209,7 @@ pub fn spawn(cfg: Config, workspace: Workspace) -> Result<AgentHandle> {
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<UserCommand>();
     let (ev_tx, ev_rx) = mpsc::unbounded_channel::<AgentEvent>();
     let cancel = Arc::new(Mutex::new(CancellationToken::new()));
+    let pending = PendingQueue::default();
 
     let mut agent = Agent {
         llm: LlmClient::new(&cfg),
@@ -217,6 +228,7 @@ pub fn spawn(cfg: Config, workspace: Workspace) -> Result<AgentHandle> {
             cfg.reasoning_effort.clone(),
         ),
         user_requests: Vec::new(),
+        pending: pending.clone(),
         endpoint: Endpoint::Initial,
         tx: ev_tx,
         model_catalog: None,
@@ -272,6 +284,7 @@ pub fn spawn(cfg: Config, workspace: Workspace) -> Result<AgentHandle> {
     Ok(AgentHandle {
         commands: cmd_tx,
         events: ev_rx,
+        pending,
         cancel,
     })
 }
@@ -573,13 +586,48 @@ impl Agent {
         true
     }
 
-    async fn turn(&mut self, text: String, token: &CancellationToken) {
-        self.mcp.begin_turn();
+    fn remember_request(&mut self, text: String) {
         // The guard reads only the newest few; keep a small bounded tail.
         if self.user_requests.len() >= 32 {
             self.user_requests.remove(0);
         }
-        self.user_requests.push(text.clone());
+        self.user_requests.push(text);
+    }
+
+    fn inject_steer(&mut self, token: &CancellationToken) -> bool {
+        let texts = {
+            let mut pending = self.pending.lock().unwrap();
+            if token.is_cancelled() {
+                return false;
+            }
+            std::mem::take(&mut pending.steer)
+        };
+        if texts.is_empty() {
+            return false;
+        }
+        let content = format!(
+            "[The user sent this while you were working. Take it into account as you continue.]\n{}",
+            texts.join("\n\n")
+        );
+        if let Some(last) = self.messages.last_mut()
+            && last.role == Role::User
+        {
+            let previous = last.content.get_or_insert_with(String::new);
+            previous.push_str("\n\n");
+            previous.push_str(&content);
+        } else {
+            self.messages.push(Message::user(content));
+        }
+        for text in &texts {
+            self.remember_request(text.clone());
+        }
+        self.send(AgentEvent::Steered(texts));
+        true
+    }
+
+    async fn turn(&mut self, text: String, token: &CancellationToken) {
+        self.mcp.begin_turn();
+        self.remember_request(text.clone());
         let mut reconnect_deadline = None;
         match self.ensure_endpoint(token, &mut reconnect_deadline).await {
             Ok(true) => {}
@@ -609,7 +657,7 @@ impl Agent {
         self.messages.push(Message::user(text));
 
         let mut repeats = RepeatGuard::default();
-        for _ in 0..self.cfg.max_steps {
+        for step in 0..self.cfg.max_steps {
             if matches!(self.endpoint, Endpoint::Waiting { .. })
                 && let Err(e) = self
                     .reconnect_endpoint(token, &mut reconnect_deadline)
@@ -620,6 +668,11 @@ impl Agent {
             }
             let turn = loop {
                 let specs = self.prepare_specs(token).await;
+                if token.is_cancelled() {
+                    self.send(AgentEvent::Info("cancelled".into()));
+                    return;
+                }
+                self.inject_steer(token);
                 let res = self
                     .complete_with_recovery(
                         &specs,
@@ -658,6 +711,11 @@ impl Agent {
                 prompt::parse_prompt_calls(&turn.content)
             };
             if calls.is_empty() {
+                // At the step limit, leave steering for the UI's next turn
+                // rather than consuming it without another completion.
+                if step + 1 < self.cfg.max_steps && self.inject_steer(token) {
+                    continue;
+                }
                 return;
             }
 
@@ -1107,6 +1165,7 @@ mod tests {
                     guard
                 },
                 user_requests: Vec::new(),
+                pending: PendingQueue::default(),
                 toolbox: Toolbox::new(&cfg, workspace()),
                 workspace_prompt: String::new(),
                 pending_shell: PendingShell::default(),
@@ -1181,12 +1240,28 @@ mod tests {
     async fn review_endpoint(
         decisions: Vec<&'static str>,
     ) -> (String, tokio::task::JoinHandle<Vec<serde_json::Value>>) {
+        let messages = decisions
+            .into_iter()
+            .map(|decision| {
+                let content =
+                    serde_json::json!({"decision": decision, "reason": "reviewed request"})
+                        .to_string();
+                serde_json::json!({"role":"assistant","content":content})
+            })
+            .collect();
+        completion_endpoint(messages, |_| {}).await
+    }
+
+    async fn completion_endpoint(
+        messages: Vec<serde_json::Value>,
+        on_request: impl Fn(usize) + Send + 'static,
+    ) -> (String, tokio::task::JoinHandle<Vec<serde_json::Value>>) {
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
         let task = tokio::spawn(async move {
             let mut requests = Vec::new();
-            for decision in decisions {
+            for (index, message) in messages.into_iter().enumerate() {
                 let (socket, _) = listener.accept().await.unwrap();
                 let mut socket = BufReader::new(socket);
                 let mut line = String::new();
@@ -1208,10 +1283,8 @@ mod tests {
                 let mut body = vec![0; length];
                 socket.read_exact(&mut body).await.unwrap();
                 requests.push(serde_json::from_slice(&body).unwrap());
-                let content =
-                    serde_json::json!({"decision": decision, "reason": "reviewed request"})
-                        .to_string();
-                let body = serde_json::json!({"choices":[{"message":{"role":"assistant","content":content}}]}).to_string();
+                on_request(index);
+                let body = serde_json::json!({"choices":[{"message":message}]}).to_string();
                 let response = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
@@ -1225,6 +1298,143 @@ mod tests {
             requests
         });
         (url, task)
+    }
+
+    #[tokio::test]
+    async fn steer_after_tool_results_and_final_answer_continues_turn() {
+        use serde_json::json;
+
+        for mode in [ToolMode::Native, ToolMode::Prompt] {
+            let (mut agent, mut events) = test_agent(ApprovalMode::Ask);
+            agent.mode = mode;
+            agent.cfg.max_steps = 3;
+            agent.endpoint = Endpoint::Ready;
+            agent.messages.push(Message::system("test"));
+            let pending = agent.pending.clone();
+            pending.lock().unwrap().follow_up.push("next turn".into());
+            let tool_message = if mode == ToolMode::Native {
+                json!({
+                    "role":"assistant",
+                    "content":"working",
+                    "tool_calls":[call("one", "not_a_tool", "{}")]
+                })
+            } else {
+                json!({
+                    "role":"assistant",
+                    "content":"working\n```tool\n{\"name\":\"not_a_tool\",\"arguments\":{}}\n```"
+                })
+            };
+            let (url, server) = completion_endpoint(
+                vec![
+                    tool_message,
+                    json!({"role":"assistant","content":"first answer"}),
+                    json!({"role":"assistant","content":"revised answer"}),
+                ],
+                move |index| {
+                    let mut queue = pending.lock().unwrap();
+                    match index {
+                        0 => queue
+                            .steer
+                            .extend(["first steer".into(), "second steer".into()]),
+                        1 => queue.steer.push("one more thing".into()),
+                        _ => {}
+                    }
+                },
+            )
+            .await;
+            agent.llm.set_base_url(url);
+            agent
+                .turn("question".into(), &CancellationToken::new())
+                .await;
+            let requests = tokio::time::timeout(Duration::from_secs(2), server)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(requests.len(), 3);
+            let second = requests[1]["messages"].as_array().unwrap();
+            let steered = second.last().unwrap();
+            let content = steered["content"].as_str().unwrap();
+            assert_eq!(steered["role"], "user");
+            assert!(content.contains("[The user sent this while you were working."));
+            assert!(content.ends_with("first steer\n\nsecond steer"));
+            if mode == ToolMode::Native {
+                assert_eq!(second[second.len() - 2]["role"], "tool");
+                assert_eq!(second[second.len() - 2]["tool_call_id"], "one");
+            } else {
+                assert!(content.starts_with("[tool results]"));
+                assert_eq!(second[second.len() - 2]["role"], "assistant");
+            }
+            let third = requests[2]["messages"].as_array().unwrap();
+            assert_eq!(third[third.len() - 2]["content"], "first answer");
+            assert_eq!(third.last().unwrap()["role"], "user");
+            assert!(
+                third.last().unwrap()["content"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("one more thing")
+            );
+            assert_eq!(
+                agent.user_requests,
+                ["question", "first steer", "second steer", "one more thing"]
+            );
+            let mut steered_events = Vec::new();
+            while let Ok(event) = events.try_recv() {
+                if let AgentEvent::Steered(texts) = event {
+                    steered_events.push(texts);
+                }
+            }
+            assert_eq!(
+                steered_events,
+                [vec!["first steer", "second steer"], vec!["one more thing"]]
+            );
+            let queue = agent.pending.lock().unwrap();
+            assert!(queue.steer.is_empty());
+            assert_eq!(queue.follow_up, ["next turn"]);
+        }
+    }
+
+    #[test]
+    fn cancelled_steering_is_not_drained_and_request_log_stays_bounded() {
+        let (mut agent, mut events) = test_agent(ApprovalMode::Ask);
+        agent.messages.push(Message::user("original"));
+        agent.pending.lock().unwrap().steer = (0..40).map(|i| format!("steer {i}")).collect();
+        let token = CancellationToken::new();
+        token.cancel();
+        assert!(!agent.inject_steer(&token));
+        assert_eq!(agent.pending.lock().unwrap().steer.len(), 40);
+        assert!(events.try_recv().is_err());
+        assert!(agent.inject_steer(&CancellationToken::new()));
+        assert_eq!(agent.user_requests.len(), 32);
+        assert_eq!(agent.user_requests[0], "steer 8");
+        assert_eq!(agent.user_requests[31], "steer 39");
+        assert_eq!(agent.messages.len(), 1);
+        assert!(
+            matches!(events.try_recv().unwrap(), AgentEvent::Steered(texts) if texts.len() == 40)
+        );
+    }
+
+    #[tokio::test]
+    async fn steering_at_step_limit_remains_pending_for_next_turn() {
+        let (mut agent, mut events) = test_agent(ApprovalMode::Ask);
+        agent.cfg.max_steps = 1;
+        agent.endpoint = Endpoint::Ready;
+        agent.messages.push(Message::system("test"));
+        let pending = agent.pending.clone();
+        let (url, server) = completion_endpoint(
+            vec![serde_json::json!({"role":"assistant","content":"answer"})],
+            move |_| pending.lock().unwrap().steer.push("late request".into()),
+        )
+        .await;
+        agent.llm.set_base_url(url);
+        agent
+            .turn("question".into(), &CancellationToken::new())
+            .await;
+        assert_eq!(server.await.unwrap().len(), 1);
+        assert_eq!(agent.pending.lock().unwrap().steer, ["late request"]);
+        assert_eq!(agent.user_requests, ["question"]);
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, AgentEvent::Steered(_)));
+        }
     }
 
     #[tokio::test]
@@ -1598,6 +1808,7 @@ mod tests {
             approval: ApprovalMode::Ask,
             guard: Guard::new(String::new(), None),
             user_requests: Vec::new(),
+            pending: PendingQueue::default(),
             endpoint: Endpoint::Ready,
             tx,
             cfg,
@@ -1734,6 +1945,7 @@ mod tests {
             approval: ApprovalMode::Ask,
             guard: Guard::new(String::new(), None),
             user_requests: Vec::new(),
+            pending: PendingQueue::default(),
             endpoint: Endpoint::Ready,
             tx,
             cfg,
@@ -1784,6 +1996,7 @@ mod tests {
             approval: ApprovalMode::Ask,
             guard: Guard::new(String::new(), None),
             user_requests: Vec::new(),
+            pending: PendingQueue::default(),
             endpoint: Endpoint::Ready,
             tx,
             cfg,
@@ -1831,6 +2044,7 @@ mod tests {
             approval: ApprovalMode::Ask,
             guard: Guard::new(String::new(), None),
             user_requests: Vec::new(),
+            pending: PendingQueue::default(),
             endpoint: Endpoint::Ready,
             tx,
             cfg,
@@ -1910,6 +2124,7 @@ mod tests {
             approval: ApprovalMode::Ask,
             guard: Guard::new(String::new(), None),
             user_requests: Vec::new(),
+            pending: PendingQueue::default(),
             endpoint: Endpoint::Initial,
             tx,
             cfg,
