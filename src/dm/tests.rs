@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_conversation::wire::{AgentObject, AgentStatus, MAX_TEXT_BYTES};
 use crate::identity::for_test;
 use crate::net::peer_auth::now_ms;
 
@@ -346,4 +347,177 @@ fn mime_guess_is_printable_ascii_within_limits() {
         assert!(m.len() <= wire::MAX_MIME_CHARS && m.is_ascii());
     }
     assert_eq!(guess_mime("a.PNG"), "image/png");
+}
+
+fn agent_request(now: u64, body: &str) -> AgentObject {
+    AgentObject::request(&wire::fresh_id(), &wire::fresh_id(), body, now)
+}
+
+fn signed(mut value: Value, by: &Identity) -> Vec<u8> {
+    crate::wiresign::sign_wire(&mut value, by).unwrap();
+    serde_json::to_vec(&value).unwrap()
+}
+
+#[test]
+fn all_three_agent_messages_round_trip() {
+    let (a, b) = (for_test(), for_test());
+    let now = now_ms();
+    let request = agent_request(now, "summarise the log");
+    let accepted = request.next(AgentStatus::Accepted, None);
+    let done = accepted
+        .next(AgentStatus::InProgress, None)
+        .next(AgentStatus::Done, Some("all quiet"));
+    for (from, to, object) in [(&a, &b, request), (&b, &a, accepted), (&b, &a, done)] {
+        let id = wire::fresh_id();
+        let bytes = wire::build_agent_message(from, to.did(), &id, now, &object).unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["t"], wire::AGENT_TAG);
+        for key in ["type", "v", "kind"] {
+            assert!(value.get(key).is_none(), "wire must not carry `{key}`");
+        }
+        match wire::check_incoming(&bytes, &from.node_id(), to.did(), now).unwrap() {
+            Incoming::Agent(frame) => {
+                assert_eq!(frame.from_did, from.did());
+                assert_eq!(frame.id, id);
+                assert_eq!(frame.object, object);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn agent_frames_check_sender_recipient_signature_version_and_expiry() {
+    let (a, b, c) = (for_test(), for_test(), for_test());
+    let now = now_ms();
+    let request = agent_request(now, "hi");
+    let bytes = wire::build_agent_message(&a, b.did(), &wire::fresh_id(), now, &request).unwrap();
+    let check = |data: &[u8], from: &Identity, to: &Identity| {
+        wire::check_incoming(data, &from.node_id(), to.did(), now).unwrap_err()
+    };
+    assert_eq!(check(&bytes, &c, &b), Reject::NodeMismatch);
+    assert_eq!(check(&bytes, &a, &c), Reject::WrongRecipient);
+
+    let good: Value = serde_json::from_slice(&bytes).unwrap();
+    // c's node id with a's DID.
+    let mut moved = good.clone();
+    moved["node"] = json!(c.node_id());
+    let moved = serde_json::to_vec(&moved).unwrap();
+    assert_eq!(check(&moved, &c, &b), Reject::DidMismatch);
+    let mut tampered = good.clone();
+    tampered["agent"]["body"] = json!("something else");
+    let tampered = serde_json::to_vec(&tampered).unwrap();
+    assert_eq!(check(&tampered, &a, &b), Reject::BadSignature);
+
+    let mut newer = good.clone();
+    newer["agent"]["version"] = json!(2);
+    assert_eq!(
+        check(&signed(newer, &a), &a, &b),
+        Reject::UnsupportedVersion
+    );
+    let mut expired = good.clone();
+    expired["agent"]["createdAt"] = json!(now - 1000);
+    expired["agent"]["expiresAt"] = json!(now);
+    assert_eq!(check(&signed(expired, &a), &a, &b), Reject::Expired);
+    let mut long = good.clone();
+    long["agent"]["body"] = json!("a".repeat(MAX_TEXT_BYTES + 1));
+    assert_eq!(check(&signed(long, &a), &a, &b), Reject::Malformed);
+    let mut missing = good;
+    missing.as_object_mut().unwrap().remove("agent");
+    assert_eq!(check(&signed(missing, &a), &a, &b), Reject::Malformed);
+}
+
+#[test]
+fn agent_frame_size_limit_is_exact() {
+    let (a, b) = (for_test(), for_test());
+    let now = now_ms();
+    let id = wire::fresh_id();
+    let mut request = agent_request(now, "a");
+    let build = |object: &AgentObject| wire::build_agent_message(&a, b.did(), &id, now, object);
+    let overhead = build(&request).unwrap().len() - 1;
+    // A quote costs two bytes on the wire and one against the text limit.
+    let room = wire::MAX_WIRE_BYTES - overhead;
+    let body = format!("{}{}", "\"".repeat(room / 2), "a".repeat(room % 2));
+    assert!(body.len() <= MAX_TEXT_BYTES);
+
+    request.body = Some(body.clone());
+    let bytes = build(&request).unwrap();
+    assert_eq!(bytes.len(), wire::MAX_WIRE_BYTES);
+    assert!(wire::check_incoming(&bytes, &a.node_id(), b.did(), now).is_ok());
+
+    request.body = Some(format!("{body}a"));
+    assert!(build(&request).is_err());
+}
+
+#[test]
+fn agent_messages_are_neither_stored_nor_acknowledged() {
+    let a = for_test();
+    let (b, svc) = recipient();
+    let now = now_ms();
+    let request = agent_request(now, "run this");
+    let bytes =
+        wire::build_agent_message(&a, b.did(), &wire::fresh_id(), now, &request).unwrap();
+    // `Accepted` is the only outcome that sends a receipt.
+    assert_eq!(run(&svc, &a, &bytes, now), Outcome::AgentUnhandled);
+    assert_eq!(svc.history().conversation_count(), 0);
+    assert_eq!(svc.inbox().dedupe.len(), 0);
+    // A tag this build does not know is ignored, which is also how older
+    // builds treat the agent tag.
+    let unknown = signed(
+        json!({"t": "mistl-dm-unknown-v1", "node": a.node_id(), "fromId": a.did(),
+               "to": b.did(), "id": wire::fresh_id(), "ts": now, "text": "x"}),
+        &a,
+    );
+    assert_eq!(run(&svc, &a, &unknown, now), Outcome::Ignored);
+}
+
+#[test]
+fn receipts_apply_only_to_their_own_purpose() {
+    let b = for_test();
+    let (a, svc) = recipient();
+    let now = now_ms();
+    let id = wire::fresh_id();
+    svc.history()
+        .add(b.did(), sent(&id, now), now, false)
+        .unwrap();
+    let status = || svc.history().message(b.did(), &id).unwrap().status;
+
+    let agent = wire::build_agent_ack(&b, a.did(), &id, now);
+    assert!(matches!(
+        wire::check_incoming(&agent, &b.node_id(), a.did(), now),
+        Ok(Incoming::AgentAck(_))
+    ));
+    assert_eq!(run(&svc, &b, &agent, now), Outcome::AgentUnhandled);
+    assert_eq!(status(), Status::Sent);
+
+    // Removing the purpose does not turn it into a direct message receipt.
+    let mut stripped: Value = serde_json::from_slice(&agent).unwrap();
+    stripped.as_object_mut().unwrap().remove("ackFor");
+    let stripped = serde_json::to_vec(&stripped).unwrap();
+    assert_eq!(
+        run(&svc, &b, &stripped, now),
+        Outcome::Rejected(Reject::BadSignature)
+    );
+    for purpose in [json!("agent-v2"), json!("dm"), json!(null), json!(1)] {
+        let other = signed(
+            json!({"t": wire::ACK_TAG, "node": b.node_id(), "fromId": b.did(),
+                   "to": a.did(), "id": id, "ts": now, "ackFor": purpose}),
+            &b,
+        );
+        assert_eq!(
+            run(&svc, &b, &other, now),
+            Outcome::Rejected(Reject::Malformed)
+        );
+    }
+    assert_eq!(status(), Status::Sent);
+
+    // The receipt format older builds send, built field by field.
+    let legacy = signed(
+        json!({"t": "mistl-dm-ack-v1", "node": b.node_id(), "fromId": b.did(),
+               "to": a.did(), "id": id, "ts": now}),
+        &b,
+    );
+    assert_eq!(legacy, wire::build_ack(&b, a.did(), &id, now));
+    assert_eq!(run(&svc, &b, &legacy, now), Outcome::AckApplied(true));
+    assert_eq!(status(), Status::Delivered);
 }

@@ -15,6 +15,10 @@
 //! text. The file key is delivered inside the signed message, so it is only
 //! as private as the message path.
 //!
+//! Agent conversation frames (see [`crate::agent_conversation`]) pass the same
+//! checks but are not consumed yet: they are neither stored nor acknowledged,
+//! and their receipts never touch the direct message history.
+//!
 //! IPC (`dm.*`):
 //! - `dm.send {did, text?, sandbox?}` -> `{message}`
 //! - `dm.ls {}` -> `{conversations:[{did, unread, updated_ms, last}]}`
@@ -24,7 +28,7 @@
 
 mod history;
 mod limits;
-mod wire;
+pub(crate) mod wire;
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -72,6 +76,8 @@ enum Outcome {
     },
     /// A receipt was processed (`true` = it upgraded a message).
     AckApplied(bool),
+    /// A verified agent conversation frame: dropped, nothing is sent back.
+    AgentUnhandled,
 }
 
 #[derive(Debug)]
@@ -174,6 +180,9 @@ impl Service {
             Incoming::Ack(ack) => {
                 Outcome::AckApplied(self.history().mark_delivered(&ack.from_did, &ack.id))
             }
+            // Not acknowledged: a receipt would claim a delivery that did not
+            // happen.
+            Incoming::Agent(_) | Incoming::AgentAck(_) => Outcome::AgentUnhandled,
         }
     }
 

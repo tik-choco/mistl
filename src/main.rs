@@ -1,4 +1,5 @@
 mod agent;
+mod agent_conversation;
 mod ai;
 mod authz;
 mod bot;

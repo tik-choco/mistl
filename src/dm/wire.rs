@@ -1,14 +1,20 @@
 //! Wire format and stateless verification of direct messages.
 //!
-//! Two JSON objects tagged by `t` (no `type`, `v` or `kind` key, so the
+//! JSON objects tagged by `t` (no top-level `type`, `v` or `kind` key, so the
 //! tc-chat / mistai / tunnel / storage handlers ignore them):
 //!
 //! ```json
 //! {"t":"mistl-dm-v1","node":"<16 hex>","fromId":"did:key:...","to":"did:key:...",
 //!  "id":"<32 hex>","ts":1700000000000,"text":"...","file":{"cid","name","size","mime","key"},
 //!  "signature":"..."}
+//! {"t":"mistl-dm-agent-v1","node","fromId","to","id","ts","agent":{...},"signature"}
 //! {"t":"mistl-dm-ack-v1","node","fromId","to","id","ts","signature"}
+//! {"t":"mistl-dm-ack-v1","node","fromId","to","id","ts","ackFor":"agent-v1","signature"}
 //! ```
+//!
+//! `agent` is a [`crate::agent_conversation::wire::AgentObject`]. A receipt
+//! without `ackFor` acknowledges a direct message and one with
+//! `ackFor: "agent-v1"` an agent message; neither stands in for the other.
 //!
 //! Everything but `signature` is covered by the [`crate::wiresign`] signature,
 //! so the recipient (`to`), the id, the timestamp and the file key cannot be
@@ -22,11 +28,16 @@
 use anyhow::{Result, bail};
 use serde_json::{Map, Value, json};
 
+use crate::agent_conversation::wire::{AgentObject, ObjectError};
 use crate::identity::{Identity, node_id_for_did};
 
 pub const MSG_TAG: &str = "mistl-dm-v1";
 pub const ACK_TAG: &str = "mistl-dm-ack-v1";
-/// Common prefix of both tags, used as the cheap byte-level prefilter.
+/// Agent conversation messages. Nodes that do not know the tag drop them.
+pub const AGENT_TAG: &str = "mistl-dm-agent-v1";
+/// `ackFor` value of a receipt for an [`AGENT_TAG`] message.
+pub const ACK_FOR_AGENT: &str = "agent-v1";
+/// Common prefix of the tags, used as the cheap byte-level prefilter.
 pub const TAG_PREFIX: &str = "mistl-dm-";
 
 /// Largest wire message we parse (and the largest we will send).
@@ -70,10 +81,26 @@ pub struct DmAck {
     pub ts: u64,
 }
 
+/// An agent conversation message that passed every check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)] // not consumed by the daemon yet
+pub struct AgentFrame {
+    pub from_did: String,
+    pub id: String,
+    pub ts: u64,
+    pub object: AgentObject,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Incoming {
     Message(DmMessage),
+    /// Receipt for a direct message.
     Ack(DmAck),
+    #[allow(dead_code)] // not consumed by the daemon yet
+    Agent(AgentFrame),
+    /// Receipt for an agent message; never applies to a direct message.
+    #[allow(dead_code)] // not consumed by the daemon yet
+    AgentAck(DmAck),
 }
 
 /// Why an inbound message was dropped.
@@ -92,14 +119,20 @@ pub enum Reject {
     /// `fromId` is our own DID (no legitimate peer can send that).
     SelfSend,
     Stale,
+    /// Agent conversation object of a version we do not understand.
+    UnsupportedVersion,
+    /// Agent conversation request past its expiry.
+    Expired,
     BadSignature,
 }
 
 /// What kind of wire a [`Prechecked`] is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Kind {
     Message,
     Ack,
+    Agent(AgentObject),
+    AgentAck,
 }
 
 /// A wire that passed every stateless check except the signature.
@@ -126,7 +159,7 @@ pub fn is_valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn has_forbidden_control(s: &str, allow_whitespace: bool) -> bool {
+pub(crate) fn has_forbidden_control(s: &str, allow_whitespace: bool) -> bool {
     s.chars()
         .any(|c| c.is_control() && !(allow_whitespace && matches!(c, '\n' | '\r' | '\t')))
 }
@@ -225,9 +258,48 @@ pub fn build_message(
     Ok(bytes)
 }
 
-/// Builds and signs the delivery receipt for `id`, addressed to `to` (the
-/// original sender).
+/// Builds and signs an agent conversation message. Fails if the object is
+/// invalid at `ts` or the signed frame would exceed [`MAX_WIRE_BYTES`] (JSON
+/// escaping can push a legal-length text over it).
+#[allow(dead_code)] // no sender in the daemon yet
+pub fn build_agent_message(
+    identity: &Identity,
+    to: &str,
+    id: &str,
+    ts: u64,
+    object: &AgentObject,
+) -> Result<Vec<u8>> {
+    object.validate(ts)?;
+    let mut wire = json!({
+        "t": AGENT_TAG,
+        "node": identity.node_id(),
+        "fromId": identity.did(),
+        "to": to,
+        "id": id,
+        "ts": ts,
+        "agent": serde_json::to_value(object)?,
+    });
+    crate::wiresign::sign_wire(&mut wire, identity)?;
+    let bytes = serde_json::to_vec(&wire)?;
+    if bytes.len() > MAX_WIRE_BYTES {
+        bail!("message is too large to send ({} bytes)", bytes.len());
+    }
+    Ok(bytes)
+}
+
+/// Builds and signs the delivery receipt for the direct message `id`,
+/// addressed to `to` (the original sender).
 pub fn build_ack(identity: &Identity, to: &str, id: &str, ts: u64) -> Vec<u8> {
+    sign_ack(identity, to, id, ts, None)
+}
+
+/// Like [`build_ack`], but for the agent message `id`.
+#[allow(dead_code)] // nothing is stored yet, so nothing is acknowledged
+pub fn build_agent_ack(identity: &Identity, to: &str, id: &str, ts: u64) -> Vec<u8> {
+    sign_ack(identity, to, id, ts, Some(ACK_FOR_AGENT))
+}
+
+fn sign_ack(identity: &Identity, to: &str, id: &str, ts: u64, ack_for: Option<&str>) -> Vec<u8> {
     let mut wire = json!({
         "t": ACK_TAG,
         "node": identity.node_id(),
@@ -236,6 +308,9 @@ pub fn build_ack(identity: &Identity, to: &str, id: &str, ts: u64) -> Vec<u8> {
         "id": id,
         "ts": ts,
     });
+    if let Some(ack_for) = ack_for {
+        wire["ackFor"] = json!(ack_for);
+    }
     crate::wiresign::sign_wire(&mut wire, identity).expect("fromId is the signing identity's DID");
     serde_json::to_vec(&wire).expect("ack serialization cannot fail")
 }
@@ -267,9 +342,8 @@ pub fn precheck(data: &[u8], from: &str, our_did: &str, now_ms: u64) -> Result<P
     }
     let value: Value = serde_json::from_slice(data).map_err(|_| Reject::NotOurs)?;
     let obj = value.as_object().ok_or(Reject::NotOurs)?;
-    let kind = match obj.get("t").and_then(Value::as_str) {
-        Some(MSG_TAG) => Kind::Message,
-        Some(ACK_TAG) => Kind::Ack,
+    let tag = match obj.get("t").and_then(Value::as_str) {
+        Some(tag @ (MSG_TAG | ACK_TAG | AGENT_TAG)) => tag,
         _ => return Err(Reject::NotOurs),
     };
     if str_field(obj, "node")? != from {
@@ -297,6 +371,25 @@ pub fn precheck(data: &[u8], from: &str, our_did: &str, now_ms: u64) -> Result<P
         return Err(Reject::Malformed);
     }
     let (mut text, mut file) = (None, None);
+    let kind = match tag {
+        MSG_TAG => Kind::Message,
+        ACK_TAG => match obj.get("ackFor") {
+            None => Kind::Ack,
+            Some(v) if v.as_str() == Some(ACK_FOR_AGENT) => Kind::AgentAck,
+            // An unknown purpose must not pass for a direct message receipt.
+            Some(_) => return Err(Reject::Malformed),
+        },
+        _ => {
+            let object = obj.get("agent").ok_or(Reject::Malformed)?;
+            Kind::Agent(
+                AgentObject::parse(object, now_ms).map_err(|error| match error {
+                    ObjectError::UnsupportedVersion => Reject::UnsupportedVersion,
+                    ObjectError::Expired => Reject::Expired,
+                    ObjectError::Invalid(_) => Reject::Malformed,
+                })?,
+            )
+        }
+    };
     if kind == Kind::Message {
         if let Some(t) = obj.get("text") {
             text = Some(t.as_str().ok_or(Reject::Malformed)?.to_string());
@@ -329,7 +422,7 @@ pub fn precheck(data: &[u8], from: &str, our_did: &str, now_ms: u64) -> Result<P
 
 impl Prechecked {
     pub fn is_ack(&self) -> bool {
-        self.kind == Kind::Ack
+        matches!(self.kind, Kind::Ack | Kind::AgentAck)
     }
 
     /// Checks the signature (the expensive step, so it runs last).
@@ -346,6 +439,17 @@ impl Prechecked {
                 file: self.file,
             }),
             Kind::Ack => Incoming::Ack(DmAck {
+                from_did: self.from_did,
+                id: self.id,
+                ts: self.ts,
+            }),
+            Kind::Agent(object) => Incoming::Agent(AgentFrame {
+                from_did: self.from_did,
+                id: self.id,
+                ts: self.ts,
+                object,
+            }),
+            Kind::AgentAck => Incoming::AgentAck(DmAck {
                 from_did: self.from_did,
                 id: self.id,
                 ts: self.ts,
