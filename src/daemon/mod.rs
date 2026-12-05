@@ -895,6 +895,7 @@ pub async fn dispatch_as(
             // Webhook sink header values and URL credentials/query strings
             // are secrets too; set_by_path restores them on a round trip.
             config::mask_bot_webhook_secrets(&mut value);
+            config::mask_turn_credentials(&mut value);
             if cmd == "config.get" {
                 let path = args
                     .get("path")
@@ -1063,6 +1064,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn config_views_mask_turn_credentials_and_config_set_rejects_the_mask() {
+        let state = AppState::for_test();
+        let path = "network.ice_servers";
+        let servers = json!([
+            {"urls": ["stun:stun.example.com:3478"], "username": null, "credential": null},
+            {"urls": ["turn:turn.example.com:3478"], "username": "user", "credential": "password"},
+        ]);
+        state.set_config(config::set_by_path(&state.config(), path, servers.clone()).unwrap());
+        let mut masked = servers;
+        masked[1]["credential"] = json!("***");
+
+        for caller in [Caller::Ipc, LOCAL, REMOTE] {
+            let shown = dispatch_as(caller, "config.show", json!({}), &state)
+                .await
+                .unwrap();
+            assert_eq!(shown["network"]["ice_servers"], masked);
+            let value = dispatch_as(caller, "config.get", json!({"path": path}), &state)
+                .await
+                .unwrap();
+            assert_eq!(value, masked);
+        }
+
+        let err = dispatch_as(
+            Caller::Ipc,
+            "config.set",
+            json!({"path": path, "value": masked}),
+            &state,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("re-enter the real TURN credential")
+        );
+    }
+
+    #[tokio::test]
     async fn config_show_masks_provider_keys_and_keeps_current_ai_shape() {
         let state = AppState::for_test();
         let mut config = Config::default();
@@ -1132,6 +1170,8 @@ mod tests {
     #[test]
     fn auto_restart_config_is_local_only() {
         for path in [
+            "network.signaling_relays",
+            "network.ice_servers",
             "escrow.enabled",
             "escrow.rooms",
             "escrow.replication",
