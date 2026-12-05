@@ -1,5 +1,65 @@
 # Identity
 
+## Where the identity is stored
+
+Everything lives in `identity/` under the data directory:
+
+| Path | Contents |
+| --- | --- |
+| `identity.json` | Private key and its metadata. This is the authoritative copy. |
+| `key.pkcs8.b64`, `meta.json` | The same identity in the layout of earlier releases, kept so that they can still read it. |
+| `backup/<UTC timestamp>/` | The identity that `key import` replaced. |
+| `preserved/<hash>/` | Copies of damaged or differing files, saved before mistl overwrote them. |
+
+These files contain private keys. Protect copies of them accordingly.
+
+### Saving
+
+1. When `key import` replaces an identity, the old key and metadata are
+   flushed together in a temporary backup directory. The completed backup is
+   published before the new identity is committed.
+2. `identity.json` is written to a temporary file, flushed, and renamed into
+   place. This single rename commits the key and metadata together. On Unix,
+   the containing directory is flushed after the rename.
+3. `key.pkcs8.b64` and `meta.json` are then updated. If this is interrupted, the
+   next load rewrites them from `identity.json`.
+
+If an import reports that it could not confirm the save, check the stored DID
+with `mistl key list` before retrying. A failure flushing the directory can
+occur after the new record has been renamed into place.
+
+### Loading and recovery
+
+A key is used only with metadata that names the DID derived from it. mistl takes
+the first of these that exists:
+
+1. `identity.json`
+2. a matching `key.pkcs8.b64` and `meta.json` (this also migrates an
+   installation made by an earlier release)
+3. the backup of the DID named in `meta.json`, which undoes a replacement that
+   stopped halfway
+4. a readable key in `key.pkcs8.b64`, then in `identity.json`, with its metadata
+   rebuilt. If the creation time is lost, the current time is recorded and marked
+   `created_at_estimated`.
+5. the newest matching backup pair, or the newest backup with a readable key
+
+Recovery is logged as a warning. A new identity is generated only when no
+identity files or published backup files exist. If none holds a usable key,
+mistl copies any damaged current files to `preserved/`, leaves the originals
+in place, and reports an error. Restore a good copy of the files, or move the
+whole `identity/` directory elsewhere to start over.
+
+Deleting only some of these files does not reset the identity, because mistl
+recovers it from the others.
+
+### Going back to an earlier release
+
+Releases that predate `identity.json` read `key.pkcs8.b64` and `meta.json`, so
+they see the same identity. They do not update `identity.json`. If you import a
+different identity while running one of them, delete `identity/identity.json`
+before upgrading again. Otherwise the identity in `identity.json` wins, and the
+imported key is only saved under `preserved/`.
+
 ## Profile document (ecosystem interop)
 
 The user profile is a small JSON document, persisted at

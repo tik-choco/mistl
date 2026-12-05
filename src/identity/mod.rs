@@ -2,7 +2,7 @@
 //!
 //! Interop contract (matches tc-storage `src/crypto/didIdentity.ts`):
 //! - DID = `did:key:z<base58btc(0xed01 multicodec prefix + raw ed25519 pubkey)>`
-//! - Private key persisted as PKCS8 in `<data_dir>/identity/`
+//! - Private key persisted as PKCS8 in `<data_dir>/identity/` (see [`store`])
 //!
 //! Other modules depend on the exact signatures of [`Identity`] and
 //! [`current`]; do not change them without updating callers.
@@ -10,6 +10,7 @@
 mod backup;
 pub(crate) mod delegation;
 mod pairing;
+mod store;
 
 pub use delegation::resolve_verified_sender;
 
@@ -18,10 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use chrono::Utc;
-use ed25519_dalek::pkcs8::{DecodePrivateKey, EncodePrivateKey};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
@@ -141,28 +139,11 @@ fn did_from_pubkey(pubkey: &[u8; 32]) -> String {
     format!("did:key:z{}", bs58::encode(bytes).into_string())
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct IdentityMeta {
-    did: String,
-    method: String,
-    key_type: String,
-    public_key_multibase: String,
-    created_at: String,
-}
-
 fn identity_dir() -> Result<PathBuf> {
     let dir = config::data_dir()?.join("identity");
     crate::statefile::create_private_dir(&dir)
         .with_context(|| format!("creating {}", dir.display()))?;
     Ok(dir)
-}
-
-fn key_path() -> Result<PathBuf> {
-    Ok(identity_dir()?.join("key.pkcs8.b64"))
-}
-
-fn meta_path() -> Result<PathBuf> {
-    Ok(identity_dir()?.join("meta.json"))
 }
 
 fn profile_path() -> Result<PathBuf> {
@@ -172,102 +153,55 @@ fn profile_path() -> Result<PathBuf> {
 /// Load the identity from disk, if one has already been generated.
 fn load_identity() -> Result<Option<Identity>> {
     let dir = identity_dir()?;
-    crate::statefile::restrict_existing(&dir.join("key.pkcs8.b64"));
-    load_identity_in(&dir)
-}
-
-fn load_identity_in(dir: &Path) -> Result<Option<Identity>> {
-    let key_path = dir.join("key.pkcs8.b64");
-    let meta_path = dir.join("meta.json");
-    if !key_path.exists() || !meta_path.exists() {
-        return Ok(None);
+    for name in [store::RECORD, store::KEY] {
+        crate::statefile::restrict_existing(&dir.join(name));
     }
-
-    let key_b64 = std::fs::read_to_string(&key_path)
-        .with_context(|| format!("reading {}", key_path.display()))?;
-    let pkcs8_bytes = BASE64
-        .decode(key_b64.trim())
-        .map_err(|e| anyhow!("invalid PKCS8 base64 in {}: {e}", key_path.display()))?;
-    let signing_key = SigningKey::from_pkcs8_der(&pkcs8_bytes)
-        .map_err(|e| anyhow!("invalid PKCS8 key in {}: {e}", key_path.display()))?;
-
-    let meta_text = std::fs::read_to_string(&meta_path)
-        .with_context(|| format!("reading {}", meta_path.display()))?;
-    let meta: IdentityMeta = serde_json::from_str(&meta_text)
-        .with_context(|| format!("parsing {}", meta_path.display()))?;
-
-    let expected_did = did_from_pubkey(&signing_key.verifying_key().to_bytes());
-    if meta.did != expected_did {
-        bail!(
-            "identity meta at {} does not match the stored key ({} != {})",
-            meta_path.display(),
-            meta.did,
-            expected_did
-        );
-    }
-
-    Ok(Some(Identity {
-        did: meta.did,
-        signing_key,
-        created_at: meta.created_at,
-    }))
+    store::load_identity_in(&dir)
 }
 
-fn save_key(signing_key: &SigningKey) -> Result<()> {
-    let der = signing_key
-        .to_pkcs8_der()
-        .map_err(|e| anyhow!("encoding PKCS8 key: {e}"))?;
-    let encoded = BASE64.encode(der.as_bytes());
-    let path = key_path()?;
-    crate::statefile::write_private(&path, encoded.as_bytes())
-        .with_context(|| format!("writing {}", path.display()))?;
-    Ok(())
-}
-
-fn save_meta(meta: &IdentityMeta) -> Result<()> {
-    let path = meta_path()?;
-    crate::statefile::write_private(&path, serde_json::to_string_pretty(meta)?.as_bytes())
-        .with_context(|| format!("writing {}", path.display()))?;
-    Ok(())
-}
-
-/// Generate a brand-new identity, persist it, and seed the profile with the
-/// configured display name (if any) on first run.
-fn generate_identity(state: &AppState) -> Result<Identity> {
+/// Generate a brand-new identity and persist it, seeding the profile with the
+/// configured display name (if any) on first run. The caller holds
+/// [`store::lock`] and has established that no identity is stored.
+fn generate_identity_in(dir: &Path, display_name: Option<String>) -> Result<Identity> {
     let signing_key = SigningKey::generate(&mut OsRng);
-    let did = did_from_pubkey(&signing_key.verifying_key().to_bytes());
-    let created_at = Utc::now().to_rfc3339();
+    let identity = Identity {
+        did: did_from_pubkey(&signing_key.verifying_key().to_bytes()),
+        signing_key,
+        created_at: Utc::now().to_rfc3339(),
+    };
 
-    save_key(&signing_key)?;
-    save_meta(&IdentityMeta {
-        did: did.clone(),
-        method: "did:key".into(),
-        key_type: "Ed25519".into(),
-        public_key_multibase: did.strip_prefix("did:key:").unwrap_or(&did).to_string(),
-        created_at: created_at.clone(),
-    })?;
-
-    if !profile_path()?.exists() {
-        let mut profile = Profile::default();
-        if let Some(name) = &state.config().identity.display_name {
-            profile.display_name = Some(name.clone());
-        }
-        profile.updated_at = Some(created_at.clone());
-        save_profile(&profile)?;
+    // Seeded before the identity is committed: stopping in between leaves a
+    // profile that the next start keeps, never an identity without one.
+    let profile_path = dir.join("profile.json");
+    if !profile_path.exists() {
+        let profile = Profile {
+            display_name,
+            updated_at: Some(identity.created_at.clone()),
+            ..Profile::default()
+        };
+        save_profile_to(&profile_path, &profile)?;
     }
 
-    Ok(Identity {
-        did,
-        signing_key,
-        created_at,
-    })
+    store::commit(dir, &identity)?;
+    Ok(identity)
+}
+
+/// Load the stored identity, or generate one only if none was ever stored.
+fn load_or_create_in(dir: &Path, display_name: Option<String>) -> Result<Identity> {
+    let _guard = store::lock();
+    match store::load_locked(dir)? {
+        Some(identity) => Ok(identity),
+        None => generate_identity_in(dir, display_name),
+    }
 }
 
 async fn load_or_create(state: &AppState) -> Result<Arc<Identity>> {
-    if let Some(identity) = load_identity()? {
-        return Ok(Arc::new(identity));
+    let dir = identity_dir()?;
+    for name in [store::RECORD, store::KEY] {
+        crate::statefile::restrict_existing(&dir.join(name));
     }
-    Ok(Arc::new(generate_identity(state)?))
+    let display_name = state.config().identity.display_name.clone();
+    Ok(Arc::new(load_or_create_in(&dir, display_name)?))
 }
 
 /// Get (lazily loading or generating on first call) the daemon's identity.
@@ -360,8 +294,11 @@ pub(crate) fn load_profile() -> Result<Profile> {
 }
 
 fn save_profile(profile: &Profile) -> Result<()> {
-    let path = profile_path()?;
-    crate::statefile::write_private(&path, serde_json::to_string_pretty(profile)?.as_bytes())
+    save_profile_to(&profile_path()?, profile)
+}
+
+fn save_profile_to(path: &Path, profile: &Profile) -> Result<()> {
+    crate::statefile::write_private(path, serde_json::to_string_pretty(profile)?.as_bytes())
         .with_context(|| format!("writing {}", path.display()))?;
     Ok(())
 }
@@ -470,10 +407,6 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
                 .get("dry_run")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            // Serialize replacement and backup so concurrent imports cannot
-            // overwrite one another's snapshot of the previous identity.
-            static IMPORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-            let _guard = IMPORT_LOCK.lock().await;
             backup::import_into(&dir, &identity, force, dry_run)
         }
         "key.delegate" => {
@@ -530,7 +463,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
 /// Test-only constructor for callers *outside* this module (e.g.
 /// `crate::wiresign`'s tests) that need a real [`Identity`] to exercise
 /// `sign_wire`/`verify_wire` without touching this machine's real,
-/// persistent per-user identity -- [`current`]/`generate_identity` write to
+/// persistent per-user identity -- [`current`] writes to
 /// `crate::config::data_dir()`, which would be an unacceptable side effect
 /// from a test (see the recommendation left in `wiresign.rs`'s test module
 /// doc, from Wave 1's file-ownership split). A fresh in-memory Ed25519
