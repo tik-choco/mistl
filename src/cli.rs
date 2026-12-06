@@ -2017,7 +2017,14 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                     request("ai.serve.start", json!({}))
                 })
             }
-            AiAction::Status => client_call("ai.status", json!({})),
+            AiAction::Status => {
+                let response = request("ai.status", json!({}))?;
+                println!("{}", serde_json::to_string_pretty(&response)?);
+                if let Some(note) = ai_external_note(&response) {
+                    eprintln!("{note}");
+                }
+                Ok(())
+            }
             AiAction::Models => client_call("ai.models", json!({})),
             AiAction::Provide { action } => match action {
                 AiToggleAction::Start => client_call("ai.provide.start", json!({})),
@@ -2651,6 +2658,23 @@ fn status_overview(brief: bool) -> Result<()> {
     Ok(())
 }
 
+/// Human-readable explanation for an `ai.status` response whose external
+/// connections are blocked (so zero models / no peers are not a mystery).
+/// Uses the daemon's own reason, the same text `mistl ai models` fails with.
+fn ai_external_note(ai: &Value) -> Option<String> {
+    let external = ai.get("external")?;
+    if external["enabled"] != false {
+        return None;
+    }
+    let reason = external["reason"]
+        .as_str()
+        .unwrap_or("external connections are OFF");
+    Some(format!(
+        "note: external connections are {} ({reason}); no models or peers are available until they are on",
+        external["state"].as_str().unwrap_or("off").to_uppercase()
+    ))
+}
+
 fn status_update(cli_build: &Value, daemon: &Value, update_status: Option<&Value>) -> Value {
     let restart_required = cli_build["build_id"] != daemon["build"]["build_id"];
     let mut update = json!({
@@ -2713,6 +2737,7 @@ fn status_brief(daemon: &Value, stream: &Value, ai: &Value, update: &Value) -> V
             "serving": ai["serving"],
             "providing": ai["providing"],
             "connected_peers": ai["connected_peers"],
+            "external": ai["external"],
             "models": ai["models"],
             "remote_provider": remote_provider,
             "rooms": rooms,
@@ -2786,6 +2811,7 @@ mod status_cli_tests {
             "serving": "127.0.0.1:9000",
             "providing": true,
             "connected_peers": 2,
+            "external": { "enabled": true, "state": "on", "reason": null, "error": null },
             "models": ["local"],
             "remote_provider": { "node_id": "peer", "models": ["a", "b"], "services": [] },
             "rooms": [
@@ -2806,6 +2832,7 @@ mod status_cli_tests {
                 "update": update,
                 "ai": {
                     "serving": "127.0.0.1:9000", "providing": true, "connected_peers": 2,
+                    "external": { "enabled": true, "state": "on", "reason": null, "error": null },
                     "models": ["local"],
                     "remote_provider": { "node_id": "peer", "models": 2 },
                     "rooms": [
@@ -2819,6 +2846,35 @@ mod status_cli_tests {
         );
         ai["remote_provider"] = Value::Null;
         assert!(status_brief(&daemon, &stream, &ai, &update)["ai"]["remote_provider"].is_null());
+    }
+
+    #[test]
+    fn ai_status_note_explains_off_and_stays_silent_when_on() {
+        let off = json!({"external": {"enabled": false, "state": "off",
+            "reason": "external connections are OFF or switching; use mistl network on"}});
+        let note = ai_external_note(&off).unwrap();
+        assert!(note.contains("OFF"), "{note}");
+        assert!(note.contains("mistl network on"), "{note}");
+        assert!(ai_external_note(&json!({"external": {"enabled": true, "state": "on"}})).is_none());
+        // Older daemons without the field print nothing extra.
+        assert!(ai_external_note(&json!({"models": []})).is_none());
+    }
+
+    #[test]
+    fn brief_status_carries_the_external_connection_reason_when_off() {
+        let daemon = json!({ "pid": 1, "build": { "version": "1.0.0", "build_id": "b" },
+            "uptime_secs": 1, "network": { "state": "off" } });
+        let ai = json!({
+            "models": [],
+            "connected_peers": 0,
+            "external": { "enabled": false, "state": "off",
+                "reason": "external connections are OFF or switching; use mistl network on",
+                "error": null },
+        });
+        let update = status_update(&json!({ "build_id": "b" }), &daemon, None);
+        let brief = status_brief(&daemon, &json!({}), &ai, &update);
+        assert_eq!(brief["ai"]["external"], ai["external"]);
+        assert_eq!(brief["ai"]["models"], json!([]));
     }
 }
 

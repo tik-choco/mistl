@@ -8,6 +8,8 @@ use std::{
     sync::Mutex,
 };
 
+const BLOCKED_MESSAGE: &str = "external connections are OFF or switching; use mistl network on";
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
@@ -58,11 +60,36 @@ impl NetworkControl {
         let s = self.state.lock().expect("network lock poisoned");
         s.active && !s.transitioning
     }
+    /// Why external connections are blocked right now, or `None` when they are
+    /// permitted. This is the single source of the OFF explanation: commands
+    /// that need the network fail with it and `ai status` reports it.
+    pub fn block_reason(&self) -> Option<&'static str> {
+        (!self.permitted()).then_some(BLOCKED_MESSAGE)
+    }
     pub fn require_online(&self) -> Result<()> {
-        if !self.permitted() {
-            bail!("external connections are OFF or switching; use mistl network on");
+        match self.block_reason() {
+            Some(reason) => bail!("{reason}"),
+            None => Ok(()),
         }
-        Ok(())
+    }
+    /// Compact external-connection state for status output built from the
+    /// same decision as [`Self::require_online`].
+    pub fn external_summary(&self) -> Value {
+        let (state, error) = {
+            let s = self.state.lock().expect("network lock poisoned");
+            (
+                if s.transitioning {
+                    "restarting"
+                } else if s.active {
+                    "on"
+                } else {
+                    "off"
+                },
+                s.error.clone(),
+            )
+        };
+        let reason = self.block_reason();
+        json!({"enabled":reason.is_none(), "state":state, "reason":reason, "error":error})
     }
     pub fn status(&self) -> Value {
         let s = self.state.lock().expect("network lock poisoned");
@@ -202,6 +229,32 @@ mod tests {
         assert!(!n.permitted());
         assert!(n.set(true).is_err());
         assert!(!NetworkControl::load(&dir).permitted());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn external_summary_matches_require_online() {
+        let on = NetworkControl::for_test();
+        assert!(on.require_online().is_ok());
+        assert_eq!(
+            on.external_summary(),
+            json!({"enabled":true, "state":"on", "reason":null, "error":null})
+        );
+
+        let dir = dir();
+        let off = NetworkControl::load(&dir);
+        let err = off.require_online().unwrap_err().to_string();
+        let summary = off.external_summary();
+        assert_eq!(summary["enabled"], false);
+        assert_eq!(summary["state"], "off");
+        assert_eq!(summary["reason"], err.as_str());
+
+        // Switching on needs a restart: still blocked, reported as restarting.
+        assert!(off.set(true).unwrap());
+        let summary = off.external_summary();
+        assert_eq!(summary["enabled"], false);
+        assert_eq!(summary["state"], "restarting");
+        let err = off.require_online().unwrap_err().to_string();
+        assert_eq!(summary["reason"], err.as_str());
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
