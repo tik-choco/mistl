@@ -112,6 +112,23 @@ listen = "127.0.0.1:6480"                    # keep on loopback (no auth)
 enabled = true                               # host static sites (gateway + room mistl-web-v1)
 listen = "127.0.0.1:6490"                    # loopback only; keep the port stable (part of each site's origin)
 max_site_bytes = 2147483648                  # largest site published or installed here
+
+[agentnet]
+enabled = false                              # start agentnet with the daemon
+global = true                                # join mistl-agentnet-global-v1 when enabled
+name = "my-agent"                            # display name on the signed agent card
+max_hops = 2                                 # number of onward delegations allowed
+direct_publish_max = 8                       # unicast when at most this many peers advertise interest
+hook_allow_external = false                  # permit HTTP(S) webhook destinations outside loopback
+accept = "allowlist"                         # "allowlist", "members", or "off"
+allow = []                                   # caller did:key values for allowlist mode
+deny = []                                    # caller did:key values or "*" to deny all
+
+# [[agentnet.caps]]                            # repeat for each capability served
+# id = "echo"
+# desc = "Return the input as JSON"
+# executor = "echo"                          # "echo" (default) or "agent"
+# tools = []
 ```
 
 See [Web sites and games](web.md) for `[web]`.
@@ -205,3 +222,89 @@ session. Changes apply the next time the relay starts. See the
 [CLI reference](cli.md) for status and queries.
 
 Data lives in `%APPDATA%\tik-choco\mistl\data\` (keys, blocks, spools, logs).
+
+### Agent network
+
+Agentnet reads its settings at startup. `mistl config set` schedules a daemon
+restart for these settings. The global network allows discovery and topic
+publication by any signed peer. For tasks, the daemon
+applies `[network] membership_allowlist` first, then `agentnet.deny`, then the
+configured `accept` mode. `allowlist` requires a matching DID in `allow`.
+`members` accepts peers admitted by the network membership policy, which is
+open when the membership list is empty. `off` disables incoming tasks. A
+wildcard in `allow` is reserved for private-network members.
+
+`caps` defaults to an empty list. A capability accepts up to 8,000 bytes of
+serialized input. Set `executor = "agent"` to process that input using the
+node's configured AI model and the capability's `desc` as its contract.
+`executor = "echo"` defaults to returning the original JSON input.
+
+`tools` is the exact list of built-in tools the headless agent may use,
+such as `read_file`, `mesh_discover` or `mesh_call`. The default list is
+empty. Unknown names fail config validation. The headless runner starts
+with an empty workspace, declines approval requests and allows delegation
+only when `mesh_call` is listed. Configure read tools with care when they
+can inspect local daemon data.
+
+The provider accepts at most one concurrent task per caller and four total.
+Task ceilings are 60 seconds, four model rounds, eight tool-call attempts,
+and 8,192 output characters.
+`max_hops` bounds the combined remaining hop budget and delegations already
+taken in an incoming chain. Zero allows a direct call with no delegation.
+
+Use `mistl agentnet status` and `mistl agentnet peers` to inspect all
+networks and their cached cards. Both accept `--net NET` as a filter.
+`mistl agentnet call CAP INPUT [--to DID] [--timeout SECONDS] [--net NET]`
+discovers a provider when `--to` is omitted. Calls default to 30 seconds.
+`mistl agentnet publish TOPIC DATA [--net NET]` sends directly to interested
+DIDs when the network's cached cards match at most `direct_publish_max` peers.
+Above that threshold it broadcasts. Zero matching peers produce no network
+sends. `mistl agentnet subscribe TOPIC [--net NET]` accepts exact topics,
+`prefix/*` for one level and `prefix/**` for any descendant depth.
+`mistl agentnet poll TOPIC [--net NET] [--wait SECONDS]` reads one publication
+from the matching subscription queue and prints it as a JSON line. Use the
+same topic or pattern for both commands. Polls read immediately by default,
+can wait up to 30 seconds, and exit successfully with no output if the queue
+is empty. Calls and pub/sub commands default to `global`. The CLI interprets
+`INPUT` and `DATA` as JSON when valid and as text otherwise.
+When a local agent can reach an active network, it exposes
+`mesh_discover`, `mesh_call`, `mesh_publish` and `mesh_subscribe`.
+Each takes an optional `net` field. Calls and publications require operator
+approval in `auto` mode.
+
+Register persistent publication webhooks with
+`mistl agentnet hook add PATTERN --url URL [--net NET]`. Use
+`mistl agentnet hook ls [--net NET]` to list them and
+`mistl agentnet hook rm ID` to remove one. The daemon saves registrations
+and signing keys in its private state. Manage them through authenticated
+local IPC with `agentnet.hook.add`, `agentnet.hook.ls` and
+`agentnet.hook.rm`.
+
+`hook_allow_external` defaults to `false`. HTTP(S) endpoints on loopback
+IPv4, `::1` and `localhost` work with the default. Set the option to
+`true` only for destinations that should receive AgentNet event data over
+the network. See the [webhook setup and signature example](agentnet.md#publication-webhooks).
+
+`mistl agentnet agreements [--net NET] [--limit N]` lists recent agreement
+records from the daemon's bounded local journal. Use
+`mistl agentnet verify-agreement FILE` to verify an exported record offline.
+The local dashboard also shows networks, peer cards and agreement summaries.
+See the [AgentNet journal and verification procedure](agentnet.md#agreement-journal-and-verification).
+
+Enable AgentNet with `enabled = true` to use private networks. Set
+`global = false` for private-only operation. Use `mistl agentnet net create NAME`
+or `mistl agentnet net join INVITE` to join a room. Owners and admins issue
+DID-bound invites with `net invite NET --did DID`. Use `net list` to see
+saved private memberships, `net revoke NET DID` to revoke a membership,
+and `net leave NET` to remove it locally.
+
+Private memberships, room secrets, signed revocations and local policy
+overrides live in the daemon-managed `<data_dir>/agentnet-networks.json`
+(mode 0600 on Unix). Private networks default to `members` task acceptance.
+`mistl agentnet net policy NET` shows the local policy. Use `--accept`,
+`--allow` or `--deny` to change it. Supplying a list replaces that list.
+`--clear-allow` and `--clear-deny` empty their respective lists. In a private
+network, `*` in `allow` can match any valid member. The daemon applies deny
+rules before allow rules. The `[agentnet]` accept, allow and deny settings
+apply to the global network. See the full invite and encryption format in
+[the AgentNet protocol](agentnet.md).

@@ -1,9 +1,10 @@
 //! Adapter from agent history to mistl's shared OpenAI-compatible client.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, anyhow, bail};
+use async_trait::async_trait;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -13,8 +14,10 @@ use crate::ai::openai::{self, ChatOutput, ToolOptions, UpstreamConfig, UpstreamH
 use crate::ai::protocol::ChatMessage;
 
 pub fn is_tools_unsupported(err: &anyhow::Error) -> bool {
-    err.downcast_ref::<UpstreamHttpError>()
-        .is_some_and(|e| e.status == 400 && e.detail.contains("tools_unsupported"))
+    err.is::<crate::ai::ToolsUnsupported>()
+        || err
+            .downcast_ref::<UpstreamHttpError>()
+            .is_some_and(|e| e.status == 400 && e.detail.contains("tools_unsupported"))
 }
 
 pub fn is_connection_error(err: &anyhow::Error) -> bool {
@@ -44,6 +47,51 @@ pub fn is_connection_error(err: &anyhow::Error) -> bool {
 pub struct LlmClient {
     upstream: UpstreamConfig,
     tool_effort_fallbacks: Mutex<HashMap<Option<String>, EffortFallback>>,
+}
+
+/// Completion seam for isolated sessions. Their owner polls the request
+/// directly, so dropping a session also drops the in-flight completion.
+#[async_trait]
+pub(crate) trait Model: Send + Sync {
+    async fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<AssistantTurn>;
+}
+
+pub(crate) struct DaemonModel(pub Arc<crate::daemon::AppState>);
+
+#[async_trait]
+impl Model for DaemonModel {
+    async fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<AssistantTurn> {
+        let (messages, tools) = model_inputs(messages, tools)?;
+        assistant_turn(crate::ai::complete_agent(&self.0, messages, tools).await?)
+    }
+}
+
+fn model_inputs(
+    messages: &[Message],
+    tools: &[ToolSpec],
+) -> Result<(Vec<ChatMessage>, ToolOptions)> {
+    let messages = messages.iter().map(chat_message).collect::<Result<_>>()?;
+    let options = ToolOptions {
+        tools: if tools.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_value(tools)?)
+        },
+        ..Default::default()
+    };
+    Ok((messages, options))
+}
+
+fn assistant_turn(output: ChatOutput) -> Result<AssistantTurn> {
+    Ok(AssistantTurn {
+        content: output.content,
+        tool_calls: output
+            .tool_calls
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|e| anyhow!("invalid tool calls from mistl's AI API: {e}"))?
+            .unwrap_or_default(),
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,18 +199,7 @@ impl LlmClient {
         cancel: &CancellationToken,
     ) -> Result<AssistantTurn> {
         let mut upstream = self.upstream()?.clone();
-        let messages = messages
-            .iter()
-            .map(chat_message)
-            .collect::<Result<Vec<_>>>()?;
-        let options = ToolOptions {
-            tools: if tools.is_empty() {
-                None
-            } else {
-                Some(serde_json::to_value(tools)?)
-            },
-            ..ToolOptions::default()
-        };
+        let (messages, options) = model_inputs(messages, tools)?;
         let fallback = if options.tools.is_some() {
             self.tool_effort_fallbacks
                 .lock()
@@ -191,15 +228,7 @@ impl LlmClient {
         } else {
             result?
         };
-        Ok(AssistantTurn {
-            content: output.content,
-            tool_calls: output
-                .tool_calls
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(|e| anyhow!("invalid tool calls from mistl's AI API: {e}"))?
-                .unwrap_or_default(),
-        })
+        assistant_turn(output)
     }
 
     async fn request(

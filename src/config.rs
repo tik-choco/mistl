@@ -46,6 +46,100 @@ pub struct Config {
     pub vm: VmConfig,
     #[serde(default)]
     pub web: WebConfig,
+    #[serde(default)]
+    pub agentnet: AgentNetConfig,
+}
+
+/// Shared agent capabilities and global-network settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentNetConfig {
+    pub enabled: bool,
+    pub global: bool,
+    pub name: String,
+    pub max_hops: u8,
+    pub direct_publish_max: usize,
+    pub hook_allow_external: bool,
+    pub accept: AgentNetAccept,
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
+    pub caps: Vec<AgentNetCapability>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentNetAccept {
+    Allowlist,
+    Members,
+    Off,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentNetCapability {
+    pub id: String,
+    #[serde(default)]
+    pub desc: String,
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub executor: AgentNetExecutor,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentNetExecutor {
+    Agent,
+    #[default]
+    Echo,
+}
+
+impl Default for AgentNetConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            global: true,
+            name: "my-agent".into(),
+            max_hops: 2,
+            direct_publish_max: 8,
+            hook_allow_external: false,
+            accept: AgentNetAccept::Allowlist,
+            allow: Vec::new(),
+            deny: Vec::new(),
+            caps: Vec::new(),
+        }
+    }
+}
+
+impl AgentNetConfig {
+    pub fn validate(&self) -> Result<()> {
+        use anyhow::ensure;
+
+        ensure!(
+            !self.name.trim().is_empty(),
+            "agentnet.name cannot be empty"
+        );
+        for did in self.allow.iter().chain(&self.deny) {
+            ensure!(
+                did == "*" || crate::identity::pubkey_from_did(did).is_ok(),
+                "agentnet allow and deny rules must be did:key values or *"
+            );
+        }
+        let mut ids = std::collections::HashSet::new();
+        for cap in &self.caps {
+            ensure!(
+                !cap.id.trim().is_empty() && cap.id.len() <= 128 && ids.insert(&cap.id),
+                "agentnet capability ids must be distinct and contain 1–128 bytes"
+            );
+            for tool in &cap.tools {
+                ensure!(
+                    crate::agent::is_builtin_name(tool),
+                    "unknown agentnet tool {tool:?} for capability {:?}",
+                    cap.id
+                );
+            }
+        }
+        Ok(())
+    }
 }
 
 /// mistl web (`crate::web_host`): static sites served by a loopback-only
@@ -1766,6 +1860,7 @@ pub fn set_by_path(config: &Config, path: &str, value: serde_json::Value) -> Res
     updated.ai.validate()?;
     updated.escrow.validate()?;
     updated.web.validate()?;
+    updated.agentnet.validate()?;
     Ok(updated)
 }
 
@@ -1813,6 +1908,7 @@ pub fn applies_when(path: &str) -> &'static str {
         | "ai.tts"
         | "ai.tts.speed"
         | "ai.stt" => "applied immediately",
+        path if path.starts_with("agentnet.") => "auto restart",
         _ => "next service start",
     }
 }
@@ -1921,6 +2017,7 @@ impl Config {
         config.network.validate_signaling_relays()?;
         config.escrow.validate()?;
         config.web.validate()?;
+        config.agentnet.validate()?;
         config.ai.discard_invalid_options();
         let migrated = config.migrate_legacy();
         config.ai.discard_invalid_options();

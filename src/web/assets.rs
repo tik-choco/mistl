@@ -40,6 +40,7 @@ feature_assets! {
     "nostr.css" => "text/css; charset=utf-8",
     "escrow.js" => "text/javascript; charset=utf-8",
     "escrow.css" => "text/css; charset=utf-8",
+    "agentnet.js" => "text/javascript; charset=utf-8",
     "storage.js" => "text/javascript; charset=utf-8",
     "storage.css" => "text/css; charset=utf-8",
     "chat.js" => "text/javascript; charset=utf-8",
@@ -181,6 +182,16 @@ mod tests {
         ] {
             assert!(feature_asset(path).is_none());
         }
+    }
+
+    #[test]
+    fn agentnet_panel_loads_its_embedded_asset() {
+        let html = super::super::INDEX_HTML;
+        assert!(html.contains("href=\"#panel-agentnet\""));
+        assert!(html.contains("id=\"panel-agentnet\""));
+        assert!(html.contains("src=\"/assets/features/agentnet.js\""));
+        let (mime, bytes) = feature_asset("/assets/features/agentnet.js").unwrap();
+        assert!(mime.contains("javascript") && !bytes.is_empty());
     }
 
     #[test]

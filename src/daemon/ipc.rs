@@ -241,14 +241,30 @@ async fn handle_connection(
                     return state.mcp.serve(reader, write_half, agent).await;
                 }
                 close_after = false;
-                match crate::daemon::dispatch_as(
+                let dispatch = crate::daemon::dispatch_as(
                     crate::daemon::Caller::Ipc,
                     &request.cmd,
                     request.args,
                     &state,
-                )
-                .await
-                {
+                );
+                let result = if matches!(request.cmd.as_str(), "agentnet.call" | "agentnet.poll") {
+                    // Dropping a waiting client lets the call drop its
+                    // pending offer and send a signed cancellation.
+                    tokio::pin!(dispatch);
+                    tokio::select! {
+                        next = reader.fill_buf() => {
+                            if next?.is_empty() {
+                                return Ok(());
+                            }
+                            // Preserve a pipelined request for the next iteration.
+                            dispatch.await
+                        }
+                        result = &mut dispatch => result,
+                    }
+                } else {
+                    dispatch.await
+                };
+                match result {
                     Ok(data) => Response {
                         ok: true,
                         data: Some(data),
@@ -288,6 +304,33 @@ pub fn client_request(cmd: &str, args: Value) -> Result<Value> {
     client_request_at(&info_path()?, cmd, args)
 }
 
+/// One cancellable AgentNet request on the same authenticated IPC transport.
+pub(crate) async fn agentnet_request(cmd: &str, args: Value) -> Result<Value> {
+    use std::time::Duration;
+
+    let info = checked_discovery(&info_path()?)?;
+    let socket = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::net::TcpStream::connect(("127.0.0.1", info.port)),
+    )
+    .await
+    .context("daemon connection timed out")?
+    .context("daemon is not running")?;
+    let (read, mut write) = socket.into_split();
+    let mut reader = TokioBufReader::new(read);
+    tokio::time::timeout(Duration::from_secs(read_timeout_secs(cmd)), async {
+        let mut bytes = serde_json::to_vec(&authenticated_request(info, cmd, args))?;
+        bytes.push(b'\n');
+        write.write_all(&bytes).await?;
+        let line = read_line_limited(&mut reader, MAX_LINE_BYTES)
+            .await?
+            .context("daemon closed the IPC connection")?;
+        response_data(serde_json::from_str(&line).context("invalid IPC response")?)
+    })
+    .await
+    .context("agentnet IPC request timed out")?
+}
+
 /// Open an authenticated MCP session for the built-in async agent. Do not
 /// start a daemon or send its credentials to a different instance/build.
 pub(crate) async fn mcp_attach() -> Result<(
@@ -303,7 +346,7 @@ async fn mcp_attach_at(
     TokioBufReader<tokio::net::tcp::OwnedReadHalf>,
     tokio::net::tcp::OwnedWriteHalf,
 )> {
-    let info = mcp_discovery(path)?;
+    let info = checked_discovery(path)?;
     let socket = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         tokio::net::TcpStream::connect(("127.0.0.1", info.port)),
@@ -329,8 +372,8 @@ async fn mcp_attach_at(
     Ok((reader, write))
 }
 
-/// Common discovery checks for the stdio relay and built-in agent.
-fn mcp_discovery(path: &Path) -> Result<DaemonInfo> {
+/// Discovery checks for clients that require a running, compatible daemon.
+fn checked_discovery(path: &Path) -> Result<DaemonInfo> {
     let info: DaemonInfo = serde_json::from_slice(
         &std::fs::read(path)
             .context("daemon is not running (start it with `mistl daemon start`)")?,
@@ -351,10 +394,14 @@ fn mcp_discovery(path: &Path) -> Result<DaemonInfo> {
 }
 
 fn mcp_attach_request(info: DaemonInfo) -> Request {
+    authenticated_request(info, "mcp.attach", Value::Null)
+}
+
+fn authenticated_request(info: DaemonInfo, cmd: &str, args: Value) -> Request {
     Request {
         token: info.token,
-        cmd: "mcp.attach".into(),
-        args: Value::Null,
+        cmd: cmd.into(),
+        args,
         channel: crate::runtime::CHANNEL.into(),
         instance: crate::runtime::context().instance.clone(),
         ipc_version: crate::runtime::IPC_VERSION,
@@ -374,7 +421,7 @@ fn check_mcp_attach(response: Response) -> Result<()> {
 /// Attach to the existing daemon, without starting it. After the ordinary
 /// authenticated IPC handshake, relay only MCP JSON-RPC on stdio.
 pub fn mcp_stdio() -> Result<()> {
-    let info = mcp_discovery(&info_path()?)?;
+    let info = checked_discovery(&info_path()?)?;
     let mut socket = TcpStream::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], info.port)),
         std::time::Duration::from_secs(5),
@@ -463,25 +510,10 @@ fn client_request_at(path: &Path, cmd: &str, args: Value) -> Result<Value> {
         );
     }
 
-    // `vm.create` may download a base image first; `vm.stop` waits for an
-    // ACPI shutdown before falling back to a hard stop.
-    let read_secs = match cmd {
-        "vm.create" | "vm.checkpoint" | "vm.restore" | "vm.move" => 1800,
-        "vm.ha.disable" | "vm.protect" => 90,
-        "vm.start" | "vm.stop" | "vm.rm" | "vm.connect" => 180,
-        _ => 30,
-    };
-    stream.set_read_timeout(Some(std::time::Duration::from_secs(read_secs)))?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(read_timeout_secs(cmd))))?;
     stream.set_write_timeout(Some(std::time::Duration::from_secs(30)))?;
 
-    let request = Request {
-        channel: crate::runtime::CHANNEL.into(),
-        instance: crate::runtime::context().instance.clone(),
-        ipc_version: crate::runtime::IPC_VERSION,
-        token: info.token,
-        cmd: cmd.to_string(),
-        args,
-    };
+    let request = authenticated_request(info, cmd, args);
     let mut writer = stream.try_clone()?;
     let mut payload = serde_json::to_vec(&request)?;
     payload.push(b'\n');
@@ -492,6 +524,23 @@ fn client_request_at(path: &Path, cmd: &str, args: Value) -> Result<Value> {
     BufReader::new(stream).read_line(&mut line)?;
     let response: Response = serde_json::from_str(line.trim())
         .with_context(|| format!("bad response from daemon: {line}"))?;
+    response_data(response)
+}
+
+fn read_timeout_secs(cmd: &str) -> u64 {
+    // `vm.create` may download a base image first; `vm.stop` waits for an
+    // ACPI shutdown before falling back to a hard stop.
+    match cmd {
+        "vm.create" | "vm.checkpoint" | "vm.restore" | "vm.move" => 1800,
+        "vm.ha.disable" | "vm.protect" => 90,
+        "vm.start" | "vm.stop" | "vm.rm" | "vm.connect" => 180,
+        "agentnet.call" => crate::agentnet::MAX_TIMEOUT_SECS + 15,
+        "agentnet.poll" => crate::agentnet::MAX_WAIT_SECS + 15,
+        _ => 30,
+    }
+}
+
+fn response_data(response: Response) -> Result<Value> {
     if response.ok {
         Ok(response.data.unwrap_or(Value::Null))
     } else {

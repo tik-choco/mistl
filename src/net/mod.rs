@@ -106,6 +106,7 @@ pub enum RoomUse {
     Pairing,
     Mcp,
     Web,
+    AgentNet,
 }
 
 impl RoomUse {
@@ -123,6 +124,7 @@ impl RoomUse {
             Self::Pairing => "pairing",
             Self::Mcp => "mcp",
             Self::Web => "web",
+            Self::AgentNet => "agentnet",
         }
     }
 }
@@ -953,6 +955,7 @@ mod room_tests {
             (RoomUse::Pairing, "pairing"),
             (RoomUse::Mcp, "mcp"),
             (RoomUse::Web, "web"),
+            (RoomUse::AgentNet, "agentnet"),
         ];
         for (use_, id) in cases {
             assert_eq!(use_.id(), id);

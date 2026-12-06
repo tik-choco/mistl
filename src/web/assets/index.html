@@ -1749,6 +1749,7 @@
     <div class="sidenav-group" role="presentation" data-i18n="nav.group.aiTools">AI &amp; Tools</div>
     <a href="#panel-ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg><span data-i18n="nav.ai">AI</span></a>
     <a href="#panel-mcp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6v4M12 17a6 6 0 0 1-6-6V8"/></svg><span data-i18n="nav.mcp">MCP Gateway</span></a>
+    <a href="#panel-agentnet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="m11 7-5 9m7-9 5 9M8 18h8"/></svg><span>AgentNet</span></a>
     <div class="sidenav-group" role="presentation" data-i18n="nav.group.network">Network</div>
     <a href="#panel-tunnel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 12h9"/><path d="m14 9 3 3-3 3"/><path d="m10 9-3 3 3 3"/></svg><span data-i18n="nav.tunnel">Tunnel</span></a>
     <a href="#panel-nostr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg><span data-i18n="nav.nostr">Nostr relay</span></a>
@@ -2007,6 +2008,33 @@
       <h3 data-i18n="mcp.danger"></h3>
       <p class="muted" data-i18n="mcp.revokeHint"></p>
       <button type="button" class="danger" id="mcp-revoke" data-i18n="mcp.revoke"></button>
+    </div>
+  </section>
+
+  <section class="panel panel-span2" id="panel-agentnet">
+    <h2>AgentNet</h2>
+    <button type="button" data-agentnet-refresh data-i18n="common.refresh">Refresh</button>
+    <p data-agentnet-status role="status" hidden></p>
+    <h3 id="agentnet-networks" data-i18n="agentnet.networks">Networks</h3>
+    <div class="table-wrap">
+      <table aria-labelledby="agentnet-networks">
+        <thead><tr><th data-i18n="agentnet.name">Name</th><th>ID</th><th data-i18n="agentnet.status">Status</th><th data-i18n="agentnet.peers">Peers</th></tr></thead>
+        <tbody data-agentnet-networks></tbody>
+      </table>
+    </div>
+    <h3 id="agentnet-cards" data-i18n="agentnet.peers">Peers</h3>
+    <div class="table-wrap">
+      <table aria-labelledby="agentnet-cards">
+        <thead><tr><th data-i18n="agentnet.name">Name</th><th>DID</th><th data-i18n="agentnet.network">Network</th><th data-i18n="agentnet.capabilities">Capabilities</th><th data-i18n="agentnet.topics">Topics</th></tr></thead>
+        <tbody data-agentnet-cards></tbody>
+      </table>
+    </div>
+    <h3 id="agentnet-agreements" data-i18n="agentnet.agreements">Recent agreements</h3>
+    <div class="table-wrap">
+      <table aria-labelledby="agentnet-agreements">
+        <thead><tr><th data-i18n="agentnet.task">Task</th><th data-i18n="agentnet.network">Network</th><th data-i18n="agentnet.role">Role</th><th data-i18n="agentnet.status">Status</th><th data-i18n="agentnet.updated">Updated</th></tr></thead>
+        <tbody data-agentnet-agreements></tbody>
+      </table>
     </div>
   </section>
 
@@ -2839,6 +2867,7 @@
 <script src="/assets/features/topology.js"></script>
 <script src="/assets/features/storage.js"></script>
 <script src="/assets/features/escrow.js"></script>
+<script src="/assets/features/agentnet.js"></script>
 <script src="/assets/features/nostr.js"></script>
 <script src="/assets/features/chat.js"></script>
 <script src="/assets/features/tunnel-graph.js"></script>
@@ -3305,6 +3334,26 @@
       "chat.tabs.stream": "Screen share",
       "nav.store": "Storage",
       "nav.escrow": "Distributed vault",
+      "agentnet.networks": "Networks",
+      "agentnet.name": "Name",
+      "agentnet.status": "Status",
+      "agentnet.peers": "Peers",
+      "agentnet.network": "Network",
+      "agentnet.capabilities": "Capabilities",
+      "agentnet.topics": "Topics",
+      "agentnet.agreements": "Recent agreements",
+      "agentnet.task": "Task",
+      "agentnet.role": "Role",
+      "agentnet.updated": "Updated",
+      "agentnet.active": "Active",
+      "agentnet.joined": "Joined",
+      "agentnet.offline": "Offline",
+      "agentnet.accepted": "Accepted",
+      "agentnet.result": "Result",
+      "agentnet.error": "Error",
+      "agentnet.cancel": "Cancelled",
+      "agentnet.caller": "Caller",
+      "agentnet.provider": "Provider",
       "nav.group.aiTools": "AI & Tools",
       "nav.group.network": "Network",
       "nav.group.data": "Data",
@@ -4522,6 +4571,26 @@
       "chat.tabs.stream": "画面共有",
       "nav.store": "ストレージ",
       "nav.escrow": "分散保管庫",
+      "agentnet.networks": "ネットワーク一覧",
+      "agentnet.name": "名前",
+      "agentnet.status": "状態",
+      "agentnet.peers": "ピア",
+      "agentnet.network": "ネットワーク",
+      "agentnet.capabilities": "機能",
+      "agentnet.topics": "トピック",
+      "agentnet.agreements": "最近の合意",
+      "agentnet.task": "タスク",
+      "agentnet.role": "役割",
+      "agentnet.updated": "更新日時",
+      "agentnet.active": "稼働中",
+      "agentnet.joined": "参加済み",
+      "agentnet.offline": "オフライン",
+      "agentnet.accepted": "受諾済み",
+      "agentnet.result": "完了",
+      "agentnet.error": "エラー",
+      "agentnet.cancel": "キャンセル",
+      "agentnet.caller": "依頼側",
+      "agentnet.provider": "提供側",
       "nav.group.aiTools": "AI・ツール",
       "nav.group.network": "ネットワーク",
       "nav.group.data": "データ",
@@ -5734,6 +5803,26 @@
       "chat.tabs.stream": "屏幕共享",
       "nav.store": "存储",
       "nav.escrow": "分布式保管库",
+      "agentnet.networks": "网络列表",
+      "agentnet.name": "名称",
+      "agentnet.status": "状态",
+      "agentnet.peers": "对等节点",
+      "agentnet.network": "网络",
+      "agentnet.capabilities": "能力",
+      "agentnet.topics": "主题",
+      "agentnet.agreements": "近期协议",
+      "agentnet.task": "任务",
+      "agentnet.role": "角色",
+      "agentnet.updated": "更新时间",
+      "agentnet.active": "运行中",
+      "agentnet.joined": "已加入",
+      "agentnet.offline": "离线",
+      "agentnet.accepted": "已接受",
+      "agentnet.result": "完成",
+      "agentnet.error": "错误",
+      "agentnet.cancel": "已取消",
+      "agentnet.caller": "调用方",
+      "agentnet.provider": "提供方",
       "nav.group.aiTools": "AI 与工具",
       "nav.group.network": "网络",
       "nav.group.data": "数据",
@@ -6563,6 +6652,26 @@
     "nav.group.data": "資料",
     "nav.store": "儲存空間",
     "nav.escrow": "分散式保管庫",
+    "agentnet.networks": "網路清單",
+    "agentnet.name": "名稱",
+    "agentnet.status": "狀態",
+    "agentnet.peers": "對等節點",
+    "agentnet.network": "網路",
+    "agentnet.capabilities": "能力",
+    "agentnet.topics": "主題",
+    "agentnet.agreements": "近期協議",
+    "agentnet.task": "工作",
+    "agentnet.role": "角色",
+    "agentnet.updated": "更新時間",
+    "agentnet.active": "運作中",
+    "agentnet.joined": "已加入",
+    "agentnet.offline": "離線",
+    "agentnet.accepted": "已接受",
+    "agentnet.result": "完成",
+    "agentnet.error": "錯誤",
+    "agentnet.cancel": "已取消",
+    "agentnet.caller": "呼叫方",
+    "agentnet.provider": "提供方",
     "nav.group.hosting": "託管",
     "nav.web": "Web 應用",
     "web.title": "Web 應用",
@@ -6903,6 +7012,7 @@
     renderChatRelayRooms(state.chatRelayRooms);
     renderStore(state.storeItems);
     escrowView.refreshLanguage();
+    agentnetView.refreshLanguage();
     vmView.refreshLanguage();
     webView.refreshLanguage();
     nostrView.refreshLanguage();
@@ -8037,6 +8147,17 @@
 
 
   /* ---------- escrow ---------- */
+
+  var agentnetView = window.MistlAgentNet.create({
+    root: document.getElementById("panel-agentnet"), t: t,
+    refresh: function (button) { return withBusy(button, pollAgentNet); }
+  });
+
+  function pollAgentNet() {
+    return api("agentnet.overview").then(agentnetView.render, function (error) {
+      agentnetView.error(error.message);
+    });
+  }
 
   var escrowRequested = false;
   var escrowPoll = null;
@@ -13480,7 +13601,7 @@
   /* ---------- view router (single-view navigation) ---------- */
 
   var PANEL_IDS = [
-    "panel-overview", "panel-chat", "panel-ai", "panel-mcp",
+    "panel-overview", "panel-chat", "panel-ai", "panel-agentnet", "panel-mcp",
     "panel-tunnel", "panel-nostr", "panel-store", "panel-escrow", "panel-vm", "panel-web",
     "panel-scheduler", "panel-bot", "panel-access", "panel-settings"
   ];
@@ -13545,6 +13666,7 @@
     });
     if (id === "panel-escrow") pollEscrow().catch(function (err) { showToast(err.message || String(err), "error"); });
     if (id === "panel-mcp") pollMcp();
+    if (id === "panel-agentnet") pollAgentNet();
     syncVmVisibility();
     if (nostrVisible()) pollNostr();
     if (!wasActive && webVisible()) refreshWebList();

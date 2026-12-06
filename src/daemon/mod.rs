@@ -633,8 +633,28 @@ fn remote_config_denied(path: &str) -> bool {
 /// External apply is IPC-only. Other restrictions below apply to remote HTTP
 /// callers; their errors name the CLI / a local browser as the way out.
 fn authorize(caller: Caller, cmd: &str, args: &Value) -> Result<()> {
+    if cmd == "agentnet.overview" {
+        return match caller {
+            Caller::Ipc | Caller::Http { remote: false } => Ok(()),
+            _ => bail!("AgentNet overview requires a local dashboard session or local IPC"),
+        };
+    }
     if cmd.starts_with("mcp.") && caller == (Caller::Http { remote: true }) {
         bail!("`{cmd}` requires a local dashboard session or a Service API management token");
+    }
+    if caller != Caller::Ipc
+        && (cmd.starts_with("agentnet.net.")
+            || cmd.starts_with("agentnet.hook.")
+            || matches!(
+                cmd,
+                "agentnet.subscribe" | "agentnet.poll" | "agentnet.agreements"
+            )
+            || (cmd.starts_with("agentnet.")
+                && args
+                    .get("net")
+                    .is_some_and(|net| !net.is_null() && net != crate::agentnet::GLOBAL)))
+    {
+        bail!("`{cmd}` is available only through local IPC");
     }
     if cmd == "ai.external.apply" && caller != Caller::Ipc {
         bail!("`ai.external.apply` is available only through the local mistl CLI");
@@ -796,6 +816,16 @@ pub async fn dispatch_as(
         && !matches!(
             cmd,
             "escrow.status"
+                | "agentnet.status"
+                | "agentnet.peers"
+                | "agentnet.agreements"
+                | "agentnet.hook.add"
+                | "agentnet.hook.ls"
+                | "agentnet.hook.rm"
+                | "agentnet.overview"
+                | "agentnet.net.list"
+                | "agentnet.net.leave"
+                | "agentnet.net.policy"
                 | "escrow.auto.slots"
                 | "escrow.rooms.list"
                 | "escrow.rooms.add"
@@ -981,6 +1011,16 @@ pub async fn dispatch_as(
             Some("escrow") => crate::escrow::handle(cmd, args, state).await,
             Some("authz") => crate::authz::handle(cmd, args, state).await,
             Some("dm") => crate::dm::handle(cmd, args, state).await,
+            Some("agentnet") => {
+                let mut args = args;
+                if caller != Caller::Ipc && matches!(cmd, "agentnet.status" | "agentnet.peers") {
+                    if !args.is_object() {
+                        args = json!({});
+                    }
+                    args["net"] = json!(crate::agentnet::GLOBAL);
+                }
+                crate::agentnet::handle(cmd, args, state).await
+            }
             Some("peers") => crate::net::peer_profile::handle(cmd, args, state).await,
             Some("sched") => crate::scheduler::handle(cmd, args, state).await,
             Some("bot") => crate::bot::handle(cmd, args, state).await,
@@ -1180,6 +1220,28 @@ mod tests {
         ] {
             authorize(REMOTE, cmd, &json!({})).unwrap_or_else(|e| panic!("{cmd}: {e}"));
         }
+    }
+
+    #[test]
+    fn agentnet_history_is_ipc_only_and_overview_allows_local_dashboard() {
+        let args = json!({"net": "0123456789abcdef0123456789abcdef"});
+        authorize(Caller::Ipc, "agentnet.agreements", &args).unwrap();
+        assert!(authorize(LOCAL, "agentnet.agreements", &args).is_err());
+        assert!(authorize(REMOTE, "agentnet.agreements", &json!({})).is_err());
+        authorize(LOCAL, "agentnet.overview", &args).unwrap();
+        assert!(authorize(REMOTE, "agentnet.overview", &json!({})).is_err());
+    }
+
+    #[test]
+    fn agentnet_hooks_require_local_ipc() {
+        for cmd in ["agentnet.hook.add", "agentnet.hook.ls", "agentnet.hook.rm"] {
+            authorize(Caller::Ipc, cmd, &json!({})).unwrap();
+            for caller in [LOCAL, REMOTE, Caller::Internal] {
+                assert!(authorize(caller, cmd, &json!({})).is_err(), "{cmd}");
+            }
+        }
+        let opt_in = json!({"path": "agentnet.hook_allow_external", "value": true});
+        assert!(authorize(REMOTE, "config.set", &opt_in).is_err());
     }
 
     #[test]

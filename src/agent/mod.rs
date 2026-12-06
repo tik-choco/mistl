@@ -1,16 +1,17 @@
 //! Natural-language terminal agent for the workspace and mistl daemon.
 
 mod config;
-mod llm;
+pub(crate) mod llm;
 mod mcp;
+mod mesh;
 mod mistl_tool;
 mod process;
 mod prompt;
 mod safety;
-mod session;
+pub(crate) mod session;
 mod tools;
 mod tui;
-mod types;
+pub(crate) mod types;
 mod vm;
 mod workspace;
 
@@ -19,6 +20,7 @@ use std::io::Write;
 use anyhow::Result;
 
 use crate::agent::types::{AgentEvent, Approval, ApprovalMode, ToolMode, UserCommand};
+pub(crate) use tools::is_builtin_name;
 
 #[derive(clap::Args)]
 pub struct AgentArgs {
