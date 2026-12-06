@@ -401,7 +401,8 @@ pub enum StoreAction {
     /// List stored content
     Ls,
     /// Store a file as an encrypted tc-storage file bundle (web-app
-    /// compatible: AES-256-GCM + PBKDF2), returns its content id
+    /// compatible: AES-256-GCM + PBKDF2), returns its content id. Works
+    /// with external connections OFF; sharing or distributing it needs them
     PutFile {
         /// File to encrypt and store
         path: String,

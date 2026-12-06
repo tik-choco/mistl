@@ -168,9 +168,13 @@ pub fn offline_command_allowed(cmd: &str) -> bool {
             | "store.put"
             | "store.get"
             | "store.ls"
+            | "store.put-file"
+            | "store.get-file"
+            | "store.parse-link"
             | "store.sandbox.import"
             | "store.sandbox.export"
             | "store.sandbox.ls"
+            | "store.sandbox.rm"
             | "web.ls"
             | "web.status"
             | "web.url"
@@ -233,11 +237,24 @@ mod tests {
             "update.check",
             "update.apply",
             "store.connect",
+            "store.fetch-share",
+            "store.folder-get",
+            "store.folder-sync",
+            "store.folder-sync.ls",
+            "store.folder-sync.stop",
             "stream.start",
             "bot.run",
         ] {
             assert!(!offline_command_allowed(cmd));
         }
-        assert!(offline_command_allowed("store.ls"));
+        for cmd in [
+            "store.ls",
+            "store.put-file",
+            "store.get-file",
+            "store.parse-link",
+            "store.sandbox.rm",
+        ] {
+            assert!(offline_command_allowed(cmd), "{cmd}");
+        }
     }
 }

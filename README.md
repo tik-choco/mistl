@@ -69,7 +69,8 @@ The same things from the CLI:
 
 ```console
 $ mistl status                          # daemon, stream and AI at a glance
-$ mistl store put ./file.bin            # -> CID
+$ mistl store put ./file.bin            # -> CID (also works with connections off)
+$ mistl store put-file ./secret.pdf <passphrase>  # encrypted local copy; sharing it needs connections on
 $ mistl stream relay --room <room>      # paste the rtspt:// URL into VRChat's AVPro player
 $ mistl tunnel serve 22                 # offer local port 22 to the tunnel room
 $ mistl tunnel rule ls                  # list automatic proposal rules

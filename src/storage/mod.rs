@@ -618,6 +618,24 @@ pub async fn store(state: &Arc<AppState>) -> Result<Arc<Store>> {
     Ok(store.clone())
 }
 
+/// Read `cid` for a `store.get`-style command. While external connections are
+/// OFF this only consults the local block store (an empty room list resolves
+/// nothing remotely, even if a room is still joined from before), and a miss
+/// says so instead of waiting on peers.
+async fn get_for_command(store: &Store, state: &Arc<AppState>, cid: &str) -> Result<Vec<u8>> {
+    if state.network.permitted() {
+        return store.get(cid).await;
+    }
+    store
+        .get_remote(cid, &[], resolver::DEFAULT_REMOTE_TIMEOUT)
+        .await
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "{cid} is not available locally, so it cannot be fetched (external connections are OFF): {error}"
+            )
+        })
+}
+
 /// Where `store.sandbox.export` writes a file when no explicit `output` is
 /// given: under `export_dir` (preserving `sandbox_path`'s subdirectory
 /// structure, so a whole synced tree can be extracted file by file without
@@ -822,7 +840,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
                 .and_then(Value::as_str)
                 .map(PathBuf::from);
 
-            let data = store.get(&id).await?;
+            let data = get_for_command(&store, state, &id).await?;
             let size = data.len() as u64;
             let name = store
                 .list()
@@ -937,7 +955,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             if to_sandbox && output.is_some() {
                 bail!("`output` and `to_sandbox` are mutually exclusive");
             }
-            let raw = store.get(cid).await?;
+            let raw = get_for_command(&store, state, cid).await?;
             let payload: crypto::EncryptedPayload = serde_json::from_slice(&raw)
                 .context("stored object is not an encrypted file bundle")?;
             let bundle: domain::FileBundle =

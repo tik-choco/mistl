@@ -47,6 +47,11 @@ $ mistl web open <site>       # open in the browser (site id or URL)
 $ mistl store put .\file.bin  # -> returns a CID
 $ mistl store ls
 $ mistl store get <cid> --output .\file.bin
+$ mistl store put-file .\secret.pdf <passphrase>   # encrypted bundle -> returns a CID
+$ mistl store get-file <cid> <passphrase> --output .\secret.pdf
+# Saving, encrypting and restoring locally (put, get, ls, put-file, get-file,
+# parse-link, sandbox) works with external connections OFF. Fetching a share
+# or syncing a folder needs them ON (`mistl network on`).
 
 # Distributed vault (encrypted checkpoint escrow; the CLI keeps the `escrow` name)
 $ mistl escrow status            # configured rooms and automatic replication status
