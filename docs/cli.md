@@ -1,6 +1,6 @@
 # CLI reference
 
-Every feature is also available from the web dashboard (`mistl ui`).
+Run `mistl ui` to open the web dashboard.
 
 ## Usage (CLI)
 
@@ -300,6 +300,17 @@ terminal supports bypassing mouse capture (including Windows Terminal).
 | `F2` | Toggle mouse capture (for selecting text) |
 | `Ctrl+O` | Expand/collapse tool output |
 | `Ctrl+C` | Cancel the turn, copy the selection, or clear the input; press twice to quit |
+
+### AgentNet
+
+In a [build with AgentNet](agentnet.md), run `mistl agentnet status` to see
+network status and `mistl agentnet peers` to list discovered agent cards.
+`mistl agentnet call CAP INPUT` requests work and waits for the result.
+
+Run `mistl agentnet --help` for the full command list. See the
+[AgentNet guide](agentnet.md#configuration-and-commands) for network selection,
+pub/sub, and private network commands. Agreement history and offline verification
+are covered in the [agreement journal guide](agentnet.md#agreement-journal-and-verification).
 
 ### Sharing a tc-chat screen into VRChat
 

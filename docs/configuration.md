@@ -128,6 +128,15 @@ simultaneously, and the list can be changed at any time without a daemon
 restart. The legacy single-room form (`room_id =
 "my-room"`) still parses, loading as a one-element `room_ids` list.
 
+### AgentNet
+
+AgentNet is off by default. In a [build with AgentNet](agentnet.md), add
+`enabled = true` under `[agentnet]` in `config.toml` and restart the daemon.
+External connections must be enabled to join AgentNet networks. Set
+`global = false` for private networks only. See the
+[AgentNet settings and commands](agentnet.md#configuration-and-commands) for
+capabilities and task acceptance policy.
+
 ### Nostr relay
 
 `mistl nostr start` serves plain `ws://` by default, listening only on
