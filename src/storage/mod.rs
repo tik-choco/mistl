@@ -1913,20 +1913,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ls_reflects_persisted_index_across_store_instances() {
-        let dir = TempDir::new("persist");
-        let cid = {
+    async fn first_run_notes_and_summary_survive_reopening_the_local_store() {
+        let dir = TempDir::new("first-run");
+        let documents: [(&str, &[u8]); 4] = [
+            (
+                "desk-garden.md",
+                include_bytes!("../../examples/first-run/desk-garden.md"),
+            ),
+            (
+                "reading-corner.md",
+                include_bytes!("../../examples/first-run/reading-corner.md"),
+            ),
+            (
+                "weekend-plan.md",
+                include_bytes!("../../examples/first-run/weekend-plan.md"),
+            ),
+            (
+                "summary.md",
+                b"- Make new labels for the pots on Saturday.\n",
+            ),
+        ];
+        let cids = {
             let store = Store::open(&test_config(), dir.path()).await.unwrap();
-            store.put("persisted.txt", b"abc".to_vec()).await.unwrap()
+            let mut cids = Vec::new();
+            for (name, bytes) in documents {
+                cids.push(store.put(name, bytes.to_vec()).await.unwrap());
+            }
+            cids
         };
 
-        // A fresh `Store` opened on the same data dir must see the same
-        // index (it's read from disk, not kept only in memory).
-        let store2 = Store::open(&test_config(), dir.path()).await.unwrap();
-        let entries = store2.list().await.unwrap();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].cid, cid);
-        assert_eq!(entries[0].name, "persisted.txt");
+        let reopened = Store::open(&test_config(), dir.path()).await.unwrap();
+        let entries = reopened.list().await.unwrap();
+        assert_eq!(entries.len(), documents.len());
+        for ((name, bytes), cid) in documents.into_iter().zip(cids) {
+            assert!(
+                entries
+                    .iter()
+                    .any(|entry| entry.name == name && entry.cid == cid)
+            );
+            assert_eq!(reopened.get(&cid).await.unwrap(), bytes);
+        }
     }
 
     // -- sandbox-backed `store.sandbox.*` / `put-file` / `get-file`

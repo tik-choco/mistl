@@ -24,6 +24,13 @@ The Windows release is one standalone `mistl.exe`: screen capture, H264
 encoding and the C runtime are built in. No DLLs, no installers, no external
 tools.
 
+## What you can do in 15 minutes
+
+Save three sample notes on your PC, summarize them with the Agent using your
+own model endpoint, then retrieve the notes and summary after restarting MISTL.
+The [first-run guide](docs/first-run.md) walks through the commands and what to
+expect at each step.
+
 ## Features
 
 |  |  |
