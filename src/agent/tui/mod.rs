@@ -125,6 +125,7 @@ async fn event_loop(
 ) -> Result<()> {
     let mut app = app::App::new(&info);
     app.pending = handle.pending.clone();
+    app.show_recovered_requests();
     let mut events = EventStream::new();
     // Only one clipboard/export task at a time, bounding queued transcript copies.
     let mut copying = false;
@@ -178,6 +179,7 @@ async fn event_loop(
                 }
             }
         }
+        app.show_pending_warning();
         terminal.draw(|f| ui::draw(f, &mut app))?;
         tokio::select! {
             Some(result) = copy_rx.recv() => {

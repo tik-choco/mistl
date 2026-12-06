@@ -81,6 +81,10 @@ $ mistl mcp status                      # paired browser apps, connections and t
 See [Tunnel Node Graph](docs/tunnel-graph.md#proposal-rules) for proposal rule
 options and approval behavior.
 
+Start with `mistl agent --persist-requests` to save unfinished requests for
+the current workspace. After restarting with the flag, use `/pending` to review,
+retry, or discard them. Saved requests wait for your choice.
+
 ## Documentation
 
 | Topic | |

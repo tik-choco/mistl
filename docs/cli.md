@@ -201,6 +201,21 @@ ask|auto|yolo` selects the approval mode (default: auto; `-y` / `--yes` = yolo).
 (default: native, with automatic fallback when the provider reports tools
 unsupported).
 
+Request recovery is off by default. Start with `mistl agent --persist-requests`
+to save queued requests and short turn summaries in your local mistl data
+directory, scoped to the current workspace. After restarting with the flag,
+`/pending` lists unprocessed requests, interrupted turns and the last completed
+turn. A turn that was running at shutdown is marked interrupted at the next
+start. Use `/pending retry <number>` to send a saved request as a new turn or
+`/pending discard <number>` to remove it. Recovery always waits for your choice.
+With recovery enabled, requests left over after a cancelled or interrupted
+turn are available in `/pending`.
+
+Request text recognized as sensitive by the tool output redactor (such as a
+URL token) is omitted. Long running or finished requests keep a short
+summary. If the full text is unavailable, enter the request again manually.
+Only local workspace sessions support recovery.
+
 Use `--mcp` to expose the local daemon's [MCP Gateway](mcp.md) tools to the
 agent (off by default). Repeat `--mcp-allow NAME` to restrict the catalog to
 an exact namespace or original `namespace__tool` name; without it, all tools
