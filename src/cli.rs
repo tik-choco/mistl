@@ -5956,15 +5956,31 @@ fn render_sandbox_import(response: &Value) -> String {
         .to_string()
 }
 
+/// Guidance shown when `store sandbox ls` finds nothing. Without it an empty
+/// sandbox prints nothing at all, which looks the same as a failure.
+const SANDBOX_EMPTY_HINT: &str =
+    "sandbox is empty. Add files with `mistl store sandbox import <path>`.";
+
+/// One file name per line, unchanged for scripts. When the sandbox is empty the
+/// guidance goes to stderr (like the other `store` notes, e.g. `saved to ...`)
+/// so stdout stays exactly what it was and a script reading it line by line
+/// never mistakes the guidance for a file name.
 fn render_sandbox_ls(response: &Value) -> String {
-    response
+    let entries = response
         .get("entries")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect::<Vec<_>>();
+    if let Some(hint) = sandbox_ls_hint(&entries) {
+        eprintln!("{hint}");
+    }
+    entries.join("\n")
+}
+
+fn sandbox_ls_hint(entries: &[&str]) -> Option<&'static str> {
+    entries.is_empty().then_some(SANDBOX_EMPTY_HINT)
 }
 
 fn render_sandbox_rm(response: &Value) -> String {
@@ -6847,6 +6863,26 @@ mod store_render_tests {
             render_connect(&response),
             "node=abc123 room=tc-storage-cli peers=2\npeer peer1\npeer peer2"
         );
+    }
+
+    #[test]
+    fn render_sandbox_ls_empty_keeps_stdout_empty_and_hints_on_stderr() {
+        for response in [json!({ "entries": [] }), json!({})] {
+            assert_eq!(render_sandbox_ls(&response), "");
+        }
+        let hint = sandbox_ls_hint(&[]).expect("empty sandbox should be explained");
+        assert!(hint.contains("empty"), "{hint}");
+        assert!(hint.contains("mistl store sandbox import <path>"), "{hint}");
+    }
+
+    #[test]
+    fn render_sandbox_ls_lists_one_file_per_line_without_a_hint() {
+        let response = json!({ "entries": ["a.txt", "docs/b.md"] });
+        assert_eq!(render_sandbox_ls(&response), "a.txt\ndocs/b.md");
+        assert_eq!(sandbox_ls_hint(&["a.txt", "docs/b.md"]), None);
+
+        let single = json!({ "entries": ["only.txt"] });
+        assert_eq!(render_sandbox_ls(&single), "only.txt");
     }
 
     #[test]
