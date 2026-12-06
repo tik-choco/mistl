@@ -5,7 +5,9 @@
 //!
 //! - [`schedule`] is the pure schedule-expression parser/evaluator (`@every
 //!   ...`, descriptors, cron) -- the unit-test core, no filesystem or clock
-//!   dependency beyond the `DateTime<Local>` passed in.
+//!   dependency beyond the zoned "now" passed in. Expressions are read in the
+//!   local time zone of the machine running the daemon (`DateTime<Local>`);
+//!   stored timestamps (`created_at`, `updated_at`, run records) are UTC.
 //! - [`runner`] shells out a job's command and captures its outcome.
 //! - This module ties both together: the on-disk jobs table
 //!   (`<data_dir>/scheduler-jobs.json`, the folder_sync "table file" idiom),
@@ -20,6 +22,9 @@ mod runner;
 /// "スケジューリングは既存の mistl sched に乗せる" decision, resolved as
 /// "reuse the parser, not the job runner").
 pub(crate) mod schedule;
+/// The zone schedule expressions are read in (the local zone of the machine
+/// running the daemon), as reported by `sched.ls` / `sched.next`.
+mod timezone;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -341,6 +346,10 @@ async fn run_background(state: Arc<AppState>) -> Result<()> {
 /// IPC entry point for the `sched.*` namespace.
 pub async fn handle(cmd: &str, args: Value, _state: &Arc<AppState>) -> Result<Value> {
     let service = ensure_service().await?;
+    handle_command(&service, cmd, args).await
+}
+
+async fn handle_command(service: &SchedulerService, cmd: &str, args: Value) -> Result<Value> {
     match cmd {
         "sched.ls" => {
             let jobs = service.jobs.read().await;
@@ -350,7 +359,10 @@ pub async fn handle(cmd: &str, args: Value, _state: &Arc<AppState>) -> Result<Va
                 .iter()
                 .map(|s| job_json(&s.job, s.next_fire))
                 .collect();
-            Ok(json!({ "jobs": list }))
+            Ok(json!({
+                "jobs": list,
+                "timezone": timezone::ScheduleTimeZone::local(Local::now()),
+            }))
         }
 
         "sched.add" => {
@@ -524,8 +536,9 @@ pub async fn handle(cmd: &str, args: Value, _state: &Arc<AppState>) -> Result<Va
             let n = args.get("n").and_then(Value::as_u64).unwrap_or(5) as usize;
             let parsed = schedule::parse(expr)
                 .with_context(|| format!("invalid schedule expression {expr:?}"))?;
+            let now = Local::now();
             let mut times = Vec::new();
-            let mut cursor = Local::now();
+            let mut cursor = now;
             for _ in 0..n {
                 match parsed.next_after(cursor) {
                     Some(t) => {
@@ -535,7 +548,10 @@ pub async fn handle(cmd: &str, args: Value, _state: &Arc<AppState>) -> Result<Va
                     None => break,
                 }
             }
-            Ok(json!({ "times": times }))
+            Ok(json!({
+                "times": times,
+                "timezone": timezone::ScheduleTimeZone::local(now),
+            }))
         }
 
         _ => bail!("unknown command: {cmd}"),
@@ -545,6 +561,37 @@ pub async fn handle(cmd: &str, args: Value, _state: &Arc<AppState>) -> Result<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn list_and_preview_return_schedule_time_zone_in_json() {
+        let service = SchedulerService {
+            data_dir: PathBuf::new(),
+            jobs: RwLock::new(Vec::new()),
+        };
+        let list = handle_command(&service, "sched.ls", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(list["jobs"], json!([]));
+
+        let preview = handle_command(
+            &service,
+            "sched.next",
+            json!({ "schedule": "@every 1h", "n": 2 }),
+        )
+        .await
+        .unwrap();
+        let times = preview["times"].as_array().unwrap();
+        assert_eq!(times.len(), 2);
+        let first = chrono::DateTime::parse_from_rfc3339(times[0].as_str().unwrap()).unwrap();
+        let second = chrono::DateTime::parse_from_rfc3339(times[1].as_str().unwrap()).unwrap();
+        assert_eq!(second - first, chrono::Duration::hours(1));
+
+        for response in [list, preview] {
+            let zone = response["timezone"].as_object().unwrap();
+            assert!(zone["offset"].as_str().is_some());
+            assert!(zone["name"].is_string() || zone["name"].is_null());
+        }
+    }
 
     #[tokio::test]
     async fn master_switch_disables_and_reenables_existing_scheduler() {

@@ -1128,6 +1128,16 @@ mod external_cli_tests {
 #[derive(Subcommand)]
 pub enum SchedAction {
     /// Create a new scheduled job
+    ///
+    /// Cron, shortcuts such as `@daily` and `@hourly`, and the HH:MM in
+    /// `@every ... HH:MM` use the local time zone of the machine running the
+    /// mistl daemon. Run `mistl sched ls` or `mistl sched next` to see the zone.
+    ///
+    /// When daylight saving time ends and a clock time repeats, the job runs
+    /// at the first occurrence only. When clocks go forward, cron and its
+    /// shortcuts skip missing times. An `@every ... HH:MM` job moves to the
+    /// first valid minute after the gap. Plain intervals such as `@every 90m`
+    /// and `@every 2d` count elapsed time, with 24 hours per day.
     Add {
         /// Job name
         #[arg(long)]
@@ -1135,7 +1145,7 @@ pub enum SchedAction {
         /// Schedule expression: 5- or 6-field cron (seconds field
         /// optional), an `@every` interval (`@every 90m`, `@every 2d`,
         /// `@every 1w Sun 21:00`, `@every 3d 09:30`), or a descriptor
-        /// (`@daily`, `@hourly`, `@weekly`, ...)
+        /// (`@daily`, `@hourly`, `@weekly`, ...).
         #[arg(long)]
         schedule: String,
         /// Shell command to run
@@ -1145,8 +1155,15 @@ pub enum SchedAction {
         #[arg(long)]
         disabled: bool,
     },
-    /// List all scheduled jobs
-    Ls,
+    /// List all scheduled jobs and their next run times
+    ///
+    /// Schedules are read in the local time zone of the machine running
+    /// the mistl daemon. The zone is printed after the table.
+    Ls {
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Update one or more fields of an existing job
     Set {
         /// Job id (e.g. job-042117)
@@ -1192,12 +1209,18 @@ pub enum SchedAction {
     },
     /// Compute upcoming run times for a schedule expression, without
     /// creating a job
+    ///
+    /// The expression uses the daemon's local time zone. Each time includes
+    /// its UTC offset, and the zone is printed after the list.
     Next {
         /// Schedule expression (see `sched add --help` for the syntax)
         expr: String,
         /// Number of upcoming times to show (default 5)
         #[arg(short, long)]
         n: Option<usize>,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -2038,7 +2061,8 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 "sched.add",
                 json!({ "name": name, "schedule": schedule, "command": command, "enabled": !disabled }),
             ),
-            SchedAction::Ls => {
+            SchedAction::Ls { json: true } => client_call("sched.ls", json!({})),
+            SchedAction::Ls { json: false } => {
                 let response = request("sched.ls", json!({}))?;
                 println!("{}", render_sched_ls(&response));
                 Ok(())
@@ -2068,11 +2092,12 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 println!("{}", render_sched_logs(&response));
                 Ok(())
             }
-            SchedAction::Next { expr, n } => {
-                let response = request(
-                    "sched.next",
-                    json!({ "schedule": expr, "n": n.unwrap_or(5) }),
-                )?;
+            SchedAction::Next { expr, n, json } => {
+                let args = json!({ "schedule": expr, "n": n.unwrap_or(5) });
+                if json {
+                    return client_call("sched.next", args);
+                }
+                let response = request("sched.next", args)?;
                 println!("{}", render_sched_next(&response));
                 Ok(())
             }
@@ -6253,7 +6278,8 @@ fn render_stopped(response: &Value) -> String {
 
 /// `mistl sched ls`: one row per job, tab-separated, sorted by name (as
 /// returned by `sched.ls`). `next_run` prints "-" when null (job disabled or
-/// otherwise not scheduled).
+/// otherwise not scheduled). A final line names the time zone schedules are
+/// read in (when the daemon reports one).
 fn render_sched_ls(response: &Value) -> String {
     let jobs = response
         .get("jobs")
@@ -6261,7 +6287,7 @@ fn render_sched_ls(response: &Value) -> String {
         .cloned()
         .unwrap_or_default();
     if jobs.is_empty() {
-        return "no scheduled jobs".to_string();
+        return with_sched_zone_line("no scheduled jobs".to_string(), response);
     }
     let mut lines = vec!["ID\tNAME\tENABLED\tSCHEDULE\tNEXT RUN".to_string()];
     lines.extend(jobs.iter().map(|job| {
@@ -6275,7 +6301,22 @@ fn render_sched_ls(response: &Value) -> String {
         let next_run = job.get("next_run").and_then(Value::as_str).unwrap_or("-");
         format!("{id}\t{name}\t{enabled}\t{schedule}\t{next_run}")
     }));
-    lines.join("\n")
+    with_sched_zone_line(lines.join("\n"), response)
+}
+
+fn with_sched_zone_line(mut text: String, response: &Value) -> String {
+    let zone = &response["timezone"];
+    if let Some(offset) = zone["offset"].as_str() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str("Schedule time zone: ");
+        match zone["name"].as_str() {
+            Some(name) => text.push_str(&format!("{name} (UTC{offset})")),
+            None => text.push_str(&format!("UTC{offset}")),
+        }
+    }
+    text
 }
 
 /// `mistl sched logs`: one block per run (newest first, as returned by
@@ -6369,14 +6410,15 @@ fn truncate_sched_output(output: &str) -> Vec<String> {
 
 /// `mistl sched next`: one upcoming RFC3339 time per line.
 fn render_sched_next(response: &Value) -> String {
-    response
+    let times = response
         .get("times")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    with_sched_zone_line(times, response)
 }
 
 // -- `mistl bot`: human-readable pipeline/run rendering --------------------
@@ -6961,6 +7003,88 @@ mod sched_render_tests {
             "ID\tNAME\tENABLED\tSCHEDULE\tNEXT RUN\n\
              job-042117\tbackup\ttrue\t@daily\t2026-07-11T00:00:00Z"
         );
+    }
+
+    #[test]
+    fn render_sched_ls_names_the_time_zone_when_reported() {
+        let response = json!({
+            "jobs": [{
+                "id": "job-042117",
+                "name": "backup",
+                "schedule": "@daily",
+                "enabled": true,
+                "next_run": "2026-07-11T00:00:00+09:00",
+            }],
+            "timezone": {
+                "name": "Asia/Tokyo",
+                "offset": "+09:00",
+            },
+        });
+        assert_eq!(
+            render_sched_ls(&response),
+            "ID\tNAME\tENABLED\tSCHEDULE\tNEXT RUN\n\
+             job-042117\tbackup\ttrue\t@daily\t2026-07-11T00:00:00+09:00\n\
+             Schedule time zone: Asia/Tokyo (UTC+09:00)"
+        );
+        // Also with no jobs: the zone is still worth knowing before adding one.
+        assert_eq!(
+            render_sched_ls(&json!({
+                "jobs": [],
+                "timezone": { "name": null, "offset": "-05:00" },
+            })),
+            "no scheduled jobs\nSchedule time zone: UTC-05:00"
+        );
+    }
+
+    #[test]
+    fn render_sched_next_lists_times_then_the_time_zone() {
+        let response = json!({
+            "times": ["2026-07-11T00:00:00+09:00", "2026-07-12T00:00:00+09:00"],
+            "timezone": {
+                "name": "Asia/Tokyo",
+                "offset": "+09:00",
+            },
+        });
+        assert_eq!(
+            render_sched_next(&response),
+            "2026-07-11T00:00:00+09:00\n2026-07-12T00:00:00+09:00\n\
+             Schedule time zone: Asia/Tokyo (UTC+09:00)"
+        );
+        assert_eq!(
+            render_sched_next(&json!({
+                "times": [],
+                "timezone": { "name": null, "offset": "+00:00" },
+            })),
+            "Schedule time zone: UTC+00:00"
+        );
+        assert_eq!(
+            render_sched_next(&json!({ "times": ["2026-07-11T00:00:00Z"] })),
+            "2026-07-11T00:00:00Z"
+        );
+    }
+
+    #[test]
+    fn sched_add_help_explains_the_time_zone_and_dst() {
+        use clap::CommandFactory;
+        let mut command = Cli::command();
+        let add = command
+            .find_subcommand_mut("sched")
+            .and_then(|sched| sched.find_subcommand_mut("add"))
+            .expect("sched add exists");
+        // Collapse line wraps so the check does not depend on terminal width.
+        let help = add
+            .render_long_help()
+            .to_string()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            help.contains("local time zone of the machine running the mistl daemon"),
+            "{help}"
+        );
+        assert!(help.contains("daylight saving time"), "{help}");
+        assert!(help.contains("first occurrence"), "{help}");
+        assert!(help.contains("skip missing times"), "{help}");
     }
 
     #[test]

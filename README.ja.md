@@ -77,6 +77,7 @@ $ mistl agent                           # terminal AI agent
 | トピック | |
 | --- | --- |
 | [CLI リファレンス](docs/cli.md) | 全コマンド、VRChat リレー、チャットリレー、エスクロー、エージェント |
+| [予約ジョブ](docs/cli.md#scheduled-jobs) | cron、予約のタイムゾーン、次回実行時刻の確認 |
 | [Web サイトとゲーム](docs/web.md) | `mistl upload`、localhost での利用、セキュリティモデル |
 | [設定](docs/configuration.md) | `config.toml` のキーとデータの保存場所 |
 | [AI 設定](docs/ai-config.md) | プロバイダ、ルーム、ローカル API |

@@ -82,6 +82,26 @@ run. The one-hour deadline includes waiting for output pipes to close. Timeout
 ends the scheduler's wait and kills the shell if it is still running; detached
 descendant processes are not yet fully supervised.
 
+### Scheduler time zone design
+
+Schedules use the daemon's [local time zone](cli.md#scheduled-jobs). Job
+creation and update timestamps and run records are UTC.
+
+Per-job selection is deferred because IANA support requires a time zone
+database across supported platforms, and jobs in different zones would change
+both the saved job format and the CLI output. A follow-up can implement it in
+these steps.
+
+- Choose a portable IANA database and define how updates to its rules ship.
+  Use the existing evaluator with the job's selected zone and cache the next
+  fire as a UTC instant.
+- Add an optional job field accepting `local`, `UTC`, or an IANA name.
+  Treat missing fields in existing jobs as `local`. Validate names in
+  `sched add`, `sched set`, and `sched next` through the same parser.
+- Display the zone per job in `sched ls` and use the same display in
+  `sched next`. Cover existing job files and previews across DST boundaries
+  in more than one zone.
+
 ## Known limitations (v0.1)
 
 - `stream` local capture is video-only (audio_capture is ignored); relayed shares carry

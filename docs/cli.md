@@ -67,6 +67,11 @@ $ mistl chat rooms            # rooms currently joined by the chat relay
 $ mistl chat log <room>       # replay persisted history for a room
 $ mistl chat log <room> --limit 50
 
+# Scheduled jobs
+$ mistl sched add --name backup --schedule '0 9 * * *' --command './backup.sh'
+$ mistl sched ls
+$ mistl sched next '@daily' --json
+
 # Nostr relay
 $ mistl nostr start           # start the relay; persists the enabled setting
 $ mistl nostr status          # URL, counters, cluster rooms and upstream relays
@@ -177,6 +182,27 @@ instead of editing mistl's configuration. Registrations are private, stored
 separately in `ai-external.json`, and merged live with user settings. A disabled
 user Room stays disabled. `get` masks API keys and reports room status; the
 dashboard shows each owner's contributions read-only and can unregister them.
+
+### Scheduled jobs
+
+Cron, shortcuts such as `@daily` and `@hourly`, and the `HH:MM` in
+`@every ... HH:MM` use the local time zone of the machine running the mistl
+daemon. On Unix, you can set `TZ` when starting the daemon to choose its
+process time zone for all schedules. For example, `TZ=UTC mistl daemon start`
+sets it to UTC when starting a stopped daemon.
+
+When clocks go back, a job scheduled for a repeated time runs at the first
+occurrence. When clocks go forward, cron and its shortcuts skip missing times.
+An `@every ... HH:MM` job moves to the first valid minute after the gap.
+These timed intervals advance by local calendar dates. Plain intervals such
+as `@every 90m` and `@every 2d` count elapsed time, with 24 hours per day.
+
+`mistl sched ls` and `mistl sched next` show the daemon's time zone name and
+current UTC offset. Use `--json` on either command for the `timezone` object
+with `name` and `offset`. When the name is unavailable, text output shows
+only the offset and JSON reports a null `name`. Each upcoming timestamp
+carries the offset in effect at that run, which can change across a DST
+transition.
 
 ### Terminal AI agent
 

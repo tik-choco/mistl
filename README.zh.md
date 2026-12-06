@@ -71,6 +71,7 @@ $ mistl agent                           # terminal AI agent
 | 主题 | |
 | --- | --- |
 | [CLI 参考](docs/cli.md) | 所有命令、VRChat 中继、聊天中继、托管、智能体 |
+| [计划任务](docs/cli.md#scheduled-jobs) | Cron、计划时区和下次运行时间 |
 | [网站与游戏](docs/web.md) | `mistl upload`、在 localhost 上打开、安全模型 |
 | [配置](docs/configuration.md) | `config.toml` 配置键和数据存放位置 |
 | [AI 配置](docs/ai-config.md) | 提供商、房间和本地 API |
