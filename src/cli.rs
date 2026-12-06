@@ -98,6 +98,14 @@ pub enum Command {
         action: AiAction,
     },
     /// Job scheduler: run commands on a cron or interval schedule
+    ///
+    /// While external connections are OFF (the default for a new instance)
+    /// you can still add, change, remove, enable/disable and list jobs, and
+    /// view run logs and upcoming times. Jobs do not run, neither on schedule
+    /// nor with `sched run`: a job is an arbitrary shell command, so mistl
+    /// cannot tell whether it connects externally. `mistl network on`
+    /// restarts the daemon and each enabled job's next run is computed from
+    /// that moment, so times that passed while OFF are skipped, not made up.
     Sched {
         #[command(subcommand)]
         action: SchedAction,
@@ -1176,7 +1184,8 @@ pub enum SchedAction {
         /// Job id
         id: String,
     },
-    /// Run a job immediately, outside its schedule
+    /// Run a job immediately, outside its schedule (needs external
+    /// connections ON)
     Run {
         /// Job id
         id: String,
@@ -2034,13 +2043,16 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 schedule,
                 command,
                 disabled,
-            } => client_call(
+            } => sched_save_call(
                 "sched.add",
                 json!({ "name": name, "schedule": schedule, "command": command, "enabled": !disabled }),
             ),
             SchedAction::Ls => {
                 let response = request("sched.ls", json!({}))?;
                 println!("{}", render_sched_ls(&response));
+                if let Some(note) = sched_paused_note(&response) {
+                    eprintln!("{note}");
+                }
                 Ok(())
             }
             SchedAction::Set {
@@ -2048,13 +2060,13 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 name,
                 schedule,
                 command,
-            } => client_call(
+            } => sched_save_call(
                 "sched.set",
                 json!({ "id": id, "name": name, "schedule": schedule, "command": command }),
             ),
             SchedAction::Rm { id } => client_call("sched.rm", json!({ "id": id })),
             SchedAction::Enable { id } => {
-                client_call("sched.enable", json!({ "id": id, "enabled": true }))
+                sched_save_call("sched.enable", json!({ "id": id, "enabled": true }))
             }
             SchedAction::Disable { id } => {
                 client_call("sched.enable", json!({ "id": id, "enabled": false }))
@@ -6278,6 +6290,38 @@ fn render_sched_ls(response: &Value) -> String {
     lines.join("\n")
 }
 
+/// `sched add/set/enable`: print the saved job exactly as before, then note
+/// on stderr when an enabled job will not run automatically yet.
+fn sched_save_call(cmd: &str, args: Value) -> Result<()> {
+    let job = request(cmd, args)?;
+    println!("{}", serde_json::to_string_pretty(&job)?);
+    if job.get("enabled").and_then(Value::as_bool) == Some(true)
+        && let Ok(listed) = request("sched.ls", json!({}))
+        && let Some(note) = sched_paused_note(&listed)
+    {
+        eprintln!("{note}");
+    }
+    Ok(())
+}
+
+/// Why `sched.ls`'s `next_run` times will not fire right now (the
+/// `auto_run_paused` field), or `None` when automatic runs are active.
+fn sched_paused_note(response: &Value) -> Option<&'static str> {
+    match response.get("auto_run_paused").and_then(Value::as_str)? {
+        "external_connections_off" => Some(
+            "note: external connections are OFF, so jobs do not run (neither on schedule nor \
+             with `mistl sched run`): a job runs an arbitrary command and mistl cannot tell \
+             whether it connects externally. Jobs are saved; NEXT RUN shows the schedule only. \
+             Use `mistl network on` to run them; times that pass while OFF are skipped.",
+        ),
+        "scheduler_disabled" => Some(
+            "note: automatic runs are off (scheduler.enabled = false); NEXT RUN shows the \
+             schedule only. `mistl sched run <id>` still runs a job now.",
+        ),
+        _ => None,
+    }
+}
+
 /// `mistl sched logs`: one block per run (newest first, as returned by
 /// `sched.logs`), separated by a blank line.
 fn render_sched_logs(response: &Value) -> String {
@@ -6961,6 +7005,32 @@ mod sched_render_tests {
             "ID\tNAME\tENABLED\tSCHEDULE\tNEXT RUN\n\
              job-042117\tbackup\ttrue\t@daily\t2026-07-11T00:00:00Z"
         );
+    }
+
+    #[test]
+    fn sched_paused_note_explains_offline_and_keeps_the_table_unchanged() {
+        let job = json!({
+            "id": "job-042117",
+            "name": "backup",
+            "schedule": "@daily",
+            "enabled": true,
+            "next_run": "2026-07-11T00:00:00Z",
+        });
+        let offline = json!({ "jobs": [job], "auto_run_paused": "external_connections_off" });
+        let note = sched_paused_note(&offline).unwrap();
+        assert!(note.contains("OFF"), "{note}");
+        assert!(note.contains("mistl network on"), "{note}");
+        assert!(note.contains("arbitrary command"), "{note}");
+        // stdout stays the same table; the note goes to stderr.
+        assert_eq!(render_sched_ls(&offline), render_sched_ls(&json!({ "jobs": [job] })));
+        assert!(
+            sched_paused_note(&json!({ "auto_run_paused": "scheduler_disabled" }))
+                .unwrap()
+                .contains("scheduler.enabled")
+        );
+        assert!(sched_paused_note(&json!({ "jobs": [], "auto_run_paused": null })).is_none());
+        // Older daemons without the field print no note.
+        assert!(sched_paused_note(&json!({ "jobs": [] })).is_none());
     }
 
     #[test]

@@ -64,6 +64,14 @@ impl NetworkControl {
         }
         Ok(())
     }
+    /// [`Self::require_online`] with a command-specific reason where the
+    /// generic one would leave the user guessing.
+    pub fn require_online_for(&self, cmd: &str) -> Result<()> {
+        if cmd == "sched.run" && !self.permitted() {
+            bail!("{}", SCHED_RUN_OFFLINE);
+        }
+        self.require_online()
+    }
     pub fn status(&self) -> Value {
         let s = self.state.lock().expect("network lock poisoned");
         json!({"enabled":s.enabled, "state":if s.transitioning { "restarting" } else if s.active { "on" } else { "off" },
@@ -93,6 +101,14 @@ impl NetworkControl {
         Ok(changed)
     }
 }
+
+/// Jobs are arbitrary shell commands, so mistl cannot tell whether one reaches
+/// the network; running them waits for ON. Managing them stays local.
+pub const SCHED_RUN_OFFLINE: &str = concat!(
+    "external connections are OFF or switching, so jobs do not run: ",
+    "a job runs an arbitrary command and mistl cannot tell whether it connects externally; ",
+    "managing jobs still works offline; use mistl network on to run them",
+);
 
 fn read_saved(path: &Path) -> Result<bool> {
     if !path.exists() {
@@ -161,9 +177,15 @@ pub fn offline_command_allowed(cmd: &str) -> bool {
             | "bot.logs"
             | "bot.items"
             | "bot.options"
+            // Job management only edits the local jobs table; running a job
+            // (`sched.run`, automatic runs) still needs external connections.
             | "sched.ls"
             | "sched.logs"
             | "sched.next"
+            | "sched.add"
+            | "sched.set"
+            | "sched.rm"
+            | "sched.enable"
             | "tunnel.room.list"
             | "store.put"
             | "store.get"
@@ -239,5 +261,30 @@ mod tests {
             assert!(!offline_command_allowed(cmd));
         }
         assert!(offline_command_allowed("store.ls"));
+    }
+    #[test]
+    fn offline_allows_job_management_but_not_running() {
+        for cmd in [
+            "sched.ls",
+            "sched.logs",
+            "sched.next",
+            "sched.add",
+            "sched.set",
+            "sched.rm",
+            "sched.enable",
+        ] {
+            assert!(offline_command_allowed(cmd), "{cmd}");
+        }
+        assert!(!offline_command_allowed("sched.run"));
+        let dir = dir();
+        let n = NetworkControl::load(&dir);
+        let err = n.require_online_for("sched.run").unwrap_err().to_string();
+        assert!(err.contains("OFF"), "{err}");
+        assert!(err.contains("mistl network on"), "{err}");
+        assert!(err.contains("arbitrary command"), "{err}");
+        // Other commands keep the shared message.
+        let err = n.require_online_for("update.check").unwrap_err().to_string();
+        assert_eq!(err, "external connections are OFF or switching; use mistl network on");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

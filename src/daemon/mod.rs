@@ -809,7 +809,7 @@ pub async fn dispatch_as(
                 | "mcp.revoke_all"
         )
     {
-        state.network.require_online()?;
+        state.network.require_online_for(cmd)?;
     }
     match cmd {
         "mcp.providers" => Ok(state.mcp.providers()),
@@ -1457,6 +1457,34 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains(MSG), "{err}");
+    }
+
+    #[tokio::test]
+    async fn offline_keeps_remote_job_definition_denied_and_explains_run_refusal() {
+        let dir = std::env::temp_dir().join(format!("mistl-sched-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = AppState::for_test();
+        Arc::get_mut(&mut state).unwrap().network = crate::network::NetworkControl::load(&dir);
+        assert!(!state.network.permitted());
+        // Allowing job management offline must not open it to remote sessions.
+        let err = dispatch_as(
+            REMOTE,
+            "sched.add",
+            json!({"name":"x","schedule":"@daily","command":"id"}),
+            &state,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains(MSG), "{err}");
+        for caller in [Caller::Ipc, LOCAL, REMOTE] {
+            let err = dispatch_as(caller, "sched.run", json!({"id":"job-000001"}), &state)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert_eq!(err, crate::network::SCHED_RUN_OFFLINE);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
