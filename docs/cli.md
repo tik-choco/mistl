@@ -347,6 +347,15 @@ terminal supports bypassing mouse capture (including Windows Terminal).
 | `Ctrl+O` | Expand/collapse tool output |
 | `Ctrl+C` | Cancel the turn, copy the selection, or clear the input; press twice to quit |
 
+### Minecraft Java server through the tunnel
+
+To let friends join a Minecraft Java Edition server that listens only on your PC,
+publish it with `mistl tunnel serve 25565`; each player runs
+`mistl tunnel connect <room> 25565:25565` and connects to `localhost`. See
+[Minecraft Java server through the tunnel](minecraft-tunnel.md) for approval,
+troubleshooting and the latency measurement script
+([日本語](minecraft-tunnel.ja.md), [简体中文](minecraft-tunnel.zh.md)).
+
 ### Sharing a tc-chat screen into VRChat
 
 Someone shares their screen in a [tc-chat](https://github.com/tik-choco/tc-chat) room

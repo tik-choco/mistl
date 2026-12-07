@@ -102,6 +102,7 @@ retry, or discard them. Saved requests wait for your choice.
 | [Web sites and games](docs/web.md) | `mistl upload`, playing sites on localhost, security model |
 | [Distributed vault](docs/escrow.md) | Encrypted checkpoint escrow and replication |
 | [Tunnel node graph](docs/tunnel-graph.md) | Dashboard links, port forwards, proposal rules |
+| [Minecraft Java server through the tunnel](docs/minecraft-tunnel.md) | Share an unmodified server with friends over a TCP forward, and measure latency (not yet tried with Minecraft) |
 | [Configuration](docs/configuration.md) | `config.toml` keys and where data lives |
 | [AI configuration](docs/ai-config.md) | Providers, rooms and the local API |
 | [Identity](docs/identity.md) | Profile document and DID delegation |

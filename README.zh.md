@@ -78,6 +78,7 @@ $ mistl agent                           # terminal AI agent
 | [CLI 参考](docs/cli.md) | 所有命令、VRChat 中继、聊天中继、托管、智能体 |
 | [计划任务](docs/cli.md#scheduled-jobs) | Cron、计划时区和下次运行时间 |
 | [网站与游戏](docs/web.md) | `mistl upload`、在 localhost 上打开、安全模型 |
+| [通过隧道使用 Minecraft Java 服务器](docs/minecraft-tunnel.zh.md) | 通过 TCP 转发与朋友共用未修改的服务器，并测量延迟（尚未在 Minecraft 上验证） |
 | [配置](docs/configuration.md) | `config.toml` 配置键和数据存放位置 |
 | [AI 配置](docs/ai-config.md) | 提供商、房间和本地 API |
 | [身份](docs/identity.md) | 个人资料文档和 DID 委托 |
