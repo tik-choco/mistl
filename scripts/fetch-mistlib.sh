@@ -43,11 +43,20 @@ fi
 # at a sibling checkout is a local path to the host's native Git, but the Git
 # inside WSL (`just release-linux`) reads it as scp-like host:path and tries to
 # ssh to a host named "C". `wslpath` exists only under WSL, which is exactly when
-# the translation applies.
+# the translation applies. Elsewhere, diagnose the invalid path before Git
+# tries to contact that host.
 case "$MISTLIB_REPO" in
     [A-Za-z]:[\\/]*)
         if command -v wslpath >/dev/null 2>&1; then
             MISTLIB_REPO=$(wslpath -u "$MISTLIB_REPO")
+        else
+            case "$(uname -s)" in
+                MINGW*|MSYS*|CYGWIN*) ;;
+                *)
+                    echo "error: MISTLIB_REPO in .env is a Windows drive path; use a local path for this system or a Git URL." >&2
+                    exit 1
+                    ;;
+            esac
         fi
         ;;
 esac

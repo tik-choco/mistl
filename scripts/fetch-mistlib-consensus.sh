@@ -40,13 +40,20 @@ fi
 # where Git reads "C:\..." as scp-like host:path syntax and tries to ssh to a
 # host named "C". Translate it to the /mnt/c mount there. `wslpath` exists only
 # under WSL, which is exactly when the translation applies: Git Bash on the host
-# drives native Git and must keep the path as written. The `remote set-url`
-# below runs on every invocation, so alternating host and WSL builds each
-# re-point the clone at the form their own Git understands.
+# drives native Git and must keep the path as written. Elsewhere, report the
+# invalid local path before Git mistakes its drive letter for an SSH host.
 case "$MISTLIB_CONSENSUS_REPO" in
     [A-Za-z]:[\\/]*)
         if command -v wslpath >/dev/null 2>&1; then
             MISTLIB_CONSENSUS_REPO=$(wslpath -u "$MISTLIB_CONSENSUS_REPO")
+        else
+            case "$(uname -s)" in
+                MINGW*|MSYS*|CYGWIN*) ;;
+                *)
+                    echo "error: MISTLIB_CONSENSUS_REPO in .env is a Windows drive path; use a local path for this system or a Git URL." >&2
+                    exit 1
+                    ;;
+            esac
         fi
         ;;
 esac
