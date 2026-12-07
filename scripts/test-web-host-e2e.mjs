@@ -150,6 +150,11 @@ class Instance {
   }
 
   start() {
+    // A release build registers itself to start at login on its first run.
+    if (!this.started) {
+      const r = spawnSync(opts.bin, this.args(['autostart', 'disable']), { encoding: 'utf8', windowsHide: true, timeout: 30_000 });
+      if (r.status !== 0) throw new Error(`${this.role}: mistl autostart disable failed`);
+    }
     const child = spawn(opts.bin, this.args(['daemon', 'run']), { windowsHide: true, stdio: 'ignore' });
     child.on('error', () => {});
     child.unref();

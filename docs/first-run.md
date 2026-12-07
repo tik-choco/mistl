@@ -183,16 +183,3 @@ with the originals and stops the daemon at the end. The printed directory
 contains the CIDs, the summary, the recovered files, the follow-up answer,
 and the instance state. Keep that directory private if it contains a key.
 On a failure, check the terminal output and the daemon log in that directory.
-
-## Trial targets and observation checklist
-
-Aim for at least **4 of 5 first-time participants** to complete steps 1–4 in
-**15 minutes or less** and at least **3 of the same 5** to use the workflow
-again the following week. The time starts with the binary and model ready.
-
-- [ ] Record the OS, shell, endpoint type, and starting time using a participant code.
-- [ ] Record when the participant gets all three note CIDs with connections off.
-- [ ] Record when serving is confirmed and a usable summary CID is saved.
-- [ ] Record when the files are restored and the Agent answers after restart.
-- [ ] Record elapsed time, where the participant got stuck, and any help given. Omit API keys and note contents.
-- [ ] Check the following week whether the participant reused the workflow and what they used it for.

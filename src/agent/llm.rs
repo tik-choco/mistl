@@ -735,7 +735,7 @@ mod tests {
     fn reasoning_effort_fallback_reads_the_supported_values() {
         let use_ = |value: &str| Some(EffortFallback::Use(value.into()));
         for (effort, message, expected) in [
-            // This morning's error: "none" is refused, an unset hint may be "none".
+            // "none" is refused, an unset hint may be "none".
             (Some("none"), NONE_UNSUPPORTED, use_("low")),
             (None, NONE_UNSUPPORTED, use_("low")),
             (Some("high"), NONE_UNSUPPORTED, None),
