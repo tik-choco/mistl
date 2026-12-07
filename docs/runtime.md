@@ -50,7 +50,10 @@ selected instance, including P2P, external AI requests, synchronization, webhook
 updates, external listeners, and automatic jobs. Local dashboard/IPC and local
 storage remain available. This is not a system-wide firewall and does not control
 other applications or proxies. AI/stream/tunnel services are paused while OFF;
-this initial implementation also pauses local AI and local stream services.
+this initial implementation also pauses local AI and local stream services. The
+one exception is `mistl stream selftest`, which joins no room and runs while OFF
+when `stream.rtsp_url` listens on loopback (the default); no other stream
+starts until ON. `mistl stream status` and `mistl stream stop` work while OFF.
 
 The choice is saved immediately to `network-state.json`. Applying a change
 briefly restarts **only that instance** to terminate native network threads and

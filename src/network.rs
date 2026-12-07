@@ -76,6 +76,10 @@ impl NetworkControl {
     pub fn permitted(&self) -> bool {
         self.state.lock().expect("network lock poisoned").permitted()
     }
+    /// True while an ON/OFF change waits for the daemon restart.
+    pub fn switching(&self) -> bool {
+        self.state.lock().expect("network lock poisoned").transitioning
+    }
     pub fn require_online(&self) -> Result<()> {
         if !self.permitted() {
             bail!("{BLOCKED_MESSAGE}");
@@ -194,6 +198,10 @@ pub fn offline_command_allowed(cmd: &str) -> bool {
             | "ai.external.remove"
             | "ai.external.get"
             | "stream.status"
+            // The self-test feed joins no room. `stream::handle` still refuses it
+            // while switching or when stream.rtsp_url would listen beyond loopback.
+            | "stream.selftest.start"
+            | "stream.stop"
             | "tunnel.status"
             | "nostr.status"
             | "update.status"
@@ -249,10 +257,13 @@ mod tests {
         let dir = dir();
         let n = NetworkControl::load(&dir);
         assert!(!n.permitted());
+        assert!(!n.switching());
         assert!(n.set(true).unwrap());
         assert!(!n.permitted());
+        assert!(n.switching());
         let n = NetworkControl::load(&dir);
         assert!(n.permitted());
+        assert!(!n.switching());
         assert!(n.set(false).unwrap());
         assert!(!n.permitted());
         assert!(n.set(true).is_err());
@@ -320,11 +331,15 @@ mod tests {
             "store.folder-sync.ls",
             "store.folder-sync.stop",
             "stream.start",
+            "stream.relay.start",
+            "stream.share.start",
             "bot.run",
         ] {
             assert!(!offline_command_allowed(cmd));
         }
         for cmd in [
+            "stream.selftest.start",
+            "stream.stop",
             "store.ls",
             "store.put-file",
             "store.get-file",

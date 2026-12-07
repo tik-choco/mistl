@@ -176,7 +176,9 @@ pub async fn is_running() -> bool {
 ///   that room -- or a direct viewer -- can pick it up. See `share.rs`'s
 ///   module doc, especially its "Loopback" section)
 /// - `stream.relay.start` `{room?}` -> `{rtsp_url, vrchat_url, room}` (tc-chat share relay)
-/// - `stream.selftest.start` -> `{rtsp_url, vrchat_url}` (synthetic test feed)
+/// - `stream.selftest.start` -> `{rtsp_url, vrchat_url}` (synthetic test feed;
+///   the only start allowed while external connections are OFF, and then
+///   only on a loopback listener -- see [`ensure_offline_allowed`])
 /// - `stream.share.start` `{room?, window?}` -> `{rtsp_url, vrchat_url, room}` (back-compat alias
 ///   for `stream.start` that, unlike it, falls back to `stream.room` and
 ///   errors instead of starting local-only when neither is given)
@@ -284,6 +286,77 @@ fn parse_selftest_opts(args: &Value) -> Result<selftest::SelfTestOpts> {
     })
 }
 
+/// Where the RTSP server for `stream.rtsp_url` listens and what it advertises.
+/// The listener binds the URL's host only when that host parses as an IP
+/// address; any other host (a name, or an IPv6 host, which keeps its
+/// brackets) binds 127.0.0.1.
+struct RtspTarget {
+    host: String,
+    port: u16,
+    path: String,
+    bind_addr: SocketAddr,
+}
+
+fn rtsp_target(rtsp_url: &str) -> Result<RtspTarget> {
+    let parsed = rtsp_types::Url::parse(rtsp_url).context("invalid stream.rtsp_url")?;
+    let host = parsed.host_str().unwrap_or("127.0.0.1").to_string();
+    let port = parsed.port().unwrap_or(8554);
+    let path = if parsed.path().is_empty() {
+        "/stream".to_string()
+    } else {
+        parsed.path().to_string()
+    };
+    let bind_ip: IpAddr = host
+        .parse()
+        .unwrap_or_else(|_| "127.0.0.1".parse().expect("valid IP"));
+    Ok(RtspTarget {
+        host,
+        port,
+        path,
+        bind_addr: SocketAddr::new(bind_ip, port),
+    })
+}
+
+/// While external connections are OFF, only the self-test may start, and
+/// only on a loopback listener: it joins no room and other machines cannot
+/// reach it. Runs before the RTSP server binds. ON leaves every backend as is.
+fn ensure_offline_allowed(
+    state: &AppState,
+    backend_kind: CaptureBackend,
+    bind_addr: SocketAddr,
+) -> Result<()> {
+    if state.network.permitted() {
+        return Ok(());
+    }
+    if state.network.switching() {
+        bail!("external connections are switching; wait for the daemon to restart, then try again");
+    }
+    if backend_kind != CaptureBackend::SelfTest {
+        return state.network.require_online();
+    }
+    if !bind_addr.ip().to_canonical().is_loopback() {
+        bail!(
+            "external connections are OFF and stream.rtsp_url would listen on {bind_addr}, \
+             which other machines can reach; set stream.rtsp_url to a loopback address \
+             (for example rtsp://127.0.0.1:8554/stream) or use mistl network on"
+        );
+    }
+    Ok(())
+}
+
+/// Ends a self-test whose `seconds` ran out (or whose feed failed): stops its
+/// RTSP server and frees the slot, so `stream status` reports it stopped.
+/// Runs on the self-test task itself, so the backend handle is dropped
+/// (detached) rather than aborted. A newer pipeline is left alone.
+async fn retire_selftest(started_at: Instant) {
+    let mut guard = pipeline().lock().await;
+    if guard.as_ref().is_some_and(|p| p.started_at == started_at) {
+        let finished = guard.take().expect("checked above");
+        finished.rtsp.stop().await;
+        tracing::info!("stream selftest finished; RTSP server stopped");
+    }
+}
+
 async fn start(
     state: &Arc<AppState>,
     backend_kind: CaptureBackend,
@@ -327,19 +400,17 @@ async fn start(
         _ => None,
     };
 
-    let parsed = rtsp_types::Url::parse(&cfg.rtsp_url).context("invalid stream.rtsp_url")?;
-    let host = parsed.host_str().unwrap_or("127.0.0.1").to_string();
-    let port = parsed.port().unwrap_or(8554);
-    let path = if parsed.path().is_empty() {
-        "/stream".to_string()
-    } else {
-        parsed.path().to_string()
-    };
-
-    let bind_ip: IpAddr = host
-        .parse()
-        .unwrap_or_else(|_| "127.0.0.1".parse().expect("valid IP"));
-    let bind_addr = SocketAddr::new(bind_ip, port);
+    let RtspTarget {
+        host,
+        port,
+        path,
+        bind_addr,
+    } = rtsp_target(&cfg.rtsp_url)?;
+    let bind_ip = bind_addr.ip();
+    ensure_offline_allowed(state, backend_kind, bind_addr)?;
+    // Stamped before the backend starts so the self-test task can retire
+    // exactly this pipeline when its `seconds` run out.
+    let started_at = Instant::now();
 
     let rtsp = rtsp::RtspServer::start(bind_addr, cfg.frame_rate, audio)
         .await
@@ -362,6 +433,7 @@ async fn start(
                 if let Err(error) = selftest::run(rtsp_for_selftest, opts).await {
                     warn!(%error, "stream selftest feed ended with error");
                 }
+                retire_selftest(started_at).await;
             });
             Ok(Backend::SelfTest(handle))
         }
@@ -393,7 +465,6 @@ async fn start(
         response["room"] = json!(room);
     }
 
-    let started_at = Instant::now();
     #[cfg(windows)]
     let watch_window = window.is_some();
     *guard = Some(Pipeline {
@@ -653,6 +724,27 @@ mod tests {
             vrchat_url("rtsp://127.0.0.1:8554/stream"),
             "rtspt://127.0.0.1:8554/stream"
         );
+    }
+
+    #[test]
+    fn rtsp_target_binds_ip_literals_and_loopback_otherwise() {
+        let bind = |url: &str| rtsp_target(url).unwrap().bind_addr;
+        for url in ["rtsp://0.0.0.0:8555/x", "rtsp://192.0.2.10:8555/x"] {
+            assert!(!bind(url).ip().is_loopback(), "{url}");
+            assert_eq!(bind(url).port(), 8555);
+        }
+        for url in [
+            "rtsp://127.0.0.1:8555/x",
+            "rtsp://localhost:8555/x",
+            "rtsp://[::1]:8555/x",
+            "rtsp://example.test:8555/x",
+        ] {
+            assert!(bind(url).ip().is_loopback(), "{url}");
+        }
+        let target = rtsp_target("rtsp://127.0.0.1").unwrap();
+        assert_eq!(target.port, 8554);
+        assert_eq!(target.path, "/stream");
+        assert!(rtsp_target("not a url").is_err());
     }
 
     #[test]

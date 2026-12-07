@@ -394,7 +394,9 @@ See [Verifying the screen-share relay](stream-verify.md) for the full topology, 
 each stage (including cascade role/leader changes), and `mistl stream
 selftest` — a synthetic video+audio feed that exercises the exact two-track
 RTSP output VRChat consumes, so you can confirm the playback path locally
-(ffprobe/ffplay) without a live p2p share.
+(ffprobe/ffplay) without a live p2p share. It is the only stream that starts
+while external connections are OFF, and then only on a loopback
+`stream.rtsp_url`.
 
 ### Nostr relay
 

@@ -789,7 +789,9 @@ pub async fn dispatch_as(
     // Local policy edits work offline; cap delivery / revocation broadcasts
     // simply report that nothing was sent.
     if !state.network.permitted()
-        && !crate::network::offline_command_allowed(cmd)
+        && (!crate::network::offline_command_allowed(cmd)
+            // The offline self-test is for this machine, not remote sessions.
+            || (caller == (Caller::Http { remote: true }) && cmd == "stream.selftest.start"))
         && !cmd.starts_with("authz.")
         // Local VMs run offline; creating one may download its base image.
         && !(cmd.starts_with("vm.") && cmd != "vm.create")
@@ -1551,6 +1553,160 @@ mod tests {
             assert_eq!(err, crate::network::SCHED_RUN_OFFLINE);
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A loopback port nothing listens on right now.
+    fn free_loopback_port() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    fn set_rtsp_url(state: &AppState, url: String) {
+        let mut config = state.config();
+        config.stream.rtsp_url = url;
+        state.set_config(config);
+    }
+
+    /// Waits until nothing listens on `ip:port` (the RTSP accept task is
+    /// aborted asynchronously, so its listener closes shortly after stop).
+    async fn assert_port_released(ip: &str, port: u16) {
+        for _ in 0..100 {
+            if std::net::TcpListener::bind((ip, port)).is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("something still listens on {ip}:{port}");
+    }
+
+    async fn stream_running(state: &Arc<AppState>) -> bool {
+        let status = dispatch_as(Caller::Ipc, "stream.status", json!({}), state)
+            .await
+            .unwrap();
+        status["running"].as_bool().unwrap()
+    }
+
+    async fn start_selftest(caller: Caller, args: &Value, state: &Arc<AppState>) -> Result<Value> {
+        dispatch_as(caller, "stream.selftest.start", args.clone(), state).await
+    }
+
+    // One test owns the process-wide stream pipeline slot, so the cases run in
+    // sequence here instead of racing each other in parallel tests.
+    #[tokio::test]
+    async fn stream_selftest_offline_is_loopback_only_and_stoppable() {
+        let dir = std::env::temp_dir().join(format!(
+            "mistl-offline-selftest-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = AppState::for_test();
+        Arc::get_mut(&mut state).unwrap().network = crate::network::NetworkControl::load(&dir);
+        assert!(!state.network.permitted());
+        let selftest = json!({"audio": "none", "fps": 5});
+
+        // Loopback listeners start, report status and stop while OFF. Names
+        // and IPv6 hosts are not IP literals to the binder: they bind 127.0.0.1.
+        for host in ["127.0.0.1", "localhost", "[::1]"] {
+            let port = free_loopback_port();
+            set_rtsp_url(&state, format!("rtsp://{host}:{port}/stream"));
+            let started = start_selftest(Caller::Ipc, &selftest, &state)
+                .await
+                .unwrap_or_else(|error| panic!("{host}: {error:#}"));
+            let url = started["rtsp_url"].as_str().unwrap();
+            assert!(url.contains(&format!(":{port}/")), "{url}");
+            let status = dispatch_as(Caller::Ipc, "stream.status", json!({}), &state)
+                .await
+                .unwrap();
+            assert_eq!(status["running"], true, "{host}");
+            assert_eq!(status["backend"], "selftest", "{host}");
+            // Allowing it offline does not open it to remote dashboard sessions.
+            let err = start_selftest(REMOTE, &selftest, &state)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("external connections are OFF"), "{err}");
+            let stopped = dispatch_as(LOCAL, "stream.stop", json!({}), &state)
+                .await
+                .unwrap();
+            assert_eq!(stopped["stopped"], true, "{host}");
+            assert!(!stream_running(&state).await);
+            assert_port_released("127.0.0.1", port).await;
+        }
+
+        // A listener other machines could reach is refused before it binds,
+        // and the error says how to fix it.
+        for host in ["0.0.0.0", "192.0.2.10"] {
+            let port = free_loopback_port();
+            set_rtsp_url(&state, format!("rtsp://{host}:{port}/stream"));
+            let err = start_selftest(Caller::Ipc, &selftest, &state)
+                .await
+                .unwrap_err();
+            let err = format!("{err:#}");
+            let reason = format!("would listen on {host}:{port}");
+            assert!(err.contains(&reason), "{err}");
+            assert!(err.contains("stream.rtsp_url"), "{err}");
+            assert!(err.contains("mistl network on"), "{err}");
+            assert!(!err.contains("binding RTSP listener"), "{err}");
+            assert!(!stream_running(&state).await);
+            assert_port_released("0.0.0.0", port).await;
+        }
+
+        // Every other way of starting a stream stays blocked.
+        let port = free_loopback_port();
+        set_rtsp_url(&state, format!("rtsp://127.0.0.1:{port}/stream"));
+        for (cmd, args) in [
+            ("stream.start", json!({})),
+            ("stream.relay.start", json!({"room": "r"})),
+            ("stream.share.start", json!({"room": "r"})),
+        ] {
+            let err = dispatch_as(Caller::Ipc, cmd, args, &state)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("external connections are OFF"), "{cmd}: {err}");
+        }
+
+        // Nothing new starts while the daemon is about to restart.
+        assert!(state.network.set(true).unwrap());
+        let err = start_selftest(Caller::Ipc, &selftest, &state)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("switching"), "{err}");
+        assert!(!stream_running(&state).await);
+        let stopped = dispatch_as(Caller::Ipc, "stream.stop", json!({}), &state)
+            .await
+            .unwrap();
+        assert_eq!(stopped["stopped"], false);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // ON: no loopback rule (an unassigned address fails at bind instead).
+        let state = AppState::for_test();
+        let port = free_loopback_port();
+        set_rtsp_url(&state, format!("rtsp://192.0.2.10:{port}/stream"));
+        let err = start_selftest(Caller::Ipc, &selftest, &state)
+            .await
+            .unwrap_err();
+        let err = format!("{err:#}");
+        assert!(err.contains("binding RTSP listener"), "{err}");
+
+        // `seconds` ends the whole self-test: the RTSP server stops and status
+        // reports it stopped, without `stream stop`.
+        let port = free_loopback_port();
+        set_rtsp_url(&state, format!("rtsp://127.0.0.1:{port}/stream"));
+        let timed = json!({"audio": "none", "fps": 5, "seconds": 1});
+        start_selftest(Caller::Ipc, &timed, &state).await.unwrap();
+        assert!(stream_running(&state).await);
+        let mut running = true;
+        for _ in 0..100 {
+            running = stream_running(&state).await;
+            if !running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!running, "selftest outlived its seconds");
+        assert_port_released("127.0.0.1", port).await;
     }
 
     #[tokio::test]

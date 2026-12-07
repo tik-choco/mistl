@@ -29,8 +29,17 @@ $ mistl stream selftest --audio aac
 ```
 
 Options: `--audio aac|opus|none` (default `aac`, what AVPro plays),
-`--width`/`--height`/`--fps` (default 640x360@30), `--seconds N` (auto-stop;
-default: run until `mistl stream stop`).
+`--width`/`--height`/`--fps` (default 640x360@30), `--seconds N` (after N
+seconds the feed and the RTSP server stop and `stream status` reports
+`running: false`; default: run until `mistl stream stop`).
+
+This works with external connections OFF as long as `stream.rtsp_url` listens
+on loopback (the default `rtsp://127.0.0.1:8554/stream`; a host name binds
+127.0.0.1 too). A `0.0.0.0` or LAN address would let other machines connect,
+so while OFF the self-test refuses to start and says so: switch
+`stream.rtsp_url` back to loopback, or run `mistl network on`. mistl does not
+change the setting for you. Checking from another machine (a VRChat PC on the
+LAN, for example) therefore needs ON.
 
 Paste `vrchat_url` into VRChat's AVPro player to use TCP interleaving.
 Use `rtsp_url` with standard RTSP clients such as `ffprobe`, `ffmpeg`, and VLC.

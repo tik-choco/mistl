@@ -602,6 +602,13 @@ pub enum StreamAction {
     },
     /// Serve a synthetic moving test pattern + tone over RTSP, to verify the
     /// VRChat/AVPro playback path locally (ffprobe/ffplay) without the p2p leg
+    ///
+    /// Checks the RTSP output VRChat/AVPro reads (video, the audio track,
+    /// several viewers at once). It does not check the p2p relay or a real
+    /// screen share. While external connections are OFF it runs only when
+    /// stream.rtsp_url listens on loopback (the default, 127.0.0.1:8554);
+    /// another address is refused until you change it or run `mistl network
+    /// on`. Stop it with `mistl stream stop`, or pass --seconds.
     Selftest {
         /// Audio track: "aac" (default, what VRChat plays), "opus", or "none"
         #[arg(short, long)]
