@@ -2,19 +2,91 @@
 
 English · [日本語](first-run.ja.md) · [简体中文](first-run.zh.md)
 
-Store three fictional notes, use the Agent to summarize them, then recover the
-notes and summary after restarting the daemon. Start with `mistl` on `PATH`, a
-copy of this repository, and a running OpenAI-compatible endpoint with a chat
-model ready to use. For Ollama, have a model installed before you start. A hosted
-endpoint needs its own HTTPS base URL, model ID, and API key.
+Store three fictional notes, summarize them with your model, then recover the
+notes and summary after restarting the daemon. Start with `mistl` on `PATH` and
+a running OpenAI-compatible endpoint with a chat model ready to use. MISTL does
+not download models. For Ollama, have a model installed before you start. A
+hosted endpoint needs its own HTTPS base URL and API key.
+
+The [dashboard walkthrough](#dashboard-walkthrough) is the main path. The
+[command-line walkthrough](#command-line-walkthrough) and the
+[non-interactive scripts](#non-interactive-scripts) do the same with the
+Agent and need a copy of this repository. With a loopback endpoint, model
+requests stay on your PC. A hosted provider receives the fictional notes and
+the summary.
+
+## Dashboard walkthrough
+
+### 1. Open AI → Tasks
+
+Start MISTL and open the dashboard URL it prints.
+
+```sh
+mistl daemon start
+```
+
+To keep the trial apart from your usual instance, start a separate one
+instead with `mistl --instance first-run --state-dir <empty directory> --no-tray daemon start`
+and open the URL that it prints. Open **AI** in the sidebar, then the
+**Tasks** tab.
+
+### 2. Set up your first model
+
+The **Set up your first model** card appears while no default model is set.
+
+1. Under **Add a connection**, press **+ Add connection**. Enter a name and
+   the **Base URL**. For Ollama on this PC, use `http://127.0.0.1:11434/v1`.
+   For a hosted service, also enter its API key. Then press **Add**.
+2. If the card shows **External connections are OFF**, read why MISTL needs
+   them and what turning them on does. **Show the switch** points to the
+   **External connections** switch at the top of the page. Turn it on
+   yourself and wait until it shows ON. The instance restarts briefly. MISTL
+   never turns it on for you.
+3. Under **Choose a model**, select a model from the list and press **Use this
+   model**.
+
+**If you get stuck.** The card says which part failed and what to do next.
+**Can't reach** means the server isn't running or the base URL is wrong.
+Check them, and for a hosted service check the key in **AI → Connections**,
+then press **Retry**. **… its model list is empty** means the server has no
+model installed or loaded. Install one and press **Retry**. In both cases,
+you can type the exact ID under **Model ID** and press **Use this model ID**.
+
+### 3. Try with sample notes
+
+Use the **Try with sample notes** steps in the same tab, in order.
+
+1. **Save sample notes** stores the three fictional notes in Storage. This
+   works with external connections OFF.
+2. **Summarize and save** asks your default model for a summary and stores it.
+   If the connection is not on this PC, a notice names the service that
+   receives the notes and the summary. Tick **Send the fictional notes to …**
+   to continue.
+3. **Restart MISTL** restarts the instance. The page may reload.
+4. **Restore and ask again** reads the four files back from Storage and asks
+   the model for the first Saturday task.
+
+**Expected output.** Each finished step gets a check mark. The files are
+named `mistl-sample-desk-garden.md`, `mistl-sample-reading-corner.md`,
+`mistl-sample-weekend-plan.md`, and `mistl-sample-summary.md`. After the
+restore, every file is marked **matches** and the answer says that the garden
+labels come first on Saturday.
+
+**If you get stuck.** **The model behind … did not return a reply** means
+the model ID, the loaded model, or the key needs a check. Use **Retry**,
+**Open Connections**, or **Choose another model**. The sample can be run
+again at any time. Saving the notes again doesn't create duplicates. Each
+new summary is stored next to the earlier ones, and the restore step uses
+the newest. Your other files and AI settings are not changed.
+
+## Command-line walkthrough
 
 Run the numbered steps in the same sh session from the repository root, or
 use the [non-interactive scripts](#non-interactive-scripts), including the
 PowerShell version. The walkthrough creates a separate instance and uses only
-the sample notes. With a loopback endpoint, model requests stay on your PC.
-A hosted provider receives the fictional notes you ask the Agent to summarize.
+the sample notes.
 
-## 1. Store the fictional notes (4 minutes)
+### 1. Store the fictional notes (4 minutes)
 
 ```sh
 demo=$(mktemp -d "${TMPDIR:-/tmp}/mistl-first-run.XXXXXXXX")
@@ -41,7 +113,7 @@ check that the three Markdown files are in the current directory. If the daemon
 is already running for this directory, continue after `daemon status` responds.
 Use `store put` for these notes. It works with external connections off.
 
-## 2. Connect your model (4 minutes)
+### 2. Connect your model (4 minutes)
 
 Replace `<model-id>` in both commands with the exact model ID your endpoint
 serves. The example uses Ollama's loopback address. For another provider,
@@ -85,7 +157,7 @@ failed model call, check that the upstream is running, the base URL is correct,
 and the model ID and any required key are valid. `ai status` confirms the
 local listener. The next step checks the model connection.
 
-## 3. Summarize and store the result (3 minutes)
+### 3. Summarize and store the result (3 minutes)
 
 ```sh
 first_run agent --approval ask -p 'Use read_file to read desk-garden.md, reading-corner.md and weekend-plan.md. Summarize the plans in three Markdown bullets and include the first Saturday task. Return only the summary.' > "$demo/summary.md"
@@ -108,7 +180,7 @@ notes, then read the Agent's error and recheck step 2. If the model struggles
 to call `read_file`, retry with `--tool-mode prompt` or a chat model with tool
 support. Store the summary after you see a usable answer.
 
-## 4. Restart, recover, and ask again (4 minutes)
+### 4. Restart, recover, and ask again (4 minutes)
 
 ```sh
 first_run daemon restart

@@ -72,7 +72,11 @@ cargo test --locked web::
 ```
 
 The Node suite checks feature interactions and the full assembled dashboard
-with deterministic daemon responses. It includes long names/IDs, literal HTML
+with deterministic daemon responses. `scripts/test-first-run-ui.mjs` covers the
+first-run guide in AI → Tasks against a fake model endpoint: when it appears,
+choosing a model, external connections OFF, list and reply failures, and
+re-running the sample. The guide's sample notes are the files in
+`examples/first-run/`, served from the same asset allowlist. It includes long names/IDs, literal HTML
 in content, language changes, polling stability and keyboard actions. The Rust
 suite checks the embedded asset allowlist and HTTP transport. These checks do
 not replace visual browser review: inspect light/dark themes and narrow/wide

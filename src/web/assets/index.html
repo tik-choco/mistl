@@ -1111,6 +1111,44 @@
   #panel-ai .ai-setup-desc { font-size: 12.5px; color: var(--text-dim); max-width: 420px; }
   #panel-ai .ai-setup-cta { margin-top: 4px; }
 
+  /* ---- first-run guide (JS-built into #ai-setup-state) ---- */
+  #panel-ai .first-run { display: flex; flex-direction: column; gap: 12px; margin: 12px 0; }
+  #panel-ai .first-run-card {
+    display: flex; flex-direction: column; gap: 8px; padding: 14px 16px;
+    border: 1px solid var(--panel-border); border-radius: var(--radius); background: var(--panel);
+  }
+  #panel-ai .first-run-card[data-first-run="setup"] { border: 1px dashed var(--accent); background: var(--accent-dim); }
+  #panel-ai .first-run-card h3 { margin: 0; font-size: 15px; }
+  #panel-ai .first-run-card > summary { cursor: pointer; font-weight: 700; font-size: 14px; }
+  #panel-ai .first-run-card[open] > summary { margin-bottom: 4px; }
+  #panel-ai .first-run-card .desc { margin: 0; font-size: 12.5px; color: var(--text-dim); }
+  #panel-ai .first-run-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 12px; }
+  #panel-ai .first-run-steps > li { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  #panel-ai .first-run-steps > li[data-done="true"] > strong::after { content: " \2713"; color: var(--ok); }
+  #panel-ai .first-run-notice, #panel-ai .first-run-error {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 12px;
+    border-radius: 8px; background: var(--warn-dim); border-left: 3px solid var(--warn);
+  }
+  #panel-ai .first-run-error { background: var(--err-dim); border-left-color: var(--err); }
+  #panel-ai .first-run-notice p, #panel-ai .first-run-error p { margin: 0; font-size: 12.5px; }
+  #panel-ai .first-run-detail { color: var(--text-dim); overflow-wrap: anywhere; }
+  #panel-ai .first-run-provider { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+  #panel-ai .first-run-provider-head, #panel-ai .first-run-choose, #panel-ai .first-run-manual, #panel-ai .first-run-ack {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0;
+  }
+  #panel-ai .first-run-provider-head .ai-provider-address { color: var(--text-dim); overflow-wrap: anywhere; }
+  #panel-ai .first-run-choose select { max-width: 100%; }
+  #panel-ai .first-run-files { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+  #panel-ai .first-run-files li { display: flex; flex-wrap: wrap; gap: 8px; }
+  #panel-ai .first-run-file-name { overflow-wrap: anywhere; }
+  #panel-ai .first-run-ok { color: var(--ok); margin: 0; font-size: 12.5px; }
+  #panel-ai .first-run-output {
+    margin: 0; padding: 8px 10px; max-width: 100%; max-height: 240px; overflow: auto; white-space: pre-wrap;
+    overflow-wrap: anywhere; border-radius: 8px; background: var(--bg-alt); font-size: 12.5px;
+  }
+  #network-toggle { transition: box-shadow var(--motion-base) var(--ease-out); }
+  #network-toggle.first-run-highlight { box-shadow: 0 0 0 4px var(--switch-focus-ring); }
+
   .settings-advanced { margin-top: 8px; }
   .settings-advanced > summary {
     font-size: 12px;
@@ -1937,8 +1975,8 @@
       <div id="ai-connection-editor"></div>
     </div>
     <div class="subtab-page" data-subtab="tasks">
-      <div id="ai-task-editor"></div>
       <div id="ai-setup-state"></div>
+      <div id="ai-task-editor"></div>
       <div id="settings-drawer-body-ai"></div>
       <div class="ai-role-card" id="ai-card-serve">
         <div class="ai-role-card-head">
@@ -3027,7 +3065,69 @@
       "settings.ai.providers.keyPlaceholder": "API key",
       "ai.tab.connection": "Connections",
       "ai.tab.tasks": "Tasks",
-      "ai.setup.desc": "Add an AI connection and select a default model in Tasks.",
+      "ai.setup.desc": "Connect a model server you already run, then choose one of its models. MISTL does not download models.",
+      "firstRun.setup.title": "Set up your first model",
+      "firstRun.setup.connection": "Add a connection",
+      "firstRun.setup.connectionHint": "Enter the address of an OpenAI-compatible server, such as Ollama on this PC (http://127.0.0.1:11434/v1) or a hosted service with its API key.",
+      "firstRun.setup.connectionCount": "Connections added: {count}. Add another if your model is somewhere else.",
+      "firstRun.setup.model": "Choose a model",
+      "firstRun.setup.modelWait": "Add a connection first. Its model list appears here.",
+      "firstRun.setup.modelOffline": "Turn on external connections to get this connection's model list.",
+      "firstRun.setup.fetching": "Getting the model list from {provider}…",
+      "firstRun.setup.listed": "{count} models available.",
+      "firstRun.setup.modelLabel": "Model",
+      "firstRun.setup.use": "Use this model",
+      "firstRun.setup.manual": "Model ID",
+      "firstRun.setup.manualUse": "Use this model ID",
+      "firstRun.net.title": "External connections are OFF",
+      "firstRun.net.switching": "External connections are switching…",
+      "firstRun.net.why": "Every AI request in MISTL goes through this switch, including requests to a model on this PC. The model list and the sample need it ON.",
+      "firstRun.net.effect": "Turning it ON restarts this instance briefly and lets its configured network services run, such as AI connections and the rooms in your settings. MISTL never turns it on for you.",
+      "firstRun.net.show": "Show the switch",
+      "firstRun.error.unreachable": "Can't reach {provider}.",
+      "firstRun.error.unreachableNext": "Check that the model server is running and that the base URL is correct. For a hosted service, also check the API key in AI → Connections. Then press Retry.",
+      "firstRun.error.empty": "{provider} answered, but its model list is empty.",
+      "firstRun.error.emptyNext": "Install or load a model on that server (for Ollama, run ollama pull with a model name), then press Retry. If you know the model ID, enter it below.",
+      "firstRun.error.model": "The model behind {provider} did not return a reply.",
+      "firstRun.error.modelNext": "Check that the model ID is correct, that the model is loaded, and that any API key is valid. Then retry, or choose another model.",
+      "firstRun.error.storage": "Saving or reading the sample files failed.",
+      "firstRun.error.storageNext": "Check in Overview that MISTL is running, then retry.",
+      "firstRun.error.offline": "External connections are OFF.",
+      "firstRun.error.offlineNext": "Turn on the External connections switch at the top of the page, wait until it shows ON, then retry.",
+      "firstRun.error.emptyReply": "The model returned an empty reply.",
+      "firstRun.error.missing": "The sample notes or summary are missing from Storage. Run the earlier steps again.",
+      "firstRun.error.mismatch": "A restored file differs from what was saved.",
+      "firstRun.retry": "Retry",
+      "firstRun.openConnections": "Open Connections",
+      "firstRun.otherModel": "Choose another model",
+      "firstRun.sample.title": "Try with sample notes",
+      "firstRun.sample.desc": "Save three fictional notes, summarize them with your default model, restart MISTL, then restore everything and ask again. The files are named mistl-sample-*. Your other files and AI settings are not changed.",
+      "firstRun.hosted.title": "{provider} is not on this PC",
+      "firstRun.hosted.desc": "Summarizing and asking again send the three fictional notes and the summary to {provider} ({address}).",
+      "firstRun.hosted.ack": "Send the fictional notes to {provider}",
+      "firstRun.wait.model": "Choose a model first.",
+      "firstRun.wait.network": "Turn on external connections first.",
+      "firstRun.wait.ack": "Confirm the notice above first.",
+      "firstRun.wait.loading": "Checking Storage…",
+      "firstRun.wait.notes": "Save the sample notes first.",
+      "firstRun.wait.summary": "Summarize and save first.",
+      "firstRun.step.save": "Save the sample notes",
+      "firstRun.step.saveDesc": "Stores three fictional notes in Storage. This works with external connections OFF.",
+      "firstRun.step.summary": "Summarize and save",
+      "firstRun.step.summaryDesc": "Asks your default model for a three-bullet summary and stores it as mistl-sample-summary.md.",
+      "firstRun.step.restart": "Restart MISTL",
+      "firstRun.step.restartDesc": "Restarts this instance to show that the files stay. The page may reload.",
+      "firstRun.step.restore": "Restore and ask again",
+      "firstRun.step.restoreDesc": "Reads the four files back from Storage, checks the notes, and asks the model for the first Saturday task.",
+      "firstRun.step.restarted": "Restarted (new PID {pid}).",
+      "firstRun.action.save": "Save sample notes",
+      "firstRun.action.summary": "Summarize and save",
+      "firstRun.action.restart": "Restart MISTL",
+      "firstRun.action.restore": "Restore and ask again",
+      "firstRun.working": "Working…",
+      "firstRun.restartConfirm": "Restart MISTL now? Running streams and connections stop briefly.",
+      "firstRun.restore.match": "matches",
+      "firstRun.restore.answer": "Answer",
       "settings.ai.providers.desc": "HTTP endpoints and rooms used by this daemon. Disabling a connection preserves its model references.",
       "settings.ai.providers.removeConfirm": "Remove this connection? Existing model references will be kept and show a warning.",
       "bot.form.ttsNoVoiceHint": "Enter a voice, or configure a TTS voice for the same provider in Tasks.",
@@ -4244,7 +4344,69 @@
       "settings.ai.providers.keyPlaceholder": "APIキー",
       "ai.tab.connection": "接続先",
       "ai.tab.tasks": "タスク",
-      "ai.setup.desc": "AI接続を追加し、タスクで既定モデルを選んでください。",
+      "ai.setup.desc": "すでに動かしているモデルのサーバーを接続し、そのモデルを選びます。MISTL はモデルをダウンロードしません。",
+      "firstRun.setup.title": "最初のモデルを設定",
+      "firstRun.setup.connection": "接続先を追加",
+      "firstRun.setup.connectionHint": "OpenAI 互換サーバーのアドレスを入力します。例: この PC の Ollama (http://127.0.0.1:11434/v1)、または API キーを使うホスト型サービス。",
+      "firstRun.setup.connectionCount": "追加済みの接続先: {count}。モデルが別の場所にあるなら、さらに追加します。",
+      "firstRun.setup.model": "モデルを選ぶ",
+      "firstRun.setup.modelWait": "先に接続先を追加してください。ここにモデル一覧が出ます。",
+      "firstRun.setup.modelOffline": "この接続先のモデル一覧を取得するには、外部接続を ON にしてください。",
+      "firstRun.setup.fetching": "{provider} からモデル一覧を取得しています…",
+      "firstRun.setup.listed": "{count} 件のモデルがあります。",
+      "firstRun.setup.modelLabel": "モデル",
+      "firstRun.setup.use": "このモデルを使う",
+      "firstRun.setup.manual": "モデル ID",
+      "firstRun.setup.manualUse": "このモデル ID を使う",
+      "firstRun.net.title": "外部接続が OFF です",
+      "firstRun.net.switching": "外部接続を切り替えています…",
+      "firstRun.net.why": "MISTL の AI の要求は、この PC 上のモデルへのものも含めて、すべてこのスイッチを通ります。モデル一覧の取得とサンプルには ON が必要です。",
+      "firstRun.net.effect": "ON にすると、このインスタンスが短時間再起動し、設定済みのネットワーク機能 (AI の接続先や設定にあるルームなど) が動くようになります。MISTL が自動で ON にすることはありません。",
+      "firstRun.net.show": "スイッチの場所を表示",
+      "firstRun.error.unreachable": "{provider} に接続できません。",
+      "firstRun.error.unreachableNext": "モデルのサーバーが起動しているか、Base URL が正しいかを確認します。ホスト型サービスなら、AI → 接続先 で API キーも確認します。そのあと「再試行」を押します。",
+      "firstRun.error.empty": "{provider} は応答しましたが、モデル一覧が空です。",
+      "firstRun.error.emptyNext": "そのサーバーにモデルを入れるか読み込みます (Ollama ならモデル名を指定して ollama pull を実行)。そのあと「再試行」を押します。モデル ID が分かる場合は下に入力できます。",
+      "firstRun.error.model": "{provider} のモデルから応答がありませんでした。",
+      "firstRun.error.modelNext": "モデル ID が正しいか、モデルが読み込まれているか、API キーが有効かを確認します。そのあと再試行するか、別のモデルを選びます。",
+      "firstRun.error.storage": "サンプルのファイルの保存または読み出しに失敗しました。",
+      "firstRun.error.storageNext": "概要 で MISTL が動いているかを確認してから、再試行します。",
+      "firstRun.error.offline": "外部接続が OFF です。",
+      "firstRun.error.offlineNext": "ページ上部の「外部接続」スイッチを ON にし、ON と表示されてから再試行します。",
+      "firstRun.error.emptyReply": "モデルの応答が空でした。",
+      "firstRun.error.missing": "ストレージにサンプルのメモか要約がありません。前の手順をもう一度実行してください。",
+      "firstRun.error.mismatch": "取り出したファイルが、保存した内容と一致しません。",
+      "firstRun.retry": "再試行",
+      "firstRun.openConnections": "接続先を開く",
+      "firstRun.otherModel": "別のモデルを選ぶ",
+      "firstRun.sample.title": "サンプルメモで試す",
+      "firstRun.sample.desc": "架空のメモ3件を保存し、既定モデルで要約し、MISTL を再起動してから、すべて取り出して再質問します。ファイル名は mistl-sample-* です。ほかのファイルと AI の設定は変更しません。",
+      "firstRun.hosted.title": "{provider} はこの PC の外にあります",
+      "firstRun.hosted.desc": "要約と再質問では、架空のメモ3件と要約を {provider} ({address}) に送ります。",
+      "firstRun.hosted.ack": "架空のメモを {provider} に送る",
+      "firstRun.wait.model": "先にモデルを選んでください。",
+      "firstRun.wait.network": "先に外部接続を ON にしてください。",
+      "firstRun.wait.ack": "先に上の注意を確認してください。",
+      "firstRun.wait.loading": "ストレージを確認しています…",
+      "firstRun.wait.notes": "先にサンプルメモを保存してください。",
+      "firstRun.wait.summary": "先に要約して保存してください。",
+      "firstRun.step.save": "サンプルメモを保存",
+      "firstRun.step.saveDesc": "架空のメモ3件をストレージに保存します。外部接続が OFF でも動きます。",
+      "firstRun.step.summary": "要約して保存",
+      "firstRun.step.summaryDesc": "既定モデルに3項目の要約を頼み、mistl-sample-summary.md として保存します。",
+      "firstRun.step.restart": "MISTL を再起動",
+      "firstRun.step.restartDesc": "このインスタンスを再起動し、ファイルが残ることを確かめます。ページが再読み込みされることがあります。",
+      "firstRun.step.restore": "取り出して再質問",
+      "firstRun.step.restoreDesc": "4つのファイルをストレージから取り出してメモを照合し、土曜日の最初の作業をモデルに聞きます。",
+      "firstRun.step.restarted": "再起動しました (新しい PID {pid})。",
+      "firstRun.action.save": "サンプルメモを保存",
+      "firstRun.action.summary": "要約して保存",
+      "firstRun.action.restart": "MISTL を再起動",
+      "firstRun.action.restore": "取り出して再質問",
+      "firstRun.working": "実行中…",
+      "firstRun.restartConfirm": "MISTL を今すぐ再起動しますか? 実行中の配信や接続が短時間止まります。",
+      "firstRun.restore.match": "一致",
+      "firstRun.restore.answer": "回答",
       "settings.ai.providers.desc": "このデーモンが使うHTTP接続先とルーム。無効化してもモデル参照は保持されます。",
       "settings.ai.providers.removeConfirm": "この接続先を削除しますか？既存のモデル参照は保持され、警告が表示されます。",
       "bot.form.ttsNoVoiceHint": "音声を入力するか、タスクで同じ接続先のTTS音声を設定してください。",
@@ -5958,7 +6120,69 @@
       "ai.net.serveTitle": "本地 API 服务器",
       "ai.net.serveDesc": "在本机开放一个 OpenAI 兼容端点，由网络上的 AI 提供方响应。",
       "ai.net.serveIdleHint": "尚未运行。启动服务器即可获取本地端点 URL。",
-      "ai.setup.desc": "添加AI连接，并在任务中选择默认模型。",
+      "ai.setup.desc": "连接你已经在运行的模型服务器，然后选择其中一个模型。MISTL 不会下载模型。",
+      "firstRun.setup.title": "设置第一个模型",
+      "firstRun.setup.connection": "添加连接",
+      "firstRun.setup.connectionHint": "输入 OpenAI 兼容服务器的地址，例如本机的 Ollama (http://127.0.0.1:11434/v1)，或使用 API 密钥的托管服务。",
+      "firstRun.setup.connectionCount": "已添加的连接: {count}。如果模型在其他位置，可以再添加一个。",
+      "firstRun.setup.model": "选择模型",
+      "firstRun.setup.modelWait": "请先添加连接，模型列表会显示在这里。",
+      "firstRun.setup.modelOffline": "开启外部连接后才能获取此连接的模型列表。",
+      "firstRun.setup.fetching": "正在从 {provider} 获取模型列表…",
+      "firstRun.setup.listed": "有 {count} 个可用模型。",
+      "firstRun.setup.modelLabel": "模型",
+      "firstRun.setup.use": "使用此模型",
+      "firstRun.setup.manual": "模型 ID",
+      "firstRun.setup.manualUse": "使用此模型 ID",
+      "firstRun.net.title": "外部连接已关闭",
+      "firstRun.net.switching": "外部连接正在切换…",
+      "firstRun.net.why": "MISTL 的所有 AI 请求都经过此开关，包括发往本机模型的请求。获取模型列表和运行示例都需要开启。",
+      "firstRun.net.effect": "开启后，此实例会短暂重启，并允许已配置的网络功能运行，例如 AI 连接和设置中的房间。MISTL 不会自动开启。",
+      "firstRun.net.show": "显示开关位置",
+      "firstRun.error.unreachable": "无法连接到 {provider}。",
+      "firstRun.error.unreachableNext": "请确认模型服务器正在运行，且 Base URL 正确。如果是托管服务，还要在 AI → 连接 中检查 API 密钥。然后点击“重试”。",
+      "firstRun.error.empty": "{provider} 已响应，但模型列表为空。",
+      "firstRun.error.emptyNext": "请在该服务器上安装或加载模型（Ollama 可运行 ollama pull 加模型名），然后点击“重试”。如果知道模型 ID，也可以在下方输入。",
+      "firstRun.error.model": "{provider} 的模型没有返回回复。",
+      "firstRun.error.modelNext": "请确认模型 ID 正确、模型已加载，且 API 密钥有效。然后重试，或选择其他模型。",
+      "firstRun.error.storage": "保存或读取示例文件失败。",
+      "firstRun.error.storageNext": "请在概览中确认 MISTL 正在运行，然后重试。",
+      "firstRun.error.offline": "外部连接已关闭。",
+      "firstRun.error.offlineNext": "打开页面顶部的“External connections”（外部连接）开关，等它显示 ON 后重试。",
+      "firstRun.error.emptyReply": "模型返回了空回复。",
+      "firstRun.error.missing": "存储中缺少示例笔记或摘要。请重新运行前面的步骤。",
+      "firstRun.error.mismatch": "恢复的文件与保存的内容不一致。",
+      "firstRun.retry": "重试",
+      "firstRun.openConnections": "打开连接",
+      "firstRun.otherModel": "选择其他模型",
+      "firstRun.sample.title": "用示例笔记试用",
+      "firstRun.sample.desc": "保存三篇虚构笔记，用默认模型生成摘要，重启 MISTL，然后恢复所有文件并再次提问。文件名为 mistl-sample-*，不会更改你的其他文件和 AI 设置。",
+      "firstRun.hosted.title": "{provider} 不在本机上",
+      "firstRun.hosted.desc": "生成摘要和再次提问时，会把三篇虚构笔记和摘要发送到 {provider} ({address})。",
+      "firstRun.hosted.ack": "将虚构笔记发送到 {provider}",
+      "firstRun.wait.model": "请先选择模型。",
+      "firstRun.wait.network": "请先开启外部连接。",
+      "firstRun.wait.ack": "请先确认上方的提示。",
+      "firstRun.wait.loading": "正在检查存储…",
+      "firstRun.wait.notes": "请先保存示例笔记。",
+      "firstRun.wait.summary": "请先生成并保存摘要。",
+      "firstRun.step.save": "保存示例笔记",
+      "firstRun.step.saveDesc": "将三篇虚构笔记保存到存储。外部连接关闭时也可用。",
+      "firstRun.step.summary": "生成摘要并保存",
+      "firstRun.step.summaryDesc": "请默认模型生成三条要点摘要，并保存为 mistl-sample-summary.md。",
+      "firstRun.step.restart": "重启 MISTL",
+      "firstRun.step.restartDesc": "重启此实例，确认文件仍然保留。页面可能会重新加载。",
+      "firstRun.step.restore": "恢复并再次提问",
+      "firstRun.step.restoreDesc": "从存储读回四个文件并核对笔记，然后向模型询问周六的第一项任务。",
+      "firstRun.step.restarted": "已重启（新 PID {pid}）。",
+      "firstRun.action.save": "保存示例笔记",
+      "firstRun.action.summary": "生成摘要并保存",
+      "firstRun.action.restart": "重启 MISTL",
+      "firstRun.action.restore": "恢复并再次提问",
+      "firstRun.working": "正在执行…",
+      "firstRun.restartConfirm": "现在重启 MISTL？正在运行的推流和连接会短暂中断。",
+      "firstRun.restore.match": "一致",
+      "firstRun.restore.answer": "回答",
       "ai.connection.cancel": "取消",
       "ai.tabs.groupLabel": "AI 部分",
       "chatRelay.title": "聊天",
@@ -7013,12 +7237,14 @@
       state.daemonUptimeAt = Date.now();
       renderDaemonPill();
       renderOverview();
+      refreshAiHints();
       daemonWasReachable = true;
     }, function (err) {
       state.daemon = null;
       renderRuntime();
       renderDaemonPill();
       renderOverview();
+      refreshAiHints();
       if (daemonWasReachable !== false) {
         showToast("daemon.status: " + err.message, "error");
       }
@@ -7081,6 +7307,7 @@
         daemonWasReachable = true;
         renderDaemonPill();
         renderOverview();
+        refreshAiHints();
         showToast(t("overview.restarted", { pid: data.pid }));
       }, again);
     }
@@ -7661,13 +7888,468 @@
   }
 
   function refreshAiHints() {
-    if (!aiSetupBox || !state.config) return;
+    if (!aiSetupBox || !state || !state.config) return;
     var cfg = state.config.ai || {};
     var configured = aiDefaultModelResolves(cfg);
-    aiSetupBox.innerHTML = "";
-    if (!configured) aiSetupBox.appendChild(el("div", { class: "ai-setup-card", text: t("ai.setup.desc") }));
-    aiSetupBox.hidden = configured;
+    renderFirstRun(configured);
     btnAiServeToggle.disabled = !(state.ai && state.ai.serving) && !configured;
+  }
+
+  /* ---------- first-run guide (AI → Tasks) ----------
+     Connects existing pieces only: the connection popup, model discovery, the
+     default model setting, Storage upload/download and ai.chat. The guide
+     writes an AI setting only when the user picks a default model while none
+     resolves. The sample adds Storage files named mistl-sample-* and leaves
+     every other entry and setting alone. */
+  var FIRST_RUN_NOTES = ["desk-garden.md", "reading-corner.md", "weekend-plan.md"];
+  var FIRST_RUN_PREFIX = "mistl-sample-";
+  var FIRST_RUN_SUMMARY = FIRST_RUN_PREFIX + "summary.md";
+  // Gives the sample its own content IDs, so saving it never renames an
+  // identical file the user already stored (Storage keys entries by CID).
+  // Escaped so the page's HTML parser never sees a comment opener here.
+  var FIRST_RUN_MARK = "<!-- MISTL sample note (fictional) -->\n";
+  var firstRun = { notes: null, entries: null, listing: false, busy: "", error: null, summary: "", restored: null,
+    answer: "", ack: {}, fetched: {}, manual: {}, choice: {}, key: "", focusSample: false, refocus: "",
+    body: null, add: null };
+
+  function firstRunNetwork() { return (state.daemon && state.daemon.network) || null; }
+  function firstRunOnline() { var net = firstRunNetwork(); return !!(net && net.state === "on"); }
+  function firstRunIsLocal(p) {
+    if (!p || aiIsRoom(p)) return false;
+    var host;
+    try { host = new URL(p.base_url).hostname.toLowerCase().replace(/^\[|\]$/g, ""); } catch (_) { return false; }
+    return host === "localhost" || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host);
+  }
+  function firstRunEntry(name) {
+    // store.ls lists the newest entry first.
+    return (firstRun.entries || []).filter(function (entry) { return entry.name === name; })[0] || null;
+  }
+  function firstRunProvider() {
+    var ref = aiConfig().default_ref;
+    return ref ? aiProvider(ref.provider_id) : null;
+  }
+  function firstRunErrorKind(message) {
+    if (/external connections are OFF/i.test(message)) return "offline";
+    if (/error sending request|connection refused|connect(ion)? (error|failed|timed out)|tcp connect|dns error|failed to lookup|timed out|unreachable|no route to host/i.test(message)) return "unreachable";
+    return "model";
+  }
+  function firstRunFail(kind, err) {
+    var error = new Error((err && err.message) || String(err));
+    error.firstRunKind = kind;
+    return error;
+  }
+  function firstRunStorageFail(err) { throw firstRunFail("storage", err); }
+  function firstRunRestartedFrom() {
+    try { var pid = sessionStorage.getItem("mistl-first-run-restart-from"); return pid ? Number(pid) : null; } catch (_) { return null; }
+  }
+  function firstRunSampleOpen() {
+    try { return localStorage.getItem("mistl-first-run-sample-open") !== "0"; } catch (_) { return true; }
+  }
+
+  function firstRunList() {
+    firstRun.listing = true;
+    return api("store.ls", {}).then(function (items) {
+      firstRun.entries = Array.isArray(items) ? items : [];
+    }, function (err) {
+      firstRun.entries = firstRun.entries || [];
+      if (!firstRun.error) firstRun.error = { step: "save", kind: "storage", detail: err.message || String(err) };
+    }).then(function () { firstRun.listing = false; refreshAiHints(); });
+  }
+  function firstRunLoadNotes() {
+    if (firstRun.notes) return Promise.resolve(firstRun.notes);
+    return Promise.all(FIRST_RUN_NOTES.map(function (name) {
+      return fetch("/assets/samples/first-run/" + name, { cache: "no-store" }).then(function (resp) {
+        if (!resp.ok) throw new Error(name + ": HTTP " + resp.status);
+        return resp.text();
+      });
+    })).then(function (texts) {
+      var notes = {};
+      FIRST_RUN_NOTES.forEach(function (name, i) { notes[name] = texts[i]; });
+      firstRun.notes = notes;
+      return notes;
+    });
+  }
+  // The same upload and download routes the Storage panel uses.
+  function firstRunUpload(name, text) {
+    return fetch("/api/store/upload", {
+      method: "POST",
+      headers: { "x-mistl-ui": "1", "x-mistl-instance": pageIdentity(), "x-file-name": encodeURIComponent(name), "Content-Type": "text/markdown; charset=utf-8" },
+      body: text
+    }).then(function (resp) {
+      return resp.json().catch(function () { throw new Error("upload failed (" + resp.status + ")"); });
+    }, function () { throw new Error("daemon unreachable"); }).then(function (json) {
+      if (!json || json.ok !== true) throw new Error((json && json.error) || "upload failed");
+      return json.data;
+    });
+  }
+  function firstRunDownload(cid) {
+    return fetch("/api/store/download?cid=" + encodeURIComponent(cid), { cache: "no-store" }).then(function (resp) {
+      if (resp.ok) return resp.text();
+      return resp.text().then(function (body) {
+        var message = "";
+        try { message = JSON.parse(body).error || ""; } catch (_) { /* keep the status */ }
+        throw new Error(message || "download failed (" + resp.status + ")");
+      });
+    }, function () { throw new Error("daemon unreachable"); });
+  }
+  function firstRunSummaryPrompt(notes) {
+    return "Read the three fictional notes below. Summarize the plans in three Markdown bullets and include the first Saturday task. Return only the summary.\n\n" +
+      FIRST_RUN_NOTES.map(function (name) { return "File: " + name + "\n" + notes[name].trim(); }).join("\n\n---\n\n");
+  }
+  function firstRunFollowUpPrompt(summary, plan) {
+    return "Below are a restored summary and a restored weekend plan. What is the first Saturday task? Answer in one sentence.\n\n" +
+      "File: summary.md\n" + summary + "\n\n---\n\nFile: weekend-plan.md\n" + plan.trim();
+  }
+  function firstRunReply(data) {
+    var text = ((data && data.content) || "").trim();
+    if (!text) throw firstRunFail("model", t("firstRun.error.emptyReply"));
+    return text;
+  }
+
+  function firstRunRun(step, work) {
+    if (firstRun.busy) return Promise.resolve();
+    firstRun.busy = step; firstRun.error = null;
+    // The button is disabled while busy; return focus to it afterwards.
+    firstRun.refocus = "action:" + step;
+    refreshAiHints();
+    return Promise.resolve().then(work).catch(function (err) {
+      var detail = (err && err.message) || String(err);
+      var provider = firstRunProvider();
+      firstRun.error = { step: step, kind: (err && err.firstRunKind) || firstRunErrorKind(detail), detail: detail,
+        provider: provider ? provider.label || provider.id : "" };
+    }).then(function () { firstRun.busy = ""; return firstRunList(); });
+  }
+  var FIRST_RUN_ACTIONS = {
+    save: function () {
+      return firstRunRun("save", function () {
+        return firstRunLoadNotes().then(function (notes) {
+          return FIRST_RUN_NOTES.reduce(function (chain, name) {
+            return chain.then(function () { return firstRunUpload(FIRST_RUN_PREFIX + name, FIRST_RUN_MARK + notes[name]); });
+          }, Promise.resolve());
+        }).catch(firstRunStorageFail);
+      });
+    },
+    summary: function () {
+      return firstRunRun("summary", function () {
+        firstRun.summary = "";
+        return firstRunLoadNotes().catch(firstRunStorageFail).then(function (notes) {
+          return api("ai.chat", { prompt: firstRunSummaryPrompt(notes) });
+        }).then(function (data) {
+          firstRun.summary = firstRunReply(data);
+          return firstRunUpload(FIRST_RUN_SUMMARY, firstRun.summary + "\n").catch(firstRunStorageFail);
+        });
+      });
+    },
+    restore: function () {
+      return firstRunRun("restore", function () {
+        firstRun.restored = null; firstRun.answer = "";
+        return Promise.all([api("store.ls", {}), firstRunLoadNotes()]).then(function (loaded) {
+          firstRun.entries = Array.isArray(loaded[0]) ? loaded[0] : [];
+          var notes = loaded[1];
+          var entries = FIRST_RUN_NOTES.map(function (name) { return firstRunEntry(FIRST_RUN_PREFIX + name); }).concat([firstRunEntry(FIRST_RUN_SUMMARY)]);
+          if (entries.some(function (entry) { return !entry; })) throw new Error(t("firstRun.error.missing"));
+          return Promise.all(entries.map(function (entry) { return firstRunDownload(entry.cid); })).then(function (texts) {
+            var files = entries.map(function (entry, i) {
+              // A summary from an earlier page session has nothing to compare against.
+              var expected = i < FIRST_RUN_NOTES.length ? FIRST_RUN_MARK + notes[FIRST_RUN_NOTES[i]]
+                : firstRun.summary ? firstRun.summary + "\n" : null;
+              return { name: entry.name, cid: entry.cid, size: entry.size, match: expected === null ? null : texts[i] === expected };
+            });
+            firstRun.restored = { files: files, summary: texts[texts.length - 1].trim() };
+            if (files.some(function (file) { return file.match === false; })) throw new Error(t("firstRun.error.mismatch"));
+            return texts[FIRST_RUN_NOTES.indexOf("weekend-plan.md")].replace(FIRST_RUN_MARK, "");
+          });
+        }).catch(firstRunStorageFail).then(function (plan) {
+          return api("ai.chat", { prompt: firstRunFollowUpPrompt(firstRun.restored.summary, plan) });
+        }).then(function (data) { firstRun.answer = firstRunReply(data); });
+      });
+    }
+  };
+  function firstRunRestart(button) {
+    if (!state.daemon || !confirm(t("firstRun.restartConfirm"))) return;
+    try { sessionStorage.setItem("mistl-first-run-restart-from", String(state.daemon.pid)); } catch (_) { /* optional */ }
+    restartDaemon(button);
+  }
+  function firstRunShowTasks(focusId) {
+    navigateTo("panel-ai");
+    if (subtabActivate["panel-ai"]) subtabActivate["panel-ai"](focusId ? "tasks" : "connection");
+    if (focusId) setTimeout(function () { var node = document.getElementById(focusId); if (node) node.focus(); }, 0);
+  }
+  function firstRunChoose(ref, button) {
+    button.disabled = true;
+    var next = withField(aiConfig().default_ref || {}, "provider_id", ref.provider_id);
+    next.model = ref.model;
+    aiSaveConfig("default_ref", next).then(function (saved) {
+      button.disabled = false;
+      if (!saved) return;
+      aiRememberModel(ref);
+      var picker = document.getElementById("settings-ai-default_ref");
+      if (picker && picker._setRef) picker._setRef(next);
+      firstRun.focusSample = true;
+      refreshAiHints();
+    });
+  }
+
+  function firstRunNetNotice() {
+    var net = firstRunNetwork();
+    var box = el("div", { class: "first-run-notice", role: "note", "data-first-run-notice": "network" });
+    box.appendChild(el("strong", { text: t(net && net.state === "restarting" ? "firstRun.net.switching" : "firstRun.net.title") }));
+    box.appendChild(el("p", { text: t("firstRun.net.why") }));
+    box.appendChild(el("p", { text: t("firstRun.net.effect") }));
+    var show = el("button", { type: "button", "data-first-run-focus": "net", text: t("firstRun.net.show") });
+    show.addEventListener("click", function () {
+      var toggle = document.getElementById("network-toggle");
+      if (!toggle) return;
+      toggle.focus();
+      toggle.classList.add("first-run-highlight");
+      setTimeout(function () { toggle.classList.remove("first-run-highlight"); }, 2400);
+    });
+    box.appendChild(show);
+    return box;
+  }
+  function firstRunErrorBox(err) {
+    var box = el("div", { class: "first-run-error", role: "alert", "data-first-run-error": err.kind });
+    box.appendChild(el("strong", { text: t("firstRun.error." + err.kind, { provider: err.provider || "" }) }));
+    box.appendChild(el("p", { text: t("firstRun.error." + err.kind + "Next") }));
+    if (err.detail) box.appendChild(el("p", { class: "first-run-detail mono", text: err.detail }));
+    var row = el("div", { class: "row" });
+    if (FIRST_RUN_ACTIONS[err.step]) {
+      var retry = el("button", { type: "button", "data-first-run-focus": "retry-step", text: t("firstRun.retry") });
+      retry.addEventListener("click", function () { FIRST_RUN_ACTIONS[err.step](); });
+      row.appendChild(retry);
+    }
+    if (err.kind === "unreachable" || err.kind === "model") {
+      var connections = el("button", { type: "button", "data-first-run-open": "connections", text: t("firstRun.openConnections") });
+      connections.addEventListener("click", function () { firstRunShowTasks(); });
+      row.appendChild(connections);
+    }
+    if (err.kind === "model") {
+      var other = el("button", { type: "button", "data-first-run-open": "model", text: t("firstRun.otherModel") });
+      other.addEventListener("click", function () { firstRunShowTasks("settings-ai-default_ref-trigger"); });
+      row.appendChild(other);
+    }
+    box.appendChild(row);
+    return box;
+  }
+  function firstRunFiles(files) {
+    var list = el("ul", { class: "first-run-files" });
+    files.forEach(function (file) {
+      var item = el("li", { "data-first-run-file": file.name });
+      item.appendChild(el("span", { class: "first-run-file-name", text: file.name }));
+      item.appendChild(el("span", { class: "muted", text: fmtBytes(file.size) }));
+      item.appendChild(el("span", { class: "mono muted", text: truncateMiddle(file.cid, 10, 6), title: file.cid }));
+      if (file.match === true) item.appendChild(el("span", { class: "first-run-ok", text: t("firstRun.restore.match") }));
+      list.appendChild(item);
+    });
+    return list;
+  }
+
+  function firstRunProviderModels(p, index, online) {
+    var name = p.label || p.id;
+    var block = el("div", { class: "first-run-provider", "data-first-run-provider": p.id });
+    var head = el("div", { class: "first-run-provider-head" });
+    head.appendChild(el("span", { class: "ai-provider-kind", text: aiIsRoom(p) ? t("ai.connection.room") : "HTTP" }));
+    head.appendChild(el("strong", { text: name }));
+    head.appendChild(el("span", { class: "ai-provider-address", text: aiIsRoom(p) ? p.base_url.slice(15) : p.base_url, title: p.base_url }));
+    block.appendChild(head);
+    if (!online) { block.appendChild(el("p", { class: "desc", text: t("firstRun.setup.modelOffline") })); return block; }
+    var fetchState = aiModelFetchStates[p.id] || {};
+    if (!fetchState.state || fetchState.state === "fetching") {
+      block.appendChild(el("p", { class: "desc", role: "status", text: t("firstRun.setup.fetching", { provider: name }) }));
+      return block;
+    }
+    var models = aiModelEntries(p).map(function (entry) { return entry.ref.model; }).filter(function (m) { return m !== "network-auto"; });
+    var failed = fetchState.state === "error";
+    if (failed || !models.length) {
+      var kind = failed ? "unreachable" : "empty";
+      var alert = el("div", { class: "first-run-error", role: "alert", "data-first-run-error": kind });
+      alert.appendChild(el("strong", { text: t("firstRun.error." + kind, { provider: name }) }));
+      alert.appendChild(el("p", { text: t("firstRun.error." + kind + "Next") }));
+      if (failed && fetchState.error) alert.appendChild(el("p", { class: "first-run-detail mono", text: fetchState.error }));
+      var retry = el("button", { type: "button", "data-first-run-focus": "retry:" + p.id, text: t("firstRun.retry") });
+      retry.addEventListener("click", function () { aiFetchModels(aiProvider(p.id), true); });
+      alert.appendChild(retry);
+      block.appendChild(alert);
+      // Typing a model ID is the fallback for a list that cannot be fetched.
+      var manual = el("div", { class: "first-run-manual" });
+      var manualId = "first-run-manual-" + index;
+      manual.appendChild(el("label", { for: manualId, text: t("firstRun.setup.manual") }));
+      var input = el("input", { type: "text", id: manualId, autocomplete: "off", spellcheck: "false", "data-first-run-focus": "manual:" + p.id });
+      input.value = firstRun.manual[p.id] || "";
+      input.addEventListener("input", function () { firstRun.manual[p.id] = input.value; });
+      var use = el("button", { type: "button", "data-first-run-focus": "manual-use:" + p.id, text: t("firstRun.setup.manualUse") });
+      var submit = function () {
+        var model = input.value.trim();
+        if (!model) { input.focus(); return; }
+        firstRunChoose({ provider_id: p.id, model: model }, use);
+      };
+      use.addEventListener("click", submit);
+      input.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); submit(); } });
+      manual.appendChild(input); manual.appendChild(use);
+      block.appendChild(manual);
+      return block;
+    }
+    block.appendChild(el("p", { class: "desc", text: t("firstRun.setup.listed", { count: models.length }) }));
+    var row = el("div", { class: "first-run-choose" });
+    var selectId = "first-run-model-" + index;
+    row.appendChild(el("label", { for: selectId, text: t("firstRun.setup.modelLabel") }));
+    var select = el("select", { id: selectId, "data-first-run-focus": "select:" + p.id });
+    models.forEach(function (model) { select.appendChild(el("option", { value: model, text: model })); });
+    if (models.indexOf(firstRun.choice[p.id]) !== -1) select.value = firstRun.choice[p.id];
+    select.addEventListener("change", function () { firstRun.choice[p.id] = select.value; });
+    var choose = el("button", { type: "button", class: "primary", "data-first-run-focus": "use:" + p.id, text: t("firstRun.setup.use") });
+    choose.addEventListener("click", function () { firstRunChoose({ provider_id: p.id, model: select.value }, choose); });
+    row.appendChild(select); row.appendChild(choose);
+    block.appendChild(row);
+    return block;
+  }
+
+  function firstRunSetup(online, providers) {
+    var card = el("section", { class: "first-run-card", "data-first-run": "setup", "aria-labelledby": "first-run-setup-title" });
+    card.appendChild(el("h3", { id: "first-run-setup-title", text: t("firstRun.setup.title") }));
+    card.appendChild(el("p", { class: "desc", text: t("ai.setup.desc") }));
+    if (!online && firstRunNetwork()) card.appendChild(firstRunNetNotice());
+    var steps = el("ol", { class: "first-run-steps" });
+    var one = el("li", { "data-first-run-step": "connection", "data-done": String(providers.length > 0) });
+    one.appendChild(el("strong", { text: t("firstRun.setup.connection") }));
+    one.appendChild(el("p", { class: "desc", text: providers.length ? t("firstRun.setup.connectionCount", { count: providers.length }) : t("firstRun.setup.connectionHint") }));
+    firstRun.add.className = providers.length ? "" : "primary";
+    one.appendChild(firstRun.add);
+    steps.appendChild(one);
+    var two = el("li", { "data-first-run-step": "model", "data-done": "false" });
+    two.appendChild(el("strong", { text: t("firstRun.setup.model") }));
+    if (!providers.length) two.appendChild(el("p", { class: "desc", text: t("firstRun.setup.modelWait") }));
+    providers.forEach(function (p, i) { two.appendChild(firstRunProviderModels(p, i, online)); });
+    steps.appendChild(two);
+    card.appendChild(steps);
+    return card;
+  }
+
+  function firstRunSample(configured, online) {
+    var provider = configured ? firstRunProvider() : null;
+    var net = firstRunNetwork();
+    var card = el("details", { class: "first-run-card first-run-sample", "data-first-run": "sample" });
+    card.open = firstRunSampleOpen();
+    card.appendChild(el("summary", { "data-first-run-focus": "sample", text: t("firstRun.sample.title") }));
+    card.addEventListener("toggle", function () {
+      try { localStorage.setItem("mistl-first-run-sample-open", card.open ? "1" : "0"); } catch (_) { /* optional */ }
+    });
+    card.appendChild(el("p", { class: "desc", text: t("firstRun.sample.desc") }));
+    if (configured && !online && net) card.appendChild(firstRunNetNotice());
+    var hosted = !!provider && !firstRunIsLocal(provider);
+    var ackKey = provider ? provider.id + "\n" + provider.base_url : "";
+    if (hosted) {
+      var providerName = provider.label || provider.id;
+      var notice = el("div", { class: "first-run-notice", role: "note", "data-first-run-notice": "hosted" });
+      notice.appendChild(el("strong", { text: t("firstRun.hosted.title", { provider: providerName }) }));
+      notice.appendChild(el("p", { text: t("firstRun.hosted.desc", { provider: providerName, address: aiIsRoom(provider) ? provider.base_url.slice(15) : provider.base_url }) }));
+      var ackLabel = el("label", { class: "first-run-ack" });
+      var ack = el("input", { type: "checkbox", "data-first-run-focus": "ack", "data-first-run-ack": "" });
+      ack.checked = !!firstRun.ack[ackKey];
+      ack.addEventListener("change", function () { firstRun.ack[ackKey] = ack.checked; refreshAiHints(); });
+      ackLabel.appendChild(ack); ackLabel.appendChild(el("span", { text: t("firstRun.hosted.ack", { provider: providerName }) }));
+      notice.appendChild(ackLabel);
+      card.appendChild(notice);
+    }
+    var aiWait = !configured ? "firstRun.wait.model" : !online ? "firstRun.wait.network"
+      : hosted && !firstRun.ack[ackKey] ? "firstRun.wait.ack" : "";
+    var noteEntries = FIRST_RUN_NOTES.map(function (name) { return firstRunEntry(FIRST_RUN_PREFIX + name); });
+    var notesSaved = noteEntries.every(Boolean);
+    var summaryEntry = firstRunEntry(FIRST_RUN_SUMMARY);
+    var steps = el("ol", { class: "first-run-steps" });
+    function step(id, done) {
+      var li = el("li", { "data-first-run-step": id, "data-done": String(!!done) });
+      li.appendChild(el("strong", { text: t("firstRun.step." + id) }));
+      li.appendChild(el("p", { class: "desc", text: t("firstRun.step." + id + "Desc") }));
+      steps.appendChild(li);
+      return li;
+    }
+    function action(li, id, wait, run) {
+      var busy = firstRun.busy === id;
+      var button = el("button", { type: "button", class: "primary", "data-first-run-action": id, "data-first-run-focus": "action:" + id,
+        text: t(busy ? "firstRun.working" : "firstRun.action." + id) });
+      if (busy) button.setAttribute("aria-busy", "true");
+      button.disabled = !!firstRun.busy || !!wait;
+      button.addEventListener("click", function () { run(button); });
+      li.appendChild(button);
+      if (wait) li.appendChild(el("p", { class: "desc first-run-wait", "data-first-run-wait": wait, text: t(wait) }));
+      if (firstRun.error && firstRun.error.step === id) li.appendChild(firstRunErrorBox(firstRun.error));
+      return button;
+    }
+    var save = step("save", notesSaved);
+    action(save, "save", firstRun.entries === null ? "firstRun.wait.loading" : "", FIRST_RUN_ACTIONS.save);
+    if (notesSaved) save.appendChild(firstRunFiles(noteEntries));
+
+    var summarize = step("summary", !!summaryEntry);
+    action(summarize, "summary", aiWait || (notesSaved ? "" : "firstRun.wait.notes"), FIRST_RUN_ACTIONS.summary);
+    if (firstRun.summary) summarize.appendChild(el("pre", { class: "first-run-output", "data-first-run-output": "summary", text: firstRun.summary }));
+    if (summaryEntry) summarize.appendChild(firstRunFiles([summaryEntry]));
+
+    var restartedFrom = firstRunRestartedFrom();
+    var restarted = restartedFrom !== null && !!state.daemon && state.daemon.pid !== restartedFrom;
+    var restart = step("restart", restarted);
+    action(restart, "restart", summaryEntry ? "" : "firstRun.wait.summary", firstRunRestart);
+    if (restarted) restart.appendChild(el("p", { class: "first-run-ok", text: t("firstRun.step.restarted", { pid: state.daemon.pid }) }));
+
+    var restore = step("restore", !!firstRun.answer);
+    action(restore, "restore", aiWait || (notesSaved && summaryEntry ? "" : "firstRun.wait.summary"), FIRST_RUN_ACTIONS.restore);
+    if (firstRun.restored) {
+      restore.appendChild(firstRunFiles(firstRun.restored.files));
+      restore.appendChild(el("pre", { class: "first-run-output", "data-first-run-output": "restored", text: firstRun.restored.summary }));
+    }
+    if (firstRun.answer) {
+      restore.appendChild(el("strong", { class: "first-run-answer-label", text: t("firstRun.restore.answer") }));
+      restore.appendChild(el("pre", { class: "first-run-output", "data-first-run-output": "answer", text: firstRun.answer }));
+    }
+    card.appendChild(steps);
+    return card;
+  }
+
+  function renderFirstRun(configured) {
+    if (!firstRun.body) {
+      aiSetupBox.innerHTML = "";
+      firstRun.body = el("div", { class: "first-run" });
+      aiSetupBox.appendChild(firstRun.body);
+      // Kept across renders so the popup can return focus to it on close.
+      firstRun.add = el("button", { type: "button", "data-first-run-add": "", "data-first-run-focus": "add", "aria-expanded": "false" });
+      firstRun.add.addEventListener("click", function () { if (aiConnectionPopup) aiConnectionPopup.open(firstRun.add); });
+      aiModelListeners.push({ node: aiSetupBox, refresh: refreshAiHints });
+    }
+    firstRun.add.textContent = t("ai.connection.add");
+    aiSetupBox.hidden = false;
+    var online = firstRunOnline();
+    var providers = aiProviders().filter(function (p) { return p.enabled !== false; });
+    if (!online) firstRun.fetched = {};
+    else if (!configured) providers.forEach(function (p) {
+      var signature = p.id + "\n" + p.base_url;
+      if (firstRun.fetched[signature]) return;
+      firstRun.fetched[signature] = true;
+      aiFetchModels(p, true);
+    });
+    if (firstRun.entries === null && !firstRun.listing) firstRunList();
+    var key = JSON.stringify([currentLang, configured, online, firstRunNetwork(), aiConfig().default_ref || null,
+      providers.map(function (p) {
+        var fetchState = aiModelFetchStates[p.id] || {};
+        return [p.id, p.label, p.base_url, fetchState.state || "", fetchState.error || "", aiModelEntries(p).map(function (entry) { return entry.ref.model; })];
+      }),
+      firstRun.entries, firstRun.busy, firstRun.error, firstRun.summary, firstRun.restored, firstRun.answer, firstRun.ack,
+      firstRunRestartedFrom(), state.daemon ? state.daemon.pid : null]);
+    if (key === firstRun.key) return;
+    firstRun.key = key;
+    var active = document.activeElement;
+    var focusKey = active && firstRun.body.contains(active) ? active.getAttribute("data-first-run-focus") : null;
+    if (firstRun.focusSample && configured) { focusKey = "sample"; firstRun.focusSample = false; }
+    if (!focusKey && firstRun.refocus && !firstRun.busy && (!active || active === document.body)) focusKey = firstRun.refocus;
+    if (!firstRun.busy) firstRun.refocus = "";
+    firstRun.body.innerHTML = "";
+    if (!configured) firstRun.body.appendChild(firstRunSetup(online, providers));
+    firstRun.body.appendChild(firstRunSample(configured, online));
+    if (focusKey) {
+      var target = Array.prototype.find.call(firstRun.body.querySelectorAll("[data-first-run-focus]"), function (node) {
+        return node.getAttribute("data-first-run-focus") === focusKey && !node.disabled;
+      });
+      if (target) target.focus();
+    }
   }
 
   function setAiToggleButton(btn, active, startKey, stopKey) {
@@ -11531,6 +12213,7 @@
   function aiChevron(button) { button.appendChild(el("span", { class: "ai-chevron", "aria-hidden": "true" })); }
 
   var aiExternalRegistrations = [];
+  var aiConnectionPopup = null;
   function aiConfig() { return (state.config && state.config.ai) || {}; }
   function aiProviders() { return aiConfig().providers || []; }
   function aiIsRoom(p) { return (p.base_url || "").indexOf("mist-network://") === 0; }
@@ -12387,6 +13070,7 @@
     header.appendChild(el("strong", { text: t("ai.tab.connection"), title: t("settings.ai.providers.desc") }));
     var add = el("button", { type: "button", "data-add-connection": "", text: t("ai.connection.add"), "aria-expanded": "false" }); header.appendChild(add);
     var popup = buildAiConnectionPopup(false, wrap);
+    aiConnectionPopup = popup; // The first-run guide opens the same popup.
     add.addEventListener("click", function () { popup.open(add); });
     var grid = el("div", { class: "ai-provider-grid" });
     wrap.appendChild(grid);
