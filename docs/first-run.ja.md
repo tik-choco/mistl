@@ -3,10 +3,13 @@
 [English](first-run.md) · 日本語 · [简体中文](first-run.zh.md)
 
 架空のメモ3件を保存し、Agent で要約します。デーモンの再起動後にメモと要約を取り出し、もう一度質問します。
-始める前に `mistl` を `PATH` に追加し、このリポジトリのコピーと、チャットモデルが使える OpenAI 互換の接続先を用意してください。
+始める前に、[導入](../README.ja.md#導入)の手順で `mistl` を入手して `PATH` に追加し、`mistl --version` が動くことを確かめます。
+`mistl install` で追加した場合は、新しい端末を開いてから始めます。
+このガイドと同じ版のリポジトリのコピー（サンプルのメモとスクリプトを含む）と、チャットモデルが使える OpenAI 互換の接続先も用意してください。
 Ollama を使う場合はモデルを事前に用意します。ホスト型サービスには、サービスの HTTPS ベース URL、モデル ID、API キーが必要です。
 
-リポジトリのルートから同じ sh セッションで手順を進めるか、[非対話スクリプト](#非対話スクリプト)を使います。Windows では PowerShell 版も使えます。
+リポジトリのルートから同じ sh セッションで手順を進めるか、[非対話スクリプト](#非対話スクリプト)を使います。
+Windows で番号付きの手順を進めるには Git Bash などの sh を使います。sh がなければ PowerShell 7.4 以降でスクリプトを実行します。
 このガイドでは専用のインスタンスを作り、架空のメモだけを使います。ループバック接続先へのモデルリクエストは PC 内にとどまります。
 ホスト型サービスを選んだ場合は、要約を依頼した架空のメモが接続先に送られます。
 
@@ -16,6 +19,7 @@ Ollama を使う場合はモデルを事前に用意します。ホスト型サ�
 demo=$(mktemp -d "${TMPDIR:-/tmp}/mistl-first-run.XXXXXXXX")
 mkdir "$demo/notes"
 cp examples/first-run/*.md "$demo/notes/"
+printf 'first-run files: %s\n' "$demo"
 first_run() { mistl --instance first-run --state-dir "$demo/state" --no-tray "$@"; }
 
 first_run autostart disable
@@ -34,9 +38,13 @@ printf '%s\n' "$garden_cid" "$reading_cid" "$weekend_cid"
 **つまずいたとき。** `mistl --version` と `first_run daemon status` を実行し、現在のディレクトリに Markdown が3件あることを確認します。
 このディレクトリ用のデーモンがすでに起動していれば、`daemon status` の応答を確認して進めます。ここで使う `store put` は外部接続が OFF でも動きます。
 
+**シェルを閉じたとき。** リポジトリのルートで、表示された `first-run files` のパスを `demo='...'` に設定し、`first_run() { ... }` の行を実行し直します。
+CID は `first_run store ls` にファイル名と一緒に表示されるので、`garden_cid=...` のように設定し直してから続けます。
+
 ## 2. 自分のモデルをつなぐ（4分）
 
 両方のコマンドの `<model-id>` を、接続先で使えるモデルの正確な ID に置き換えます。例は Ollama のループバックアドレスです。
+Ollama では `ollama list` の `NAME` 列、ほかのサービスではベース URL の `/models` が返す `id` がモデル ID です。
 別のサービスでは、`/v1` で終わる URL など、そのサービスが指定する OpenAI 互換のベース URL を使います。
 ここで置き換えるプロバイダー一覧は、この手順用のインスタンスのものです。
 
@@ -48,12 +56,13 @@ first_run config set ai.default_ref '{"provider_id":"first-run-http","model":"<m
 キーが必要な場合は、手順1で表示された URL からダッシュボードを開きます。AI の接続一覧で **First run** を開き、
 **API key** 欄に自分のキーを入力して Enter を押します。設定項目は [AI 設定リファレンス](ai-config.md#user-configuration)を参照してください。
 
-ローカル接続先を使う場合も、MISTL の AI 機能には外部接続の ON が必要です。ON にしたら `network.state` が `on` になるまで
-`daemon status` を確認します。切り替え時にこのインスタンスが再起動し、設定済みのネットワーク機能が動けるようになります。
+ローカル接続先を使う場合も、MISTL の AI 機能には外部接続の ON が必要です。切り替え時にこのインスタンスが再起動し、設定済みのネットワーク機能が動けるようになります。
+次の2行目は、`network.state` が `on` になるまで1秒ごとに `daemon status` を確認します。30秒たっても戻らなければ Ctrl+C で止め、`first_run daemon status` を確認します。
 
 ```sh
 first_run network on
-first_run daemon status
+until first_run daemon status 2>/dev/null | grep -q '"state": "on"'; do sleep 1; done
+first_run network status
 ```
 
 ```sh
@@ -107,7 +116,7 @@ first_run agent --approval ask -p 'read_file で復元した summary.md と week
 ```
 
 **期待される出力。** `daemon restart` は起動を待ち、`"restarted": true` と新しい PID を返します。`store ls` に4件の CID、
-ファイル名、サイズ、保存日時が出ます。各 `store get` は `saved ... to ...` と表示し、要約が一致すれば `cmp` の出力はありません。
+ファイル名、サイズ、保存日時が出ます。各 `store get` は `saved ... to ...` と表示し、`restored` ディレクトリがなければ作ります。要約が一致すれば `cmp` の出力はありません。
 再度実行した Agent は、土曜はまず鉢のラベルを作り直すと答えます。
 
 **つまずいたとき。** 再起動のタイムアウト時は `first_run daemon status` を確認します。ファイルが見つからなければ、
@@ -131,6 +140,7 @@ first_run agent --mcp --mcp-allow tc-note --approval ask -p 'tc-note の読み�
 
 手順が終わったら `first_run daemon stop` を実行します。ファイルは `$demo` に残ります。
 ホスト型サービスのキーを登録した場合は専用インスタンスの設定に残るので、使い終わったらキーを消すか、サンプルの出力と一緒にディレクトリを削除します。
+デーモンを止めたあと、`cd` でリポジトリのルートに戻り、`rm -rf "$demo"` を実行すると、インスタンスの状態を含めてすべて消えます。
 
 ## 非対話スクリプト
 

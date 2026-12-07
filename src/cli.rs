@@ -402,7 +402,8 @@ pub enum StoreAction {
     /// Retrieve content by id
     Get {
         id: String,
-        /// Output file path (stdout if omitted)
+        /// Output file path, relative to the current directory (defaults to
+        /// the downloads dir). Missing parent directories are created
         #[arg(short, long)]
         output: Option<String>,
     },
@@ -1742,7 +1743,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             }
             StoreAction::Get { id, output } => store_call(
                 "store.get",
-                json!({ "id": id, "output": output }),
+                json!({ "id": id, "output": caller_output(output) }),
                 json,
                 render_get,
             ),
@@ -1762,7 +1763,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 output,
             } => store_call(
                 "store.get-file",
-                json!({ "cid": id, "passphrase": passphrase, "output": output }),
+                json!({ "cid": id, "passphrase": passphrase, "output": caller_output(output) }),
                 json,
                 render_get_file,
             ),
@@ -1774,7 +1775,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             ),
             StoreAction::FetchShare { url, output } => store_call(
                 "store.fetch-share",
-                json!({ "url": url, "output": output }),
+                json!({ "url": url, "output": caller_output(output) }),
                 json,
                 render_get,
             ),
@@ -1789,7 +1790,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 ),
                 StoreSandboxAction::Export { path, output } => store_call(
                     "store.sandbox.export",
-                    json!({ "path": path, "output": output }),
+                    json!({ "path": path, "output": caller_output(output) }),
                     json,
                     render_sandbox_export,
                 ),
@@ -5856,6 +5857,15 @@ fn canonicalize_or_die(path: &str) -> std::path::PathBuf {
     }
 }
 
+/// The daemon writes `--output` files from its own working directory, so a
+/// relative path is resolved here, against the directory the user typed it in.
+fn caller_output(output: Option<String>) -> Option<String> {
+    output.map(|path| match std::path::absolute(&path) {
+        Ok(abs) => abs.to_string_lossy().into_owned(),
+        Err(_) => path,
+    })
+}
+
 /// Send a `store.*` request and print either pretty JSON (`--json`) or a
 /// human-rendered line built by `render` from the response. Errors (from
 /// the request itself, or from JSON formatting) go through [`store_error`].
@@ -6905,6 +6915,24 @@ mod tunnel_rule_cli_tests {
              r-1234\tallow\t0123456789abcdef\ttcp\t22,80\tloopback\tSSH\\tand\\nweb\\u{1b}\n\
              r-5678\tdeny\t*\t*\t*\t*\t日本語"
         );
+    }
+}
+
+#[cfg(test)]
+mod store_output_tests {
+    use super::*;
+
+    #[test]
+    fn relative_output_paths_resolve_against_the_callers_directory() {
+        let cwd = std::env::current_dir().unwrap();
+        let resolved = caller_output(Some("restored/notes.md".into())).unwrap();
+        assert_eq!(
+            std::path::Path::new(&resolved),
+            cwd.join("restored").join("notes.md")
+        );
+        let absolute = cwd.join("already-absolute.md").to_string_lossy().into_owned();
+        assert_eq!(caller_output(Some(absolute.clone())), Some(absolute));
+        assert_eq!(caller_output(None), None);
     }
 }
 

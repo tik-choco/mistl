@@ -3,14 +3,18 @@
 English · [日本語](first-run.ja.md) · [简体中文](first-run.zh.md)
 
 Store three fictional notes, use the Agent to summarize them, then recover the
-notes and summary after restarting the daemon. Start with `mistl` on `PATH`, a
-copy of this repository, and a running OpenAI-compatible endpoint with a chat
-model ready to use. For Ollama, have a model installed before you start. A hosted
-endpoint needs its own HTTPS base URL, model ID, and API key.
+notes and summary after restarting the daemon. Get `mistl` as described in
+[Install](../README.md#install), put it on `PATH`, and check that
+`mistl --version` runs. If `mistl install` added it, open a new terminal first.
+You also need a copy of this repository at the same version as this guide (it
+has the sample notes and scripts) and a running OpenAI-compatible endpoint with
+a chat model ready to use. For Ollama, have a model installed before you start.
+A hosted endpoint needs its own HTTPS base URL, model ID, and API key.
 
 Run the numbered steps in the same sh session from the repository root, or
-use the [non-interactive scripts](#non-interactive-scripts), including the
-PowerShell version. The walkthrough creates a separate instance and uses only
+use the [non-interactive scripts](#non-interactive-scripts). On Windows, use an
+sh such as Git Bash for the numbered steps, or run the PowerShell script with
+PowerShell 7.4 or later. The walkthrough creates a separate instance and uses only
 the sample notes. With a loopback endpoint, model requests stay on your PC.
 A hosted provider receives the fictional notes you ask the Agent to summarize.
 
@@ -20,6 +24,7 @@ A hosted provider receives the fictional notes you ask the Agent to summarize.
 demo=$(mktemp -d "${TMPDIR:-/tmp}/mistl-first-run.XXXXXXXX")
 mkdir "$demo/notes"
 cp examples/first-run/*.md "$demo/notes/"
+printf 'first-run files: %s\n' "$demo"
 first_run() { mistl --instance first-run --state-dir "$demo/state" --no-tray "$@"; }
 
 first_run autostart disable
@@ -41,10 +46,17 @@ check that the three Markdown files are in the current directory. If the daemon
 is already running for this directory, continue after `daemon status` responds.
 Use `store put` for these notes. It works with external connections off.
 
+**If you closed the shell.** From the repository root, set `demo='...'` to the
+printed `first-run files` path and run the `first_run() { ... }` line again.
+`first_run store ls` lists each CID with its filename, so set `garden_cid=...`
+and the others again before you continue.
+
 ## 2. Connect your model (4 minutes)
 
 Replace `<model-id>` in both commands with the exact model ID your endpoint
-serves. The example uses Ollama's loopback address. For another provider,
+serves. For Ollama, that is the `NAME` column of `ollama list`. For other
+services, it is an `id` returned by `/models` under the base URL.
+The example uses Ollama's loopback address. For another provider,
 change the base URL to its OpenAI-compatible base, such as one ending in `/v1`.
 This replaces the provider list only in the walkthrough instance.
 
@@ -58,13 +70,16 @@ In **AI → Connections**, open the **First run** card, enter your key in
 **API key**, and press Enter. The provider settings are described in the
 [AI configuration reference](ai-config.md#user-configuration).
 
-MISTL's external connection switch also gates local AI. Turn it on now and
-repeat `daemon status` until `network.state` is `on`. The switch briefly
-restarts this instance and permits its configured network services to run.
+MISTL's external connection switch also gates local AI. Turn it on now. The
+switch briefly restarts this instance and permits its configured network
+services to run. The second line below checks `daemon status` every second
+until `network.state` is `on`. If it has not returned after 30 seconds, press
+Ctrl+C and check `first_run daemon status`.
 
 ```sh
 first_run network on
-first_run daemon status
+until first_run daemon status 2>/dev/null | grep -q '"state": "on"'; do sleep 1; done
+first_run network status
 ```
 
 ```sh
@@ -125,7 +140,8 @@ first_run agent --approval ask -p 'Use read_file to read the restored summary.md
 
 **Expected output.** `daemon restart` waits and reports `"restarted": true`
 with the new PID. `store ls` shows the four CIDs, filenames, sizes, and
-timestamps. Each `store get` reports `saved ... to ...`, and `cmp` is silent
+timestamps. Each `store get` reports `saved ... to ...` and creates the
+`restored` directory if needed, and `cmp` is silent
 when the summary matches. The new Agent session answers that the garden
 labels come first on Saturday.
 
@@ -155,7 +171,8 @@ See the [MCP pairing guide](mcp.md#pair-a-browser-provider).
 When you finish the manual walkthrough, run `first_run daemon stop`. The
 files stay in `$demo`. If you used a hosted key, the instance keeps it in its
 configuration. Clear the key or remove the demo directory when you are done
-with the example files.
+with the example files. After stopping the daemon, `cd` back to the repository
+root and run `rm -rf "$demo"` to remove everything, including the instance state.
 
 ## Non-interactive scripts
 
