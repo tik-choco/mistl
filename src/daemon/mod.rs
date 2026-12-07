@@ -809,7 +809,7 @@ pub async fn dispatch_as(
                 | "mcp.revoke_all"
         )
     {
-        state.network.require_online()?;
+        state.network.require_online_for(cmd)?;
     }
     match cmd {
         "mcp.providers" => Ok(state.mcp.providers()),
@@ -1457,6 +1457,100 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains(MSG), "{err}");
+    }
+
+    #[tokio::test]
+    async fn encrypted_local_store_round_trips_while_offline() {
+        let dir = std::env::temp_dir().join(format!(
+            "mistl-offline-store-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = AppState::for_test();
+        Arc::get_mut(&mut state).unwrap().network = crate::network::NetworkControl::load(&dir);
+        assert!(!state.network.permitted());
+
+        let source = dir.join("secret.txt");
+        let original = b"confidential notes kept offline".to_vec();
+        std::fs::write(&source, &original).unwrap();
+        let put = dispatch_as(
+            LOCAL,
+            "store.put-file",
+            json!({"path": source.to_str().unwrap(), "passphrase": "pw"}),
+            &state,
+        )
+        .await
+        .unwrap();
+        let cid = put["cid"].as_str().unwrap().to_string();
+
+        let output = dir.join("restored.txt");
+        dispatch_as(
+            LOCAL,
+            "store.get-file",
+            json!({"cid": cid, "passphrase": "pw", "output": output.to_str().unwrap()}),
+            &state,
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), original);
+
+        // A CID that is not in the local store says why it cannot be fetched.
+        let err = dispatch_as(
+            LOCAL,
+            "store.get-file",
+            json!({"cid": "bafy-not-stored-locally", "passphrase": "pw"}),
+            &state,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("not available locally"), "{err}");
+        assert!(err.contains("external connections are OFF"), "{err}");
+
+        // Everything that needs a connection is still refused.
+        for (cmd, args) in [
+            ("store.fetch-share", json!({"url": "tc-share://x"})),
+            ("store.connect", json!({})),
+            ("store.folder-get", json!({"url": "tc-share://x"})),
+            ("store.folder-sync", json!({"url": "tc-share://x"})),
+            ("store.folder-sync.ls", json!({})),
+            ("store.folder-sync.stop", json!({"folder_id": "a"})),
+        ] {
+            let err = dispatch_as(LOCAL, cmd, args, &state)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("external connections are OFF"), "{cmd}: {err}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn offline_keeps_remote_job_definition_denied_and_explains_run_refusal() {
+        let dir = std::env::temp_dir().join(format!("mistl-sched-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = AppState::for_test();
+        Arc::get_mut(&mut state).unwrap().network = crate::network::NetworkControl::load(&dir);
+        assert!(!state.network.permitted());
+        // Allowing job management offline must not open it to remote sessions.
+        let err = dispatch_as(
+            REMOTE,
+            "sched.add",
+            json!({"name":"x","schedule":"@daily","command":"id"}),
+            &state,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains(MSG), "{err}");
+        for caller in [Caller::Ipc, LOCAL, REMOTE] {
+            let err = dispatch_as(caller, "sched.run", json!({"id":"job-000001"}), &state)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert_eq!(err, crate::network::SCHED_RUN_OFFLINE);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

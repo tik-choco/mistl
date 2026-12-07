@@ -70,6 +70,25 @@ Select ON once to permit external connections. A corrupt/unreadable state starts
 OFF with an error. Failed saves are not shown as saved; a failed OFF save stops
 the daemon without restarting into a previously saved ON state.
 
+### Scheduled jobs while OFF
+
+Managing scheduled jobs is local and works while OFF: `mistl sched add`, `set`,
+`rm`, `enable`, `disable`, `ls`, `logs` and `next`, and the same actions in the
+dashboard's scheduler (a remote dashboard session still cannot define a job's
+command). Running jobs does not: neither automatic runs nor
+`mistl sched run`. A job is an arbitrary shell command, so mistl cannot tell
+whether it connects externally, and OFF must not let it run.
+
+While OFF, `mistl sched ls` still prints each job's next scheduled time and adds a
+note on stderr that jobs are not running; `sched add`, `set` and `enable` add the
+same note for an enabled job. The JSON from `sched.ls` carries
+`auto_run_paused: "external_connections_off"` (or `"scheduler_disabled"` when
+`scheduler.enabled` is false, `null` when jobs run). `sched run` is refused with
+the reason.
+
+Turning ON restarts the daemon, and each enabled job's next run is computed from
+that start, so scheduled times that passed while OFF are skipped, not made up.
+
 ## Tray and login startup
 
 On Windows, each daemon has an icon labeled with channel, instance and version.
@@ -119,6 +138,7 @@ node scripts/test-ui.mjs
 ```
 
 The network smoke test creates disposable instances, verifies independent keys
-and ports, blocks offline operations, exercises ON/OFF restarts, verifies abrupt
+and ports, blocks offline operations, manages a scheduled job while OFF without
+running it, exercises ON/OFF restarts, verifies abrupt
 exit recovery and corrupt-state handling, and stops only its own daemons.
 It does not register login startup or reboot the PC.

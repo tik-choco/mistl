@@ -13,6 +13,7 @@ use crate::agent::config::{self, Config};
 use crate::agent::llm::{LlmClient, is_connection_error, is_tools_unsupported};
 use crate::agent::mcp;
 use crate::agent::mistl_tool::{self, DaemonEffect};
+use crate::agent::pending::{Pending, PendingQueue};
 use crate::agent::prompt;
 use crate::agent::safety::{Guard, ReviewRequest, Verdict};
 use crate::agent::tools::{self, Toolbox};
@@ -21,14 +22,6 @@ use crate::agent::types::{
     ToolMode, ToolOutput, ToolSpec, UserCommand,
 };
 use crate::agent::workspace::Workspace;
-
-#[derive(Default)]
-pub struct Pending {
-    pub steer: Vec<String>,
-    pub follow_up: Vec<String>,
-}
-
-pub type PendingQueue = Arc<Mutex<Pending>>;
 
 pub struct AgentHandle {
     pub commands: mpsc::UnboundedSender<UserCommand>,
@@ -70,6 +63,24 @@ enum Endpoint {
     Ready,
     Waiting { previous_pid: Option<u64> },
     Stopped { previous_pid: Option<u64> },
+}
+
+enum TurnError {
+    Cancelled,
+    RoundLimit,
+    RepeatedTools,
+    Model,
+}
+
+impl TurnError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Cancelled => "cancelled",
+            Self::RoundLimit => "round_limit",
+            Self::RepeatedTools => "repeated_tools",
+            Self::Model => "model",
+        }
+    }
 }
 
 const DAEMON_STOPPED: &str = "the mistl daemon was stopped; the agent's AI connection is unavailable until it starts again (/mistl start)";
@@ -209,7 +220,11 @@ pub fn spawn(cfg: Config, workspace: Workspace) -> Result<AgentHandle> {
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<UserCommand>();
     let (ev_tx, ev_rx) = mpsc::unbounded_channel::<AgentEvent>();
     let cancel = Arc::new(Mutex::new(CancellationToken::new()));
-    let pending = PendingQueue::default();
+    let pending = if cfg.persist_requests && workspace.vm.is_none() {
+        Arc::new(Mutex::new(Pending::for_workspace(&workspace.root)))
+    } else {
+        PendingQueue::default()
+    };
 
     let mut agent = Agent {
         llm: LlmClient::new(&cfg),
@@ -600,7 +615,7 @@ impl Agent {
             if token.is_cancelled() {
                 return false;
             }
-            std::mem::take(&mut pending.steer)
+            pending.take_steer()
         };
         if texts.is_empty() {
             return false;
@@ -626,6 +641,13 @@ impl Agent {
     }
 
     async fn turn(&mut self, text: String, token: &CancellationToken) {
+        self.pending.lock().unwrap().start_turn(&text);
+        let result = self.run_turn(text, token).await;
+        let reason = result.as_ref().err().map(TurnError::code);
+        self.pending.lock().unwrap().finish_turn(reason);
+    }
+
+    async fn run_turn(&mut self, text: String, token: &CancellationToken) -> Result<(), TurnError> {
         self.mcp.begin_turn();
         self.remember_request(text.clone());
         let mut reconnect_deadline = None;
@@ -633,11 +655,10 @@ impl Agent {
             Ok(true) => {}
             Ok(false) => {
                 self.send(AgentEvent::Info(DAEMON_STOPPED.into()));
-                return;
+                return Err(TurnError::Model);
             }
             Err(e) => {
-                self.report(e);
-                return;
+                return Err(self.report_turn_error(e, token));
             }
         }
         if self.messages.is_empty() {
@@ -645,7 +666,7 @@ impl Agent {
                 self.catalog = tokio::select! {
                     _ = token.cancelled() => {
                         self.send(AgentEvent::Info("cancelled".into()));
-                        return;
+                        return Err(TurnError::Cancelled);
                     }
                     catalog = self.toolbox.mistl.catalog() => catalog,
                 };
@@ -663,14 +684,13 @@ impl Agent {
                     .reconnect_endpoint(token, &mut reconnect_deadline)
                     .await
             {
-                self.report(e);
-                return;
+                return Err(self.report_turn_error(e, token));
             }
             let turn = loop {
                 let specs = self.prepare_specs(token).await;
                 if token.is_cancelled() {
                     self.send(AgentEvent::Info("cancelled".into()));
-                    return;
+                    return Err(TurnError::Cancelled);
                 }
                 self.inject_steer(token);
                 let res = self
@@ -685,12 +705,7 @@ impl Agent {
                     Ok(t) => break t,
                     Err(e) if !token.is_cancelled() && self.fallback_to_prompt(&e) => continue,
                     Err(e) => {
-                        if token.is_cancelled() || e.to_string() == "cancelled" {
-                            self.send(AgentEvent::Info("cancelled".into()));
-                        } else {
-                            self.send(AgentEvent::Error(format!("{e:#}")));
-                        }
-                        return;
+                        return Err(self.report_turn_error(e, token));
                     }
                 };
             };
@@ -711,12 +726,19 @@ impl Agent {
                 prompt::parse_prompt_calls(&turn.content)
             };
             if calls.is_empty() {
-                // At the step limit, leave steering for the UI's next turn
-                // rather than consuming it without another completion.
+                // Consume steering only if another model call can use it.
                 if step + 1 < self.cfg.max_steps && self.inject_steer(token) {
                     continue;
                 }
-                return;
+                if token.is_cancelled() {
+                    self.send(AgentEvent::Info("cancelled".into()));
+                    return Err(TurnError::Cancelled);
+                }
+                if step + 1 == self.cfg.max_steps && !self.pending.lock().unwrap().steer.is_empty()
+                {
+                    return Err(TurnError::RoundLimit);
+                }
+                return Ok(());
             }
 
             // (call id, title, output)
@@ -776,27 +798,37 @@ impl Agent {
 
             if matches!(self.endpoint, Endpoint::Stopped { .. }) {
                 self.send(AgentEvent::Info(DAEMON_STOPPED.into()));
-                return;
+                return Err(TurnError::Model);
             }
             if token.is_cancelled() {
                 self.send(AgentEvent::Info("cancelled".into()));
-                return;
+                return Err(TurnError::Cancelled);
             }
             if let Some(e) = reconnect_error {
-                self.report(e);
-                return;
+                return Err(self.report_turn_error(e, token));
             }
             if stuck {
                 self.send(AgentEvent::Info(
                     "stopped: the agent kept repeating a call that returned the same result; send another message to continue".into(),
                 ));
-                return;
+                return Err(TurnError::RepeatedTools);
             }
         }
         self.send(AgentEvent::Info(format!(
             "step limit reached ({} model calls); send another message to continue",
             self.cfg.max_steps
         )));
+        Err(TurnError::RoundLimit)
+    }
+
+    fn report_turn_error(&self, error: anyhow::Error, token: &CancellationToken) -> TurnError {
+        if token.is_cancelled() || error.to_string() == "cancelled" {
+            self.send(AgentEvent::Info("cancelled".into()));
+            TurnError::Cancelled
+        } else {
+            self.report(error);
+            TurnError::Model
+        }
     }
 
     async fn prepare_specs(&mut self, token: &CancellationToken) -> Vec<ToolSpec> {
@@ -1434,6 +1466,45 @@ mod tests {
         assert_eq!(agent.user_requests, ["question"]);
         while let Ok(event) = events.try_recv() {
             assert!(!matches!(event, AgentEvent::Steered(_)));
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_and_round_limited_turns_keep_unprocessed_requests_in_recovery() {
+        for (cancelled, code) in [(true, "cancelled"), (false, "round_limit")] {
+            let dir = crate::agent::pending::tests::Scratch::new();
+            let (mut agent, _) = test_agent(ApprovalMode::Ask);
+            agent.pending = Arc::new(Mutex::new(Pending::open(dir.path())));
+            agent.endpoint = Endpoint::Ready;
+            agent.messages.push(Message::system("test"));
+            {
+                let mut pending = agent.pending.lock().unwrap();
+                pending.push("change direction".into(), false);
+                pending.push("another task".into(), true);
+            }
+            let token = CancellationToken::new();
+            if cancelled {
+                token.cancel();
+            } else {
+                // Exercise a turn whose model-call budget is exhausted
+                // without requiring a model endpoint.
+                agent.cfg.max_steps = 0;
+            }
+            agent.turn("first task".into(), &token).await;
+            assert!(
+                agent
+                    .pending
+                    .lock()
+                    .unwrap()
+                    .after_turn(cancelled)
+                    .0
+                    .is_empty()
+            );
+            drop(agent);
+            let restored = Pending::open(dir.path()).recovery_list();
+            assert!(restored.contains(&format!("interrupted turn ({code}): first task")));
+            assert!(restored.contains("steer: change direction"));
+            assert!(restored.contains("follow-up: another task"));
         }
     }
 

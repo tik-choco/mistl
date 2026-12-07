@@ -908,7 +908,8 @@ async fn handle_site<S: AsyncRead + AsyncWrite + Unpin>(
         host.mark_opened(site).await;
         host.check_update(site);
     }
-    serve_file(gw, s, ctx, req, &manifest, entry).await
+    let store = host.store();
+    serve_file(&store, s, ctx, req, &manifest, entry).await
 }
 
 async fn handle_allow<S: AsyncRead + AsyncWrite + Unpin>(
@@ -1193,8 +1194,10 @@ async fn load_base_path(store: &Store, manifest: &Manifest) -> Option<String> {
     site::detect_base_path(manifest, &html)
 }
 
+/// Stream an installed file from local blocks only: serving never touches
+/// the network, so installed sites keep working offline.
 async fn serve_file<S: AsyncWrite + Unpin>(
-    gw: &Gateway,
+    store: &Store,
     s: &mut S,
     ctx: &Ctx,
     req: &Request,
@@ -1241,7 +1244,6 @@ async fn serve_file<S: AsyncWrite + Unpin>(
         return s.flush().await;
     }
 
-    let store = gw.host.store();
     let file = match store.local_file(&entry.cid).await {
         Ok(Some(f)) if f.size == entry.size => f,
         other => {
@@ -1285,7 +1287,7 @@ async fn serve_file<S: AsyncWrite + Unpin>(
     let first_idx = (start / CHUNK_BYTES) as usize;
     let mut first = None;
     if end > start && !ctx.head_only {
-        match load_chunk(&store, &file, first_idx).await {
+        match load_chunk(store, &file, first_idx).await {
             Ok(data) => first = Some(data),
             Err(error) => {
                 warn!(file = %entry.p, error = %format!("{error:#}"), "web gateway: reading a file failed");
@@ -1322,7 +1324,7 @@ async fn serve_file<S: AsyncWrite + Unpin>(
     for idx in first_idx..=last_idx {
         let data = match first.take() {
             Some(data) => data,
-            None => match load_chunk(&store, &file, idx).await {
+            None => match load_chunk(store, &file, idx).await {
                 Ok(data) => data,
                 Err(error) => {
                     // The length is already promised: abort the connection.
@@ -1677,5 +1679,91 @@ mod tests {
         let big = format!("GET / HTTP/1.1\r\nX: {}\r\n", "a".repeat(MAX_HEAD_BYTES));
         client.write_all(big.as_bytes()).await.unwrap();
         assert!(read_head(&mut server).await.is_err());
+    }
+
+    /// An installed copy of the bundled example game, served from a local
+    /// store with no network, peers or daemon (what a player gets after
+    /// `mistl network off`): every file comes back byte for byte with its
+    /// type, through the gateway's own path mapping.
+    #[tokio::test]
+    async fn installed_example_game_serves_offline_from_local_blocks() {
+        use super::super::publish;
+
+        struct Dir(std::path::PathBuf);
+        impl Drop for Dir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let site_dir = root.join("examples/lantern-paths/site");
+        let scan = publish::scan(&site_dir, site::MAX_SITE_BYTES).unwrap();
+        let name = format!("mistl-web-gw-{:016x}", rand::random::<u64>());
+        let dir = Dir(std::env::temp_dir().join(name));
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let store = Store::open_for_test(dir.0.clone()).await.unwrap();
+
+        let mut files = Vec::new();
+        let mut originals = Vec::new();
+        for f in &scan.files {
+            let data = std::fs::read(&f.abs).unwrap();
+            let cid = store.put(&f.rel, data.clone()).await.unwrap();
+            files.push(FileEntry {
+                p: f.rel.clone(),
+                cid,
+                size: f.size,
+            });
+            originals.push((f.rel.clone(), data));
+        }
+        let manifest = Manifest::new("lantern-paths", "index.html", false, false, true, files);
+        manifest.validate(site::MAX_SITE_BYTES).unwrap();
+        // Relative references only: no deployment prefix is detected.
+        assert_eq!(load_base_path(&store, &manifest).await, None);
+
+        let index = originals
+            .iter()
+            .find(|(rel, _)| rel == "index.html")
+            .expect("the example has an index.html");
+        let mut requests: Vec<(String, &str, &[u8])> = originals
+            .iter()
+            .map(|(rel, data)| (format!("/{rel}"), rel.as_str(), data.as_slice()))
+            .collect();
+        requests.push(("/".to_string(), "index.html", index.1.as_slice()));
+
+        let ctx = Ctx {
+            lang: Lang::En,
+            head_only: false,
+        };
+        for (target, rel, data) in requests {
+            let head = format!("GET {target} HTTP/1.1\r\nHost: x.localhost:{PORT}\r\n\r\n");
+            let req = parse_head(head.as_bytes()).unwrap();
+            let SitePath::File(path) = map_site_path(&req.target, None, true).unwrap() else {
+                panic!("{target} was redirected");
+            };
+            let entry = manifest
+                .resolve(&path)
+                .unwrap_or_else(|| panic!("{target} is not in the manifest"));
+            assert_eq!(entry.p, rel);
+            let mut out: Vec<u8> = Vec::new();
+            serve_file(&store, &mut out, &ctx, &req, &manifest, entry)
+                .await
+                .unwrap();
+            let split = find_header_end(&out).expect("a response head");
+            let response_head = std::str::from_utf8(&out[..split]).unwrap();
+            assert!(
+                response_head.starts_with("HTTP/1.1 200 OK\r\n"),
+                "{target}: {response_head}"
+            );
+            let content_type = site::served_type(rel, true).content_type;
+            assert!(
+                response_head.contains(&format!("Content-Type: {content_type}\r\n")),
+                "{target}: {response_head}"
+            );
+            assert!(
+                response_head.contains(&format!("Content-Length: {}\r\n", data.len())),
+                "{target}: {response_head}"
+            );
+            assert_eq!(&out[split..], data, "{target}");
+        }
     }
 }

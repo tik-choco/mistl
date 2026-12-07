@@ -733,11 +733,12 @@ mod tests {
     fn renders_command_suggestions() {
         let mut app = App::new(&UiInfo::from_config(&Config::default()));
         app.on_paste("/");
+        let position = format!("1/{}", app.suggestions().len());
         let (text, cursor) = render(&mut app, 100, 20);
         assert!(text.contains("/help"));
         assert!(text.contains("show keys and commands"));
         assert!(
-            text.contains("1/28"),
+            text.contains(&position),
             "scroll position when the list overflows"
         );
         assert!(text.contains("Tab complete"));

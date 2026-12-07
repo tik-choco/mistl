@@ -58,6 +58,17 @@ try {
     const response=await api(cmd); assert.equal(response.body.ok,false,cmd);
     assert.match(response.body.error,/OFF|switching/);
   }
+  // Job management is local and works OFF; running a job stays blocked.
+  const job=call('one',['sched','add','--name','offline-check','--schedule','@daily','--command','echo local']);
+  assert.equal(job.enabled,true);
+  const listed=(await api('sched.ls')).body.data;
+  assert.equal(listed.auto_run_paused,'external_connections_off');
+  assert.ok(listed.jobs.some(j=>j.id===job.id));
+  assert.equal(call('one',['sched','disable',job.id]).enabled,false);
+  assert.equal((await api('sched.enable',{id:job.id,enabled:true})).body.ok,true);
+  const run=await api('sched.run',{id:job.id});
+  assert.equal(run.body.ok,false); assert.match(run.body.error,/arbitrary command/);
+  assert.equal(call('one',['sched','rm',job.id]).removed,true);
   const oneDid=call('one',['key','did']); const twoDid=call('two',['key','did']);
   assert.notDeepEqual(oneDid,twoDid,'instances must not share identity');
   const initial=a.pid;

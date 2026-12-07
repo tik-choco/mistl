@@ -5,7 +5,9 @@
 //!
 //! - [`schedule`] is the pure schedule-expression parser/evaluator (`@every
 //!   ...`, descriptors, cron) -- the unit-test core, no filesystem or clock
-//!   dependency beyond the `DateTime<Local>` passed in.
+//!   dependency beyond the zoned "now" passed in. Expressions are read in the
+//!   local time zone of the machine running the daemon (`DateTime<Local>`);
+//!   stored timestamps (`created_at`, `updated_at`, run records) are UTC.
 //! - [`runner`] shells out a job's command and captures its outcome.
 //! - This module ties both together: the on-disk jobs table
 //!   (`<data_dir>/scheduler-jobs.json`, the folder_sync "table file" idiom),
@@ -20,6 +22,9 @@ mod runner;
 /// "スケジューリングは既存の mistl sched に乗せる" decision, resolved as
 /// "reuse the parser, not the job runner").
 pub(crate) mod schedule;
+/// The zone schedule expressions are read in (the local zone of the machine
+/// running the daemon), as reported by `sched.ls` / `sched.next`.
+mod timezone;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -240,10 +245,24 @@ impl SchedulerService {
     }
 
     async fn background_due(&self, state: &AppState, now: chrono::DateTime<Local>) -> Vec<Job> {
-        if !state.network.permitted() || !state.config().scheduler.enabled {
+        if auto_run_paused(state).is_some() {
             return Vec::new();
         }
         self.take_due_jobs(now).await
+    }
+}
+
+/// Why the background loop is currently not firing due jobs, or `None` when
+/// it is. Reported by `sched.ls` as `auto_run_paused` so a listed `next_run`
+/// is not read as a run that will happen.
+fn auto_run_paused(state: &AppState) -> Option<&'static str> {
+    if !state.network.permitted() {
+        // Jobs are arbitrary commands; mistl cannot tell which stay local.
+        Some("external_connections_off")
+    } else if !state.config().scheduler.enabled {
+        Some("scheduler_disabled")
+    } else {
+        None
     }
 }
 
@@ -306,9 +325,9 @@ async fn init_service() -> Result<Arc<SchedulerService>> {
 /// Daemon-lifetime background task: every second, fire any job whose
 /// next-fire has arrived (each execution spawned independently, so
 /// overlapping runs of the same job are allowed, like tc-sched). Checks
-/// `[scheduler] enabled` every tick -- manual `sched.*` commands
-/// (including "run now") still work either way, only the automatic tick
-/// loop is gated.
+/// [`auto_run_paused`] (external connections, `[scheduler] enabled`) every
+/// tick. `[scheduler] enabled` gates only this loop; "run now" ignores it
+/// but, like this loop, needs external connections ON.
 pub fn spawn_background(state: Arc<AppState>) {
     tokio::spawn(async move {
         if let Err(error) = run_background(state).await {
@@ -339,8 +358,21 @@ async fn run_background(state: Arc<AppState>) -> Result<()> {
 }
 
 /// IPC entry point for the `sched.*` namespace.
-pub async fn handle(cmd: &str, args: Value, _state: &Arc<AppState>) -> Result<Value> {
+///
+/// Managing jobs (add/set/rm/enable) only touches the local jobs table and
+/// works while external connections are OFF; running them (`sched.run` and
+/// the background loop) waits for ON.
+pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Value> {
     let service = ensure_service().await?;
+    handle_with(&service, cmd, args, state).await
+}
+
+async fn handle_with(
+    service: &SchedulerService,
+    cmd: &str,
+    args: Value,
+    state: &AppState,
+) -> Result<Value> {
     match cmd {
         "sched.ls" => {
             let jobs = service.jobs.read().await;
@@ -350,7 +382,11 @@ pub async fn handle(cmd: &str, args: Value, _state: &Arc<AppState>) -> Result<Va
                 .iter()
                 .map(|s| job_json(&s.job, s.next_fire))
                 .collect();
-            Ok(json!({ "jobs": list }))
+            Ok(json!({
+                "jobs": list,
+                "auto_run_paused": auto_run_paused(state),
+                "timezone": timezone::ScheduleTimeZone::local(Local::now()),
+            }))
         }
 
         "sched.add" => {
@@ -492,6 +528,9 @@ pub async fn handle(cmd: &str, args: Value, _state: &Arc<AppState>) -> Result<Va
                 .and_then(Value::as_str)
                 .context("missing `id`")?
                 .to_string();
+            // Also enforced by the daemon dispatcher; kept here so no other
+            // route can start a job while OFF.
+            state.network.require_online_for(cmd)?;
             let job = {
                 let jobs = service.jobs.read().await;
                 jobs.iter().find(|s| s.job.id == id).map(|s| s.job.clone())
@@ -524,8 +563,9 @@ pub async fn handle(cmd: &str, args: Value, _state: &Arc<AppState>) -> Result<Va
             let n = args.get("n").and_then(Value::as_u64).unwrap_or(5) as usize;
             let parsed = schedule::parse(expr)
                 .with_context(|| format!("invalid schedule expression {expr:?}"))?;
+            let now = Local::now();
             let mut times = Vec::new();
-            let mut cursor = Local::now();
+            let mut cursor = now;
             for _ in 0..n {
                 match parsed.next_after(cursor) {
                     Some(t) => {
@@ -535,7 +575,10 @@ pub async fn handle(cmd: &str, args: Value, _state: &Arc<AppState>) -> Result<Va
                     None => break,
                 }
             }
-            Ok(json!({ "times": times }))
+            Ok(json!({
+                "times": times,
+                "timezone": timezone::ScheduleTimeZone::local(now),
+            }))
         }
 
         _ => bail!("unknown command: {cmd}"),
@@ -545,6 +588,39 @@ pub async fn handle(cmd: &str, args: Value, _state: &Arc<AppState>) -> Result<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn list_and_preview_return_schedule_time_zone_in_json() {
+        let state = AppState::for_test();
+        let service = SchedulerService {
+            data_dir: PathBuf::new(),
+            jobs: RwLock::new(Vec::new()),
+        };
+        let list = handle_with(&service, "sched.ls", json!({}), &state)
+            .await
+            .unwrap();
+        assert_eq!(list["jobs"], json!([]));
+
+        let preview = handle_with(
+            &service,
+            "sched.next",
+            json!({ "schedule": "@every 1h", "n": 2 }),
+            &state,
+        )
+        .await
+        .unwrap();
+        let times = preview["times"].as_array().unwrap();
+        assert_eq!(times.len(), 2);
+        let first = chrono::DateTime::parse_from_rfc3339(times[0].as_str().unwrap()).unwrap();
+        let second = chrono::DateTime::parse_from_rfc3339(times[1].as_str().unwrap()).unwrap();
+        assert_eq!(second - first, chrono::Duration::hours(1));
+
+        for response in [list, preview] {
+            let zone = response["timezone"].as_object().unwrap();
+            assert!(zone["offset"].as_str().is_some());
+            assert!(zone["name"].is_string() || zone["name"].is_null());
+        }
+    }
 
     #[tokio::test]
     async fn master_switch_disables_and_reenables_existing_scheduler() {
@@ -665,6 +741,108 @@ mod tests {
         // Oldest 10 (run 0..9) were dropped; the log keeps the most recent.
         assert_eq!(records.first().unwrap().output, "run 10");
         assert_eq!(records.last().unwrap().output, "run 209");
+    }
+
+    fn offline_state(dir: &Path) -> Arc<AppState> {
+        let mut state = AppState::for_test();
+        Arc::get_mut(&mut state).unwrap().network = crate::network::NetworkControl::load(dir);
+        assert!(!state.network.permitted());
+        state
+    }
+
+    async fn call(service: &SchedulerService, state: &AppState, cmd: &str, args: Value) -> Value {
+        handle_with(service, cmd, args, state)
+            .await
+            .unwrap_or_else(|e| panic!("{cmd}: {e:#}"))
+    }
+
+    #[tokio::test]
+    async fn offline_manages_jobs_but_never_runs_them() {
+        let dir = scratch_dir("offline-manage");
+        let state = offline_state(&dir);
+        let service = SchedulerService {
+            data_dir: dir.clone(),
+            jobs: RwLock::new(Vec::new()),
+        };
+
+        let added = call(
+            &service,
+            &state,
+            "sched.add",
+            json!({"name":"local","schedule":"@every 1h","command":"echo on"}),
+        )
+        .await;
+        let on_id = added["id"].as_str().unwrap().to_string();
+        assert_eq!(added["enabled"], true);
+        let added = call(
+            &service,
+            &state,
+            "sched.add",
+            json!({"name":"later","schedule":"@daily","command":"echo off","enabled":false}),
+        )
+        .await;
+        let off_id = added["id"].as_str().unwrap().to_string();
+        assert_eq!(added["enabled"], false);
+
+        let listed = call(&service, &state, "sched.ls", json!({})).await;
+        assert_eq!(listed["auto_run_paused"], "external_connections_off");
+        let jobs = listed["jobs"].as_array().unwrap();
+        assert_eq!(jobs.len(), 2);
+        let job = |id: &str| jobs.iter().find(|j| j["id"] == id).unwrap().clone();
+        // `next_run` keeps its meaning (the schedule's next time); the
+        // top-level flag says the loop is not firing.
+        assert!(job(on_id.as_str())["next_run"].is_string());
+        assert!(job(off_id.as_str())["next_run"].is_null());
+
+        call(
+            &service,
+            &state,
+            "sched.set",
+            json!({"id": on_id, "name": "renamed", "command": "echo renamed"}),
+        )
+        .await;
+        call(&service, &state, "sched.enable", json!({"id": off_id, "enabled": true})).await;
+        let saved = load_jobs_unlocked(&dir).unwrap();
+        let on = saved.iter().find(|j| j.id == on_id).unwrap();
+        assert_eq!((on.name.as_str(), on.command.as_str()), ("renamed", "echo renamed"));
+        assert!(saved.iter().find(|j| j.id == off_id).unwrap().enabled);
+
+        let err = handle_with(&service, "sched.run", json!({"id": on_id}), &state)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("OFF"), "{err}");
+        assert!(err.contains("mistl network on"), "{err}");
+
+        // Due jobs stay unfired while OFF.
+        let past = Local::now() - chrono::Duration::minutes(5);
+        for job_state in service.jobs.write().await.iter_mut() {
+            job_state.next_fire = Some(past);
+        }
+        assert!(service.background_due(&state, Local::now()).await.is_empty());
+        assert!(read_run_records(&dir).await.unwrap().is_empty());
+
+        call(&service, &state, "sched.rm", json!({"id": off_id})).await;
+        assert_eq!(load_jobs_unlocked(&dir).unwrap().len(), 1);
+        let listed = call(&service, &state, "sched.ls", json!({})).await;
+        assert_eq!(listed["jobs"].as_array().unwrap().len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn ls_reports_why_automatic_runs_are_paused() {
+        let state = AppState::for_test();
+        let service = SchedulerService {
+            data_dir: PathBuf::new(),
+            jobs: RwLock::new(Vec::new()),
+        };
+        let listed = call(&service, &state, "sched.ls", json!({})).await;
+        assert!(listed["auto_run_paused"].is_null());
+        let mut config = state.config();
+        config.scheduler.enabled = false;
+        state.set_config(config);
+        let listed = call(&service, &state, "sched.ls", json!({})).await;
+        assert_eq!(listed["auto_run_paused"], "scheduler_disabled");
     }
 
     #[test]

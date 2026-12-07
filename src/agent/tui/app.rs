@@ -17,7 +17,7 @@ use super::clipboard::Method;
 use super::input::InputBuffer;
 use super::text::{str_width, truncate_text};
 use crate::agent::config::normalize_effort;
-use crate::agent::session::PendingQueue;
+use crate::agent::pending::PendingQueue;
 use crate::agent::types::{
     AgentEvent, Approval, ApprovalMode, MistlOp, ToolMode, UserCommand, WorkspaceSummary,
 };
@@ -35,9 +35,12 @@ pub const EFFORTS: [&str; 7] = [
 
 /// Slash commands offered as completions, in display order. Bare commands
 /// come before their argument forms so an exact match is selected first.
-const COMMANDS: [(&str, &str); 21] = [
+const COMMANDS: [(&str, &str); 24] = [
     ("/help", "show keys and commands"),
     ("/clear", "clear the conversation"),
+    ("/pending", "review saved requests"),
+    ("/pending retry", "send a saved request by number"),
+    ("/pending discard", "discard a saved request by number"),
     ("/copy", "copy the last assistant reply"),
     ("/copy all", "copy the whole transcript"),
     ("/copy tool", "copy the last full tool output"),
@@ -247,7 +250,7 @@ Keys:
   Tab              while running: queue a follow-up for after the turn
   Alt+Up           edit the last pending message (empty input)
   Alt+Enter/Ctrl+J newline
-  Esc              cancel the running turn (pending messages return to the input)
+  Esc              cancel the running turn (pending messages return to input or /pending)
   Wheel/PgUp/PgDn  scroll (Shift+wheel scrolls by page)
   Ctrl+Up/Down     scroll by line (Shift+Up/Down too)
   Ctrl+Home/End    top / follow bottom (Home/End too on empty input)
@@ -265,6 +268,8 @@ Keys:
 Commands:
   /help            this help
   /clear           clear conversation
+  /pending         review saved requests, or use /pending retry <number> or /pending discard <number>
+                   Request recovery is off by default. Enable it with --persist-requests.
   /copy [all|tool] last assistant reply / whole transcript / full last tool output
   /export [path]  save transcript; default mistl-agent-YYYYMMDD-HHMMSS.md in workspace
   /just            list workspace recipes and the justfile path
@@ -708,13 +713,11 @@ impl App {
                         return;
                     }
                     self.busy = false;
-                    let texts = {
-                        let mut pending = self.pending.lock().unwrap();
-                        let mut texts = std::mem::take(&mut pending.steer);
-                        texts.append(&mut pending.follow_up);
-                        texts
-                    };
                     let cancelled = std::mem::take(&mut self.cancel_requested);
+                    let (texts, summary) = self.pending.lock().unwrap().after_turn(cancelled);
+                    if let Some(summary) = summary {
+                        self.entries.push(Entry::Info(summary));
+                    }
                     if !texts.is_empty() {
                         if cancelled {
                             let mut restored = texts.join("\n\n");
@@ -1024,10 +1027,7 @@ impl App {
             KeyCode::Up if ctrl || shift => self.scroll_up(1),
             KeyCode::Down if ctrl || shift => self.scroll_down(1),
             KeyCode::Up if alt && self.input.is_empty() => {
-                let text = {
-                    let mut pending = self.pending.lock().unwrap();
-                    pending.follow_up.pop().or_else(|| pending.steer.pop())
-                };
+                let text = self.pending.lock().unwrap().pop();
                 if let Some(text) = text {
                     self.input.set(&text);
                     self.hist_idx = None;
@@ -1340,6 +1340,7 @@ impl App {
         }
         self.input.clear();
         self.remember(&text);
+        self.pending.lock().unwrap().stage_turn(&typed);
         self.send_messages(vec![typed]);
     }
 
@@ -1347,12 +1348,7 @@ impl App {
         let typed = self.input.text().to_string();
         self.input.clear();
         self.remember(typed.trim());
-        let mut pending = self.pending.lock().unwrap();
-        if follow_up {
-            pending.follow_up.push(typed);
-        } else {
-            pending.steer.push(typed);
-        }
+        self.pending.lock().unwrap().push(typed, follow_up);
     }
 
     fn send_messages(&mut self, texts: Vec<String>) {
@@ -1374,6 +1370,61 @@ impl App {
         }
         self.hist_idx = None;
         self.draft.clear();
+    }
+
+    pub(super) fn show_recovered_requests(&mut self) {
+        if let Some(summary) = self.pending.lock().unwrap().recovery_summary() {
+            self.entries.push(Entry::Info(format!(
+                "Recovered from previous sessions. {summary}"
+            )));
+        }
+    }
+
+    pub(super) fn show_pending_warning(&mut self) {
+        if let Some(warning) = self.pending.lock().unwrap().take_warning() {
+            self.entries.push(Entry::Error(warning));
+        }
+    }
+
+    fn pending_command(&mut self, arg: &str) {
+        if arg.is_empty() {
+            self.entries
+                .push(Entry::Info(self.pending.lock().unwrap().recovery_list()));
+            self.scroll_top = None;
+            return;
+        }
+        if self.busy || self.fetching {
+            self.set_hint("Wait for the current command to finish before changing saved requests.");
+            return;
+        }
+        let Some((action, number)) = arg.split_once(char::is_whitespace) else {
+            self.set_hint("Usage: /pending [retry|discard <number>]");
+            return;
+        };
+        let index = number
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1));
+        let Some(index) = index.filter(|_| matches!(action, "retry" | "discard")) else {
+            self.set_hint("Usage: /pending [retry|discard <number>]");
+            return;
+        };
+        if action == "retry" {
+            let result = self.pending.lock().unwrap().retry(index);
+            match result {
+                Ok(text) => self.send_messages(vec![text]),
+                Err(error) => self.entries.push(Entry::Info(error.to_string())),
+            }
+        } else {
+            let mut pending = self.pending.lock().unwrap();
+            let message = match pending.discard(index) {
+                Ok(()) => format!("Saved request discarded.\n{}", pending.recovery_list()),
+                Err(error) => error.to_string(),
+            };
+            self.entries.push(Entry::Info(message));
+        }
+        self.scroll_top = None;
     }
 
     fn slash(&mut self, cmd: &str) {
@@ -1412,6 +1463,7 @@ impl App {
                 _ => self.set_hint("Usage: /mouse [on|off]"),
             },
             "help" | "?" => self.entries.push(Entry::Info(HELP.into())),
+            "pending" => self.pending_command(arg),
             "just" => {
                 let mut text = match &self.workspace.justfile {
                     Some(path) => {
@@ -2000,6 +2052,39 @@ mod tests {
                 Entry::User("second".into()),
             ]
         );
+    }
+
+    #[test]
+    fn saved_requests_wait_for_explicit_retry_or_discard() {
+        use crate::agent::pending::{Pending, tests::Scratch};
+
+        let dir = Scratch::new();
+        {
+            let mut pending = Pending::open(dir.path());
+            pending.start_turn("interrupted");
+            pending.push("queued".into(), true);
+        }
+        let mut app = App::new(&info());
+        app.pending = std::sync::Arc::new(std::sync::Mutex::new(Pending::open(dir.path())));
+        app.show_recovered_requests();
+        assert!(matches!(app.entries.last(), Some(Entry::Info(summary))
+            if summary.contains("Unprocessed requests: 1 / Interrupted turns: 1")));
+        assert!(app.take_effects().is_empty());
+        command(&mut app, "/pending");
+        assert!(matches!(app.entries.last(), Some(Entry::Info(list))
+            if list.contains("1. follow-up: queued") && list.contains("2. interrupted turn")));
+        assert!(app.take_effects().is_empty());
+
+        command(&mut app, "/pending discard 2");
+        assert!(app.take_effects().is_empty());
+        command(&mut app, "/pending retry 1");
+        assert!(matches!(app.take_effects().as_slice(),
+            [Effect::Command(UserCommand::Send(text))] if text == "queued"));
+        assert!(app.pending.lock().unwrap().recovery_summary().is_none());
+        drop(app);
+        let restored = Pending::open(dir.path()).recovery_list();
+        assert!(restored.contains("1. queued turn: queued"));
+        assert!(!restored.contains("interrupted turn"));
     }
 
     #[test]

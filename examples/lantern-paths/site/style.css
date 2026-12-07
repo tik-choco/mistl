@@ -1,0 +1,145 @@
+:root {
+  color-scheme: dark;
+  --bg: #12131c;
+  --card: #1b1d2a;
+  --tile: #232638;
+  --tile-hover: #2c3047;
+  --fg: #ecebf4;
+  --muted: #9a9bb3;
+  --path: #4a4f6e;
+  --glow: #ffc861;
+  --flame: #ff8a3d;
+  --accent: #7d8cff;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: radial-gradient(circle at 50% 0%, #20223a, var(--bg) 60%);
+  color: var(--fg);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+main {
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 20px 16px 32px;
+}
+
+h1 { margin: 0; font-size: 1.6em; letter-spacing: .02em; }
+h2 { margin: 0 0 .5em; font-size: 1em; color: var(--muted); font-weight: 600; }
+p { margin: .4em 0; }
+.muted { color: var(--muted); }
+
+.welcome {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid #2c2f45;
+  animation: fade-in .5s var(--ease) both;
+}
+
+.bar {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.bar span:first-child { color: var(--fg); font-weight: 600; }
+
+.board {
+  --n: 4;
+  display: grid;
+  grid-template-columns: repeat(var(--n), 1fr);
+  gap: 4px;
+  width: min(100%, 460px);
+  aspect-ratio: 1;
+  margin: 8px auto;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--card);
+}
+.board.won { animation: glow-pulse 1.4s var(--ease) 2; }
+
+.tile {
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--tile);
+  cursor: pointer;
+  transition: background-color .2s ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+.tile:hover { background: var(--tile-hover); }
+.tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tile svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 50%;
+  transition: transform .28s var(--ease);
+}
+.tile .path { stroke: var(--path); stroke-width: 18; stroke-linecap: round; transition: stroke .35s ease-out; }
+.tile .joint { fill: var(--path); transition: fill .35s ease-out; }
+.tile .lamp { fill: #3a3550; stroke: #59527a; stroke-width: 4; transition: fill .35s ease-out, stroke .35s ease-out; }
+.tile .flame { fill: var(--flame); }
+.tile.lit .path { stroke: var(--glow); }
+.tile.lit .joint { fill: var(--glow); }
+.tile.lit .lamp { fill: var(--glow); stroke: #fff2c9; }
+.tile.source { background: #2f2a3a; }
+
+.result {
+  text-align: center;
+  font-weight: 600;
+  color: var(--glow);
+  animation: fade-in .45s var(--ease) both;
+}
+
+.actions { display: flex; gap: 8px; justify-content: center; margin: 10px 0 18px; }
+
+button {
+  font: inherit;
+  color: var(--fg);
+}
+.actions button, .levels button {
+  padding: .5em 1em;
+  border: 1px solid #33374f;
+  border-radius: 8px;
+  background: var(--card);
+  cursor: pointer;
+  transition: background-color .2s ease-out, transform .15s var(--ease);
+}
+.actions button:hover, .levels button:hover:not(:disabled) { background: var(--tile-hover); }
+.actions button:active, .levels button:active:not(:disabled) { transform: scale(.97); }
+.actions .primary { background: var(--accent); border-color: var(--accent); color: #0e1022; font-weight: 600; }
+
+.levels { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+.levels button { padding: .4em .3em; line-height: 1.25; }
+.levels button small { display: block; color: var(--muted); font-size: .78em; }
+.levels button.current { border-color: var(--accent); }
+.levels button.cleared small { color: var(--glow); }
+.levels button:disabled { opacity: .4; cursor: default; }
+
+footer { margin-top: 20px; text-align: center; font-size: .85em; }
+.link { background: none; border: 0; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; }
+
+@keyframes fade-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes glow-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 200, 97, 0); }
+  50% { box-shadow: 0 0 28px 4px rgba(255, 200, 97, .35); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tile svg { transition-duration: .08s; }
+  .board.won { animation-duration: .6s; animation-iteration-count: 1; }
+}

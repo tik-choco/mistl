@@ -8,6 +8,8 @@ use std::{
     sync::Mutex,
 };
 
+const BLOCKED_MESSAGE: &str = "external connections are OFF or switching; use mistl network on";
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
@@ -20,6 +22,23 @@ struct State {
     transitioning: bool,
     error: Option<String>,
 }
+
+impl State {
+    fn permitted(&self) -> bool {
+        self.active && !self.transitioning
+    }
+
+    fn label(&self) -> &'static str {
+        if self.transitioning {
+            "restarting"
+        } else if self.active {
+            "on"
+        } else {
+            "off"
+        }
+    }
+}
+
 pub struct NetworkControl {
     path: PathBuf,
     state: Mutex<State>,
@@ -55,18 +74,36 @@ impl NetworkControl {
         }
     }
     pub fn permitted(&self) -> bool {
-        let s = self.state.lock().expect("network lock poisoned");
-        s.active && !s.transitioning
+        self.state.lock().expect("network lock poisoned").permitted()
     }
     pub fn require_online(&self) -> Result<()> {
         if !self.permitted() {
-            bail!("external connections are OFF or switching; use mistl network on");
+            bail!("{BLOCKED_MESSAGE}");
+        }
+        Ok(())
+    }
+    /// Compact external-connection state for status output built from the
+    /// same decision as [`Self::require_online`].
+    pub fn external_summary(&self) -> Value {
+        let state = self.state.lock().expect("network lock poisoned");
+        let enabled = state.permitted();
+        let reason = (!enabled).then_some(BLOCKED_MESSAGE);
+        json!({"enabled":enabled, "state":state.label(), "reason":reason, "error":state.error})
+    }
+    /// [`Self::require_online`] with a command-specific reason where the
+    /// generic one would leave the user guessing.
+    pub fn require_online_for(&self, cmd: &str) -> Result<()> {
+        if cmd != "sched.run" {
+            return self.require_online();
+        }
+        if !self.permitted() {
+            bail!("{SCHED_RUN_OFFLINE}");
         }
         Ok(())
     }
     pub fn status(&self) -> Value {
         let s = self.state.lock().expect("network lock poisoned");
-        json!({"enabled":s.enabled, "state":if s.transitioning { "restarting" } else if s.active { "on" } else { "off" },
+        json!({"enabled":s.enabled, "state":s.label(),
             "saved":s.error.is_none(), "error":s.error, "scope":"external", "restart_required":s.transitioning})
     }
     /// Returns true when a restart is needed. No network is enabled before durable save.
@@ -93,6 +130,14 @@ impl NetworkControl {
         Ok(changed)
     }
 }
+
+/// Jobs are arbitrary shell commands, so mistl cannot tell whether one reaches
+/// the network; running them waits for ON. Managing them stays local.
+pub const SCHED_RUN_OFFLINE: &str = concat!(
+    "external connections are OFF or switching, so jobs do not run: ",
+    "a job runs an arbitrary command and mistl cannot tell whether it connects externally; ",
+    "managing jobs still works offline; use mistl network on to run them",
+);
 
 fn read_saved(path: &Path) -> Result<bool> {
     if !path.exists() {
@@ -161,16 +206,26 @@ pub fn offline_command_allowed(cmd: &str) -> bool {
             | "bot.logs"
             | "bot.items"
             | "bot.options"
+            // Job management only edits the local jobs table; running a job
+            // (`sched.run`, automatic runs) still needs external connections.
             | "sched.ls"
             | "sched.logs"
             | "sched.next"
+            | "sched.add"
+            | "sched.set"
+            | "sched.rm"
+            | "sched.enable"
             | "tunnel.room.list"
             | "store.put"
             | "store.get"
             | "store.ls"
+            | "store.put-file"
+            | "store.get-file"
+            | "store.parse-link"
             | "store.sandbox.import"
             | "store.sandbox.export"
             | "store.sandbox.ls"
+            | "store.sandbox.rm"
             | "web.ls"
             | "web.status"
             | "web.url"
@@ -205,6 +260,32 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn external_summary_matches_require_online() {
+        let on = NetworkControl::for_test();
+        assert!(on.require_online().is_ok());
+        assert_eq!(
+            on.external_summary(),
+            json!({"enabled":true, "state":"on", "reason":null, "error":null})
+        );
+
+        let dir = dir();
+        let off = NetworkControl::load(&dir);
+        let err = off.require_online().unwrap_err().to_string();
+        let summary = off.external_summary();
+        assert_eq!(summary["enabled"], false);
+        assert_eq!(summary["state"], "off");
+        assert_eq!(summary["reason"], err.as_str());
+
+        // Switching on needs a restart: still blocked, reported as restarting.
+        assert!(off.set(true).unwrap());
+        let summary = off.external_summary();
+        assert_eq!(summary["enabled"], false);
+        assert_eq!(summary["state"], "restarting");
+        let err = off.require_online().unwrap_err().to_string();
+        assert_eq!(summary["reason"], err.as_str());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn corrupt_state_stays_off() {
         let dir = dir();
         std::fs::write(dir.join("network-state.json"), b"garbage").unwrap();
@@ -233,11 +314,49 @@ mod tests {
             "update.check",
             "update.apply",
             "store.connect",
+            "store.fetch-share",
+            "store.folder-get",
+            "store.folder-sync",
+            "store.folder-sync.ls",
+            "store.folder-sync.stop",
             "stream.start",
             "bot.run",
         ] {
             assert!(!offline_command_allowed(cmd));
         }
-        assert!(offline_command_allowed("store.ls"));
+        for cmd in [
+            "store.ls",
+            "store.put-file",
+            "store.get-file",
+            "store.parse-link",
+            "store.sandbox.rm",
+        ] {
+            assert!(offline_command_allowed(cmd), "{cmd}");
+        }
+    }
+    #[test]
+    fn offline_allows_job_management_but_not_running() {
+        for cmd in [
+            "sched.ls",
+            "sched.logs",
+            "sched.next",
+            "sched.add",
+            "sched.set",
+            "sched.rm",
+            "sched.enable",
+        ] {
+            assert!(offline_command_allowed(cmd), "{cmd}");
+        }
+        assert!(!offline_command_allowed("sched.run"));
+        let dir = dir();
+        let n = NetworkControl::load(&dir);
+        let err = n.require_online_for("sched.run").unwrap_err().to_string();
+        assert!(err.contains("OFF"), "{err}");
+        assert!(err.contains("mistl network on"), "{err}");
+        assert!(err.contains("arbitrary command"), "{err}");
+        // Other commands keep the shared message.
+        let err = n.require_online_for("update.check").unwrap_err().to_string();
+        assert_eq!(err, "external connections are OFF or switching; use mistl network on");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

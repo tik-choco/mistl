@@ -116,6 +116,20 @@ impl Store {
         })
     }
 
+    /// A store under `data_dir` that joins no rooms, for tests in other
+    /// modules (the web gateway serves installed sites from local blocks).
+    #[cfg(test)]
+    pub(crate) async fn open_for_test(data_dir: PathBuf) -> Result<Self> {
+        let cfg = StorageConfig {
+            blocks_dir: None,
+            capacity_bytes: 10 * 1024 * 1024 * 1024,
+            room_ids: Vec::new(),
+            export_dir: None,
+            folder_auto_grant: false,
+        };
+        Self::open(&cfg, data_dir).await
+    }
+
     /// Reconcile the joined p2p rooms against `desired` (the current value of
     /// `config.storage.room_ids`), leaving rooms no longer desired and
     /// joining newly desired ones. Cheap and a no-op when the set is
@@ -618,6 +632,24 @@ pub async fn store(state: &Arc<AppState>) -> Result<Arc<Store>> {
     Ok(store.clone())
 }
 
+/// Read `cid` for a `store.get`-style command. While external connections are
+/// OFF this only consults the local block store (an empty room list resolves
+/// nothing remotely, even if a room is still joined from before), and a miss
+/// says so instead of waiting on peers.
+async fn get_for_command(store: &Store, state: &Arc<AppState>, cid: &str) -> Result<Vec<u8>> {
+    if state.network.permitted() {
+        return store.get(cid).await;
+    }
+    store
+        .get_remote(cid, &[], resolver::DEFAULT_REMOTE_TIMEOUT)
+        .await
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "{cid} is not available locally, so it cannot be fetched (external connections are OFF): {error}"
+            )
+        })
+}
+
 /// Where `store.sandbox.export` writes a file when no explicit `output` is
 /// given: under `export_dir` (preserving `sandbox_path`'s subdirectory
 /// structure, so a whole synced tree can be extracted file by file without
@@ -822,7 +854,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
                 .and_then(Value::as_str)
                 .map(PathBuf::from);
 
-            let data = store.get(&id).await?;
+            let data = get_for_command(&store, state, &id).await?;
             let size = data.len() as u64;
             let name = store
                 .list()
@@ -937,7 +969,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             if to_sandbox && output.is_some() {
                 bail!("`output` and `to_sandbox` are mutually exclusive");
             }
-            let raw = store.get(cid).await?;
+            let raw = get_for_command(&store, state, cid).await?;
             let payload: crypto::EncryptedPayload = serde_json::from_slice(&raw)
                 .context("stored object is not an encrypted file bundle")?;
             let bundle: domain::FileBundle =
@@ -1913,20 +1945,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ls_reflects_persisted_index_across_store_instances() {
-        let dir = TempDir::new("persist");
-        let cid = {
+    async fn first_run_notes_and_summary_survive_reopening_the_local_store() {
+        let dir = TempDir::new("first-run");
+        let documents: [(&str, &[u8]); 4] = [
+            (
+                "desk-garden.md",
+                include_bytes!("../../examples/first-run/desk-garden.md"),
+            ),
+            (
+                "reading-corner.md",
+                include_bytes!("../../examples/first-run/reading-corner.md"),
+            ),
+            (
+                "weekend-plan.md",
+                include_bytes!("../../examples/first-run/weekend-plan.md"),
+            ),
+            (
+                "summary.md",
+                b"- Make new labels for the pots on Saturday.\n",
+            ),
+        ];
+        let cids = {
             let store = Store::open(&test_config(), dir.path()).await.unwrap();
-            store.put("persisted.txt", b"abc".to_vec()).await.unwrap()
+            let mut cids = Vec::new();
+            for (name, bytes) in documents {
+                cids.push(store.put(name, bytes.to_vec()).await.unwrap());
+            }
+            cids
         };
 
-        // A fresh `Store` opened on the same data dir must see the same
-        // index (it's read from disk, not kept only in memory).
-        let store2 = Store::open(&test_config(), dir.path()).await.unwrap();
-        let entries = store2.list().await.unwrap();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].cid, cid);
-        assert_eq!(entries[0].name, "persisted.txt");
+        let reopened = Store::open(&test_config(), dir.path()).await.unwrap();
+        let entries = reopened.list().await.unwrap();
+        assert_eq!(entries.len(), documents.len());
+        for ((name, bytes), cid) in documents.into_iter().zip(cids) {
+            assert!(
+                entries
+                    .iter()
+                    .any(|entry| entry.name == name && entry.cid == cid)
+            );
+            assert_eq!(reopened.get(&cid).await.unwrap(), bytes);
+        }
     }
 
     // -- sandbox-backed `store.sandbox.*` / `put-file` / `get-file`

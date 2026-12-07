@@ -24,6 +24,13 @@ The Windows release is one standalone `mistl.exe`: screen capture, H264
 encoding and the C runtime are built in. No DLLs, no installers, no external
 tools.
 
+## What you can do in 15 minutes
+
+Save three sample notes on your PC, summarize them with the Agent using your
+own model endpoint, then retrieve the notes and summary after restarting MISTL.
+The [first-run guide](docs/first-run.md) walks through the commands and what to
+expect at each step.
+
 ## Features
 
 |  |  |
@@ -69,7 +76,8 @@ The same things from the CLI:
 
 ```console
 $ mistl status                          # daemon, stream and AI at a glance
-$ mistl store put ./file.bin            # -> CID
+$ mistl store put ./file.bin            # -> CID (also works with connections off)
+$ mistl store put-file ./secret.pdf <passphrase>  # encrypted local copy; sharing it needs connections on
 $ mistl stream relay --room <room>      # paste the rtspt:// URL into VRChat's AVPro player
 $ mistl tunnel serve 22                 # offer local port 22 to the tunnel room
 $ mistl tunnel rule ls                  # list automatic proposal rules
@@ -81,11 +89,16 @@ $ mistl mcp status                      # paired browser apps, connections and t
 See [Tunnel Node Graph](docs/tunnel-graph.md#proposal-rules) for proposal rule
 options and approval behavior.
 
+Start with `mistl agent --persist-requests` to save unfinished requests for
+the current workspace. After restarting with the flag, use `/pending` to review,
+retry, or discard them. Saved requests wait for your choice.
+
 ## Documentation
 
 | Topic | |
 | --- | --- |
 | [CLI reference](docs/cli.md) | Every command, VRChat relay, chat relay, distributed vault, updates, agent |
+| [Scheduled jobs](docs/cli.md#scheduled-jobs) | Cron, schedule time zones, and upcoming runs |
 | [Web sites and games](docs/web.md) | `mistl upload`, playing sites on localhost, security model |
 | [Distributed vault](docs/escrow.md) | Encrypted checkpoint escrow and replication |
 | [Tunnel node graph](docs/tunnel-graph.md) | Dashboard links, port forwards, proposal rules |
