@@ -116,6 +116,20 @@ impl Store {
         })
     }
 
+    /// A store under `data_dir` that joins no rooms, for tests in other
+    /// modules (the web gateway serves installed sites from local blocks).
+    #[cfg(test)]
+    pub(crate) async fn open_for_test(data_dir: PathBuf) -> Result<Self> {
+        let cfg = StorageConfig {
+            blocks_dir: None,
+            capacity_bytes: 10 * 1024 * 1024 * 1024,
+            room_ids: Vec::new(),
+            export_dir: None,
+            folder_auto_grant: false,
+        };
+        Self::open(&cfg, data_dir).await
+    }
+
     /// Reconcile the joined p2p rooms against `desired` (the current value of
     /// `config.storage.room_ids`), leaving rooms no longer desired and
     /// joining newly desired ones. Cheap and a no-op when the set is

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lantern Paths</title>
+<meta name="description" content="Rotate path tiles until every lantern is lit. A small puzzle that runs offline and remembers where you left off.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="title">Lantern Paths</h1>
+    <p id="tagline" class="muted"></p>
+  </header>
+  <p id="welcome" class="welcome" role="status"></p>
+  <div class="bar">
+    <span id="level"></span>
+    <span id="moves"></span>
+    <span id="best"></span>
+  </div>
+  <div id="board" class="board" role="group"></div>
+  <p id="result" class="result" role="status" hidden></p>
+  <div class="actions">
+    <button id="reset" type="button"></button>
+    <button id="next" type="button" class="primary" hidden></button>
+  </div>
+  <section class="levels-box">
+    <h2 id="levels-title"></h2>
+    <div id="levels" class="levels"></div>
+  </section>
+  <footer>
+    <p id="saved-note" class="muted"></p>
+    <button id="erase" type="button" class="link"></button>
+  </footer>
+</main>
+<script src="game.js"></script>
+</body>
+</html>
