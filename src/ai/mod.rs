@@ -1583,6 +1583,7 @@ async fn status_with_service(
         "services": services,
         "recent_requests": logs,
         "serving": serving, "remote_provider": remote, "rooms": rooms,
+        "external": state.network.external_summary(),
         "dropped_messages": sessions.values().map(|s| s.dropped_messages.load(std::sync::atomic::Ordering::Relaxed)).sum::<u64>(),
         "trusted_providers_configured": first.map(|s| !s.consumer.trusted_providers().is_empty()).unwrap_or(!config.ai.trusted_providers.is_empty()) }),
     )
@@ -3692,6 +3693,35 @@ mod tests {
             json!([{ "provider_id": "disabled-room", "room": "disabled-test", "enabled": false,
             "joined": false, "providing": false, "peers": 0, "models": null, "model_info": null, "owners": [] }])
         );
+    }
+
+    #[tokio::test]
+    async fn status_reports_external_connection_state_on_and_off() {
+        let _authz_guard = crate::authz::TEST_LOCK.lock().await;
+        let state = AppState::for_test();
+        let on = handle("ai.status", json!({}), &state).await.unwrap();
+        assert_eq!(
+            on["external"],
+            json!({"enabled": true, "state": "on", "reason": null, "error": null})
+        );
+        // Existing fields stay in place next to the new one.
+        for key in ["models", "connected_peers", "providing", "rooms", "serving"] {
+            assert!(on.get(key).is_some(), "missing {key}");
+        }
+
+        let dir =
+            std::env::temp_dir().join(format!("mistl-ai-status-{:016x}", rand::random::<u64>()));
+        let mut state = AppState::for_test();
+        Arc::get_mut(&mut state).unwrap().network = crate::network::NetworkControl::load(&dir);
+        let off = handle("ai.status", json!({}), &state).await.unwrap();
+        // Same decision and wording `mistl ai models` fails with while OFF.
+        let models_err = state.network.require_online().unwrap_err().to_string();
+        assert_eq!(off["external"]["enabled"], false);
+        assert_eq!(off["external"]["state"], "off");
+        assert_eq!(off["external"]["reason"], models_err.as_str());
+        assert_eq!(off["models"], json!([]));
+        assert_eq!(off["connected_peers"], 0);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn test_session(room: &str) -> Arc<AiRoom> {

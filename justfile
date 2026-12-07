@@ -50,6 +50,15 @@ mistlib-status:
 test-fetch-safety:
     node scripts/test-fetch-safety.mjs
 
+# Offline check of the web hosting e2e report logic (no daemon, no network)
+test-web-host-report:
+    node scripts/test-web-host-e2e-report.mjs
+
+# Live web hosting flow with three isolated daemons on this machine (needs
+# network access): publish, first play, publisher stopped, second player, offline
+test-web-host-e2e *args:
+    node scripts/test-web-host-e2e.mjs {{args}}
+
 # --- mistlib-consensus dependency -------------------------------------------
 
 # Fetch/update mistlib-consensus into .mistlib-consensus-src

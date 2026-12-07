@@ -98,6 +98,14 @@ pub enum Command {
         action: AiAction,
     },
     /// Job scheduler: run commands on a cron or interval schedule
+    ///
+    /// While external connections are OFF (the default for a new instance)
+    /// you can still add, change, remove, enable/disable and list jobs, and
+    /// view run logs and upcoming times. Jobs do not run, neither on schedule
+    /// nor with `sched run`: a job is an arbitrary shell command, so mistl
+    /// cannot tell whether it connects externally. `mistl network on`
+    /// restarts the daemon and each enabled job's next run is computed from
+    /// that moment, so times that passed while OFF are skipped, not made up.
     Sched {
         #[command(subcommand)]
         action: SchedAction,
@@ -401,7 +409,8 @@ pub enum StoreAction {
     /// List stored content
     Ls,
     /// Store a file as an encrypted tc-storage file bundle (web-app
-    /// compatible: AES-256-GCM + PBKDF2), returns its content id
+    /// compatible: AES-256-GCM + PBKDF2), returns its content id. Works
+    /// with external connections OFF; sharing or distributing it needs them
     PutFile {
         /// File to encrypt and store
         path: String,
@@ -1128,6 +1137,16 @@ mod external_cli_tests {
 #[derive(Subcommand)]
 pub enum SchedAction {
     /// Create a new scheduled job
+    ///
+    /// Cron, shortcuts such as `@daily` and `@hourly`, and the HH:MM in
+    /// `@every ... HH:MM` use the local time zone of the machine running the
+    /// mistl daemon. Run `mistl sched ls` or `mistl sched next` to see the zone.
+    ///
+    /// When daylight saving time ends and a clock time repeats, the job runs
+    /// at the first occurrence only. When clocks go forward, cron and its
+    /// shortcuts skip missing times. An `@every ... HH:MM` job moves to the
+    /// first valid minute after the gap. Plain intervals such as `@every 90m`
+    /// and `@every 2d` count elapsed time, with 24 hours per day.
     Add {
         /// Job name
         #[arg(long)]
@@ -1135,7 +1154,7 @@ pub enum SchedAction {
         /// Schedule expression: 5- or 6-field cron (seconds field
         /// optional), an `@every` interval (`@every 90m`, `@every 2d`,
         /// `@every 1w Sun 21:00`, `@every 3d 09:30`), or a descriptor
-        /// (`@daily`, `@hourly`, `@weekly`, ...)
+        /// (`@daily`, `@hourly`, `@weekly`, ...).
         #[arg(long)]
         schedule: String,
         /// Shell command to run
@@ -1145,8 +1164,15 @@ pub enum SchedAction {
         #[arg(long)]
         disabled: bool,
     },
-    /// List all scheduled jobs
-    Ls,
+    /// List all scheduled jobs and their next run times
+    ///
+    /// Schedules are read in the local time zone of the machine running
+    /// the mistl daemon. The zone is printed after the table.
+    Ls {
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Update one or more fields of an existing job
     Set {
         /// Job id (e.g. job-042117)
@@ -1176,7 +1202,8 @@ pub enum SchedAction {
         /// Job id
         id: String,
     },
-    /// Run a job immediately, outside its schedule
+    /// Run a job immediately, outside its schedule (needs external
+    /// connections ON)
     Run {
         /// Job id
         id: String,
@@ -1192,12 +1219,18 @@ pub enum SchedAction {
     },
     /// Compute upcoming run times for a schedule expression, without
     /// creating a job
+    ///
+    /// The expression uses the daemon's local time zone. Each time includes
+    /// its UTC offset, and the zone is printed after the list.
     Next {
         /// Schedule expression (see `sched add --help` for the syntax)
         expr: String,
         /// Number of upcoming times to show (default 5)
         #[arg(short, long)]
         n: Option<usize>,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -2017,7 +2050,14 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                     request("ai.serve.start", json!({}))
                 })
             }
-            AiAction::Status => client_call("ai.status", json!({})),
+            AiAction::Status => {
+                let response = request("ai.status", json!({}))?;
+                println!("{}", serde_json::to_string_pretty(&response)?);
+                if let Some(note) = ai_external_note(&response) {
+                    eprintln!("{note}");
+                }
+                Ok(())
+            }
             AiAction::Models => client_call("ai.models", json!({})),
             AiAction::Provide { action } => match action {
                 AiToggleAction::Start => client_call("ai.provide.start", json!({})),
@@ -2034,13 +2074,17 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 schedule,
                 command,
                 disabled,
-            } => client_call(
+            } => sched_save_call(
                 "sched.add",
                 json!({ "name": name, "schedule": schedule, "command": command, "enabled": !disabled }),
             ),
-            SchedAction::Ls => {
+            SchedAction::Ls { json: true } => client_call("sched.ls", json!({})),
+            SchedAction::Ls { json: false } => {
                 let response = request("sched.ls", json!({}))?;
                 println!("{}", render_sched_ls(&response));
+                if let Some(note) = sched_paused_note(&response) {
+                    eprintln!("{note}");
+                }
                 Ok(())
             }
             SchedAction::Set {
@@ -2048,13 +2092,13 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 name,
                 schedule,
                 command,
-            } => client_call(
+            } => sched_save_call(
                 "sched.set",
                 json!({ "id": id, "name": name, "schedule": schedule, "command": command }),
             ),
             SchedAction::Rm { id } => client_call("sched.rm", json!({ "id": id })),
             SchedAction::Enable { id } => {
-                client_call("sched.enable", json!({ "id": id, "enabled": true }))
+                sched_save_call("sched.enable", json!({ "id": id, "enabled": true }))
             }
             SchedAction::Disable { id } => {
                 client_call("sched.enable", json!({ "id": id, "enabled": false }))
@@ -2068,11 +2112,12 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 println!("{}", render_sched_logs(&response));
                 Ok(())
             }
-            SchedAction::Next { expr, n } => {
-                let response = request(
-                    "sched.next",
-                    json!({ "schedule": expr, "n": n.unwrap_or(5) }),
-                )?;
+            SchedAction::Next { expr, n, json } => {
+                let args = json!({ "schedule": expr, "n": n.unwrap_or(5) });
+                if json {
+                    return client_call("sched.next", args);
+                }
+                let response = request("sched.next", args)?;
                 println!("{}", render_sched_next(&response));
                 Ok(())
             }
@@ -2651,6 +2696,23 @@ fn status_overview(brief: bool) -> Result<()> {
     Ok(())
 }
 
+/// Human-readable explanation for an `ai.status` response whose external
+/// connections are blocked (so zero models / no peers are not a mystery).
+/// Uses the daemon's own reason, the same text `mistl ai models` fails with.
+fn ai_external_note(ai: &Value) -> Option<String> {
+    let external = ai.get("external")?;
+    if external["enabled"] != false {
+        return None;
+    }
+    let reason = external["reason"]
+        .as_str()
+        .unwrap_or("external connections are OFF");
+    Some(format!(
+        "note: external connections are {} ({reason}); no models or peers are available until they are on",
+        external["state"].as_str().unwrap_or("off").to_uppercase()
+    ))
+}
+
 fn status_update(cli_build: &Value, daemon: &Value, update_status: Option<&Value>) -> Value {
     let restart_required = cli_build["build_id"] != daemon["build"]["build_id"];
     let mut update = json!({
@@ -2713,6 +2775,7 @@ fn status_brief(daemon: &Value, stream: &Value, ai: &Value, update: &Value) -> V
             "serving": ai["serving"],
             "providing": ai["providing"],
             "connected_peers": ai["connected_peers"],
+            "external": ai["external"],
             "models": ai["models"],
             "remote_provider": remote_provider,
             "rooms": rooms,
@@ -2786,6 +2849,7 @@ mod status_cli_tests {
             "serving": "127.0.0.1:9000",
             "providing": true,
             "connected_peers": 2,
+            "external": { "enabled": true, "state": "on", "reason": null, "error": null },
             "models": ["local"],
             "remote_provider": { "node_id": "peer", "models": ["a", "b"], "services": [] },
             "rooms": [
@@ -2806,6 +2870,7 @@ mod status_cli_tests {
                 "update": update,
                 "ai": {
                     "serving": "127.0.0.1:9000", "providing": true, "connected_peers": 2,
+                    "external": { "enabled": true, "state": "on", "reason": null, "error": null },
                     "models": ["local"],
                     "remote_provider": { "node_id": "peer", "models": 2 },
                     "rooms": [
@@ -2819,6 +2884,35 @@ mod status_cli_tests {
         );
         ai["remote_provider"] = Value::Null;
         assert!(status_brief(&daemon, &stream, &ai, &update)["ai"]["remote_provider"].is_null());
+    }
+
+    #[test]
+    fn ai_status_note_explains_off_and_stays_silent_when_on() {
+        let off = json!({"external": {"enabled": false, "state": "off",
+            "reason": "external connections are OFF or switching; use mistl network on"}});
+        let note = ai_external_note(&off).unwrap();
+        assert!(note.contains("OFF"), "{note}");
+        assert!(note.contains("mistl network on"), "{note}");
+        assert!(ai_external_note(&json!({"external": {"enabled": true, "state": "on"}})).is_none());
+        // Older daemons without the field print nothing extra.
+        assert!(ai_external_note(&json!({"models": []})).is_none());
+    }
+
+    #[test]
+    fn brief_status_carries_the_external_connection_reason_when_off() {
+        let daemon = json!({ "pid": 1, "build": { "version": "1.0.0", "build_id": "b" },
+            "uptime_secs": 1, "network": { "state": "off" } });
+        let ai = json!({
+            "models": [],
+            "connected_peers": 0,
+            "external": { "enabled": false, "state": "off",
+                "reason": "external connections are OFF or switching; use mistl network on",
+                "error": null },
+        });
+        let update = status_update(&json!({ "build_id": "b" }), &daemon, None);
+        let brief = status_brief(&daemon, &json!({}), &ai, &update);
+        assert_eq!(brief["ai"]["external"], ai["external"]);
+        assert_eq!(brief["ai"]["models"], json!([]));
     }
 }
 
@@ -5956,15 +6050,31 @@ fn render_sandbox_import(response: &Value) -> String {
         .to_string()
 }
 
+/// Guidance shown when `store sandbox ls` finds nothing. Without it an empty
+/// sandbox prints nothing at all, which looks the same as a failure.
+const SANDBOX_EMPTY_HINT: &str =
+    "sandbox is empty. Add files with `mistl store sandbox import <path>`.";
+
+/// One file name per line, unchanged for scripts. When the sandbox is empty the
+/// guidance goes to stderr (like the other `store` notes, e.g. `saved to ...`)
+/// so stdout stays exactly what it was and a script reading it line by line
+/// never mistakes the guidance for a file name.
 fn render_sandbox_ls(response: &Value) -> String {
-    response
+    let entries = response
         .get("entries")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect::<Vec<_>>();
+    if let Some(hint) = sandbox_ls_hint(&entries) {
+        eprintln!("{hint}");
+    }
+    entries.join("\n")
+}
+
+fn sandbox_ls_hint(entries: &[&str]) -> Option<&'static str> {
+    entries.is_empty().then_some(SANDBOX_EMPTY_HINT)
 }
 
 fn render_sandbox_rm(response: &Value) -> String {
@@ -6253,7 +6363,8 @@ fn render_stopped(response: &Value) -> String {
 
 /// `mistl sched ls`: one row per job, tab-separated, sorted by name (as
 /// returned by `sched.ls`). `next_run` prints "-" when null (job disabled or
-/// otherwise not scheduled).
+/// otherwise not scheduled). A final line names the time zone schedules are
+/// read in (when the daemon reports one).
 fn render_sched_ls(response: &Value) -> String {
     let jobs = response
         .get("jobs")
@@ -6261,7 +6372,7 @@ fn render_sched_ls(response: &Value) -> String {
         .cloned()
         .unwrap_or_default();
     if jobs.is_empty() {
-        return "no scheduled jobs".to_string();
+        return with_sched_zone_line("no scheduled jobs".to_string(), response);
     }
     let mut lines = vec!["ID\tNAME\tENABLED\tSCHEDULE\tNEXT RUN".to_string()];
     lines.extend(jobs.iter().map(|job| {
@@ -6275,7 +6386,54 @@ fn render_sched_ls(response: &Value) -> String {
         let next_run = job.get("next_run").and_then(Value::as_str).unwrap_or("-");
         format!("{id}\t{name}\t{enabled}\t{schedule}\t{next_run}")
     }));
-    lines.join("\n")
+    with_sched_zone_line(lines.join("\n"), response)
+}
+
+fn with_sched_zone_line(mut text: String, response: &Value) -> String {
+    let zone = &response["timezone"];
+    if let Some(offset) = zone["offset"].as_str() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str("Schedule time zone: ");
+        match zone["name"].as_str() {
+            Some(name) => text.push_str(&format!("{name} (UTC{offset})")),
+            None => text.push_str(&format!("UTC{offset}")),
+        }
+    }
+    text
+}
+
+/// `sched add/set/enable`: print the saved job exactly as before, then note
+/// on stderr when an enabled job will not run automatically yet.
+fn sched_save_call(cmd: &str, args: Value) -> Result<()> {
+    let job = request(cmd, args)?;
+    println!("{}", serde_json::to_string_pretty(&job)?);
+    if job.get("enabled").and_then(Value::as_bool) == Some(true)
+        && let Ok(listed) = request("sched.ls", json!({}))
+        && let Some(note) = sched_paused_note(&listed)
+    {
+        eprintln!("{note}");
+    }
+    Ok(())
+}
+
+/// Why `sched.ls`'s `next_run` times will not fire right now (the
+/// `auto_run_paused` field), or `None` when automatic runs are active.
+fn sched_paused_note(response: &Value) -> Option<&'static str> {
+    match response.get("auto_run_paused").and_then(Value::as_str)? {
+        "external_connections_off" => Some(
+            "note: external connections are OFF, so jobs do not run (neither on schedule nor \
+             with `mistl sched run`): a job runs an arbitrary command and mistl cannot tell \
+             whether it connects externally. Jobs are saved; NEXT RUN shows the schedule only. \
+             Use `mistl network on` to run them; times that pass while OFF are skipped.",
+        ),
+        "scheduler_disabled" => Some(
+            "note: automatic runs are off (scheduler.enabled = false); NEXT RUN shows the \
+             schedule only. `mistl sched run <id>` still runs a job now.",
+        ),
+        _ => None,
+    }
 }
 
 /// `mistl sched logs`: one block per run (newest first, as returned by
@@ -6369,14 +6527,15 @@ fn truncate_sched_output(output: &str) -> Vec<String> {
 
 /// `mistl sched next`: one upcoming RFC3339 time per line.
 fn render_sched_next(response: &Value) -> String {
-    response
+    let times = response
         .get("times")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    with_sched_zone_line(times, response)
 }
 
 // -- `mistl bot`: human-readable pipeline/run rendering --------------------
@@ -6850,6 +7009,26 @@ mod store_render_tests {
     }
 
     #[test]
+    fn render_sandbox_ls_empty_keeps_stdout_empty_and_hints_on_stderr() {
+        for response in [json!({ "entries": [] }), json!({})] {
+            assert_eq!(render_sandbox_ls(&response), "");
+        }
+        let hint = sandbox_ls_hint(&[]).expect("empty sandbox should be explained");
+        assert!(hint.contains("empty"), "{hint}");
+        assert!(hint.contains("mistl store sandbox import <path>"), "{hint}");
+    }
+
+    #[test]
+    fn render_sandbox_ls_lists_one_file_per_line_without_a_hint() {
+        let response = json!({ "entries": ["a.txt", "docs/b.md"] });
+        assert_eq!(render_sandbox_ls(&response), "a.txt\ndocs/b.md");
+        assert_eq!(sandbox_ls_hint(&["a.txt", "docs/b.md"]), None);
+
+        let single = json!({ "entries": ["only.txt"] });
+        assert_eq!(render_sandbox_ls(&single), "only.txt");
+    }
+
+    #[test]
     fn render_connect_renders_multiple_rooms_comma_joined() {
         // No `room` field: several `storage.room_ids` joined at once, none
         // singled out by an explicit `--room`.
@@ -6961,6 +7140,114 @@ mod sched_render_tests {
             "ID\tNAME\tENABLED\tSCHEDULE\tNEXT RUN\n\
              job-042117\tbackup\ttrue\t@daily\t2026-07-11T00:00:00Z"
         );
+    }
+
+    #[test]
+    fn sched_paused_note_explains_offline_and_keeps_the_table_unchanged() {
+        let job = json!({
+            "id": "job-042117",
+            "name": "backup",
+            "schedule": "@daily",
+            "enabled": true,
+            "next_run": "2026-07-11T00:00:00Z",
+        });
+        let offline = json!({ "jobs": [job], "auto_run_paused": "external_connections_off" });
+        let note = sched_paused_note(&offline).unwrap();
+        assert!(note.contains("OFF"), "{note}");
+        assert!(note.contains("mistl network on"), "{note}");
+        assert!(note.contains("arbitrary command"), "{note}");
+        // stdout stays the same table; the note goes to stderr.
+        assert_eq!(render_sched_ls(&offline), render_sched_ls(&json!({ "jobs": [job] })));
+        assert!(
+            sched_paused_note(&json!({ "auto_run_paused": "scheduler_disabled" }))
+                .unwrap()
+                .contains("scheduler.enabled")
+        );
+        assert!(sched_paused_note(&json!({ "jobs": [], "auto_run_paused": null })).is_none());
+        // Older daemons without the field print no note.
+        assert!(sched_paused_note(&json!({ "jobs": [] })).is_none());
+    }
+
+    #[test]
+    fn render_sched_ls_names_the_time_zone_when_reported() {
+        let response = json!({
+            "jobs": [{
+                "id": "job-042117",
+                "name": "backup",
+                "schedule": "@daily",
+                "enabled": true,
+                "next_run": "2026-07-11T00:00:00+09:00",
+            }],
+            "timezone": {
+                "name": "Asia/Tokyo",
+                "offset": "+09:00",
+            },
+        });
+        assert_eq!(
+            render_sched_ls(&response),
+            "ID\tNAME\tENABLED\tSCHEDULE\tNEXT RUN\n\
+             job-042117\tbackup\ttrue\t@daily\t2026-07-11T00:00:00+09:00\n\
+             Schedule time zone: Asia/Tokyo (UTC+09:00)"
+        );
+        // Also with no jobs: the zone is still worth knowing before adding one.
+        assert_eq!(
+            render_sched_ls(&json!({
+                "jobs": [],
+                "timezone": { "name": null, "offset": "-05:00" },
+            })),
+            "no scheduled jobs\nSchedule time zone: UTC-05:00"
+        );
+    }
+
+    #[test]
+    fn render_sched_next_lists_times_then_the_time_zone() {
+        let response = json!({
+            "times": ["2026-07-11T00:00:00+09:00", "2026-07-12T00:00:00+09:00"],
+            "timezone": {
+                "name": "Asia/Tokyo",
+                "offset": "+09:00",
+            },
+        });
+        assert_eq!(
+            render_sched_next(&response),
+            "2026-07-11T00:00:00+09:00\n2026-07-12T00:00:00+09:00\n\
+             Schedule time zone: Asia/Tokyo (UTC+09:00)"
+        );
+        assert_eq!(
+            render_sched_next(&json!({
+                "times": [],
+                "timezone": { "name": null, "offset": "+00:00" },
+            })),
+            "Schedule time zone: UTC+00:00"
+        );
+        assert_eq!(
+            render_sched_next(&json!({ "times": ["2026-07-11T00:00:00Z"] })),
+            "2026-07-11T00:00:00Z"
+        );
+    }
+
+    #[test]
+    fn sched_add_help_explains_the_time_zone_and_dst() {
+        use clap::CommandFactory;
+        let mut command = Cli::command();
+        let add = command
+            .find_subcommand_mut("sched")
+            .and_then(|sched| sched.find_subcommand_mut("add"))
+            .expect("sched add exists");
+        // Collapse line wraps so the check does not depend on terminal width.
+        let help = add
+            .render_long_help()
+            .to_string()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            help.contains("local time zone of the machine running the mistl daemon"),
+            "{help}"
+        );
+        assert!(help.contains("daylight saving time"), "{help}");
+        assert!(help.contains("first occurrence"), "{help}");
+        assert!(help.contains("skip missing times"), "{help}");
     }
 
     #[test]

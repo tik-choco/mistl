@@ -4,6 +4,7 @@ mod config;
 mod llm;
 mod mcp;
 mod mistl_tool;
+mod pending;
 mod process;
 mod prompt;
 mod safety;
@@ -62,6 +63,10 @@ pub struct AgentArgs {
     /// Only expose this MCP namespace or namespace__tool (repeatable)
     #[arg(long, requires = "mcp", value_name = "NAME")]
     mcp_allow: Vec<String>,
+    /// Save requests for recovery in this local workspace (default: off).
+    /// Review saved requests in the TUI with /pending after restart.
+    #[arg(long, conflicts_with_all = ["vm", "list_models"])]
+    persist_requests: bool,
 }
 
 fn parse_tool_mode(s: &str) -> Result<ToolMode, String> {
@@ -109,6 +114,7 @@ async fn run_async(cli: AgentArgs) -> Result<()> {
         safety_api: cli.safety_api.unwrap_or_default(),
         mcp_enabled: cli.mcp,
         mcp_allow: cli.mcp_allow,
+        persist_requests: cli.persist_requests,
         ..defaults
     };
 
@@ -162,10 +168,23 @@ async fn list_models(cfg: config::Config, ws: workspace::Workspace) -> Result<()
 
 async fn headless(cfg: config::Config, ws: workspace::Workspace, prompt: String) -> Result<()> {
     let mut handle = session::spawn(cfg, ws)?;
+    {
+        let mut pending = handle.pending.lock().unwrap();
+        if let Some(summary) = pending.recovery_summary() {
+            eprintln!("[info] {summary}");
+        }
+        pending.stage_turn(&prompt);
+        if let Some(warning) = pending.take_warning() {
+            eprintln!("[warning] {warning}");
+        }
+    }
     handle.commands.send(UserCommand::Send(prompt))?;
     let mut out = std::io::stdout();
     let mut failed = false;
     while let Some(ev) = handle.events.recv().await {
+        if let Some(warning) = handle.pending.lock().unwrap().take_warning() {
+            eprintln!("[warning] {warning}");
+        }
         match ev {
             AgentEvent::TextDelta(t) => {
                 print!("{t}");

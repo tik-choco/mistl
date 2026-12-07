@@ -532,6 +532,50 @@ mod tests {
         assert_eq!(s.skipped, ["dir (symlink)", "leak.txt (symlink)"]);
     }
 
+    /// The bundled example game publishes as it is: named after its parent
+    /// folder, an `index.html` entry, nothing skipped, no COOP/COEP, small,
+    /// every file served with a real type, and nothing that reaches outside
+    /// the site (no absolute URLs, no network APIs).
+    #[test]
+    fn example_game_is_a_self_contained_site() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dir = root.join("examples/lantern-paths/site");
+        assert_eq!(choose_name(&dir, None).unwrap(), "lantern-paths");
+        let s = scan(&dir, site::MAX_SITE_BYTES).unwrap();
+        assert!(s.skipped.is_empty(), "{:?}", s.skipped);
+        assert!(
+            s.files.iter().any(|f| f.rel == DEFAULT_ENTRY),
+            "no {DEFAULT_ENTRY}"
+        );
+        assert!(!auto_coi(&s.files));
+        assert!(s.total <= 64 * 1024, "{} bytes", s.total);
+        for f in &s.files {
+            let served = site::served_type(&f.rel, true);
+            assert_ne!(served.content_type, "application/octet-stream", "{}", f.rel);
+            assert_eq!(served.encoding, None, "{}", f.rel);
+            let text = std::fs::read_to_string(&f.abs).unwrap();
+            // The SVG namespace is an identifier, not a request.
+            let text = text.replace("http://www.w3.org/2000/svg", "");
+            for needle in [
+                "http:",
+                "https:",
+                "//cdn",
+                "src=\"//",
+                "href=\"//",
+                "url(",
+                "@import",
+                "fetch(",
+                "XMLHttpRequest",
+                "WebSocket",
+                "EventSource",
+                "sendBeacon",
+                "importScripts",
+            ] {
+                assert!(!text.contains(needle), "{} contains {needle:?}", f.rel);
+            }
+        }
+    }
+
     #[test]
     fn name_choice() {
         let p = Path::new("/x/my-proj/dist");

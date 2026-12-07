@@ -42,6 +42,7 @@ bytes = "1"
 # (with-seconds) cron expression parsing/evaluation, chrono-based like the
 # timestamps stored elsewhere in this crate.
 cron = "0.12"
+iana-time-zone = "0.1"
 
 # identity / crypto (tc-storage interop: did:key ed25519, AES-256-GCM + PBKDF2)
 ed25519-dalek = { version = "2", features = ["pkcs8", "rand_core"] }

@@ -1,5 +1,11 @@
 //! tc-storage-compatible identity transfer and local replacement backups.
 
+use std::path::{Path, PathBuf};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use ed25519_dalek::pkcs8::DecodePrivateKey;
+
 use super::*;
 use crate::storage::crypto::{EncryptedPayload, decrypt_json_async, encrypt_json};
 
@@ -97,8 +103,15 @@ pub(super) fn import_into(
     force: bool,
     dry_run: bool,
 ) -> Result<Value> {
-    let previous = load_identity_in(dir)?;
-    let previous_did = previous.as_ref().map(Identity::did);
+    // Held throughout, so concurrent imports cannot overwrite one another's
+    // snapshot of the previous identity.
+    let _guard = store::lock();
+    let previous = match store::inspect(dir)? {
+        store::State::Empty => None,
+        store::State::Found(stored, source) => Some((stored, source)),
+        store::State::Unrecoverable => return Err(store::unrecoverable(dir, !dry_run)),
+    };
+    let previous_did = previous.as_ref().map(|(stored, _)| stored.identity.did());
     let changed = previous_did != Some(identity.did());
     if changed && previous.is_some() && !force && !dry_run {
         bail!(
@@ -115,57 +128,64 @@ pub(super) fn import_into(
         return Ok(result);
     }
 
-    let der = identity
-        .signing_key
-        .to_pkcs8_der()
-        .context("encoding PKCS8 key")?;
-    let meta = IdentityMeta {
-        did: identity.did().to_string(),
-        method: "did:key".into(),
-        key_type: "Ed25519".into(),
-        public_key_multibase: identity.did().strip_prefix("did:key:").unwrap().to_string(),
-        created_at: identity.created_at().to_string(),
+    if let Some((stored, source)) = previous {
+        // Recover or migrate first, so the files copied below are the
+        // previous identity. A failure here stops the import.
+        store::repair(dir, &stored, source)?;
+        result["backup_dir"] = json!(backup_previous(dir)?);
+    }
+    store::commit(dir, identity)?;
+    Ok(result)
+}
+
+/// Publish the previous key and metadata as one backup before importing.
+/// The caller holds the store lock.
+fn backup_previous(dir: &Path) -> Result<PathBuf> {
+    let root = dir.join("backup");
+    let backup = root.join(Utc::now().format("%Y%m%dT%H%M%SZ").to_string());
+    crate::statefile::create_private_dir(&root).context("creating identity backup directory")?;
+    if backup
+        .try_exists()
+        .context("checking for an existing identity backup")?
+    {
+        bail!("identity backup already exists; retry the import in one second");
+    }
+
+    // Recovery only reads timestamped directories. An interrupted write leaves
+    // this one outside the set of published backups.
+    let staged = root.join(format!(".{:016x}.tmp", rand::random::<u64>()));
+    let builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = builder;
+        builder.mode(0o700);
+        builder
     };
-    let meta_bytes = serde_json::to_vec_pretty(&meta)?;
-    if previous.is_some() {
-        let backup = dir
-            .join("backup")
-            .join(Utc::now().format("%Y%m%dT%H%M%SZ").to_string());
-        // Never replace a previous backup if two imports land in the same second.
-        crate::statefile::create_private_dir(backup.parent().unwrap())?;
-        let builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        let builder = {
-            use std::os::unix::fs::DirBuilderExt;
-            let mut builder = builder;
-            builder.mode(0o700);
-            builder
-        };
-        match builder.create(&backup) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                bail!("identity backup already exists; retry the import in one second");
-            }
-            Err(e) => return Err(e).context("creating identity backup"),
-        }
-        for name in ["key.pkcs8.b64", "meta.json"] {
+    builder.create(&staged).context("staging identity backup")?;
+    let result = (|| -> Result<()> {
+        for name in [store::KEY, store::META] {
             let bytes =
                 std::fs::read(dir.join(name)).with_context(|| format!("reading old {name}"))?;
-            crate::statefile::write_private(&backup.join(name), &bytes)?;
+            crate::statefile::write_private(&staged.join(name), &bytes)?;
         }
-        result["backup_dir"] = json!(backup);
+        crate::statefile::replace_path(&staged, &backup).context("publishing identity backup")?;
+        store::sync_dir(&root).context("flushing identity backup directory")?;
+        store::sync_dir(dir).context("flushing identity directory")?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&staged);
     }
-    crate::statefile::write_private(
-        &dir.join("key.pkcs8.b64"),
-        BASE64.encode(der.as_bytes()).as_bytes(),
-    )?;
-    crate::statefile::write_private(&dir.join("meta.json"), &meta_bytes)?;
-    Ok(result)
+    result?;
+    Ok(backup)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::store::load_identity_in;
     use super::*;
+    use ed25519_dalek::pkcs8::EncodePrivateKey;
 
     struct TestDir(PathBuf);
 
@@ -285,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn force_creates_exact_backup_and_preserves_profile_and_delegations() {
+    fn force_creates_a_restorable_backup_and_preserves_profile_and_delegations() {
         let dir = TestDir::new();
         let original = for_test();
         let replacement = for_test();
@@ -344,6 +364,12 @@ mod tests {
                 );
             }
         }
+        for name in [store::RECORD, store::KEY, store::META] {
+            std::fs::remove_file(dir.0.join(name)).unwrap();
+        }
+        let recovered = load_identity_in(&dir.0).unwrap().unwrap();
+        assert_eq!(recovered.did(), original.did());
+        assert_eq!(recovered.created_at(), original.created_at());
     }
 
     #[test]

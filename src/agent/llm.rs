@@ -46,21 +46,114 @@ pub struct LlmClient {
     tool_effort_fallbacks: Mutex<HashMap<Option<String>, EffortFallback>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What to send instead of a rejected `reasoning_effort`.
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum EffortFallback {
+    /// Leave the hint out of the request.
     Omit,
-    Disable,
+    /// Send this value explicitly. An unset hint inherits mistl's daemon
+    /// default, which only an explicit value can override.
+    Use(String),
 }
 
 impl EffortFallback {
-    fn apply(self, upstream: &mut UpstreamConfig) {
+    fn apply(&self, upstream: &mut UpstreamConfig) {
         upstream.reasoning_effort = match self {
             Self::Omit => None,
-            Self::Disable => Some("none".into()),
+            Self::Use(value) => Some(value.clone()),
         };
     }
 }
 
+/// Known effort values, weakest first. Used to pick the closest value a model
+/// accepts. This is the single place that orders effort levels.
+const EFFORT_SCALE: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/// Weakest real reasoning level, used when "none" is refused and the error
+/// does not say what is accepted.
+const LOWEST_REASONING_EFFORT: &str = "low";
+
+fn effort_rank(value: &str) -> Option<usize> {
+    EFFORT_SCALE.iter().position(|known| *known == value)
+}
+
+/// Reads the values from a "Supported values are: 'a', 'b', and 'c'" tail.
+fn supported_efforts(message: &str) -> Vec<String> {
+    let Some(start) = message.find("supported values") else {
+        return Vec::new();
+    };
+    let mut values = Vec::new();
+    let mut quote: Option<char> = None;
+    let mut text = String::new();
+    for ch in message[start..].chars() {
+        match quote {
+            Some(open) if ch == open => {
+                let valid = !text.is_empty()
+                    && text
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+                if valid && !values.contains(&text) {
+                    values.push(text.clone());
+                }
+                text.clear();
+                quote = None;
+            }
+            Some(_) => text.push(ch),
+            None if ch == '\'' || ch == '"' => quote = Some(ch),
+            None => {}
+        }
+    }
+    values
+}
+
+/// Picks the accepted value closest to `effort` (the weakest when `effort` is
+/// unset or unknown; ties go to the weaker value).
+fn closest_supported(supported: &[String], effort: Option<&str>) -> Option<String> {
+    let mut ranked: Vec<(usize, &String)> = supported
+        .iter()
+        .filter_map(|value| Some((effort_rank(value)?, value)))
+        .collect();
+    ranked.sort();
+    let target = effort.and_then(effort_rank);
+    let picked = match target {
+        Some(target) => ranked.iter().min_by_key(|(rank, _)| rank.abs_diff(target)),
+        None => ranked.first(),
+    };
+    picked
+        .map(|(_, value)| (*value).clone())
+        .or_else(|| supported.first().cloned())
+}
+
+/// Whether the message names "none" as a value, and whether it refuses it
+/// ("does not support 'none'") rather than asking for it ("set it to 'none'").
+fn none_mentions(message: &str) -> (bool, bool) {
+    const NAMES: [&str; 4] = ["'none'", "\"none\"", "to none", "=none"];
+    const REFUSALS: [&str; 8] = [
+        "not support",
+        "unsupported",
+        "not allow",
+        "not accept",
+        "not valid",
+        "not a valid",
+        "invalid",
+        "cannot be",
+    ];
+    let mut mentioned = false;
+    let mut refused = false;
+    for name in NAMES {
+        for (index, _) in message.match_indices(name) {
+            mentioned = true;
+            let before: String = message[..index].chars().rev().take(40).collect();
+            let before: String = before.chars().rev().collect();
+            refused |= REFUSALS.iter().any(|phrase| before.contains(phrase));
+        }
+    }
+    (mentioned, refused)
+}
+
+/// Decides how to retry after the upstream rejected `reasoning_effort`.
+/// `effort` is what was sent: unset (daemon default applies), "none", or a
+/// level. Returns `None` when a retry cannot help.
 fn reasoning_effort_fallback(err: &anyhow::Error, effort: Option<&str>) -> Option<EffortFallback> {
     let error = err.downcast_ref::<UpstreamHttpError>()?;
     if error.status != 400 {
@@ -81,21 +174,31 @@ fn reasoning_effort_fallback(err: &anyhow::Error, effort: Option<&str>) -> Optio
     if param != Some("reasoning_effort") && !message.contains("reasoning_effort") {
         return None;
     }
-    // An omitted hint can inherit mistl's daemon default. An explicit "none"
-    // also handles providers that require it when using function tools.
-    let suggests_none = message.contains("'none'")
-        || message.contains("\"none\"")
-        || message.contains("to none")
-        || message.contains("=none");
-    let fallback = if effort.is_none() || suggests_none {
-        EffortFallback::Disable
-    } else {
-        EffortFallback::Omit
-    };
-    match (fallback, effort) {
-        (EffortFallback::Disable, Some("none")) => None,
-        _ => Some(fallback),
+    // "X is unsupported, use one of Y": trust the list the upstream gave.
+    let supported = supported_efforts(&message);
+    if !supported.is_empty() {
+        let picked = closest_supported(&supported, effort)?;
+        // Already an accepted value: another attempt would fail the same way.
+        return (Some(picked.as_str()) != effort).then_some(EffortFallback::Use(picked));
     }
+    let (mentions_none, refuses_none) = none_mentions(&message);
+    if refuses_none {
+        // "none" is not accepted and no list says what is. An unset hint may be
+        // the daemon default, which only an explicit value overrides.
+        return Some(match effort {
+            None | Some("none") => EffortFallback::Use(LOWEST_REASONING_EFFORT.into()),
+            Some(_) => EffortFallback::Omit,
+        });
+    }
+    if mentions_none {
+        // Providers that require "none" when function tools are used.
+        return (effort != Some("none")).then(|| EffortFallback::Use("none".into()));
+    }
+    // An omitted hint can inherit mistl's daemon default; turn it off.
+    Some(match effort {
+        None => EffortFallback::Use("none".into()),
+        Some(_) => EffortFallback::Omit,
+    })
 }
 
 impl LlmClient {
@@ -168,11 +271,11 @@ impl LlmClient {
                 .lock()
                 .expect("agent tool effort lock")
                 .get(&upstream.model)
-                .copied()
+                .cloned()
         } else {
             None
         };
-        if let Some(fallback) = fallback {
+        if let Some(fallback) = &fallback {
             fallback.apply(&mut upstream);
         }
         let result = Self::request(&upstream, &messages, &options, on_delta, cancel).await;
@@ -182,12 +285,16 @@ impl LlmClient {
             && let Some(fallback) =
                 reasoning_effort_fallback(error, upstream.reasoning_effort.as_deref())
         {
+            let model = upstream.model.clone();
+            fallback.apply(&mut upstream);
+            // One retry. Remember the fallback only once it has worked, so a
+            // failed retry does not change later requests for this model.
+            let output = Self::request(&upstream, &messages, &options, on_delta, cancel).await?;
             self.tool_effort_fallbacks
                 .lock()
                 .expect("agent tool effort lock")
-                .insert(upstream.model.clone(), fallback);
-            fallback.apply(&mut upstream);
-            Self::request(&upstream, &messages, &options, on_delta, cancel).await?
+                .insert(model, fallback);
+            output
         } else {
             result?
         };
@@ -467,7 +574,7 @@ mod tests {
             (
                 400,
                 r#"{"error":{"message":"set reasoning_effort to 'none'"}}"#,
-                Some(EffortFallback::Disable),
+                Some(EffortFallback::Use("none".into())),
             ),
             (
                 400,
@@ -492,6 +599,190 @@ mod tests {
             reasoning_effort_fallback(&anyhow!("reasoning_effort"), Some("high")),
             None
         );
+    }
+
+    const NONE_UNSUPPORTED: &str = "Unsupported value: 'reasoning_effort' does not support 'none' with this model. Supported values are: 'low', 'medium', 'high', and 'xhigh'.";
+
+    fn none_unsupported_body() -> Value {
+        json!({"error":{
+            "message": NONE_UNSUPPORTED,
+            "type": "invalid_request_error",
+            "param": "reasoning_effort",
+            "code": "unsupported_value",
+        }})
+    }
+
+    fn effort_of(request: &(String, Value)) -> Option<&str> {
+        request.1["reasoning_effort"].as_str()
+    }
+
+    fn cached_fallbacks(client: &LlmClient) -> usize {
+        client.tool_effort_fallbacks.lock().unwrap().len()
+    }
+
+    #[tokio::test]
+    async fn successful_completion_uses_no_effort_fallback() {
+        let success = json!({"choices":[{"message":{"content":"ok"}}]});
+        let (url, requests) = endpoints(vec![("200 OK", success)]).await;
+        let mut client = LlmClient::new(&Config {
+            reasoning_effort: Some("high".into()),
+            ..Config::default()
+        });
+        client.set_base_url(url);
+        let mut text = String::new();
+        let output = client
+            .complete(
+                &[Message::user("test")],
+                &test_tools(),
+                &mut |delta| text.push_str(delta),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(output.content, "ok");
+        assert_eq!(text, "ok");
+        let requests = requests.await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(effort_of(&requests[0]), Some("high"));
+        assert_eq!(cached_fallbacks(&client), 0);
+    }
+
+    #[tokio::test]
+    async fn unsupported_none_retries_once_with_a_supported_value() {
+        for initial in [Some("none"), None] {
+            let success = json!({"choices":[{"message":{"content":"ok"}}]});
+            let (url, requests) = endpoints(vec![
+                ("400 Bad Request", none_unsupported_body()),
+                ("200 OK", success.clone()),
+                ("200 OK", success),
+            ])
+            .await;
+            let mut client = LlmClient::new(&Config {
+                reasoning_effort: initial.map(str::to_string),
+                ..Config::default()
+            });
+            client.set_base_url(url);
+            let tools = test_tools();
+            for _ in 0..2 {
+                let output = client
+                    .complete(
+                        &[Message::user("test")],
+                        &tools,
+                        &mut |_| {},
+                        &CancellationToken::new(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(output.content, "ok");
+            }
+            let requests = requests.await.unwrap();
+            // One rejected request, one retry, then the remembered value.
+            assert_eq!(requests.len(), 3);
+            assert_eq!(effort_of(&requests[0]), initial);
+            assert_eq!(effort_of(&requests[1]), Some("low"));
+            assert_eq!(effort_of(&requests[2]), Some("low"));
+            assert_eq!(cached_fallbacks(&client), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_retry_is_not_remembered() {
+        let success = json!({"choices":[{"message":{"content":"ok"}}]});
+        let (url, requests) = endpoints(vec![
+            ("400 Bad Request", none_unsupported_body()),
+            ("400 Bad Request", json!({"error":{"message":"still failing"}})),
+            ("200 OK", success),
+        ])
+        .await;
+        let mut client = LlmClient::new(&Config {
+            reasoning_effort: Some("none".into()),
+            ..Config::default()
+        });
+        client.set_base_url(url);
+        let tools = test_tools();
+        let error = client
+            .complete(
+                &[Message::user("test")],
+                &tools,
+                &mut |_| {},
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<UpstreamHttpError>().unwrap().status,
+            400
+        );
+        assert_eq!(cached_fallbacks(&client), 0);
+        client
+            .complete(
+                &[Message::user("test")],
+                &tools,
+                &mut |_| {},
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let requests = requests.await.unwrap();
+        assert_eq!(effort_of(&requests[0]), Some("none"));
+        assert_eq!(effort_of(&requests[1]), Some("low"));
+        // The next request goes out with the original hint again.
+        assert_eq!(effort_of(&requests[2]), Some("none"));
+        assert_eq!(cached_fallbacks(&client), 0);
+    }
+
+    #[test]
+    fn reasoning_effort_fallback_reads_the_supported_values() {
+        let use_ = |value: &str| Some(EffortFallback::Use(value.into()));
+        for (effort, message, expected) in [
+            // This morning's error: "none" is refused, an unset hint may be "none".
+            (Some("none"), NONE_UNSUPPORTED, use_("low")),
+            (None, NONE_UNSUPPORTED, use_("low")),
+            (Some("high"), NONE_UNSUPPORTED, None),
+            // The closest accepted value wins; ties go to the weaker one.
+            (
+                Some("high"),
+                "reasoning_effort: supported values are 'minimal' and 'medium'",
+                use_("medium"),
+            ),
+            (
+                Some("max"),
+                "reasoning_effort: supported values are: 'low', 'medium', 'high', 'xhigh'",
+                use_("xhigh"),
+            ),
+            (
+                Some("minimal"),
+                "reasoning_effort: supported values are: 'low', 'high'",
+                use_("low"),
+            ),
+            // Without a list, a refusal of "none" is not a request for "none".
+            (
+                Some("none"),
+                "reasoning_effort does not support 'none'",
+                use_("low"),
+            ),
+            (None, "reasoning_effort does not support 'none'", use_("low")),
+            (
+                Some("high"),
+                "reasoning_effort does not support 'none'",
+                Some(EffortFallback::Omit),
+            ),
+            // A request for "none" still means "none"; sending it again cannot help.
+            (None, "reasoning_effort must be 'none' with tools", use_("none")),
+            (Some("none"), "reasoning_effort must be 'none' with tools", None),
+        ] {
+            let error = anyhow::Error::new(UpstreamHttpError {
+                label: "test",
+                status: 400,
+                detail: json!({"error":{"param":"reasoning_effort","message":message}})
+                    .to_string(),
+            });
+            assert_eq!(
+                reasoning_effort_fallback(&error, effort),
+                expected,
+                "{effort:?}: {message}"
+            );
+        }
     }
 
     #[tokio::test]

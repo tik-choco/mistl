@@ -1,12 +1,22 @@
 //! Schedule expression parsing and next-fire computation. Pure, offline,
 //! ported from tc-sched's `normalize.go`. Everything here is deterministic
-//! given a `DateTime<Local>` "now" -- no filesystem, no network -- so it's
-//! fully covered by the inline unit tests without a daemon.
+//! given a zoned "now" (in production a `DateTime<Local>`: expressions are
+//! read in the local time zone of the machine running mistl) -- no
+//! filesystem, no network -- so it's fully covered by the inline unit tests
+//! without a daemon. The computation is generic over the time zone so the
+//! tests can pin a zone with known DST transitions instead of depending on
+//! the zone of the machine running them.
+//!
+//! DST: a wall-clock time that occurs twice (clocks go back) fires at its
+//! first occurrence. For the `@every ... HH:MM` forms, a wall-clock time that
+//! does not exist (clocks go forward) fires at the first valid minute after
+//! it. Calendar steps ("the next day", "the next week") are taken on the
+//! local date, so the time of day does not drift across a DST change.
 
 use std::str::FromStr;
 
 use anyhow::{Context, Result, bail};
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone, Weekday};
+use chrono::{DateTime, Datelike, Days, Duration, NaiveDate, TimeZone, Weekday};
 
 /// A parsed schedule expression, ready to compute successive fire times
 /// from. See `parse` for the accepted syntax.
@@ -14,18 +24,14 @@ pub(crate) enum Schedule {
     /// `@every Xw <dow> HH:MM`: every X weeks on a given weekday at a fixed
     /// time of day.
     WeeklyOnDow {
-        weeks: i64,
+        days: Days,
         dow: Weekday,
         hour: u32,
         minute: u32,
     },
-    /// `@every Xw HH:MM` / `@every Xd HH:MM`: a plain interval snapped to a
+    /// `@every Xw HH:MM` / `@every Xd HH:MM`: a calendar interval at a
     /// fixed time of day.
-    IntervalAtTime {
-        interval: Duration,
-        hour: u32,
-        minute: u32,
-    },
+    IntervalAtTime { days: Days, hour: u32, minute: u32 },
     /// `@every Xw`, `@every Xd`, `@every XwYd`, or `@every <go-duration>`:
     /// a plain fixed interval from "now".
     Interval(Duration),
@@ -36,25 +42,32 @@ pub(crate) enum Schedule {
 }
 
 impl Schedule {
-    /// Next fire time strictly after `t`, or `None` if the underlying cron
-    /// expression has no more occurrences (the `cron` crate's iterator can
-    /// exhaust itself for expressions like an unreachable Feb 30 -- our own
-    /// interval variants always return `Some`).
-    pub(crate) fn next_after(&self, t: DateTime<Local>) -> Option<DateTime<Local>> {
+    /// Next fire time after `t`, or `None` if there is no future occurrence
+    /// within the supported date range.
+    pub(crate) fn next_after<Tz: TimeZone>(&self, t: DateTime<Tz>) -> Option<DateTime<Tz>> {
         match self {
             Schedule::WeeklyOnDow {
-                weeks,
+                days,
                 dow,
                 hour,
                 minute,
-            } => next_after_weekly_on_dow(t, *weeks, *dow, *hour, *minute),
-            Schedule::IntervalAtTime {
-                interval,
-                hour,
-                minute,
-            } => next_after_interval_at_time(t, *interval, *hour, *minute),
-            Schedule::Interval(interval) => Some(t + *interval),
-            Schedule::Cron(schedule) => schedule.after(&t).next(),
+            } => next_after_weekly_on_dow(t, *days, *dow, *hour, *minute),
+            Schedule::IntervalAtTime { days, hour, minute } => {
+                let date = t.date_naive().checked_add_days(*days)?;
+                next_at(t, date, *hour, *minute, Days::new(1))
+            }
+            Schedule::Interval(interval) => t.checked_add_signed(*interval),
+            Schedule::Cron(schedule) => {
+                let zone = t.timezone();
+                // Search cron fields on a continuous wall clock, then resolve
+                // each match in the schedule's zone. The cron iterator skips
+                // ambiguous times when it resolves them itself.
+                schedule.after(&t.naive_local().and_utc()).find_map(|wall| {
+                    zone.from_local_datetime(&wall.naive_utc())
+                        .earliest()
+                        .filter(|next| next > &t)
+                })
+            }
         }
     }
 }
@@ -159,22 +172,24 @@ fn parse_every(rest: &str) -> Result<Schedule> {
     let parts: Vec<&str> = rest.split_whitespace().collect();
     match parts.len() {
         3 => {
-            let weeks = parse_weeks_only(parts[0]).with_context(|| {
-                format!("expected a week interval like \"2w\", got {:?}", parts[0])
-            })?;
+            let days = parse_weeks_only(parts[0])
+                .and_then(|weeks| weeks.checked_mul(7))
+                .with_context(|| {
+                    format!("expected a week interval like \"2w\", got {:?}", parts[0])
+                })?;
             let dow = parse_dow(parts[1])
                 .with_context(|| format!("expected a weekday (sun..sat), got {:?}", parts[1]))?;
             let (hour, minute) = parse_hhmm(parts[2])
                 .with_context(|| format!("expected a time like \"21:00\", got {:?}", parts[2]))?;
             Ok(Schedule::WeeklyOnDow {
-                weeks,
+                days: Days::new(days as u64),
                 dow,
                 hour,
                 minute,
             })
         }
         2 => {
-            let (weeks, days) = parse_week_day(parts[0]).with_context(|| {
+            let days = parse_week_day(parts[0]).with_context(|| {
                 format!(
                     "expected an interval like \"2w\" or \"3d\", got {:?}",
                     parts[0]
@@ -183,14 +198,15 @@ fn parse_every(rest: &str) -> Result<Schedule> {
             let (hour, minute) = parse_hhmm(parts[1])
                 .with_context(|| format!("expected a time like \"21:00\", got {:?}", parts[1]))?;
             Ok(Schedule::IntervalAtTime {
-                interval: Duration::days(weeks * 7 + days),
+                days: Days::new(days as u64),
                 hour,
                 minute,
             })
         }
         1 => {
-            if let Some((weeks, days)) = parse_week_day(parts[0]) {
-                return Ok(Schedule::Interval(Duration::days(weeks * 7 + days)));
+            if let Some(days) = parse_week_day(parts[0]) {
+                let interval = Duration::try_days(days).context("@every interval is too large")?;
+                return Ok(Schedule::Interval(interval));
             }
             if let Some((h, m, s)) = parse_hms(parts[0]) {
                 let interval = Duration::hours(h) + Duration::minutes(m) + Duration::seconds(s);
@@ -249,7 +265,7 @@ fn parse_weeks_only(s: &str) -> Option<i64> {
 /// (and the interval half of `@every Xw HH:MM` / `@every Xd HH:MM`). Units
 /// outside `{w, d}` (or a repeated unit) are rejected so this doesn't
 /// accidentally accept an h/m/s go-duration too.
-fn parse_week_day(s: &str) -> Option<(i64, i64)> {
+fn parse_week_day(s: &str) -> Option<i64> {
     let pairs = parse_unit_pairs(s)?;
     let mut weeks = 0i64;
     let mut days = 0i64;
@@ -268,7 +284,7 @@ fn parse_week_day(s: &str) -> Option<(i64, i64)> {
             _ => return None,
         }
     }
-    Some((weeks, days))
+    weeks.checked_mul(7)?.checked_add(days)
 }
 
 /// Go-style duration (`h`/`m`/`s` components, e.g. `"1h30m"`, `"45s"`).
@@ -331,70 +347,122 @@ fn parse_hhmm(s: &str) -> Option<(u32, u32)> {
     Some((hour, minute))
 }
 
-/// `date` at `hour:minute:00` in the local timezone. Ambiguous times (DST
-/// fall-back) resolve to the earlier occurrence; a nonexistent time
-/// (DST spring-forward) is nudged forward minute by minute (bounded, since
-/// the gap is at most a couple of hours in practice) rather than silently
-/// dropping the fire.
-fn local_at(date: NaiveDate, hour: u32, minute: u32) -> Option<DateTime<Local>> {
-    for bump in 0..180 {
-        let total_minutes = hour * 60 + minute + bump;
-        let (h, m) = (total_minutes / 60, total_minutes % 60);
-        if h > 23 {
-            break;
-        }
-        match Local.with_ymd_and_hms(date.year(), date.month(), date.day(), h, m, 0) {
-            chrono::LocalResult::Single(dt) => return Some(dt),
-            chrono::LocalResult::Ambiguous(dt, _) => return Some(dt),
-            chrono::LocalResult::None => continue,
-        }
-    }
-    None
-}
-
 /// Port of tc-sched's next-time algorithm for `@every Xw <dow> HH:MM`:
-/// `min_time = t + X*7 days`; candidate = that date at `HH:MM`; advance to
-/// the target weekday; if candidate is still `<= t`, add another week.
-fn next_after_weekly_on_dow(
-    t: DateTime<Local>,
-    weeks: i64,
+/// advance by X weeks on the calendar, then find the target weekday.
+fn next_after_weekly_on_dow<Tz: TimeZone>(
+    t: DateTime<Tz>,
+    days: Days,
     dow: Weekday,
     hour: u32,
     minute: u32,
-) -> Option<DateTime<Local>> {
-    let min_time = t + Duration::days(weeks * 7);
-    let mut candidate = local_at(min_time.date_naive(), hour, minute)?;
+) -> Option<DateTime<Tz>> {
+    let min_date = t.date_naive().checked_add_days(days)?;
     let advance = (dow.num_days_from_monday() as i64
-        - candidate.weekday().num_days_from_monday() as i64)
+        - min_date.weekday().num_days_from_monday() as i64)
         .rem_euclid(7);
-    candidate += Duration::days(advance);
-    if candidate <= t {
-        candidate += Duration::days(7);
-    }
-    Some(candidate)
+    let date = min_date.checked_add_days(Days::new(advance as u64))?;
+    next_at(t, date, hour, minute, Days::new(7))
 }
 
-/// Port of tc-sched's next-time algorithm for `@every Xw HH:MM` /
-/// `@every Xd HH:MM`: `base = t + interval`; `next` = base's date at
-/// `HH:MM`; if `next <= t`, add 24h.
-fn next_after_interval_at_time(
-    t: DateTime<Local>,
-    interval: Duration,
+/// Resolve the wall time, advancing to the first valid minute of any gap.
+/// If the result has already passed, move to the next eligible date.
+fn next_at<Tz: TimeZone>(
+    t: DateTime<Tz>,
+    mut date: NaiveDate,
     hour: u32,
     minute: u32,
-) -> Option<DateTime<Local>> {
-    let base = t + interval;
-    let mut next = local_at(base.date_naive(), hour, minute)?;
-    if next <= t {
-        next += Duration::hours(24);
+    step: Days,
+) -> Option<DateTime<Tz>> {
+    let zone = t.timezone();
+    loop {
+        let wall_time = date.and_hms_opt(hour, minute, 0)?;
+        // Chrono offsets are strictly within ±24 hours. The bound allows
+        // a forward jump to cross midnight or even skip a calendar date.
+        let next = (0..=48 * 60)
+            .map_while(|minutes| wall_time.checked_add_signed(Duration::minutes(minutes)))
+            .find_map(|wall| zone.from_local_datetime(&wall).earliest())?;
+        if next > t {
+            return Some(next);
+        }
+        date = date.checked_add_days(step)?;
     }
-    Some(next)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Timelike;
+    use chrono::{FixedOffset, Local, LocalResult, NaiveDateTime, Timelike};
+
+    /// A zone with known DST transitions, so the DST tests do not depend on
+    /// the zone (or tzdata) of the machine running them. UTC-5 in winter,
+    /// UTC-4 in summer; in 2026, clocks go forward on Sunday 8 March at
+    /// 02:00 (02:00-02:59 does not exist) and back on Sunday 1 November at
+    /// 02:00 (01:00-01:59 happens twice).
+    #[derive(Clone, Copy, Debug)]
+    struct UsLike2026;
+
+    fn winter() -> FixedOffset {
+        FixedOffset::west_opt(5 * 3600).unwrap()
+    }
+
+    fn summer() -> FixedOffset {
+        FixedOffset::west_opt(4 * 3600).unwrap()
+    }
+
+    fn naive(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(y, mo, d)
+            .unwrap()
+            .and_hms_opt(h, mi, 0)
+            .unwrap()
+    }
+
+    impl TimeZone for UsLike2026 {
+        type Offset = FixedOffset;
+
+        fn from_offset(_offset: &FixedOffset) -> Self {
+            UsLike2026
+        }
+
+        fn offset_from_local_date(&self, local: &NaiveDate) -> LocalResult<FixedOffset> {
+            self.offset_from_local_datetime(&local.and_hms_opt(12, 0, 0).unwrap())
+        }
+
+        fn offset_from_local_datetime(&self, local: &NaiveDateTime) -> LocalResult<FixedOffset> {
+            if *local < naive(2026, 3, 8, 2, 0) || *local >= naive(2026, 11, 1, 2, 0) {
+                LocalResult::Single(winter())
+            } else if *local < naive(2026, 3, 8, 3, 0) {
+                LocalResult::None
+            } else if *local < naive(2026, 11, 1, 1, 0) {
+                LocalResult::Single(summer())
+            } else {
+                LocalResult::Ambiguous(summer(), winter())
+            }
+        }
+
+        fn offset_from_utc_date(&self, utc: &NaiveDate) -> FixedOffset {
+            self.offset_from_utc_datetime(&utc.and_hms_opt(12, 0, 0).unwrap())
+        }
+
+        fn offset_from_utc_datetime(&self, utc: &NaiveDateTime) -> FixedOffset {
+            if *utc >= naive(2026, 3, 8, 7, 0) && *utc < naive(2026, 11, 1, 6, 0) {
+                summer()
+            } else {
+                winter()
+            }
+        }
+    }
+
+    /// A time in `UsLike2026` that exists exactly once.
+    fn z(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<UsLike2026> {
+        UsLike2026
+            .with_ymd_and_hms(y, mo, d, h, mi, 0)
+            .single()
+            .expect("unambiguous test time")
+    }
+
+    fn offset_secs(t: &DateTime<UsLike2026>) -> i32 {
+        t.offset().local_minus_utc()
+    }
 
     fn local(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Local> {
         Local
@@ -581,5 +649,147 @@ mod tests {
         assert!(parse("@every 2w Sun 25:99").is_err());
         assert!(parse("not a cron expression at all").is_err());
         assert!(parse("* * * * * * * *").is_err());
+    }
+
+    // -- time zone / DST --------------------------------------------------
+
+    #[test]
+    fn expressions_are_read_in_the_zone_of_now() {
+        // The same expression fires at 09:00 *wall-clock* in whichever zone
+        // "now" carries: 09:00 at UTC-5 is 14:00 UTC, 09:00 at +09:00 is
+        // 00:00 UTC.
+        let sched = parse("0 9 * * *").unwrap();
+        let new_york = FixedOffset::west_opt(5 * 3600).unwrap();
+        let tokyo = FixedOffset::east_opt(9 * 3600).unwrap();
+        let t_ny = new_york.with_ymd_and_hms(2026, 1, 10, 8, 0, 0).unwrap();
+        let t_tokyo = tokyo.with_ymd_and_hms(2026, 1, 10, 8, 0, 0).unwrap();
+        assert_eq!(
+            sched.next_after(t_ny).unwrap().naive_utc(),
+            naive(2026, 1, 10, 14, 0)
+        );
+        assert_eq!(
+            sched.next_after(t_tokyo).unwrap().naive_utc(),
+            naive(2026, 1, 10, 0, 0)
+        );
+    }
+
+    #[test]
+    fn utc_now_reads_expressions_as_utc() {
+        use chrono::Utc;
+        let t = Utc.with_ymd_and_hms(2026, 7, 10, 12, 0, 0).unwrap();
+        let next = parse("@daily").unwrap().next_after(t).unwrap();
+        assert_eq!(next, Utc.with_ymd_and_hms(2026, 7, 11, 0, 0, 0).unwrap());
+    }
+
+    #[test]
+    fn spring_forward_gap_fires_at_the_first_valid_minute() {
+        // 02:30 does not exist on 2026-03-08; the run happens at 03:00 (the
+        // first minute after the gap) instead of being dropped.
+        let sched = parse("@every 0d 02:30").unwrap();
+        let t = z(2026, 3, 8, 0, 30);
+        let next = sched.next_after(t).unwrap();
+        assert_eq!(next, z(2026, 3, 8, 3, 0));
+        assert_eq!(offset_secs(&next), -4 * 3600);
+        // The next day is back to the requested 02:30 (a time that exists).
+        assert_eq!(sched.next_after(next).unwrap(), z(2026, 3, 9, 2, 30));
+    }
+
+    #[test]
+    fn fall_back_ambiguous_time_fires_at_the_first_occurrence_only() {
+        // 01:30 happens twice on 2026-11-01 (UTC-4, then UTC-5); the run is
+        // at the first one, and the repeat does not fire a second time.
+        let sched = parse("@every 0d 01:30").unwrap();
+        let t = z(2026, 11, 1, 0, 0);
+        let next = sched.next_after(t).unwrap();
+        assert_eq!(next.naive_utc(), naive(2026, 11, 1, 5, 30));
+        assert_eq!(offset_secs(&next), -4 * 3600);
+        let after = sched.next_after(next).unwrap();
+        assert_eq!(after, z(2026, 11, 2, 1, 30));
+        assert_eq!(offset_secs(&after), -5 * 3600);
+    }
+
+    #[test]
+    fn next_day_keeps_the_time_of_day_across_a_dst_change() {
+        // 09:00 on the day clocks go forward is 09:00 local, not 09:00 plus
+        // 24 elapsed hours (which would be 10:00).
+        let sched = parse("@every 0d 09:00").unwrap();
+        let spring = sched.next_after(z(2026, 3, 7, 10, 0)).unwrap();
+        assert_eq!(spring, z(2026, 3, 8, 9, 0));
+        assert_eq!(spring.hour(), 9);
+        // Same when clocks go back (a 25-hour day).
+        let fall = sched.next_after(z(2026, 10, 31, 10, 0)).unwrap();
+        assert_eq!(fall, z(2026, 11, 1, 9, 0));
+        assert_eq!(fall.hour(), 9);
+    }
+
+    #[test]
+    fn timed_intervals_apply_the_base_step_on_the_local_calendar() {
+        let sched = parse("@every 1d 09:00").unwrap();
+        assert_eq!(
+            sched.next_after(z(2026, 3, 7, 23, 30)),
+            Some(z(2026, 3, 8, 9, 0))
+        );
+        assert_eq!(
+            sched.next_after(z(2026, 11, 1, 0, 30)),
+            Some(z(2026, 11, 2, 9, 0))
+        );
+    }
+
+    #[test]
+    fn weekly_on_dow_keeps_the_time_of_day_across_a_dst_change() {
+        let sched = parse("@every 0w Sun 21:00").unwrap();
+        // Friday 2026-03-06 -> Sunday 2026-03-08 (clocks go forward that day).
+        let spring = sched.next_after(z(2026, 3, 6, 12, 0)).unwrap();
+        assert_eq!(spring, z(2026, 3, 8, 21, 0));
+        assert_eq!(spring.hour(), 21);
+        // Friday 2026-10-30 -> Sunday 2026-11-01 (clocks go back that day).
+        let fall = sched.next_after(z(2026, 10, 30, 12, 0)).unwrap();
+        assert_eq!(fall, z(2026, 11, 1, 21, 0));
+        assert_eq!(fall.hour(), 21);
+        // A week later, from just after the Sunday run, is still 21:00.
+        let following = sched.next_after(fall).unwrap();
+        assert_eq!(following, z(2026, 11, 8, 21, 0));
+    }
+
+    #[test]
+    fn plain_intervals_count_elapsed_time_across_a_dst_change() {
+        // `@every 1d` is 24 elapsed hours, not "the same wall-clock time
+        // tomorrow": across the spring-forward day the wall clock moves by
+        // 25 hours.
+        let t = z(2026, 3, 7, 10, 0);
+        let next = parse("@every 1d").unwrap().next_after(t.clone()).unwrap();
+        assert_eq!(next.clone() - t, Duration::hours(24));
+        assert_eq!(next, z(2026, 3, 8, 11, 0));
+    }
+
+    #[test]
+    fn cron_time_of_day_is_wall_clock_across_a_dst_change() {
+        let sched = parse("0 9 * * *").unwrap();
+        let spring = sched.next_after(z(2026, 3, 7, 10, 0)).unwrap();
+        assert_eq!(spring, z(2026, 3, 8, 9, 0));
+        let fall = sched.next_after(z(2026, 10, 31, 10, 0)).unwrap();
+        assert_eq!(fall, z(2026, 11, 1, 9, 0));
+    }
+
+    #[test]
+    fn cron_skips_missing_times_and_uses_only_the_first_repeated_time() {
+        let sched = parse("30 1,2 * * *").unwrap();
+        let spring = sched.next_after(z(2026, 3, 8, 0, 0)).unwrap();
+        assert_eq!(spring, z(2026, 3, 8, 1, 30));
+        assert_eq!(sched.next_after(spring), Some(z(2026, 3, 9, 1, 30)));
+
+        let fall = sched.next_after(z(2026, 11, 1, 0, 0)).unwrap();
+        assert_eq!(fall.naive_utc(), naive(2026, 11, 1, 5, 30));
+        assert_eq!(sched.next_after(fall), Some(z(2026, 11, 1, 2, 30)));
+        let second_hour = UsLike2026.from_utc_datetime(&naive(2026, 11, 1, 6, 0));
+        assert_eq!(sched.next_after(second_hour), Some(z(2026, 11, 1, 2, 30)));
+    }
+
+    #[test]
+    fn hourly_shortcut_fires_once_in_the_repeated_hour() {
+        let sched = parse("@hourly").unwrap();
+        let first = sched.next_after(z(2026, 11, 1, 0, 30)).unwrap();
+        assert_eq!(first.naive_utc(), naive(2026, 11, 1, 5, 0));
+        assert_eq!(sched.next_after(first), Some(z(2026, 11, 1, 2, 0)));
     }
 }

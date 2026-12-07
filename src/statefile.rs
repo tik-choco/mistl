@@ -135,7 +135,7 @@ fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        replace_file(&temp, path)?;
+        replace_path(&temp, path)?;
         #[cfg(unix)]
         std::fs::File::open(parent)?.sync_all()?;
         Ok(())
@@ -145,8 +145,11 @@ fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
     }
     result
 }
+
+/// Move a staged file or directory into place on the same filesystem.
+/// Callers flush the containing directory on Unix to make the move durable.
 #[cfg(windows)]
-fn replace_file(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn replace_path(from: &Path, to: &Path) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
@@ -171,7 +174,7 @@ fn replace_file(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 #[cfg(not(windows))]
-fn replace_file(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn replace_path(from: &Path, to: &Path) -> Result<()> {
     Ok(std::fs::rename(from, to)?)
 }
 

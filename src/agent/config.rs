@@ -32,6 +32,8 @@ pub struct Config {
     pub mcp_enabled: bool,
     /// Exact namespace or public tool names; empty means all granted tools.
     pub mcp_allow: Vec<String>,
+    /// Opt in to local, workspace-scoped request recovery.
+    pub persist_requests: bool,
 }
 
 impl Default for Config {
@@ -50,6 +52,7 @@ impl Default for Config {
             safety_api: SafetyApi::Auto,
             mcp_enabled: false,
             mcp_allow: Vec::new(),
+            persist_requests: false,
         }
     }
 }

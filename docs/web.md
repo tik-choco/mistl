@@ -69,11 +69,15 @@ Open the site URL in a browser on a machine with mistl running and the network o
 (`mistl network on`).
 
 1. The first time, mistl asks peers for the site's signed record.
-2. A confirmation page shows the site name, the publisher's DID, the size and the date.
-   Choose **Open this site**. Optionally, trust the publisher so that their other sites
-   open without asking.
+2. A confirmation page (**Open this site?**) shows the site name, the publisher's DID,
+   the size and the date. Choose **Trust and open**. Optionally, tick **Always trust
+   this publisher** so that their other sites open without asking.
 3. mistl downloads and pins every file, showing progress. Then the site opens. After that
    it works offline.
+
+The port in a shared URL is the publisher's gateway port. If yours differs
+(`mistl web status`), run `mistl web open <URL>`, which opens the site on your own
+gateway.
 
 Updates by the same publisher install in the background. Each update switches over only
 once it is complete.
@@ -100,6 +104,15 @@ mistl web status                 # gateway address, network, room
 ```
 
 `http://localhost:6490/` lists the installed sites.
+
+### Try the whole flow
+
+[`examples/lantern-paths`](../examples/lantern-paths/README.md) is a small game to
+publish. [Web Hosting playtest](web-playtest.md) walks through the whole flow on
+separate PCs: publish, first play, the publisher going offline, a second player
+getting the game from the first, and an offline return visit. It also lists what
+to record, and covers the automated single-machine check
+(`scripts/test-web-host-e2e.mjs`).
 
 ## Security model
 

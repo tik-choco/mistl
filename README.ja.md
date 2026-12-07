@@ -22,6 +22,12 @@ Web ダッシュボードか CLI から操作する。
 Windows 版は単体で動く `mistl.exe` ひとつ。画面キャプチャ、H264 エンコード、
 C ランタイムを内蔵しており、DLL、インストーラ、外部ツールは不要。
 
+## 15分で試せること
+
+架空のメモ3件を自分の PC に保存し、自分のモデル接続先を使って Agent で要約します。
+MISTL を再起動したあと、メモと要約を取り出せます。
+[初回ガイド](docs/first-run.ja.md)で、各コマンドと実行結果を確認できます。
+
 ## 特徴
 
 |  |  |
@@ -77,6 +83,7 @@ $ mistl agent                           # terminal AI agent
 | トピック | |
 | --- | --- |
 | [CLI リファレンス](docs/cli.md) | 全コマンド、VRChat リレー、チャットリレー、エスクロー、エージェント |
+| [予約ジョブ](docs/cli.md#scheduled-jobs) | cron、予約のタイムゾーン、次回実行時刻の確認 |
 | [Web サイトとゲーム](docs/web.md) | `mistl upload`、localhost での利用、セキュリティモデル |
 | [設定](docs/configuration.md) | `config.toml` のキーとデータの保存場所 |
 | [AI 設定](docs/ai-config.md) | プロバイダ、ルーム、ローカル API |
