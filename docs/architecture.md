@@ -1,5 +1,41 @@
 # Architecture
 
+## Scope
+
+MISTL is a general-purpose daemon. It owns capabilities that many applications
+share; applications own what they do with them.
+
+| MISTL | Applications built on MISTL |
+| --- | --- |
+| Identity, transport, storage, tunnels, relays, inference, agent execution, scheduling, hosting, access control | Workflows that combine these for a purpose, domain data, prompts and presets for a use case |
+| Wire formats and adapters needed to interoperate with peers | The user experience for end users of those formats |
+| Configuration, running state, connections, resources and diagnostics in the dashboard and CLI | Tutorials with sample content, demos |
+
+Rules for changes:
+
+- The dashboard configures, monitors and diagnoses one feature at a time. It
+  has no scenario that chains features, and the binary embeds no sample data.
+- A functional check is a `diag.<feature>` command (`src/diag.rs`): neutral
+  input, no dependency on other checks, nothing left behind. Behavior across
+  features is covered by E2E tests such as `tests/storage_agent_e2e.rs`.
+- Prompts, templates and rooms for a use case are configuration supplied by the
+  user or an application. A built-in value stays only as a default that
+  existing configurations rely on.
+
+Some parts predate these rules. They stay because configurations, commands or
+peers depend on them; do not extend them with new use cases:
+
+| Part | Why it stays |
+| --- | --- |
+| Bot sources and sinks for `tc-news` articles and `tc-chat` posts, default room `tc-global-articles` | Saved `bot.pipelines` and the signed wire formats. Use the `webhook` sink to hand items to an application |
+| Built-in prompt of the bot `summarize` step (a Japanese read-aloud script) | Default for pipelines without `prompt`. Set `prompt` on the step to replace it |
+| `tc-chat` relay and its read-only message view (`chat.*`) | Relays signed history between peers; writing messages belongs to tc-chat |
+| Direct messages (`dm.*`) and the dashboard messenger | Public commands, stored history and the peer wire format |
+| Media generation form and results in the AI panel (`ai.media.*`) | Public commands and stored jobs |
+| VRChat-compatible stream URL (`vrchat_url`) | Field of `stream.*` responses; the stream itself is plain RTSP |
+
+## Components
+
 ```
 mistl <subcommand>  --(JSON over loopback TCP)-->  mistl daemon run
                                                      ├─ identity  (did:key ed25519, profile)
@@ -10,6 +46,7 @@ mistl <subcommand>  --(JSON over loopback TCP)-->  mistl daemon run
                                                      ├─ stream    (screen capture or p2p WebRTC relay → RTP → RTSP server)
                                                      ├─ chat_relay (verifies/persists tc-chat wires over net)
                                                      ├─ ai        (mistai protocol v1 over net + local OpenAI-compatible HTTP)
+                                                     ├─ diag      (independent checks of single features)
                                                      ├─ web       (embedded dashboard + /api/call bridge into the same router)
                                                      └─ net       (shared mistlib WebRTC/Nostr transport: one engine, one room)
 ```
@@ -62,6 +99,11 @@ runs, including after a daemon restart; successful sinks are skipped and LLM/TTS
 transformations are reused. A sink has a 120-second deadline. An incomplete
 delivery makes the run unsuccessful; inspect `mistl bot items` for individual
 sink errors and `mistl bot logs` for run outcomes.
+
+A `summarize` step accepts `prompt`, the instructions sent to the model as the
+system message, for example `{"kind":"summarize","prompt":"List the action
+items in English."}`. Without it, the built-in prompt asks for a Japanese
+read-aloud script of up to 1500 characters.
 
 Pending deliveries are retained in `bot-outbox-<pipeline hash>.json` under the
 data directory (up to 100 per pipeline). A full queue stops new imports rather

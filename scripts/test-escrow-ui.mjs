@@ -157,7 +157,7 @@ try {
     '#panel-overview', '#panel-chat', 'nav.group.aiTools', '#panel-ai', '#panel-mcp', '#panel-agentnet', 'nav.group.network', '#panel-tunnel', '#panel-nostr',
     'nav.group.data', '#panel-store', '#panel-escrow', 'nav.group.hosting', '#panel-vm', '#panel-web',
     'nav.group.automation', '#panel-scheduler', '#panel-bot',
-    'nav.group.manage', '#panel-access', '#panel-settings'
+    'nav.group.manage', '#panel-access', '#panel-diagnostics', '#panel-settings'
   ]);
   assert.ok([...document.querySelectorAll('#sidenav .sidenav-group')].every(el=>el.tagName==='DIV' && el.getAttribute('role')==='presentation'));
   assert.ok(!calls.some(c=>c.cmd==='escrow.status'), 'Vault polling waits until the panel is opened');

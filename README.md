@@ -24,12 +24,13 @@ The Windows release is one standalone `mistl.exe`: screen capture, H264
 encoding and the C runtime are built in. No DLLs, no installers, no external
 tools.
 
-## What you can do in 15 minutes
+MISTL is infrastructure: it provides generic capabilities through a CLI, a
+local API and P2P protocols, and the dashboard manages and diagnoses them.
+Workflows and user experiences for a particular use case belong to the
+applications built on top ([scope](docs/architecture.md#scope)).
 
-Save three sample notes on your PC, summarize them with the Agent using your
-own model endpoint, then retrieve the notes and summary after restarting MISTL.
-The [first-run guide](docs/first-run.md) walks through the commands and what to
-expect at each step.
+New here? The [first-run guide](docs/first-run.md) sets up a model and checks
+each feature.
 
 ## Features
 

@@ -8,7 +8,7 @@ const translationsStart = html.indexOf('  var T = {');
 const translationsEnd = html.indexOf('\n  };', translationsStart);
 const translations = vm.runInNewContext(html.slice(translationsStart, translationsEnd + 5) + '\nT;');
 const shellStart = html.indexOf('  /* ---------- virtual machines ---------- */');
-const shellEnd = html.indexOf('  /* ---------- Nostr relay', shellStart);
+const shellEnd = html.indexOf('  /* ---------- Web sites', shellStart);
 assert.ok(shellStart >= 0 && shellEnd > shellStart);
 
 const window = new Window({ url: 'http://localhost/' });

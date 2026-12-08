@@ -15,6 +15,10 @@ $ mistl daemon start --host 0.0.0.0  # also bind the dashboard for other devices
 $ mistl daemon status
 $ mistl daemon stop
 
+# Diagnostics (one feature per command; JSON result, non-zero exit on failure)
+$ mistl diag storage          # write, read back and delete a test block (works offline)
+$ mistl diag ai --model gpt-x # one short fixed prompt (default model without --model)
+
 # Configuration (no config.toml editing needed)
 $ mistl config show           # secrets masked
 $ mistl config set ai.default_ref '{"provider_id":"http","model":"example-model"}'

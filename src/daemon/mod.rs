@@ -1038,6 +1038,7 @@ pub async fn dispatch_as(
             Some("consensus") => crate::consensus::handle(cmd, args, state).await,
             Some("topology") => crate::topology::handle(cmd, args, state).await,
             Some("ai") => crate::ai::handle(cmd, args, state).await,
+            Some("diag") => crate::diag::handle(cmd, args, state).await,
             Some("tunnel") => crate::tunnel::handle(cmd, args, state).await,
             Some("vm") => crate::vm::handle(cmd, args, state).await,
             Some("web") => crate::web_host::handle(cmd, args, state).await,

@@ -32,6 +32,7 @@ API. `src/web/assets/features/` owns presentation and interaction:
 | --- | --- | --- |
 | Topology | `MistlTopology.create(options)` | Hover/focus preview and node detail dialog |
 | Storage | `MistlStorage.create(options)` | File filtering, sorting, list/grid views and file details |
+| Diagnostics | `MistlDiagnostics.create(options)` | Runs one feature check on request and shows its outcome and next step |
 | Chat | `MistlChat.create(options)` | Room navigation, searchable conversation history and event details |
 
 Features receive data and callbacks. They must not read shell state, call daemon
@@ -72,11 +73,12 @@ cargo test --locked web::
 ```
 
 The Node suite checks feature interactions and the full assembled dashboard
-with deterministic daemon responses. `scripts/test-first-run-ui.mjs` covers the
-first-run guide in AI → Tasks against a fake model endpoint: when it appears,
-choosing a model, external connections OFF, list and reply failures, and
-re-running the sample. The guide's sample notes are the files in
-`examples/first-run/`, served from the same asset allowlist. It includes long names/IDs, literal HTML
+with deterministic daemon responses. `scripts/test-ai-setup-ui.mjs` covers the
+model setup card in AI → Tasks (when it appears, choosing a model, external
+connections OFF, list failures) and the Diagnostics panel. Scenarios across
+features run against a real daemon in `tests/storage_agent_e2e.rs`, not in the
+dashboard (see [Scope](architecture.md#scope)). The Node suite
+includes long names/IDs, literal HTML
 in content, language changes, polling stability and keyboard actions. The Rust
 suite checks the embedded asset allowlist and HTTP transport. These checks do
 not replace visual browser review: inspect light/dark themes and narrow/wide

@@ -10,6 +10,7 @@ mod config;
 mod consensus;
 mod daemon;
 mod devlog;
+mod diag;
 mod dm;
 mod escrow;
 mod identity;

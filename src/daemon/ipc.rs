@@ -534,6 +534,7 @@ fn read_timeout_secs(cmd: &str) -> u64 {
         "vm.create" | "vm.checkpoint" | "vm.restore" | "vm.move" => 1800,
         "vm.ha.disable" | "vm.protect" => 90,
         "vm.start" | "vm.stop" | "vm.rm" | "vm.connect" => 180,
+        "diag.ai" => crate::diag::AI_TIMEOUT_SECS + 15,
         "agentnet.call" => crate::agentnet::MAX_TIMEOUT_SECS + 15,
         "agentnet.poll" => crate::agentnet::MAX_WAIT_SECS + 15,
         _ => 30,

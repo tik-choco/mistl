@@ -968,6 +968,7 @@ mod tests {
             },
             transforms: vec![
                 TransformConfig::Summarize {
+                    prompt: None,
                     preset_id: String::new(),
                     model: Some(crate::config::ModelRef {
                         provider_id: "openai".into(),
@@ -1392,6 +1393,7 @@ mod tests {
         let mut config = configured_ai();
         config.ai.tts.as_mut().unwrap().voice = None;
         let summarize_only = vec![TransformConfig::Summarize {
+            prompt: None,
             preset_id: String::new(),
             model: Some(crate::config::ModelRef {
                 provider_id: "openai".into(),

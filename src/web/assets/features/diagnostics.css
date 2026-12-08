@@ -1,0 +1,8 @@
+/* Scoped diagnostics view using the shared dashboard theme. */
+#panel-diagnostics .diag-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; margin: 12px 0; }
+#panel-diagnostics [data-diag-run][aria-disabled="true"] { opacity: .6; cursor: progress; }
+#panel-diagnostics .diag-result { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+#panel-diagnostics .diag-result:empty { display: none; }
+#panel-diagnostics .diag-result[data-state="ok"] strong { color: var(--ok); }
+#panel-diagnostics .diag-result[data-state="failed"] strong { color: var(--err); }
+#panel-diagnostics .diag-detail { overflow-wrap: anywhere; }

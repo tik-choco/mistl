@@ -1267,6 +1267,10 @@ pub enum TransformConfig {
     Summarize {
         #[serde(default)]
         model: Option<ModelRef>,
+        /// Instructions for the model. `None`/blank keeps the built-in prompt
+        /// (a Japanese read-aloud script), which older configs rely on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
         #[serde(default)]
         reasoning_effort: Option<String>,
         #[serde(default, skip_serializing)]
@@ -2218,6 +2222,7 @@ impl Config {
                         model,
                         preset_id,
                         reasoning_effort,
+                        ..
                     }
                     | TransformConfig::Translate {
                         model,
@@ -3264,6 +3269,7 @@ mod tests {
             },
             transforms: vec![
                 TransformConfig::Summarize {
+                    prompt: None,
                     preset_id: String::new(),
                     model: Some(crate::config::ModelRef {
                         provider_id: "openai".into(),

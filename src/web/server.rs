@@ -2105,7 +2105,6 @@ mod tests {
         for path in [
             "/",
             "/assets/features/authz.js",
-            "/assets/samples/first-run/desk-garden.md",
             "/api/dev/instance",
         ] {
             let response = dashboard_request(path, false).await;
@@ -2113,17 +2112,12 @@ mod tests {
         }
         for path in [
             "/assets/features/../../.env",
-            "/assets/samples/first-run/../../../.env",
+            "/assets/samples/first-run/desk-garden.md",
             "/assets/index.html",
         ] {
             let response = dashboard_request(path, true).await;
             assert!(response.starts_with("HTTP/1.1 404 "), "{path}");
         }
-
-        let note = dashboard_request("/assets/samples/first-run/weekend-plan.md", true).await;
-        assert!(note.starts_with("HTTP/1.1 200 "));
-        assert!(note.contains("Content-Type: text/markdown; charset=utf-8\r\n"));
-        assert!(note.contains("# Weekend plan"));
 
         let html = dashboard_request("/", true).await;
         assert!(html.starts_with("HTTP/1.1 200 "));

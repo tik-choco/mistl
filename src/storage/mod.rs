@@ -478,6 +478,41 @@ impl Store {
         bail!("fetching manifest block {cid} failed after {FETCH_ATTEMPTS} attempts: {last_error}")
     }
 
+    /// Write, read back and delete one random raw block in the configured
+    /// block directory, returning its size. The block never enters the index
+    /// or the engine's capacity accounting, so stored files are untouched.
+    pub(crate) async fn check_blocks(&self) -> Result<usize> {
+        use mistlib_core::storage::BlockStore as _;
+        let mut data = vec![0u8; 4096];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut data);
+        let cid = chunk_cid(&data);
+        let round_trip = async {
+            self.root_blocks
+                .store_block(&cid, &data)
+                .await
+                .map_err(|error| anyhow::anyhow!("writing a test block: {error}"))?;
+            let read = self
+                .root_blocks
+                .load_block(&cid)
+                .await
+                .map_err(|error| anyhow::anyhow!("reading the test block: {error}"))?;
+            if read.as_deref() != Some(&data[..]) {
+                bail!("the test block read back differs from what was written");
+            }
+            Ok(data.len())
+        }
+        .await;
+        // A failed write may still have left a partial file.
+        let deleted = self
+            .root_blocks
+            .delete_block(&cid)
+            .await
+            .map_err(|error| anyhow::anyhow!("deleting the test block: {error}"));
+        let size = round_trip?;
+        deleted?;
+        Ok(size)
+    }
+
     /// Fetch one raw chunk from peers in `scope`, verify its CID and store
     /// it. Returns its length. The chunk must already be pinned (via its
     /// root) by the caller so it can't be evicted right after the write.
@@ -615,6 +650,18 @@ static STORE: OnceCell<Arc<Store>> = OnceCell::const_new();
 /// dashboard -- and takes effect on the very next `store.*` command, no
 /// daemon restart needed.
 pub async fn store(state: &Arc<AppState>) -> Result<Arc<Store>> {
+    let store = local_store(state).await?;
+    if state.network.permitted() {
+        store
+            .sync_rooms(state, &state.config().storage.room_ids)
+            .await?;
+    }
+    Ok(store)
+}
+
+/// [`store`] without touching rooms, so the result does not depend on the
+/// network (`diag.storage`).
+pub(crate) async fn local_store(state: &Arc<AppState>) -> Result<Arc<Store>> {
     let store = STORE
         .get_or_try_init(|| async {
             let storage_cfg = state.config().storage;
@@ -624,11 +671,6 @@ pub async fn store(state: &Arc<AppState>) -> Result<Arc<Store>> {
         .await?;
     // Register once, keeping the provider handle alive for the process lifetime.
     resolver::ensure_block_provider_registered(store);
-    if state.network.permitted() {
-        store
-            .sync_rooms(state, &state.config().storage.room_ids)
-            .await?;
-    }
     Ok(store.clone())
 }
 
@@ -1945,25 +1987,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn first_run_notes_and_summary_survive_reopening_the_local_store() {
-        let dir = TempDir::new("first-run");
-        let documents: [(&str, &[u8]); 4] = [
-            (
-                "desk-garden.md",
-                include_bytes!("../../examples/first-run/desk-garden.md"),
-            ),
-            (
-                "reading-corner.md",
-                include_bytes!("../../examples/first-run/reading-corner.md"),
-            ),
-            (
-                "weekend-plan.md",
-                include_bytes!("../../examples/first-run/weekend-plan.md"),
-            ),
-            (
-                "summary.md",
-                b"- Make new labels for the pots on Saturday.\n",
-            ),
+    async fn block_check_round_trips_and_leaves_nothing_behind() {
+        let (store, dir) = temp_store("block-check").await;
+        let blocks = dir.path().join("blocks");
+        let names = || {
+            let mut names: Vec<_> = std::fs::read_dir(&blocks)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            names.sort();
+            names
+        };
+        let cid = store.put("kept.txt", b"kept".to_vec()).await.unwrap();
+        let before = names();
+        assert_eq!(store.check_blocks().await.unwrap(), 4096);
+        assert_eq!(names(), before);
+        assert_eq!(store.list().await.unwrap().len(), 1);
+        assert_eq!(store.get(&cid).await.unwrap(), b"kept");
+
+        std::fs::remove_dir_all(&blocks).unwrap();
+        let error = store.check_blocks().await.unwrap_err().to_string();
+        assert!(error.contains("writing a test block"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn documents_survive_reopening_the_local_store() {
+        let dir = TempDir::new("reopen");
+        let documents: [(&str, &[u8]); 3] = [
+            ("text.md", b"# Title\n\nBody\n"),
+            ("binary.bin", &[0, 159, 146, 150, 255]),
+            ("empty.txt", b""),
         ];
         let cids = {
             let store = Store::open(&test_config(), dir.path()).await.unwrap();

@@ -439,33 +439,10 @@
   .field label { font-size: 11px; color: var(--text-faint); }
   form.inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
 
-  /* ---------- bot: recipe cards (selection-first pipeline builder) ---------- */
-  .bot-recipe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
-  .bot-recipe-card {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 10px 12px;
-    border: 1px solid var(--panel-border);
-    border-radius: 10px;
-    background: var(--bg-alt);
-    cursor: pointer;
-    transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
-  }
-  .bot-recipe-card:hover { border-color: var(--accent); }
-  .bot-recipe-card.selected { border-color: var(--accent); background: var(--accent-dim); box-shadow: var(--shadow-sm); }
-  .bot-recipe-head { display: flex; align-items: center; gap: 8px; }
-  .bot-recipe-head input[type=radio] { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; margin: 0; flex: none; }
-  .bot-recipe-icon { width: 18px; height: 18px; flex: none; color: var(--text-dim); }
-  .bot-recipe-card.selected .bot-recipe-icon { color: var(--accent); }
-  .bot-recipe-icon svg { width: 100%; height: 100%; }
-  .bot-recipe-name { font-size: 13px; font-weight: 700; color: var(--text); }
-  .bot-recipe-desc { font-size: 11.5px; color: var(--text-faint); line-height: 1.4; margin-left: 23px; }
-  /* Fixed recipes show a plain group label in place of the custom-only toggle
-     checkbox (see botUpdateToggleLabels) -- both are label elements inside
-     .field, so restore checkline-ish sizing for the toggle variant since the
-     bare ".field label" rule below would otherwise shrink it to 11px. */
+  /* ---------- bot: optional steps and destinations ---------- */
+  /* ".field label" would shrink the toggles to 11px. */
   .field label.bot-toggle { font-size: 13.5px; color: var(--text); }
+  .bot-group:has(.bot-toggle input:not(:checked)) > :not(.bot-toggle) { display: none !important; }
 
   /* ---------- bot: webhook sink -- custom header rows (name/value pair +
      remove button, reusing .chip-remove for the small round remove icon) --- */
@@ -477,7 +454,7 @@
      form.inline's free flex-wrap (the ".inline" rule above, shared by every
      other form in the app) reflows badly for this one form -- it has far
      more fields than any other form here, plus optional groups that pop
-     in/out with the recipe/toggle state, so items land in whatever order
+     in/out with the toggle state, so items land in whatever order
      the wrap happens to produce. #bot-form (only) gets a fixed set of
      logical rows instead, each its own auto-fit grid, so fields never
      drift across rows and always keep their neighbours regardless of
@@ -500,13 +477,6 @@
   }
   #bot-form .bot-form-row .field { min-width: 0; }
   #bot-form .bot-form-row-submit { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
-  /* A row whose fields are ALL optional bot-groups collapses instead of
-     leaving an empty gap when every group in it is hidden -- e.g. the
-     "news webhook" recipe has no transforms at all, so the transforms row
-     would otherwise render as a blank strip between source and sinks. Rows
-     that mix plain fields with bot-groups (basics, submit) don't get this
-     class and are always shown. */
-  #bot-form .bot-form-row-collapsible:not(:has(.bot-group:not([hidden]))) { display: none; }
   /* The webhook sink carries its own header-rows editor and a template
      textarea, so it needs the full row width and reads better as a
      distinct card rather than another same-size column next to the plain
@@ -1081,73 +1051,33 @@
   #panel-ai .ai-status-dot.pulse { animation: ai-dot-pulse 1.2s ease-in-out infinite; }
   @keyframes ai-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 
-  /* ---- network tab: setup-guide empty state (JS-built into
-     #ai-setup-state, hidden entirely once a default model resolves) --- */
+  /* ---- AI setup card (JS-built into #ai-setup-state, hidden once a
+     default model resolves) ---- */
+  #panel-ai .ai-setup { display: flex; flex-direction: column; gap: 12px; margin: 12px 0; }
   #panel-ai .ai-setup-card {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 8px;
-    padding: 28px 20px;
-    border: 1px dashed var(--accent);
-    border-radius: var(--radius);
-    background: var(--accent-dim);
-  }
-  #panel-ai .ai-setup-icon {
-    width: 40px;
-    height: 40px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 999px;
-    font-size: 18px;
-    background: linear-gradient(135deg, var(--accent), var(--accent-dim));
-    color: var(--panel);
-    box-shadow: var(--shadow-sm);
-  }
-  #panel-ai .ai-setup-title { font-size: 15px; font-weight: 700; color: var(--text); }
-  #panel-ai .ai-setup-desc { font-size: 12.5px; color: var(--text-dim); max-width: 420px; }
-  #panel-ai .ai-setup-cta { margin-top: 4px; }
-
-  /* ---- first-run guide (JS-built into #ai-setup-state) ---- */
-  #panel-ai .first-run { display: flex; flex-direction: column; gap: 12px; margin: 12px 0; }
-  #panel-ai .first-run-card {
     display: flex; flex-direction: column; gap: 8px; padding: 14px 16px;
-    border: 1px solid var(--panel-border); border-radius: var(--radius); background: var(--panel);
+    border: 1px dashed var(--accent); border-radius: var(--radius); background: var(--accent-dim);
   }
-  #panel-ai .first-run-card[data-first-run="setup"] { border: 1px dashed var(--accent); background: var(--accent-dim); }
-  #panel-ai .first-run-card h3 { margin: 0; font-size: 15px; }
-  #panel-ai .first-run-card > summary { cursor: pointer; font-weight: 700; font-size: 14px; }
-  #panel-ai .first-run-card[open] > summary { margin-bottom: 4px; }
-  #panel-ai .first-run-card .desc { margin: 0; font-size: 12.5px; color: var(--text-dim); }
-  #panel-ai .first-run-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 12px; }
-  #panel-ai .first-run-steps > li { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-  #panel-ai .first-run-steps > li[data-done="true"] > strong::after { content: " \2713"; color: var(--ok); }
-  #panel-ai .first-run-notice, #panel-ai .first-run-error {
+  #panel-ai .ai-setup-card h3 { margin: 0; font-size: 15px; }
+  #panel-ai .ai-setup-card .desc { margin: 0; font-size: 12.5px; color: var(--text-dim); }
+  #panel-ai .ai-setup-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 12px; }
+  #panel-ai .ai-setup-steps > li { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  #panel-ai .ai-setup-steps > li[data-done="true"] > strong::after { content: " \2713"; color: var(--ok); }
+  #panel-ai .ai-setup-notice, #panel-ai .ai-setup-error {
     display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 12px;
     border-radius: 8px; background: var(--warn-dim); border-left: 3px solid var(--warn);
   }
-  #panel-ai .first-run-error { background: var(--err-dim); border-left-color: var(--err); }
-  #panel-ai .first-run-notice p, #panel-ai .first-run-error p { margin: 0; font-size: 12.5px; }
-  #panel-ai .first-run-detail { color: var(--text-dim); overflow-wrap: anywhere; }
-  #panel-ai .first-run-provider { display: flex; flex-direction: column; gap: 6px; width: 100%; }
-  #panel-ai .first-run-provider-head, #panel-ai .first-run-choose, #panel-ai .first-run-manual, #panel-ai .first-run-ack {
+  #panel-ai .ai-setup-error { background: var(--err-dim); border-left-color: var(--err); }
+  #panel-ai .ai-setup-notice p, #panel-ai .ai-setup-error p { margin: 0; font-size: 12.5px; }
+  #panel-ai .ai-setup-detail { color: var(--text-dim); overflow-wrap: anywhere; }
+  #panel-ai .ai-setup-provider { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+  #panel-ai .ai-setup-provider-head, #panel-ai .ai-setup-choose, #panel-ai .ai-setup-manual {
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0;
   }
-  #panel-ai .first-run-provider-head .ai-provider-address { color: var(--text-dim); overflow-wrap: anywhere; }
-  #panel-ai .first-run-choose select { max-width: 100%; }
-  #panel-ai .first-run-files { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
-  #panel-ai .first-run-files li { display: flex; flex-wrap: wrap; gap: 8px; }
-  #panel-ai .first-run-file-name { overflow-wrap: anywhere; }
-  #panel-ai .first-run-ok { color: var(--ok); margin: 0; font-size: 12.5px; }
-  #panel-ai .first-run-output {
-    margin: 0; padding: 8px 10px; max-width: 100%; max-height: 240px; overflow: auto; white-space: pre-wrap;
-    overflow-wrap: anywhere; border-radius: 8px; background: var(--bg-alt); font-size: 12.5px;
-  }
+  #panel-ai .ai-setup-provider-head .ai-provider-address { color: var(--text-dim); overflow-wrap: anywhere; }
+  #panel-ai .ai-setup-choose select { max-width: 100%; }
   #network-toggle { transition: box-shadow var(--motion-base) var(--ease-out); }
-  #network-toggle.first-run-highlight { box-shadow: 0 0 0 4px var(--switch-focus-ring); }
+  #network-toggle.ai-setup-highlight { box-shadow: 0 0 0 4px var(--switch-focus-ring); }
 
   .settings-advanced { margin-top: 8px; }
   .settings-advanced > summary {
@@ -1460,7 +1390,6 @@
   #topology-dock .cascade-card { margin: 0; background: var(--panel); }
   #bot-editor { margin-top: 16px; }
   #bot-editor > summary { color: var(--accent); font-weight: 600; }
-  #bot-editor .bot-recipe-grid { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
   .chat-history { height: clamp(260px, 48vh, 640px); overflow-y: auto; padding: 20px; background: var(--bg-alt); border: 1px solid var(--panel-border); border-radius: var(--radius); overflow-anchor: none; }
   .chat-message { max-width: 85%; align-self: flex-start; min-width: 0; }
   .chat-message.mine { align-self: flex-end; }
@@ -1744,6 +1673,7 @@
 <link rel="stylesheet" href="/assets/features/messenger.css">
 <link rel="stylesheet" href="/assets/features/identity.css">
 <link rel="stylesheet" href="/assets/features/authz.css">
+<link rel="stylesheet" href="/assets/features/diagnostics.css">
 <script>
   /* Seed the theme before first paint (no flash). Light is the default; an
      explicit choice the user made with the toggle (stored in localStorage)
@@ -1802,6 +1732,7 @@
     <a href="#panel-bot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2"/><circle cx="9" cy="14" r="1.2"/><circle cx="15" cy="14" r="1.2"/><path d="M12 8V4"/><circle cx="12" cy="3" r="1"/><path d="M2 13h2M20 13h2"/></svg><span data-i18n="nav.bot">Bot</span></a>
     <div class="sidenav-group" role="presentation" data-i18n="nav.group.manage">Manage</div>
     <a href="#panel-access"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6Z"/><path d="m8 12 3 3 5-6"/></svg><span data-authz-title>Access</span></a>
+    <a href="#panel-diagnostics"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h4l3-8 5 16 3-8h5"/></svg><span data-i18n="diag.title">Diagnostics</span></a>
     <a href="#panel-settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg><span data-i18n="nav.settings">Settings</span></a>
   </nav>
 
@@ -2242,7 +2173,7 @@
       <button type="button" data-escrow-import data-i18n="escrow.importAll">Import all</button>
       <input type="file" data-escrow-file accept=".mistl-escrow" hidden>
     </div>
-    <p class="escrow-help" data-i18n="escrow.help">Use the same room as the app's 'mistl room'. tc-linkai shows an auto room like tce-xxxxxxxx… with a Copy button.</p>
+    <p class="escrow-help" data-i18n="escrow.help">Use the same room as the app's 'mistl room'. Automatically created rooms look like tce-xxxxxxxx….</p>
     <dl class="kv" data-escrow-summary aria-live="polite"></dl>
     <form class="inline escrow-add-form" data-escrow-add-form novalidate>
       <div class="field">
@@ -2360,7 +2291,7 @@
       <button type="button" data-subtab-target="items" data-i18n="bot.tabs.items">Delivered items</button>
     </div>
     <div class="subtab-page" data-subtab="pipelines">
-    <p class="muted" style="font-size: 12px;" data-i18n="bot.hint">Choose a recipe, fill in the details, and save. You can edit your automations here at any time.</p>
+    <p class="muted" style="font-size: 12px;" data-i18n="bot.hint">Choose a source, turn on the steps and destinations you need, and save. You can edit pipelines here at any time.</p>
     <div class="table-wrap">
       <table id="bot-pipelines-table">
         <thead><tr>
@@ -2382,56 +2313,6 @@
     <div class="settings-drawer-body">
     <h3 id="bot-form-title" style="margin: 0 0 8px;" data-i18n="bot.form.addTitle">Add a pipeline</h3>
 
-    <div class="bot-recipe-grid" id="bot-recipe-grid" role="radiogroup" data-i18n-aria-label="bot.recipe.groupLabel" aria-label="Pipeline recipe">
-      <label class="bot-recipe-card">
-        <div class="bot-recipe-head">
-          <input type="radio" name="bot-recipe" value="news-audio" checked>
-          <span class="bot-recipe-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="12" height="16" rx="1.5"/><path d="M6.5 8h6M6.5 12h6M6.5 16h4"/><path d="M18 9c1.4 1.4 1.4 5.6 0 7"/><path d="M20.5 7c2.6 2.6 2.6 8.4 0 11"/></svg></span>
-          <span class="bot-recipe-name" data-i18n="bot.recipe.newsAudio.name">News → audio</span>
-        </div>
-        <span class="bot-recipe-desc" data-i18n="bot.recipe.newsAudio.desc">Fetch articles → summarize → speak → post to chat.</span>
-      </label>
-      <label class="bot-recipe-card">
-        <div class="bot-recipe-head">
-          <input type="radio" name="bot-recipe" value="news-digest">
-          <span class="bot-recipe-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></span>
-          <span class="bot-recipe-name" data-i18n="bot.recipe.newsDigest.name">News digest</span>
-        </div>
-        <span class="bot-recipe-desc" data-i18n="bot.recipe.newsDigest.desc">Fetch articles → summarize → post to chat.</span>
-      </label>
-      <label class="bot-recipe-card">
-        <div class="bot-recipe-head">
-          <input type="radio" name="bot-recipe" value="news-translate">
-          <span class="bot-recipe-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="9" height="7" rx="1.5"/><rect x="13" y="13" width="9" height="7" rx="1.5"/><path d="M9 11v3a2 2 0 0 0 2 2h2"/><path d="m11 14 2 2-2 2"/></svg></span>
-          <span class="bot-recipe-name" data-i18n="bot.recipe.newsTranslate.name">News translate</span>
-        </div>
-        <span class="bot-recipe-desc" data-i18n="bot.recipe.newsTranslate.desc">Fetch articles → translate → publish as a new article.</span>
-      </label>
-      <label class="bot-recipe-card">
-        <div class="bot-recipe-head">
-          <input type="radio" name="bot-recipe" value="chat-digest">
-          <span class="bot-recipe-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v10H8l-4 4z"/><path d="M8 8h8M8 11.5h5"/></svg></span>
-          <span class="bot-recipe-name" data-i18n="bot.recipe.chatDigest.name">Chat digest</span>
-        </div>
-        <span class="bot-recipe-desc" data-i18n="bot.recipe.chatDigest.desc">Read a chat room → summarize → post back to chat.</span>
-      </label>
-      <label class="bot-recipe-card">
-        <div class="bot-recipe-head">
-          <input type="radio" name="bot-recipe" value="news-webhook">
-          <span class="bot-recipe-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="7" r="2.3"/><circle cx="18" cy="6" r="2.3"/><circle cx="12" cy="18" r="2.3"/><path d="M8 8.3 15 16"/><path d="M8.3 6.6 15.7 6.9"/></svg></span>
-          <span class="bot-recipe-name" data-i18n="bot.recipe.newsWebhook.name">News webhook</span>
-        </div>
-        <span class="bot-recipe-desc" data-i18n="bot.recipe.newsWebhook.desc">Fetch articles → notify an external webhook.</span>
-      </label>
-      <label class="bot-recipe-card">
-        <div class="bot-recipe-head">
-          <input type="radio" name="bot-recipe" value="custom">
-          <span class="bot-recipe-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M4 12h16M4 18h10"/><circle cx="17" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></span>
-          <span class="bot-recipe-name" data-i18n="bot.recipe.custom.name">Custom</span>
-        </div>
-        <span class="bot-recipe-desc" data-i18n="bot.recipe.custom.desc">Build a pipeline freely from any source, transforms, and sinks.</span>
-      </label>
-    </div>
     <span class="muted" id="bot-options-unavailable-hint" style="font-size: 11px; display: block;" hidden data-i18n="bot.form.roomsUnavailableHint">Could not load the room list — type the room name directly.</span>
 
     <form class="inline" id="bot-form">
@@ -2439,7 +2320,7 @@
         <div class="field">
           <label for="bot-id" data-i18n="bot.form.idLabel">ID</label>
           <input type="text" id="bot-id" autocomplete="off">
-          <span class="muted" style="font-size: 10px;" data-i18n="bot.form.idAutoHint">Auto-filled from the recipe — feel free to change it.</span>
+          <span class="muted" style="font-size: 10px;" data-i18n="bot.form.idAutoHint">Filled in automatically. You can change it.</span>
         </div>
         <div class="field">
           <label for="bot-schedule-select" data-i18n="bot.form.scheduleLabel">Schedule</label>
@@ -2462,8 +2343,8 @@
         </div>
       </div>
 
-      <div class="bot-form-row bot-form-row-source bot-form-row-collapsible">
-        <div class="field bot-group" data-bot-group="custom-source-kind" hidden>
+      <div class="bot-form-row bot-form-row-source">
+        <div class="field">
           <label for="bot-custom-source-kind" data-i18n="bot.form.sourceKindLabel">Source</label>
           <select id="bot-custom-source-kind">
             <option value="global-articles" data-i18n="bot.form.sourceKind.globalArticles">Global articles room</option>
@@ -2494,16 +2375,17 @@
         </div>
       </div>
 
-      <div class="bot-form-row bot-form-row-transforms bot-form-row-collapsible">
+      <div class="bot-form-row bot-form-row-transforms">
         <div class="field bot-group" data-bot-group="transform-summarize">
-          <label class="switch-control bot-toggle" hidden><span data-i18n="bot.form.summarizeLabel">Summarize</span> <span class="toggle-switch"><input type="checkbox" role="switch" id="bot-summarize-enabled"><span class="slider" aria-hidden="true"></span></span></label>
-          <label class="bot-group-plain-label" data-i18n="bot.form.summarizeLabel">Summarize</label>
+          <label class="switch-control bot-toggle"><span data-i18n="bot.form.summarizeLabel">Summarize</span> <span class="toggle-switch"><input type="checkbox" role="switch" id="bot-summarize-enabled"><span class="slider" aria-hidden="true"></span></span></label>
           <div id="bot-summarize-model"></div>
+          <label for="bot-summarize-prompt" data-i18n="bot.form.summarizePrompt">Instructions</label>
+          <textarea id="bot-summarize-prompt" rows="3" style="resize: vertical;"></textarea>
+          <span class="muted" style="font-size: 11px;" data-i18n="bot.form.summarizePromptHint">Leave empty to use the built-in prompt, which writes a Japanese read-aloud script.</span>
         </div>
 
-        <div class="field bot-group" data-bot-group="transform-translate" hidden>
-          <label class="switch-control bot-toggle" hidden><span data-i18n="bot.form.translateLabel">Translate</span> <span class="toggle-switch"><input type="checkbox" role="switch" id="bot-translate-enabled"><span class="slider" aria-hidden="true"></span></span></label>
-          <label class="bot-group-plain-label" data-i18n="bot.form.translateLabel">Translate</label>
+        <div class="field bot-group" data-bot-group="transform-translate">
+          <label class="switch-control bot-toggle"><span data-i18n="bot.form.translateLabel">Translate</span> <span class="toggle-switch"><input type="checkbox" role="switch" id="bot-translate-enabled"><span class="slider" aria-hidden="true"></span></span></label>
           <div style="display: flex; gap: 8px; flex-wrap: wrap;">
             <div id="bot-translate-model"></div>
             <select id="bot-translate-target-lang" data-i18n-aria-label="bot.form.translateTargetLabel" data-i18n-title="bot.form.translateTargetLabel" aria-label="Target language" title="Target language">
@@ -2520,9 +2402,8 @@
           </div>
         </div>
 
-        <div class="field bot-group" data-bot-group="transform-tts" hidden>
-          <label class="switch-control bot-toggle" hidden><span data-i18n="bot.form.ttsLabel">Text-to-speech</span> <span class="toggle-switch"><input type="checkbox" role="switch" id="bot-tts-enabled"><span class="slider" aria-hidden="true"></span></span></label>
-          <label class="bot-group-plain-label" data-i18n="bot.form.ttsLabel">Text-to-speech</label>
+        <div class="field bot-group" data-bot-group="transform-tts">
+          <label class="switch-control bot-toggle"><span data-i18n="bot.form.ttsLabel">Text-to-speech</span> <span class="toggle-switch"><input type="checkbox" role="switch" id="bot-tts-enabled"><span class="slider" aria-hidden="true"></span></span></label>
           <div style="display: flex; gap: 8px; flex-wrap: wrap;">
             <div id="bot-tts-model"></div>
             <input type="text" id="bot-tts-voice" data-i18n-placeholder="ai.model.voice" data-i18n-aria-label="ai.model.voice" placeholder="Voice">
@@ -2540,24 +2421,21 @@
         </div>
       </div>
 
-      <div class="bot-form-row bot-form-row-sinks bot-form-row-collapsible">
+      <div class="bot-form-row bot-form-row-sinks">
         <div class="field bot-group" data-bot-group="sink-chat-post">
-          <label class="switch-control bot-toggle" hidden><span data-i18n="bot.form.sinkChatRoomLabel">Chat room</span> <span class="toggle-switch"><input type="checkbox" role="switch" id="bot-sink-chat-post-enabled"><span class="slider" aria-hidden="true"></span></span></label>
-          <label class="bot-group-plain-label" data-i18n="bot.form.sinkChatRoomLabel">Chat room</label>
+          <label class="switch-control bot-toggle"><span data-i18n="bot.form.sinkChatRoomLabel">Chat room</span> <span class="toggle-switch"><input type="checkbox" role="switch" id="bot-sink-chat-post-enabled"><span class="slider" aria-hidden="true"></span></span></label>
           <select id="bot-sink-chat-room-select"></select>
           <input type="text" id="bot-sink-chat-room-custom" autocomplete="off" hidden>
         </div>
 
-        <div class="field bot-group" data-bot-group="sink-article-publish" hidden>
-          <label class="switch-control bot-toggle" hidden><span data-i18n="bot.form.sinkArticlePublishLabel">Publish as article</span> <span class="toggle-switch"><input type="checkbox" role="switch" id="bot-sink-article-publish-enabled"><span class="slider" aria-hidden="true"></span></span></label>
-          <label class="bot-group-plain-label" data-i18n="bot.form.sinkArticlePublishLabel">Publish as article</label>
+        <div class="field bot-group" data-bot-group="sink-article-publish">
+          <label class="switch-control bot-toggle"><span data-i18n="bot.form.sinkArticlePublishLabel">Publish as article</span> <span class="toggle-switch"><input type="checkbox" role="switch" id="bot-sink-article-publish-enabled"><span class="slider" aria-hidden="true"></span></span></label>
           <select id="bot-sink-article-room-select"></select>
           <input type="text" id="bot-sink-article-room-custom" autocomplete="off" hidden>
         </div>
 
-        <div class="field bot-group" data-bot-group="sink-webhook" hidden>
-          <label class="switch-control bot-toggle" hidden><span data-i18n="bot.form.sinkWebhookLabel">Webhook</span> <span class="toggle-switch"><input type="checkbox" role="switch" id="bot-sink-webhook-enabled"><span class="slider" aria-hidden="true"></span></span></label>
-          <label class="bot-group-plain-label" data-i18n="bot.form.sinkWebhookLabel">Webhook</label>
+        <div class="field bot-group" data-bot-group="sink-webhook">
+          <label class="switch-control bot-toggle"><span data-i18n="bot.form.sinkWebhookLabel">Webhook</span> <span class="toggle-switch"><input type="checkbox" role="switch" id="bot-sink-webhook-enabled"><span class="slider" aria-hidden="true"></span></span></label>
           <label for="bot-sink-webhook-url" class="muted" style="font-size: 10px;" data-i18n="bot.form.sinkWebhookUrlLabel">Webhook URL</label>
           <input type="text" id="bot-sink-webhook-url" data-i18n-placeholder="bot.form.sinkWebhookUrlPlaceholder" placeholder="https://example.com/webhook" autocomplete="off">
           <label for="bot-sink-webhook-method" class="muted" style="font-size: 10px;" data-i18n="bot.form.sinkWebhookMethodLabel">Method</label>
@@ -2803,6 +2681,17 @@
 
   <section class="panel panel-span2" id="panel-web" aria-labelledby="web-title"></section>
 
+  <section class="panel panel-span2" id="panel-diagnostics" aria-labelledby="diag-title">
+    <h2 id="diag-title" data-i18n="diag.title">Diagnostics</h2>
+    <p class="muted" data-i18n="diag.intro">Check one feature at a time. The checks do not depend on each other and keep no data.</p>
+    <div class="diag-checks" data-diag-checks></div>
+    <div class="flow-card" id="dev-mode-card">
+      <h3 data-i18n="settings.developerTitle">Developer mode</h3>
+      <p data-i18n="settings.developerDesc">Shows this daemon's detailed debug logs in real time, docked at the bottom of the dashboard.</p>
+      <label class="switch-control"><span data-i18n="settings.developerLabel">Enable developer mode</span> <span class="toggle-switch"><input type="checkbox" role="switch" id="chk-dev-mode"><span class="slider" aria-hidden="true"></span></span></label>
+    </div>
+  </section>
+
   <section class="panel panel-span2" id="panel-settings">
     <h2><span data-i18n="settings.title">Settings</span></h2>
     <div class="subtabs" role="tablist" data-i18n-aria-label="settings.title" aria-label="Settings">
@@ -2812,11 +2701,6 @@
     <div class="subtab-page" data-subtab="general">
       <div class="subtab-page-head"><span class="spacer"></span>
         <button data-role="refresh" data-target="settings" data-i18n="common.refresh">Refresh</button>
-      </div>
-      <div class="flow-card" id="dev-mode-card">
-        <h3 data-i18n="settings.developerTitle">Developer mode</h3>
-        <p data-i18n="settings.developerDesc">Shows this daemon's detailed debug logs in real time, docked at the bottom of the dashboard.</p>
-        <label class="switch-control"><span data-i18n="settings.developerLabel">Enable developer mode</span> <span class="toggle-switch"><input type="checkbox" role="switch" id="chk-dev-mode"><span class="slider" aria-hidden="true"></span></span></label>
       </div>
       <p class="muted" style="font-size: 12px;" data-i18n="settings.movedNote">Stream, AI, tc-chat relay, Storage and Identity settings are available in their respective sections.</p>
       <hr class="sep">
@@ -2915,6 +2799,7 @@
 <script src="/assets/features/messenger.js"></script>
 <script src="/assets/features/vm.js"></script>
 <script src="/assets/features/webhost.js"></script>
+<script src="/assets/features/diagnostics.js"></script>
 <script>
 (function () {
   "use strict";
@@ -2997,7 +2882,7 @@
       "escrow.importResult": "Imported {imported}, unchanged {unchanged}, skipped {skipped}",
       "escrow.importConfigure": "Add the room to serve it.",
       "escrow.archiveError": "Vault transfer failed ({status}).",
-      "escrow.help": "Use the same room as the app's 'mistl room'. tc-linkai shows an auto room like tce-xxxxxxxx… with a Copy button.",
+      "escrow.help": "Use the same room as the app's 'mistl room'. Automatically created rooms look like tce-xxxxxxxx….",
       "escrow.enabled": "Enabled (configured)",
       "escrow.running": "Running",
       "escrow.configuredRooms": "Configured rooms",
@@ -3098,68 +2983,29 @@
       "ai.tab.connection": "Connections",
       "ai.tab.tasks": "Tasks",
       "ai.setup.desc": "Connect a model server you already run, then choose one of its models. MISTL does not download models.",
-      "firstRun.setup.title": "Set up your first model",
-      "firstRun.setup.connection": "Add a connection",
-      "firstRun.setup.connectionHint": "Enter the address of an OpenAI-compatible server, such as Ollama on this PC (http://127.0.0.1:11434/v1) or a hosted service with its API key.",
-      "firstRun.setup.connectionCount": "Connections added: {count}. Add another if your model is somewhere else.",
-      "firstRun.setup.model": "Choose a model",
-      "firstRun.setup.modelWait": "Add a connection first. Its model list appears here.",
-      "firstRun.setup.modelOffline": "Turn on external connections to get this connection's model list.",
-      "firstRun.setup.fetching": "Getting the model list from {provider}…",
-      "firstRun.setup.listed": "{count} models available.",
-      "firstRun.setup.modelLabel": "Model",
-      "firstRun.setup.use": "Use this model",
-      "firstRun.setup.manual": "Model ID",
-      "firstRun.setup.manualUse": "Use this model ID",
-      "firstRun.net.title": "External connections are OFF",
-      "firstRun.net.switching": "External connections are switching…",
-      "firstRun.net.why": "Every AI request in MISTL goes through this switch, including requests to a model on this PC. The model list and the sample need it ON.",
-      "firstRun.net.effect": "Turning it ON restarts this instance briefly and lets its configured network services run, such as AI connections and the rooms in your settings. MISTL never turns it on for you.",
-      "firstRun.net.show": "Show the switch",
-      "firstRun.error.unreachable": "Can't reach {provider}.",
-      "firstRun.error.unreachableNext": "Check that the model server is running and that the base URL is correct. For a hosted service, also check the API key in AI → Connections. Then press Retry.",
-      "firstRun.error.empty": "{provider} answered, but its model list is empty.",
-      "firstRun.error.emptyNext": "Install or load a model on that server (for Ollama, run ollama pull with a model name), then press Retry. If you know the model ID, enter it below.",
-      "firstRun.error.model": "The model behind {provider} did not return a reply.",
-      "firstRun.error.modelNext": "Check that the model ID is correct, that the model is loaded, and that any API key is valid. Then retry, or choose another model.",
-      "firstRun.error.storage": "Saving or reading the sample files failed.",
-      "firstRun.error.storageNext": "Check in Overview that MISTL is running, then retry.",
-      "firstRun.error.offline": "External connections are OFF.",
-      "firstRun.error.offlineNext": "Turn on the External connections switch at the top of the page, wait until it shows ON, then retry.",
-      "firstRun.error.emptyReply": "The model returned an empty reply.",
-      "firstRun.error.missing": "The sample notes or summary are missing from Storage. Run the earlier steps again.",
-      "firstRun.error.mismatch": "A restored file differs from what was saved.",
-      "firstRun.retry": "Retry",
-      "firstRun.openConnections": "Open Connections",
-      "firstRun.otherModel": "Choose another model",
-      "firstRun.sample.title": "Try with sample notes",
-      "firstRun.sample.desc": "Save three fictional notes, summarize them with your default model, restart MISTL, then restore everything and ask again. The files are named mistl-sample-*. Your other files and AI settings are not changed.",
-      "firstRun.hosted.title": "{provider} is not on this PC",
-      "firstRun.hosted.desc": "Summarizing and asking again send the three fictional notes and the summary to {provider} ({address}).",
-      "firstRun.hosted.ack": "Send the fictional notes to {provider}",
-      "firstRun.wait.model": "Choose a model first.",
-      "firstRun.wait.network": "Turn on external connections first.",
-      "firstRun.wait.ack": "Confirm the notice above first.",
-      "firstRun.wait.loading": "Checking Storage…",
-      "firstRun.wait.notes": "Save the sample notes first.",
-      "firstRun.wait.summary": "Summarize and save first.",
-      "firstRun.step.save": "Save the sample notes",
-      "firstRun.step.saveDesc": "Stores three fictional notes in Storage. This works with external connections OFF.",
-      "firstRun.step.summary": "Summarize and save",
-      "firstRun.step.summaryDesc": "Asks your default model for a three-bullet summary and stores it as mistl-sample-summary.md.",
-      "firstRun.step.restart": "Restart MISTL",
-      "firstRun.step.restartDesc": "Restarts this instance to show that the files stay. The page may reload.",
-      "firstRun.step.restore": "Restore and ask again",
-      "firstRun.step.restoreDesc": "Reads the four files back from Storage, checks the notes, and asks the model for the first Saturday task.",
-      "firstRun.step.restarted": "Restarted (new PID {pid}).",
-      "firstRun.action.save": "Save sample notes",
-      "firstRun.action.summary": "Summarize and save",
-      "firstRun.action.restart": "Restart MISTL",
-      "firstRun.action.restore": "Restore and ask again",
-      "firstRun.working": "Working…",
-      "firstRun.restartConfirm": "Restart MISTL now? Running streams and connections stop briefly.",
-      "firstRun.restore.match": "matches",
-      "firstRun.restore.answer": "Answer",
+      "aiSetup.title": "Set up your first model",
+      "aiSetup.connection": "Add a connection",
+      "aiSetup.connectionHint": "Enter the address of an OpenAI-compatible server, such as Ollama on this PC (http://127.0.0.1:11434/v1) or a hosted service with its API key.",
+      "aiSetup.connectionCount": "Connections added: {count}. Add another if your model is somewhere else.",
+      "aiSetup.model": "Choose a model",
+      "aiSetup.modelWait": "Add a connection first. Its model list appears here.",
+      "aiSetup.modelOffline": "Turn on external connections to get this connection's model list.",
+      "aiSetup.fetching": "Getting the model list from {provider}…",
+      "aiSetup.listed": "{count} models available.",
+      "aiSetup.modelLabel": "Model",
+      "aiSetup.use": "Use this model",
+      "aiSetup.manual": "Model ID",
+      "aiSetup.manualUse": "Use this model ID",
+      "aiSetup.net.title": "External connections are OFF",
+      "aiSetup.net.switching": "External connections are switching…",
+      "aiSetup.net.why": "Every AI request in MISTL goes through this switch, including requests to a model on this PC. The model list needs it ON.",
+      "aiSetup.net.effect": "Turning it ON restarts this instance briefly and lets its configured network services run, such as AI connections and the rooms in your settings. MISTL never turns it on for you.",
+      "aiSetup.net.show": "Show the switch",
+      "aiSetup.error.unreachable": "Can't reach {provider}.",
+      "aiSetup.error.unreachableNext": "Check that the model server is running and that the base URL is correct. For a hosted service, also check the API key in AI → Connections. Then press Retry.",
+      "aiSetup.error.empty": "{provider} answered, but its model list is empty.",
+      "aiSetup.error.emptyNext": "Install or load a model on that server (for Ollama, run ollama pull with a model name), then press Retry. If you know the model ID, enter it below.",
+      "aiSetup.retry": "Retry",
       "settings.ai.providers.desc": "HTTP endpoints and rooms used by this daemon. Disabling a connection preserves its model references.",
       "settings.ai.providers.removeConfirm": "Remove this connection? Existing model references will be kept and show a warning.",
       "bot.form.ttsNoVoiceHint": "Enter a voice, or configure a TTS voice for the same provider in Tasks.",
@@ -3232,6 +3078,27 @@
       "daemon.connecting": "connecting…",
       "daemon.running": "running · pid {pid} · v{version} · {uptime}",
       "daemon.unreachable": "daemon unreachable",
+      "bot.form.summarizePrompt": "Instructions",
+      "bot.form.summarizePromptHint": "Leave empty to use the built-in prompt, which writes a Japanese read-aloud script.",
+      "diag.title": "Diagnostics",
+      "diag.intro": "Check one feature at a time. The checks do not depend on each other and keep no data.",
+      "diag.run": "Run check",
+      "diag.running": "Checking…",
+      "diag.ok": "Working ({ms} ms)",
+      "diag.failed": "Check failed",
+      "diag.unavailable": "The check could not run",
+      "diag.storage.title": "Storage",
+      "diag.storage.desc": "Writes, reads back and deletes one small random block. Your files are not touched. Works with external connections OFF.",
+      "diag.storage.open": "Open Storage",
+      "diag.storage.failed": "Check that the block directory exists, is writable, and has free space.",
+      "diag.ai.title": "AI inference",
+      "diag.ai.desc": "Sends one short fixed message to the default model. A hosted service may charge for the request.",
+      "diag.ai.open": "Open AI",
+      "diag.ai.offline": "Turn on the External connections switch at the top of the page, then run the check again.",
+      "diag.ai.not_configured": "Choose a default model in AI → Tasks.",
+      "diag.ai.timeout": "Check that the model server is running and the model can be loaded.",
+      "diag.ai.empty_reply": "The server answered without text. Try another model.",
+      "diag.ai.failed": "Check the base URL, the API key and the model ID, and that the model server is running.",
       "nav.overview": "Overview",
       "nav.stream": "Stream",
       "nav.ai": "AI",
@@ -3861,7 +3728,7 @@
       "bot.tabs.runs": "Recent runs",
       "bot.tabs.items": "Delivered items",
       "bot.title": "Bot",
-      "bot.hint": "Choose a recipe, fill in the details, and save. You can edit your automations here at any time.",
+      "bot.hint": "Choose a source, turn on the steps and destinations you need, and save. You can edit pipelines here at any time.",
       "bot.col.id": "ID",
       "bot.col.schedule": "Schedule",
       "bot.col.nextRun": "Next run",
@@ -3939,21 +3806,8 @@
       "bot.form.updated": "Updated {id}.",
       "bot.form.deleteConfirm": "Delete pipeline “{id}”?",
       "bot.form.deleted": "Deleted {id}.",
-      "bot.recipe.groupLabel": "Pipeline recipe",
-      "bot.recipe.newsAudio.name": "News → audio",
-      "bot.recipe.newsAudio.desc": "Fetch articles → summarize → speak → post to chat.",
-      "bot.recipe.newsDigest.name": "News digest",
-      "bot.recipe.newsDigest.desc": "Fetch articles → summarize → post to chat.",
-      "bot.recipe.newsTranslate.name": "News translate",
-      "bot.recipe.newsTranslate.desc": "Fetch articles → translate → publish as a new article.",
-      "bot.recipe.chatDigest.name": "Chat digest",
-      "bot.recipe.chatDigest.desc": "Read a chat room → summarize → post back to chat.",
-      "bot.recipe.newsWebhook.name": "News webhook",
-      "bot.recipe.newsWebhook.desc": "Fetch articles → notify an external webhook.",
-      "bot.recipe.custom.name": "Custom",
-      "bot.recipe.custom.desc": "Build a pipeline freely from any source, transforms, and sinks.",
       "bot.form.roomsUnavailableHint": "Could not load the room list — type the room name directly.",
-      "bot.form.idAutoHint": "Auto-filled from the recipe — feel free to change it.",
+      "bot.form.idAutoHint": "Filled in automatically. You can change it.",
       "bot.form.customOption": "Custom…",
       "bot.form.roomDefaultOption": "Default (tc-global-articles)",
       "bot.form.roomJoinedSuffix": "(joined)",
@@ -4054,7 +3908,7 @@
       "settings.field.storage.capacity_bytes.label": "Storage capacity",
       "settings.field.storage.capacity_bytes.desc": "Maximum size of the local block store.",
       "settings.field.storage.room_ids.label": "Room ids",
-      "settings.field.storage.room_ids.desc": "tc-chat rooms the store joins for peer block exchange -- every room in the list is joined at once. Leave empty to stay local-only.",
+      "settings.field.storage.room_ids.desc": "Rooms the store joins for peer block exchange -- every room in the list is joined at once. Leave empty to stay local-only.",
       "settings.field.stream.rtsp_url.label": "RTSP URL",
       "settings.field.stream.rtsp_url.desc": "RTSP endpoint used when streaming. Leave blank to use the default.",
       "settings.field.stream.frame_rate.label": "Frame rate",
@@ -4303,7 +4157,7 @@
       "escrow.importResult": "インポート {imported} 件、変更なし {unchanged} 件、スキップ {skipped} 件",
       "escrow.importConfigure": "保存したデータを配信するには、ルームを追加してください。",
       "escrow.archiveError": "分散保管庫のデータの転送に失敗しました（{status}）。",
-      "escrow.help": "アプリの「mistl room」と同じルームを使ってください。tc-linkai には tce-xxxxxxxx… のような自動生成ルームと Copy ボタンが表示されます。",
+      "escrow.help": "アプリの「mistl room」と同じルームを使ってください。自動生成されたルームは tce-xxxxxxxx… のような名前です。",
       "escrow.enabled": "有効（設定）",
       "escrow.running": "稼働中",
       "escrow.configuredRooms": "設定済みルーム数",
@@ -4404,68 +4258,29 @@
       "ai.tab.connection": "接続先",
       "ai.tab.tasks": "タスク",
       "ai.setup.desc": "すでに動かしているモデルのサーバーを接続し、そのモデルを選びます。MISTL はモデルをダウンロードしません。",
-      "firstRun.setup.title": "最初のモデルを設定",
-      "firstRun.setup.connection": "接続先を追加",
-      "firstRun.setup.connectionHint": "OpenAI 互換サーバーのアドレスを入力します。例: この PC の Ollama (http://127.0.0.1:11434/v1)、または API キーを使うホスト型サービス。",
-      "firstRun.setup.connectionCount": "追加済みの接続先: {count}。モデルが別の場所にあるなら、さらに追加します。",
-      "firstRun.setup.model": "モデルを選ぶ",
-      "firstRun.setup.modelWait": "先に接続先を追加してください。ここにモデル一覧が出ます。",
-      "firstRun.setup.modelOffline": "この接続先のモデル一覧を取得するには、外部接続を ON にしてください。",
-      "firstRun.setup.fetching": "{provider} からモデル一覧を取得しています…",
-      "firstRun.setup.listed": "{count} 件のモデルがあります。",
-      "firstRun.setup.modelLabel": "モデル",
-      "firstRun.setup.use": "このモデルを使う",
-      "firstRun.setup.manual": "モデル ID",
-      "firstRun.setup.manualUse": "このモデル ID を使う",
-      "firstRun.net.title": "外部接続が OFF です",
-      "firstRun.net.switching": "外部接続を切り替えています…",
-      "firstRun.net.why": "MISTL の AI の要求は、この PC 上のモデルへのものも含めて、すべてこのスイッチを通ります。モデル一覧の取得とサンプルには ON が必要です。",
-      "firstRun.net.effect": "ON にすると、このインスタンスが短時間再起動し、設定済みのネットワーク機能 (AI の接続先や設定にあるルームなど) が動くようになります。MISTL が自動で ON にすることはありません。",
-      "firstRun.net.show": "スイッチの場所を表示",
-      "firstRun.error.unreachable": "{provider} に接続できません。",
-      "firstRun.error.unreachableNext": "モデルのサーバーが起動しているか、Base URL が正しいかを確認します。ホスト型サービスなら、AI → 接続先 で API キーも確認します。そのあと「再試行」を押します。",
-      "firstRun.error.empty": "{provider} は応答しましたが、モデル一覧が空です。",
-      "firstRun.error.emptyNext": "そのサーバーにモデルを入れるか読み込みます (Ollama ならモデル名を指定して ollama pull を実行)。そのあと「再試行」を押します。モデル ID が分かる場合は下に入力できます。",
-      "firstRun.error.model": "{provider} のモデルから応答がありませんでした。",
-      "firstRun.error.modelNext": "モデル ID が正しいか、モデルが読み込まれているか、API キーが有効かを確認します。そのあと再試行するか、別のモデルを選びます。",
-      "firstRun.error.storage": "サンプルのファイルの保存または読み出しに失敗しました。",
-      "firstRun.error.storageNext": "概要 で MISTL が動いているかを確認してから、再試行します。",
-      "firstRun.error.offline": "外部接続が OFF です。",
-      "firstRun.error.offlineNext": "ページ上部の「外部接続」スイッチを ON にし、ON と表示されてから再試行します。",
-      "firstRun.error.emptyReply": "モデルの応答が空でした。",
-      "firstRun.error.missing": "ストレージにサンプルのメモか要約がありません。前の手順をもう一度実行してください。",
-      "firstRun.error.mismatch": "取り出したファイルが、保存した内容と一致しません。",
-      "firstRun.retry": "再試行",
-      "firstRun.openConnections": "接続先を開く",
-      "firstRun.otherModel": "別のモデルを選ぶ",
-      "firstRun.sample.title": "サンプルメモで試す",
-      "firstRun.sample.desc": "架空のメモ3件を保存し、既定モデルで要約し、MISTL を再起動してから、すべて取り出して再質問します。ファイル名は mistl-sample-* です。ほかのファイルと AI の設定は変更しません。",
-      "firstRun.hosted.title": "{provider} はこの PC の外にあります",
-      "firstRun.hosted.desc": "要約と再質問では、架空のメモ3件と要約を {provider} ({address}) に送ります。",
-      "firstRun.hosted.ack": "架空のメモを {provider} に送る",
-      "firstRun.wait.model": "先にモデルを選んでください。",
-      "firstRun.wait.network": "先に外部接続を ON にしてください。",
-      "firstRun.wait.ack": "先に上の注意を確認してください。",
-      "firstRun.wait.loading": "ストレージを確認しています…",
-      "firstRun.wait.notes": "先にサンプルメモを保存してください。",
-      "firstRun.wait.summary": "先に要約して保存してください。",
-      "firstRun.step.save": "サンプルメモを保存",
-      "firstRun.step.saveDesc": "架空のメモ3件をストレージに保存します。外部接続が OFF でも動きます。",
-      "firstRun.step.summary": "要約して保存",
-      "firstRun.step.summaryDesc": "既定モデルに3項目の要約を頼み、mistl-sample-summary.md として保存します。",
-      "firstRun.step.restart": "MISTL を再起動",
-      "firstRun.step.restartDesc": "このインスタンスを再起動し、ファイルが残ることを確かめます。ページが再読み込みされることがあります。",
-      "firstRun.step.restore": "取り出して再質問",
-      "firstRun.step.restoreDesc": "4つのファイルをストレージから取り出してメモを照合し、土曜日の最初の作業をモデルに聞きます。",
-      "firstRun.step.restarted": "再起動しました (新しい PID {pid})。",
-      "firstRun.action.save": "サンプルメモを保存",
-      "firstRun.action.summary": "要約して保存",
-      "firstRun.action.restart": "MISTL を再起動",
-      "firstRun.action.restore": "取り出して再質問",
-      "firstRun.working": "実行中…",
-      "firstRun.restartConfirm": "MISTL を今すぐ再起動しますか? 実行中の配信や接続が短時間止まります。",
-      "firstRun.restore.match": "一致",
-      "firstRun.restore.answer": "回答",
+      "aiSetup.title": "最初のモデルを設定",
+      "aiSetup.connection": "接続先を追加",
+      "aiSetup.connectionHint": "OpenAI 互換サーバーのアドレスを入力します。例: この PC の Ollama (http://127.0.0.1:11434/v1)、または API キーを使うホスト型サービス。",
+      "aiSetup.connectionCount": "追加済みの接続先: {count}。モデルが別の場所にあるなら、さらに追加します。",
+      "aiSetup.model": "モデルを選ぶ",
+      "aiSetup.modelWait": "先に接続先を追加してください。ここにモデル一覧が出ます。",
+      "aiSetup.modelOffline": "この接続先のモデル一覧を取得するには、外部接続を ON にしてください。",
+      "aiSetup.fetching": "{provider} からモデル一覧を取得しています…",
+      "aiSetup.listed": "{count} 件のモデルがあります。",
+      "aiSetup.modelLabel": "モデル",
+      "aiSetup.use": "このモデルを使う",
+      "aiSetup.manual": "モデル ID",
+      "aiSetup.manualUse": "このモデル ID を使う",
+      "aiSetup.net.title": "外部接続が OFF です",
+      "aiSetup.net.switching": "外部接続を切り替えています…",
+      "aiSetup.net.why": "MISTL の AI の要求は、この PC 上のモデルへのものも含めて、すべてこのスイッチを通ります。モデル一覧の取得には ON が必要です。",
+      "aiSetup.net.effect": "ON にすると、このインスタンスが短時間再起動し、設定済みのネットワーク機能 (AI の接続先や設定にあるルームなど) が動くようになります。MISTL が自動で ON にすることはありません。",
+      "aiSetup.net.show": "スイッチの場所を表示",
+      "aiSetup.error.unreachable": "{provider} に接続できません。",
+      "aiSetup.error.unreachableNext": "モデルのサーバーが起動しているか、Base URL が正しいかを確認します。ホスト型サービスなら、AI → 接続先 で API キーも確認します。そのあと「再試行」を押します。",
+      "aiSetup.error.empty": "{provider} は応答しましたが、モデル一覧が空です。",
+      "aiSetup.error.emptyNext": "そのサーバーにモデルを入れるか読み込みます (Ollama ならモデル名を指定して ollama pull を実行)。そのあと「再試行」を押します。モデル ID が分かる場合は下に入力できます。",
+      "aiSetup.retry": "再試行",
       "settings.ai.providers.desc": "このデーモンが使うHTTP接続先とルーム。無効化してもモデル参照は保持されます。",
       "settings.ai.providers.removeConfirm": "この接続先を削除しますか？既存のモデル参照は保持され、警告が表示されます。",
       "bot.form.ttsNoVoiceHint": "音声を入力するか、タスクで同じ接続先のTTS音声を設定してください。",
@@ -4538,6 +4353,27 @@
       "daemon.connecting": "接続中…",
       "daemon.running": "稼働中 · pid {pid} · v{version} · {uptime}",
       "daemon.unreachable": "デーモンに接続できません",
+      "bot.form.summarizePrompt": "指示文",
+      "bot.form.summarizePromptHint": "空欄の場合は、日本語の読み上げ台本を作る組み込みの指示文を使います。",
+      "diag.title": "診断",
+      "diag.intro": "機能を1つずつ確認します。各確認は互いに独立していて、データを残しません。",
+      "diag.run": "確認する",
+      "diag.running": "確認中…",
+      "diag.ok": "正常 ({ms} ms)",
+      "diag.failed": "問題があります",
+      "diag.unavailable": "確認を実行できませんでした",
+      "diag.storage.title": "ストレージ",
+      "diag.storage.desc": "小さなランダムデータを1つ書き込み、読み出して照合し、削除します。保存済みのファイルには触れません。外部接続が OFF でも動きます。",
+      "diag.storage.open": "ストレージを開く",
+      "diag.storage.failed": "ブロックの保存先フォルダーがあり、書き込みでき、空き容量があるかを確認してください。",
+      "diag.ai.title": "AI 推論",
+      "diag.ai.desc": "短い固定のメッセージを1回、既定モデルに送ります。ホスト型サービスでは料金がかかる場合があります。",
+      "diag.ai.open": "AI を開く",
+      "diag.ai.offline": "ページ上部の「外部接続」スイッチを ON にしてから、もう一度確認してください。",
+      "diag.ai.not_configured": "AI → タスク で既定モデルを選んでください。",
+      "diag.ai.timeout": "モデルのサーバーが動いていて、モデルを読み込めるかを確認してください。",
+      "diag.ai.empty_reply": "サーバーは応答しましたが、本文が空でした。別のモデルを試してください。",
+      "diag.ai.failed": "Base URL、API キー、モデル ID が正しいか、モデルのサーバーが動いているかを確認してください。",
       "nav.overview": "概要",
       "nav.stream": "ストリーム",
       "nav.ai": "AI",
@@ -5167,7 +5003,7 @@
       "bot.tabs.runs": "実行履歴",
       "bot.tabs.items": "配信済みアイテム",
       "bot.title": "Bot",
-      "bot.hint": "レシピを選び、必要な項目を入力して保存します。作成した自動処理はいつでも編集できます。",
+      "bot.hint": "取得元を選び、必要な処理と配信先をオンにして保存します。パイプラインはいつでも編集できます。",
       "bot.col.id": "ID",
       "bot.col.schedule": "スケジュール",
       "bot.col.nextRun": "次回実行",
@@ -5245,21 +5081,8 @@
       "bot.form.updated": "{id} を更新しました。",
       "bot.form.deleteConfirm": "パイプライン「{id}」を削除しますか?",
       "bot.form.deleted": "{id} を削除しました。",
-      "bot.recipe.groupLabel": "パイプラインのレシピ",
-      "bot.recipe.newsAudio.name": "ニュース音声bot",
-      "bot.recipe.newsAudio.desc": "記事取得 → 要約 → 音声化 → チャットに投稿します。",
-      "bot.recipe.newsDigest.name": "ニュース要約bot",
-      "bot.recipe.newsDigest.desc": "記事取得 → 要約 → チャットに投稿します。",
-      "bot.recipe.newsTranslate.name": "ニュース翻訳配信",
-      "bot.recipe.newsTranslate.desc": "記事取得 → 翻訳 → 新しい記事として配信します。",
-      "bot.recipe.chatDigest.name": "チャット要約bot",
-      "bot.recipe.chatDigest.desc": "チャットルームを読み取り → 要約 → チャットに投稿します。",
-      "bot.recipe.newsWebhook.name": "Webhook通知",
-      "bot.recipe.newsWebhook.desc": "記事取得 → 外部Webhookに通知します。",
-      "bot.recipe.custom.name": "カスタム",
-      "bot.recipe.custom.desc": "ソース・変換・配信先を自由に組み合わせて構築します。",
       "bot.form.roomsUnavailableHint": "ルーム一覧を取得できませんでした — ルーム名を直接入力してください。",
-      "bot.form.idAutoHint": "レシピから自動入力されます。必要に応じて変更できます。",
+      "bot.form.idAutoHint": "自動で入力されます。変更もできます。",
       "bot.form.customOption": "カスタム…",
       "bot.form.roomDefaultOption": "既定 (tc-global-articles)",
       "bot.form.roomJoinedSuffix": "（参加済み）",
@@ -5360,7 +5183,7 @@
       "settings.field.storage.capacity_bytes.label": "ストレージ容量",
       "settings.field.storage.capacity_bytes.desc": "ローカルブロックストアの最大サイズです。",
       "settings.field.storage.room_ids.label": "ルームID",
-      "settings.field.storage.room_ids.desc": "ピア間のブロック交換のためにストアが参加するtc-chatルームです。リスト内の全ルームに同時に参加します。空欄の場合はローカルのみで動作します。",
+      "settings.field.storage.room_ids.desc": "ピア間のブロック交換のためにストアが参加するルームです。リスト内の全ルームに同時に参加します。空欄の場合はローカルのみで動作します。",
       "settings.field.stream.rtsp_url.label": "RTSP URL",
       "settings.field.stream.rtsp_url.desc": "配信に使用するRTSPエンドポイントです。空欄の場合はデフォルトを使用します。",
       "settings.field.stream.frame_rate.label": "フレームレート",
@@ -5609,7 +5432,7 @@
       "escrow.importResult": "已导入 {imported}，未更改 {unchanged}，已跳过 {skipped}",
       "escrow.importConfigure": "请添加房间以提供已存储的数据。",
       "escrow.archiveError": "分布式保管库数据传输失败（{status}）。",
-      "escrow.help": "请使用与应用的“mistl room”相同的房间。tc-linkai 会显示 tce-xxxxxxxx… 这样的自动房间，并提供 Copy 按钮。",
+      "escrow.help": "请使用与应用的“mistl room”相同的房间。自动创建的房间名类似 tce-xxxxxxxx…。",
       "escrow.enabled": "已启用（配置）",
       "escrow.running": "运行中",
       "escrow.configuredRooms": "已配置房间数",
@@ -5777,6 +5600,27 @@
       "daemon.connecting": "连接中…",
       "daemon.running": "运行中 · pid {pid} · v{version} · {uptime}",
       "daemon.unreachable": "无法连接到守护进程",
+      "bot.form.summarizePrompt": "指令",
+      "bot.form.summarizePromptHint": "留空时使用内置指令，生成日语朗读稿。",
+      "diag.title": "诊断",
+      "diag.intro": "逐项检查各个功能。各项检查互不依赖，也不会留下数据。",
+      "diag.run": "开始检查",
+      "diag.running": "正在检查…",
+      "diag.ok": "正常 ({ms} ms)",
+      "diag.failed": "检查未通过",
+      "diag.unavailable": "无法运行检查",
+      "diag.storage.title": "存储",
+      "diag.storage.desc": "写入一小块随机数据，读回核对后删除。不会触及已保存的文件。外部连接为 OFF 时也可使用。",
+      "diag.storage.open": "打开存储",
+      "diag.storage.failed": "请确认数据块目录存在、可写，并且有可用空间。",
+      "diag.ai.title": "AI 推理",
+      "diag.ai.desc": "向默认模型发送一条简短的固定消息。托管服务可能会收费。",
+      "diag.ai.open": "打开 AI",
+      "diag.ai.offline": "请打开页面顶部的“外部连接”开关，然后重新检查。",
+      "diag.ai.not_configured": "请在 AI → 任务 中选择默认模型。",
+      "diag.ai.timeout": "请确认模型服务器正在运行，并且能够加载该模型。",
+      "diag.ai.empty_reply": "服务器已响应，但没有返回文本。请尝试其他模型。",
+      "diag.ai.failed": "请检查 Base URL、API 密钥和模型 ID 是否正确，以及模型服务器是否正在运行。",
       "nav.overview": "概览",
       "nav.stream": "串流",
       "nav.ai": "AI",
@@ -6227,68 +6071,29 @@
       "ai.net.serveDesc": "在本机开放一个 OpenAI 兼容端点，由网络上的 AI 提供方响应。",
       "ai.net.serveIdleHint": "尚未运行。启动服务器即可获取本地端点 URL。",
       "ai.setup.desc": "连接你已经在运行的模型服务器，然后选择其中一个模型。MISTL 不会下载模型。",
-      "firstRun.setup.title": "设置第一个模型",
-      "firstRun.setup.connection": "添加连接",
-      "firstRun.setup.connectionHint": "输入 OpenAI 兼容服务器的地址，例如本机的 Ollama (http://127.0.0.1:11434/v1)，或使用 API 密钥的托管服务。",
-      "firstRun.setup.connectionCount": "已添加的连接: {count}。如果模型在其他位置，可以再添加一个。",
-      "firstRun.setup.model": "选择模型",
-      "firstRun.setup.modelWait": "请先添加连接，模型列表会显示在这里。",
-      "firstRun.setup.modelOffline": "开启外部连接后才能获取此连接的模型列表。",
-      "firstRun.setup.fetching": "正在从 {provider} 获取模型列表…",
-      "firstRun.setup.listed": "有 {count} 个可用模型。",
-      "firstRun.setup.modelLabel": "模型",
-      "firstRun.setup.use": "使用此模型",
-      "firstRun.setup.manual": "模型 ID",
-      "firstRun.setup.manualUse": "使用此模型 ID",
-      "firstRun.net.title": "外部连接已关闭",
-      "firstRun.net.switching": "外部连接正在切换…",
-      "firstRun.net.why": "MISTL 的所有 AI 请求都经过此开关，包括发往本机模型的请求。获取模型列表和运行示例都需要开启。",
-      "firstRun.net.effect": "开启后，此实例会短暂重启，并允许已配置的网络功能运行，例如 AI 连接和设置中的房间。MISTL 不会自动开启。",
-      "firstRun.net.show": "显示开关位置",
-      "firstRun.error.unreachable": "无法连接到 {provider}。",
-      "firstRun.error.unreachableNext": "请确认模型服务器正在运行，且 Base URL 正确。如果是托管服务，还要在 AI → 连接 中检查 API 密钥。然后点击“重试”。",
-      "firstRun.error.empty": "{provider} 已响应，但模型列表为空。",
-      "firstRun.error.emptyNext": "请在该服务器上安装或加载模型（Ollama 可运行 ollama pull 加模型名），然后点击“重试”。如果知道模型 ID，也可以在下方输入。",
-      "firstRun.error.model": "{provider} 的模型没有返回回复。",
-      "firstRun.error.modelNext": "请确认模型 ID 正确、模型已加载，且 API 密钥有效。然后重试，或选择其他模型。",
-      "firstRun.error.storage": "保存或读取示例文件失败。",
-      "firstRun.error.storageNext": "请在概览中确认 MISTL 正在运行，然后重试。",
-      "firstRun.error.offline": "外部连接已关闭。",
-      "firstRun.error.offlineNext": "打开页面顶部的“External connections”（外部连接）开关，等它显示 ON 后重试。",
-      "firstRun.error.emptyReply": "模型返回了空回复。",
-      "firstRun.error.missing": "存储中缺少示例笔记或摘要。请重新运行前面的步骤。",
-      "firstRun.error.mismatch": "恢复的文件与保存的内容不一致。",
-      "firstRun.retry": "重试",
-      "firstRun.openConnections": "打开连接",
-      "firstRun.otherModel": "选择其他模型",
-      "firstRun.sample.title": "用示例笔记试用",
-      "firstRun.sample.desc": "保存三篇虚构笔记，用默认模型生成摘要，重启 MISTL，然后恢复所有文件并再次提问。文件名为 mistl-sample-*，不会更改你的其他文件和 AI 设置。",
-      "firstRun.hosted.title": "{provider} 不在本机上",
-      "firstRun.hosted.desc": "生成摘要和再次提问时，会把三篇虚构笔记和摘要发送到 {provider} ({address})。",
-      "firstRun.hosted.ack": "将虚构笔记发送到 {provider}",
-      "firstRun.wait.model": "请先选择模型。",
-      "firstRun.wait.network": "请先开启外部连接。",
-      "firstRun.wait.ack": "请先确认上方的提示。",
-      "firstRun.wait.loading": "正在检查存储…",
-      "firstRun.wait.notes": "请先保存示例笔记。",
-      "firstRun.wait.summary": "请先生成并保存摘要。",
-      "firstRun.step.save": "保存示例笔记",
-      "firstRun.step.saveDesc": "将三篇虚构笔记保存到存储。外部连接关闭时也可用。",
-      "firstRun.step.summary": "生成摘要并保存",
-      "firstRun.step.summaryDesc": "请默认模型生成三条要点摘要，并保存为 mistl-sample-summary.md。",
-      "firstRun.step.restart": "重启 MISTL",
-      "firstRun.step.restartDesc": "重启此实例，确认文件仍然保留。页面可能会重新加载。",
-      "firstRun.step.restore": "恢复并再次提问",
-      "firstRun.step.restoreDesc": "从存储读回四个文件并核对笔记，然后向模型询问周六的第一项任务。",
-      "firstRun.step.restarted": "已重启（新 PID {pid}）。",
-      "firstRun.action.save": "保存示例笔记",
-      "firstRun.action.summary": "生成摘要并保存",
-      "firstRun.action.restart": "重启 MISTL",
-      "firstRun.action.restore": "恢复并再次提问",
-      "firstRun.working": "正在执行…",
-      "firstRun.restartConfirm": "现在重启 MISTL？正在运行的推流和连接会短暂中断。",
-      "firstRun.restore.match": "一致",
-      "firstRun.restore.answer": "回答",
+      "aiSetup.title": "设置第一个模型",
+      "aiSetup.connection": "添加连接",
+      "aiSetup.connectionHint": "输入 OpenAI 兼容服务器的地址，例如本机的 Ollama (http://127.0.0.1:11434/v1)，或使用 API 密钥的托管服务。",
+      "aiSetup.connectionCount": "已添加的连接: {count}。如果模型在其他位置，可以再添加一个。",
+      "aiSetup.model": "选择模型",
+      "aiSetup.modelWait": "请先添加连接，模型列表会显示在这里。",
+      "aiSetup.modelOffline": "开启外部连接后才能获取此连接的模型列表。",
+      "aiSetup.fetching": "正在从 {provider} 获取模型列表…",
+      "aiSetup.listed": "有 {count} 个可用模型。",
+      "aiSetup.modelLabel": "模型",
+      "aiSetup.use": "使用此模型",
+      "aiSetup.manual": "模型 ID",
+      "aiSetup.manualUse": "使用此模型 ID",
+      "aiSetup.net.title": "外部连接已关闭",
+      "aiSetup.net.switching": "外部连接正在切换…",
+      "aiSetup.net.why": "MISTL 的所有 AI 请求都经过此开关，包括发往本机模型的请求。获取模型列表需要开启。",
+      "aiSetup.net.effect": "开启后，此实例会短暂重启，并允许已配置的网络功能运行，例如 AI 连接和设置中的房间。MISTL 不会自动开启。",
+      "aiSetup.net.show": "显示开关位置",
+      "aiSetup.error.unreachable": "无法连接到 {provider}。",
+      "aiSetup.error.unreachableNext": "请确认模型服务器正在运行，且 Base URL 正确。如果是托管服务，还要在 AI → 连接 中检查 API 密钥。然后点击“重试”。",
+      "aiSetup.error.empty": "{provider} 已响应，但模型列表为空。",
+      "aiSetup.error.emptyNext": "请在该服务器上安装或加载模型（Ollama 可运行 ollama pull 加模型名），然后点击“重试”。如果知道模型 ID，也可以在下方输入。",
+      "aiSetup.retry": "重试",
       "ai.connection.cancel": "取消",
       "ai.tabs.groupLabel": "AI 部分",
       "chatRelay.title": "聊天",
@@ -6470,7 +6275,7 @@
       "bot.tabs.runs": "运行记录",
       "bot.tabs.items": "已投递项目",
       "bot.title": "Bot",
-      "bot.hint": "选择配方，填写信息并保存。可随时在此编辑自动任务。",
+      "bot.hint": "选择来源，开启需要的步骤和投递目标，然后保存。可随时在此编辑管道。",
       "bot.col.id": "ID",
       "bot.col.schedule": "计划",
       "bot.col.nextRun": "下次运行",
@@ -6549,21 +6354,8 @@
       "bot.form.updated": "已更新 {id}。",
       "bot.form.deleteConfirm": "确定要删除管道“{id}”吗？",
       "bot.form.deleted": "已删除 {id}。",
-      "bot.recipe.groupLabel": "管道方案",
-      "bot.recipe.newsAudio.name": "新闻语音机器人",
-      "bot.recipe.newsAudio.desc": "获取文章 → 摘要 → 语音合成 → 发布到聊天室。",
-      "bot.recipe.newsDigest.name": "新闻摘要机器人",
-      "bot.recipe.newsDigest.desc": "获取文章 → 摘要 → 发布到聊天室。",
-      "bot.recipe.newsTranslate.name": "新闻翻译发布",
-      "bot.recipe.newsTranslate.desc": "获取文章 → 翻译 → 作为新文章发布。",
-      "bot.recipe.chatDigest.name": "聊天摘要机器人",
-      "bot.recipe.chatDigest.desc": "读取聊天室 → 摘要 → 发布回聊天室。",
-      "bot.recipe.newsWebhook.name": "新闻 Webhook 通知",
-      "bot.recipe.newsWebhook.desc": "获取文章 → 通知外部 Webhook。",
-      "bot.recipe.custom.name": "自定义",
-      "bot.recipe.custom.desc": "自由组合来源、转换和投递目标来构建管道。",
       "bot.form.roomsUnavailableHint": "无法加载房间列表 —— 请直接输入房间名称。",
-      "bot.form.idAutoHint": "已根据方案自动填写，可自行修改。",
+      "bot.form.idAutoHint": "已自动填写，可自行修改。",
       "bot.form.customOption": "自定义…",
       "bot.form.roomDefaultOption": "默认 (tc-global-articles)",
       "bot.form.roomJoinedSuffix": "（已加入）",
@@ -6664,7 +6456,7 @@
       "settings.field.storage.capacity_bytes.label": "存储容量",
       "settings.field.storage.capacity_bytes.desc": "本地区块存储的最大容量。",
       "settings.field.storage.room_ids.label": "房间 ID",
-      "settings.field.storage.room_ids.desc": "用于对等区块交换的 tc-chat 房间列表 -- 会同时加入列表中的所有房间。留空则仅在本地运行。",
+      "settings.field.storage.room_ids.desc": "用于对等区块交换的房间列表 -- 会同时加入列表中的所有房间。留空则仅在本地运行。",
       "settings.field.stream.rtsp_url.label": "RTSP URL",
       "settings.field.stream.rtsp_url.desc": "串流时使用的 RTSP 端点。留空则使用默认值。",
       "settings.field.stream.frame_rate.label": "帧率",
@@ -6844,6 +6636,7 @@
 
   // Traditional Chinese navigation; other strings retain the shared Chinese catalog.
   T["zh-TW"] = Object.assign({}, T.zh, {
+    "diag.title": "診斷",
     "nav.mcp": "MCP Gateway",
     "mcp.intro": "讓 Claude Code 等 AI Agent 使用已配對瀏覽器應用程式的工具。mistl 不會持久保存應用程式資訊。",
     "mcp.setup": "註冊至 Agent",
@@ -7261,6 +7054,7 @@
     renderStore(state.storeItems);
     escrowView.refreshLanguage();
     agentnetView.refreshLanguage();
+    diagnosticsView.refreshLanguage();
     vmView.refreshLanguage();
     webView.refreshLanguage();
     nostrView.refreshLanguage();
@@ -8025,191 +7819,18 @@
     if (!aiSetupBox || !state || !state.config) return;
     var cfg = state.config.ai || {};
     var configured = aiDefaultModelResolves(cfg);
-    renderFirstRun(configured);
+    renderAiSetup(configured);
     btnAiServeToggle.disabled = !(state.ai && state.ai.serving) && !configured;
   }
 
-  /* ---------- first-run guide (AI → Tasks) ----------
-     Connects existing pieces only: the connection popup, model discovery, the
-     default model setting, Storage upload/download and ai.chat. The guide
-     writes an AI setting only when the user picks a default model while none
-     resolves. The sample adds Storage files named mistl-sample-* and leaves
-     every other entry and setting alone. */
-  var FIRST_RUN_NOTES = ["desk-garden.md", "reading-corner.md", "weekend-plan.md"];
-  var FIRST_RUN_PREFIX = "mistl-sample-";
-  var FIRST_RUN_SUMMARY = FIRST_RUN_PREFIX + "summary.md";
-  // Gives the sample its own content IDs, so saving it never renames an
-  // identical file the user already stored (Storage keys entries by CID).
-  // Escaped so the page's HTML parser never sees a comment opener here.
-  var FIRST_RUN_MARK = "<!-- MISTL sample note (fictional) -->\n";
-  var firstRun = { notes: null, entries: null, listing: false, busy: "", error: null, summary: "", restored: null,
-    answer: "", ack: {}, fetched: {}, manual: {}, choice: {}, key: "", focusSample: false, refocus: "",
-    body: null, add: null };
+  /* ---------- AI setup (AI → Tasks) ----------
+     Shown while no default model resolves. Connects existing pieces only: the
+     connection popup, model discovery and the default model setting. */
+  var aiSetup = { fetched: {}, manual: {}, choice: {}, key: "", body: null, add: null };
 
-  function firstRunNetwork() { return (state.daemon && state.daemon.network) || null; }
-  function firstRunOnline() { var net = firstRunNetwork(); return !!(net && net.state === "on"); }
-  function firstRunIsLocal(p) {
-    if (!p || aiIsRoom(p)) return false;
-    var host;
-    try { host = new URL(p.base_url).hostname.toLowerCase().replace(/^\[|\]$/g, ""); } catch (_) { return false; }
-    return host === "localhost" || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host);
-  }
-  function firstRunEntry(name) {
-    // store.ls lists the newest entry first.
-    return (firstRun.entries || []).filter(function (entry) { return entry.name === name; })[0] || null;
-  }
-  function firstRunProvider() {
-    var ref = aiConfig().default_ref;
-    return ref ? aiProvider(ref.provider_id) : null;
-  }
-  function firstRunErrorKind(message) {
-    if (/external connections are OFF/i.test(message)) return "offline";
-    if (/error sending request|connection refused|connect(ion)? (error|failed|timed out)|tcp connect|dns error|failed to lookup|timed out|unreachable|no route to host/i.test(message)) return "unreachable";
-    return "model";
-  }
-  function firstRunFail(kind, err) {
-    var error = new Error((err && err.message) || String(err));
-    error.firstRunKind = kind;
-    return error;
-  }
-  function firstRunStorageFail(err) { throw firstRunFail("storage", err); }
-  function firstRunRestartedFrom() {
-    try { var pid = sessionStorage.getItem("mistl-first-run-restart-from"); return pid ? Number(pid) : null; } catch (_) { return null; }
-  }
-  function firstRunSampleOpen() {
-    try { return localStorage.getItem("mistl-first-run-sample-open") !== "0"; } catch (_) { return true; }
-  }
-
-  function firstRunList() {
-    firstRun.listing = true;
-    return api("store.ls", {}).then(function (items) {
-      firstRun.entries = Array.isArray(items) ? items : [];
-    }, function (err) {
-      firstRun.entries = firstRun.entries || [];
-      if (!firstRun.error) firstRun.error = { step: "save", kind: "storage", detail: err.message || String(err) };
-    }).then(function () { firstRun.listing = false; refreshAiHints(); });
-  }
-  function firstRunLoadNotes() {
-    if (firstRun.notes) return Promise.resolve(firstRun.notes);
-    return Promise.all(FIRST_RUN_NOTES.map(function (name) {
-      return fetch("/assets/samples/first-run/" + name, { cache: "no-store" }).then(function (resp) {
-        if (!resp.ok) throw new Error(name + ": HTTP " + resp.status);
-        return resp.text();
-      });
-    })).then(function (texts) {
-      var notes = {};
-      FIRST_RUN_NOTES.forEach(function (name, i) { notes[name] = texts[i]; });
-      firstRun.notes = notes;
-      return notes;
-    });
-  }
-  // The same upload and download routes the Storage panel uses.
-  function firstRunUpload(name, text) {
-    return fetch("/api/store/upload", {
-      method: "POST",
-      headers: { "x-mistl-ui": "1", "x-mistl-instance": pageIdentity(), "x-file-name": encodeURIComponent(name), "Content-Type": "text/markdown; charset=utf-8" },
-      body: text
-    }).then(function (resp) {
-      return resp.json().catch(function () { throw new Error("upload failed (" + resp.status + ")"); });
-    }, function () { throw new Error("daemon unreachable"); }).then(function (json) {
-      if (!json || json.ok !== true) throw new Error((json && json.error) || "upload failed");
-      return json.data;
-    });
-  }
-  function firstRunDownload(cid) {
-    return fetch("/api/store/download?cid=" + encodeURIComponent(cid), { cache: "no-store" }).then(function (resp) {
-      if (resp.ok) return resp.text();
-      return resp.text().then(function (body) {
-        var message = "";
-        try { message = JSON.parse(body).error || ""; } catch (_) { /* keep the status */ }
-        throw new Error(message || "download failed (" + resp.status + ")");
-      });
-    }, function () { throw new Error("daemon unreachable"); });
-  }
-  function firstRunSummaryPrompt(notes) {
-    return "Read the three fictional notes below. Summarize the plans in three Markdown bullets and include the first Saturday task. Return only the summary.\n\n" +
-      FIRST_RUN_NOTES.map(function (name) { return "File: " + name + "\n" + notes[name].trim(); }).join("\n\n---\n\n");
-  }
-  function firstRunFollowUpPrompt(summary, plan) {
-    return "Below are a restored summary and a restored weekend plan. What is the first Saturday task? Answer in one sentence.\n\n" +
-      "File: summary.md\n" + summary + "\n\n---\n\nFile: weekend-plan.md\n" + plan.trim();
-  }
-  function firstRunReply(data) {
-    var text = ((data && data.content) || "").trim();
-    if (!text) throw firstRunFail("model", t("firstRun.error.emptyReply"));
-    return text;
-  }
-
-  function firstRunRun(step, work) {
-    if (firstRun.busy) return Promise.resolve();
-    firstRun.busy = step; firstRun.error = null;
-    // The button is disabled while busy; return focus to it afterwards.
-    firstRun.refocus = "action:" + step;
-    refreshAiHints();
-    return Promise.resolve().then(work).catch(function (err) {
-      var detail = (err && err.message) || String(err);
-      var provider = firstRunProvider();
-      firstRun.error = { step: step, kind: (err && err.firstRunKind) || firstRunErrorKind(detail), detail: detail,
-        provider: provider ? provider.label || provider.id : "" };
-    }).then(function () { firstRun.busy = ""; return firstRunList(); });
-  }
-  var FIRST_RUN_ACTIONS = {
-    save: function () {
-      return firstRunRun("save", function () {
-        return firstRunLoadNotes().then(function (notes) {
-          return FIRST_RUN_NOTES.reduce(function (chain, name) {
-            return chain.then(function () { return firstRunUpload(FIRST_RUN_PREFIX + name, FIRST_RUN_MARK + notes[name]); });
-          }, Promise.resolve());
-        }).catch(firstRunStorageFail);
-      });
-    },
-    summary: function () {
-      return firstRunRun("summary", function () {
-        firstRun.summary = "";
-        return firstRunLoadNotes().catch(firstRunStorageFail).then(function (notes) {
-          return api("ai.chat", { prompt: firstRunSummaryPrompt(notes) });
-        }).then(function (data) {
-          firstRun.summary = firstRunReply(data);
-          return firstRunUpload(FIRST_RUN_SUMMARY, firstRun.summary + "\n").catch(firstRunStorageFail);
-        });
-      });
-    },
-    restore: function () {
-      return firstRunRun("restore", function () {
-        firstRun.restored = null; firstRun.answer = "";
-        return Promise.all([api("store.ls", {}), firstRunLoadNotes()]).then(function (loaded) {
-          firstRun.entries = Array.isArray(loaded[0]) ? loaded[0] : [];
-          var notes = loaded[1];
-          var entries = FIRST_RUN_NOTES.map(function (name) { return firstRunEntry(FIRST_RUN_PREFIX + name); }).concat([firstRunEntry(FIRST_RUN_SUMMARY)]);
-          if (entries.some(function (entry) { return !entry; })) throw new Error(t("firstRun.error.missing"));
-          return Promise.all(entries.map(function (entry) { return firstRunDownload(entry.cid); })).then(function (texts) {
-            var files = entries.map(function (entry, i) {
-              // A summary from an earlier page session has nothing to compare against.
-              var expected = i < FIRST_RUN_NOTES.length ? FIRST_RUN_MARK + notes[FIRST_RUN_NOTES[i]]
-                : firstRun.summary ? firstRun.summary + "\n" : null;
-              return { name: entry.name, cid: entry.cid, size: entry.size, match: expected === null ? null : texts[i] === expected };
-            });
-            firstRun.restored = { files: files, summary: texts[texts.length - 1].trim() };
-            if (files.some(function (file) { return file.match === false; })) throw new Error(t("firstRun.error.mismatch"));
-            return texts[FIRST_RUN_NOTES.indexOf("weekend-plan.md")].replace(FIRST_RUN_MARK, "");
-          });
-        }).catch(firstRunStorageFail).then(function (plan) {
-          return api("ai.chat", { prompt: firstRunFollowUpPrompt(firstRun.restored.summary, plan) });
-        }).then(function (data) { firstRun.answer = firstRunReply(data); });
-      });
-    }
-  };
-  function firstRunRestart(button) {
-    if (!state.daemon || !confirm(t("firstRun.restartConfirm"))) return;
-    try { sessionStorage.setItem("mistl-first-run-restart-from", String(state.daemon.pid)); } catch (_) { /* optional */ }
-    restartDaemon(button);
-  }
-  function firstRunShowTasks(focusId) {
-    navigateTo("panel-ai");
-    if (subtabActivate["panel-ai"]) subtabActivate["panel-ai"](focusId ? "tasks" : "connection");
-    if (focusId) setTimeout(function () { var node = document.getElementById(focusId); if (node) node.focus(); }, 0);
-  }
-  function firstRunChoose(ref, button) {
+  function aiSetupNetwork() { return (state.daemon && state.daemon.network) || null; }
+  function aiSetupOnline() { var net = aiSetupNetwork(); return !!(net && net.state === "on"); }
+  function aiSetupChoose(ref, button) {
     button.disabled = true;
     var next = withField(aiConfig().default_ref || {}, "provider_id", ref.provider_id);
     next.model = ref.model;
@@ -8219,103 +7840,68 @@
       aiRememberModel(ref);
       var picker = document.getElementById("settings-ai-default_ref");
       if (picker && picker._setRef) picker._setRef(next);
-      firstRun.focusSample = true;
       refreshAiHints();
+      // The setup card is gone now; continue at the setting it filled in.
+      var trigger = document.getElementById("settings-ai-default_ref-trigger");
+      if (trigger) trigger.focus();
     });
   }
 
-  function firstRunNetNotice() {
-    var net = firstRunNetwork();
-    var box = el("div", { class: "first-run-notice", role: "note", "data-first-run-notice": "network" });
-    box.appendChild(el("strong", { text: t(net && net.state === "restarting" ? "firstRun.net.switching" : "firstRun.net.title") }));
-    box.appendChild(el("p", { text: t("firstRun.net.why") }));
-    box.appendChild(el("p", { text: t("firstRun.net.effect") }));
-    var show = el("button", { type: "button", "data-first-run-focus": "net", text: t("firstRun.net.show") });
+  function aiSetupNetNotice() {
+    var net = aiSetupNetwork();
+    var box = el("div", { class: "ai-setup-notice", role: "note", "data-ai-setup-notice": "network" });
+    box.appendChild(el("strong", { text: t(net && net.state === "restarting" ? "aiSetup.net.switching" : "aiSetup.net.title") }));
+    box.appendChild(el("p", { text: t("aiSetup.net.why") }));
+    box.appendChild(el("p", { text: t("aiSetup.net.effect") }));
+    var show = el("button", { type: "button", "data-ai-setup-focus": "net", text: t("aiSetup.net.show") });
     show.addEventListener("click", function () {
       var toggle = document.getElementById("network-toggle");
       if (!toggle) return;
       toggle.focus();
-      toggle.classList.add("first-run-highlight");
-      setTimeout(function () { toggle.classList.remove("first-run-highlight"); }, 2400);
+      toggle.classList.add("ai-setup-highlight");
+      setTimeout(function () { toggle.classList.remove("ai-setup-highlight"); }, 2400);
     });
     box.appendChild(show);
     return box;
   }
-  function firstRunErrorBox(err) {
-    var box = el("div", { class: "first-run-error", role: "alert", "data-first-run-error": err.kind });
-    box.appendChild(el("strong", { text: t("firstRun.error." + err.kind, { provider: err.provider || "" }) }));
-    box.appendChild(el("p", { text: t("firstRun.error." + err.kind + "Next") }));
-    if (err.detail) box.appendChild(el("p", { class: "first-run-detail mono", text: err.detail }));
-    var row = el("div", { class: "row" });
-    if (FIRST_RUN_ACTIONS[err.step]) {
-      var retry = el("button", { type: "button", "data-first-run-focus": "retry-step", text: t("firstRun.retry") });
-      retry.addEventListener("click", function () { FIRST_RUN_ACTIONS[err.step](); });
-      row.appendChild(retry);
-    }
-    if (err.kind === "unreachable" || err.kind === "model") {
-      var connections = el("button", { type: "button", "data-first-run-open": "connections", text: t("firstRun.openConnections") });
-      connections.addEventListener("click", function () { firstRunShowTasks(); });
-      row.appendChild(connections);
-    }
-    if (err.kind === "model") {
-      var other = el("button", { type: "button", "data-first-run-open": "model", text: t("firstRun.otherModel") });
-      other.addEventListener("click", function () { firstRunShowTasks("settings-ai-default_ref-trigger"); });
-      row.appendChild(other);
-    }
-    box.appendChild(row);
-    return box;
-  }
-  function firstRunFiles(files) {
-    var list = el("ul", { class: "first-run-files" });
-    files.forEach(function (file) {
-      var item = el("li", { "data-first-run-file": file.name });
-      item.appendChild(el("span", { class: "first-run-file-name", text: file.name }));
-      item.appendChild(el("span", { class: "muted", text: fmtBytes(file.size) }));
-      item.appendChild(el("span", { class: "mono muted", text: truncateMiddle(file.cid, 10, 6), title: file.cid }));
-      if (file.match === true) item.appendChild(el("span", { class: "first-run-ok", text: t("firstRun.restore.match") }));
-      list.appendChild(item);
-    });
-    return list;
-  }
-
-  function firstRunProviderModels(p, index, online) {
+  function aiSetupProviderModels(p, index, online) {
     var name = p.label || p.id;
-    var block = el("div", { class: "first-run-provider", "data-first-run-provider": p.id });
-    var head = el("div", { class: "first-run-provider-head" });
+    var block = el("div", { class: "ai-setup-provider", "data-ai-setup-provider": p.id });
+    var head = el("div", { class: "ai-setup-provider-head" });
     head.appendChild(el("span", { class: "ai-provider-kind", text: aiIsRoom(p) ? t("ai.connection.room") : "HTTP" }));
     head.appendChild(el("strong", { text: name }));
     head.appendChild(el("span", { class: "ai-provider-address", text: aiIsRoom(p) ? p.base_url.slice(15) : p.base_url, title: p.base_url }));
     block.appendChild(head);
-    if (!online) { block.appendChild(el("p", { class: "desc", text: t("firstRun.setup.modelOffline") })); return block; }
+    if (!online) { block.appendChild(el("p", { class: "desc", text: t("aiSetup.modelOffline") })); return block; }
     var fetchState = aiModelFetchStates[p.id] || {};
     if (!fetchState.state || fetchState.state === "fetching") {
-      block.appendChild(el("p", { class: "desc", role: "status", text: t("firstRun.setup.fetching", { provider: name }) }));
+      block.appendChild(el("p", { class: "desc", role: "status", text: t("aiSetup.fetching", { provider: name }) }));
       return block;
     }
     var models = aiModelEntries(p).map(function (entry) { return entry.ref.model; }).filter(function (m) { return m !== "network-auto"; });
     var failed = fetchState.state === "error";
     if (failed || !models.length) {
       var kind = failed ? "unreachable" : "empty";
-      var alert = el("div", { class: "first-run-error", role: "alert", "data-first-run-error": kind });
-      alert.appendChild(el("strong", { text: t("firstRun.error." + kind, { provider: name }) }));
-      alert.appendChild(el("p", { text: t("firstRun.error." + kind + "Next") }));
-      if (failed && fetchState.error) alert.appendChild(el("p", { class: "first-run-detail mono", text: fetchState.error }));
-      var retry = el("button", { type: "button", "data-first-run-focus": "retry:" + p.id, text: t("firstRun.retry") });
+      var alert = el("div", { class: "ai-setup-error", role: "alert", "data-ai-setup-error": kind });
+      alert.appendChild(el("strong", { text: t("aiSetup.error." + kind, { provider: name }) }));
+      alert.appendChild(el("p", { text: t("aiSetup.error." + kind + "Next") }));
+      if (failed && fetchState.error) alert.appendChild(el("p", { class: "ai-setup-detail mono", text: fetchState.error }));
+      var retry = el("button", { type: "button", "data-ai-setup-focus": "retry:" + p.id, text: t("aiSetup.retry") });
       retry.addEventListener("click", function () { aiFetchModels(aiProvider(p.id), true); });
       alert.appendChild(retry);
       block.appendChild(alert);
       // Typing a model ID is the fallback for a list that cannot be fetched.
-      var manual = el("div", { class: "first-run-manual" });
-      var manualId = "first-run-manual-" + index;
-      manual.appendChild(el("label", { for: manualId, text: t("firstRun.setup.manual") }));
-      var input = el("input", { type: "text", id: manualId, autocomplete: "off", spellcheck: "false", "data-first-run-focus": "manual:" + p.id });
-      input.value = firstRun.manual[p.id] || "";
-      input.addEventListener("input", function () { firstRun.manual[p.id] = input.value; });
-      var use = el("button", { type: "button", "data-first-run-focus": "manual-use:" + p.id, text: t("firstRun.setup.manualUse") });
+      var manual = el("div", { class: "ai-setup-manual" });
+      var manualId = "ai-setup-manual-" + index;
+      manual.appendChild(el("label", { for: manualId, text: t("aiSetup.manual") }));
+      var input = el("input", { type: "text", id: manualId, autocomplete: "off", spellcheck: "false", "data-ai-setup-focus": "manual:" + p.id });
+      input.value = aiSetup.manual[p.id] || "";
+      input.addEventListener("input", function () { aiSetup.manual[p.id] = input.value; });
+      var use = el("button", { type: "button", "data-ai-setup-focus": "manual-use:" + p.id, text: t("aiSetup.manualUse") });
       var submit = function () {
         var model = input.value.trim();
         if (!model) { input.focus(); return; }
-        firstRunChoose({ provider_id: p.id, model: model }, use);
+        aiSetupChoose({ provider_id: p.id, model: model }, use);
       };
       use.addEventListener("click", submit);
       input.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); submit(); } });
@@ -8323,164 +7909,78 @@
       block.appendChild(manual);
       return block;
     }
-    block.appendChild(el("p", { class: "desc", text: t("firstRun.setup.listed", { count: models.length }) }));
-    var row = el("div", { class: "first-run-choose" });
-    var selectId = "first-run-model-" + index;
-    row.appendChild(el("label", { for: selectId, text: t("firstRun.setup.modelLabel") }));
-    var select = el("select", { id: selectId, "data-first-run-focus": "select:" + p.id });
+    block.appendChild(el("p", { class: "desc", text: t("aiSetup.listed", { count: models.length }) }));
+    var row = el("div", { class: "ai-setup-choose" });
+    var selectId = "ai-setup-model-" + index;
+    row.appendChild(el("label", { for: selectId, text: t("aiSetup.modelLabel") }));
+    var select = el("select", { id: selectId, "data-ai-setup-focus": "select:" + p.id });
     models.forEach(function (model) { select.appendChild(el("option", { value: model, text: model })); });
-    if (models.indexOf(firstRun.choice[p.id]) !== -1) select.value = firstRun.choice[p.id];
-    select.addEventListener("change", function () { firstRun.choice[p.id] = select.value; });
-    var choose = el("button", { type: "button", class: "primary", "data-first-run-focus": "use:" + p.id, text: t("firstRun.setup.use") });
-    choose.addEventListener("click", function () { firstRunChoose({ provider_id: p.id, model: select.value }, choose); });
+    if (models.indexOf(aiSetup.choice[p.id]) !== -1) select.value = aiSetup.choice[p.id];
+    select.addEventListener("change", function () { aiSetup.choice[p.id] = select.value; });
+    var choose = el("button", { type: "button", class: "primary", "data-ai-setup-focus": "use:" + p.id, text: t("aiSetup.use") });
+    choose.addEventListener("click", function () { aiSetupChoose({ provider_id: p.id, model: select.value }, choose); });
     row.appendChild(select); row.appendChild(choose);
     block.appendChild(row);
     return block;
   }
 
-  function firstRunSetup(online, providers) {
-    var card = el("section", { class: "first-run-card", "data-first-run": "setup", "aria-labelledby": "first-run-setup-title" });
-    card.appendChild(el("h3", { id: "first-run-setup-title", text: t("firstRun.setup.title") }));
+  function aiSetupCard(online, providers) {
+    var card = el("section", { class: "ai-setup-card", "data-ai-setup": "", "aria-labelledby": "ai-setup-title" });
+    card.appendChild(el("h3", { id: "ai-setup-title", text: t("aiSetup.title") }));
     card.appendChild(el("p", { class: "desc", text: t("ai.setup.desc") }));
-    if (!online && firstRunNetwork()) card.appendChild(firstRunNetNotice());
-    var steps = el("ol", { class: "first-run-steps" });
-    var one = el("li", { "data-first-run-step": "connection", "data-done": String(providers.length > 0) });
-    one.appendChild(el("strong", { text: t("firstRun.setup.connection") }));
-    one.appendChild(el("p", { class: "desc", text: providers.length ? t("firstRun.setup.connectionCount", { count: providers.length }) : t("firstRun.setup.connectionHint") }));
-    firstRun.add.className = providers.length ? "" : "primary";
-    one.appendChild(firstRun.add);
+    if (!online && aiSetupNetwork()) card.appendChild(aiSetupNetNotice());
+    var steps = el("ol", { class: "ai-setup-steps" });
+    var one = el("li", { "data-ai-setup-step": "connection", "data-done": String(providers.length > 0) });
+    one.appendChild(el("strong", { text: t("aiSetup.connection") }));
+    one.appendChild(el("p", { class: "desc", text: providers.length ? t("aiSetup.connectionCount", { count: providers.length }) : t("aiSetup.connectionHint") }));
+    aiSetup.add.className = providers.length ? "" : "primary";
+    one.appendChild(aiSetup.add);
     steps.appendChild(one);
-    var two = el("li", { "data-first-run-step": "model", "data-done": "false" });
-    two.appendChild(el("strong", { text: t("firstRun.setup.model") }));
-    if (!providers.length) two.appendChild(el("p", { class: "desc", text: t("firstRun.setup.modelWait") }));
-    providers.forEach(function (p, i) { two.appendChild(firstRunProviderModels(p, i, online)); });
+    var two = el("li", { "data-ai-setup-step": "model", "data-done": "false" });
+    two.appendChild(el("strong", { text: t("aiSetup.model") }));
+    if (!providers.length) two.appendChild(el("p", { class: "desc", text: t("aiSetup.modelWait") }));
+    providers.forEach(function (p, i) { two.appendChild(aiSetupProviderModels(p, i, online)); });
     steps.appendChild(two);
     card.appendChild(steps);
     return card;
   }
 
-  function firstRunSample(configured, online) {
-    var provider = configured ? firstRunProvider() : null;
-    var net = firstRunNetwork();
-    var card = el("details", { class: "first-run-card first-run-sample", "data-first-run": "sample" });
-    card.open = firstRunSampleOpen();
-    card.appendChild(el("summary", { "data-first-run-focus": "sample", text: t("firstRun.sample.title") }));
-    card.addEventListener("toggle", function () {
-      try { localStorage.setItem("mistl-first-run-sample-open", card.open ? "1" : "0"); } catch (_) { /* optional */ }
-    });
-    card.appendChild(el("p", { class: "desc", text: t("firstRun.sample.desc") }));
-    if (configured && !online && net) card.appendChild(firstRunNetNotice());
-    var hosted = !!provider && !firstRunIsLocal(provider);
-    var ackKey = provider ? provider.id + "\n" + provider.base_url : "";
-    if (hosted) {
-      var providerName = provider.label || provider.id;
-      var notice = el("div", { class: "first-run-notice", role: "note", "data-first-run-notice": "hosted" });
-      notice.appendChild(el("strong", { text: t("firstRun.hosted.title", { provider: providerName }) }));
-      notice.appendChild(el("p", { text: t("firstRun.hosted.desc", { provider: providerName, address: aiIsRoom(provider) ? provider.base_url.slice(15) : provider.base_url }) }));
-      var ackLabel = el("label", { class: "first-run-ack" });
-      var ack = el("input", { type: "checkbox", "data-first-run-focus": "ack", "data-first-run-ack": "" });
-      ack.checked = !!firstRun.ack[ackKey];
-      ack.addEventListener("change", function () { firstRun.ack[ackKey] = ack.checked; refreshAiHints(); });
-      ackLabel.appendChild(ack); ackLabel.appendChild(el("span", { text: t("firstRun.hosted.ack", { provider: providerName }) }));
-      notice.appendChild(ackLabel);
-      card.appendChild(notice);
-    }
-    var aiWait = !configured ? "firstRun.wait.model" : !online ? "firstRun.wait.network"
-      : hosted && !firstRun.ack[ackKey] ? "firstRun.wait.ack" : "";
-    var noteEntries = FIRST_RUN_NOTES.map(function (name) { return firstRunEntry(FIRST_RUN_PREFIX + name); });
-    var notesSaved = noteEntries.every(Boolean);
-    var summaryEntry = firstRunEntry(FIRST_RUN_SUMMARY);
-    var steps = el("ol", { class: "first-run-steps" });
-    function step(id, done) {
-      var li = el("li", { "data-first-run-step": id, "data-done": String(!!done) });
-      li.appendChild(el("strong", { text: t("firstRun.step." + id) }));
-      li.appendChild(el("p", { class: "desc", text: t("firstRun.step." + id + "Desc") }));
-      steps.appendChild(li);
-      return li;
-    }
-    function action(li, id, wait, run) {
-      var busy = firstRun.busy === id;
-      var button = el("button", { type: "button", class: "primary", "data-first-run-action": id, "data-first-run-focus": "action:" + id,
-        text: t(busy ? "firstRun.working" : "firstRun.action." + id) });
-      if (busy) button.setAttribute("aria-busy", "true");
-      button.disabled = !!firstRun.busy || !!wait;
-      button.addEventListener("click", function () { run(button); });
-      li.appendChild(button);
-      if (wait) li.appendChild(el("p", { class: "desc first-run-wait", "data-first-run-wait": wait, text: t(wait) }));
-      if (firstRun.error && firstRun.error.step === id) li.appendChild(firstRunErrorBox(firstRun.error));
-      return button;
-    }
-    var save = step("save", notesSaved);
-    action(save, "save", firstRun.entries === null ? "firstRun.wait.loading" : "", FIRST_RUN_ACTIONS.save);
-    if (notesSaved) save.appendChild(firstRunFiles(noteEntries));
-
-    var summarize = step("summary", !!summaryEntry);
-    action(summarize, "summary", aiWait || (notesSaved ? "" : "firstRun.wait.notes"), FIRST_RUN_ACTIONS.summary);
-    if (firstRun.summary) summarize.appendChild(el("pre", { class: "first-run-output", "data-first-run-output": "summary", text: firstRun.summary }));
-    if (summaryEntry) summarize.appendChild(firstRunFiles([summaryEntry]));
-
-    var restartedFrom = firstRunRestartedFrom();
-    var restarted = restartedFrom !== null && !!state.daemon && state.daemon.pid !== restartedFrom;
-    var restart = step("restart", restarted);
-    action(restart, "restart", summaryEntry ? "" : "firstRun.wait.summary", firstRunRestart);
-    if (restarted) restart.appendChild(el("p", { class: "first-run-ok", text: t("firstRun.step.restarted", { pid: state.daemon.pid }) }));
-
-    var restore = step("restore", !!firstRun.answer);
-    action(restore, "restore", aiWait || (notesSaved && summaryEntry ? "" : "firstRun.wait.summary"), FIRST_RUN_ACTIONS.restore);
-    if (firstRun.restored) {
-      restore.appendChild(firstRunFiles(firstRun.restored.files));
-      restore.appendChild(el("pre", { class: "first-run-output", "data-first-run-output": "restored", text: firstRun.restored.summary }));
-    }
-    if (firstRun.answer) {
-      restore.appendChild(el("strong", { class: "first-run-answer-label", text: t("firstRun.restore.answer") }));
-      restore.appendChild(el("pre", { class: "first-run-output", "data-first-run-output": "answer", text: firstRun.answer }));
-    }
-    card.appendChild(steps);
-    return card;
-  }
-
-  function renderFirstRun(configured) {
-    if (!firstRun.body) {
+  function renderAiSetup(configured) {
+    if (!aiSetup.body) {
       aiSetupBox.innerHTML = "";
-      firstRun.body = el("div", { class: "first-run" });
-      aiSetupBox.appendChild(firstRun.body);
+      aiSetup.body = el("div", { class: "ai-setup" });
+      aiSetupBox.appendChild(aiSetup.body);
       // Kept across renders so the popup can return focus to it on close.
-      firstRun.add = el("button", { type: "button", "data-first-run-add": "", "data-first-run-focus": "add", "aria-expanded": "false" });
-      firstRun.add.addEventListener("click", function () { if (aiConnectionPopup) aiConnectionPopup.open(firstRun.add); });
+      aiSetup.add = el("button", { type: "button", "data-ai-setup-add": "", "data-ai-setup-focus": "add", "aria-expanded": "false" });
+      aiSetup.add.addEventListener("click", function () { if (aiConnectionPopup) aiConnectionPopup.open(aiSetup.add); });
       aiModelListeners.push({ node: aiSetupBox, refresh: refreshAiHints });
     }
-    firstRun.add.textContent = t("ai.connection.add");
-    aiSetupBox.hidden = false;
-    var online = firstRunOnline();
+    aiSetup.add.textContent = t("ai.connection.add");
+    aiSetupBox.hidden = configured;
+    var online = aiSetupOnline();
     var providers = aiProviders().filter(function (p) { return p.enabled !== false; });
-    if (!online) firstRun.fetched = {};
+    if (!online) aiSetup.fetched = {};
     else if (!configured) providers.forEach(function (p) {
       var signature = p.id + "\n" + p.base_url;
-      if (firstRun.fetched[signature]) return;
-      firstRun.fetched[signature] = true;
+      if (aiSetup.fetched[signature]) return;
+      aiSetup.fetched[signature] = true;
       aiFetchModels(p, true);
     });
-    if (firstRun.entries === null && !firstRun.listing) firstRunList();
-    var key = JSON.stringify([currentLang, configured, online, firstRunNetwork(), aiConfig().default_ref || null,
+    var key = JSON.stringify([currentLang, configured, online, aiSetupNetwork(), aiConfig().default_ref || null,
       providers.map(function (p) {
         var fetchState = aiModelFetchStates[p.id] || {};
         return [p.id, p.label, p.base_url, fetchState.state || "", fetchState.error || "", aiModelEntries(p).map(function (entry) { return entry.ref.model; })];
-      }),
-      firstRun.entries, firstRun.busy, firstRun.error, firstRun.summary, firstRun.restored, firstRun.answer, firstRun.ack,
-      firstRunRestartedFrom(), state.daemon ? state.daemon.pid : null]);
-    if (key === firstRun.key) return;
-    firstRun.key = key;
+      })]);
+    if (key === aiSetup.key) return;
+    aiSetup.key = key;
     var active = document.activeElement;
-    var focusKey = active && firstRun.body.contains(active) ? active.getAttribute("data-first-run-focus") : null;
-    if (firstRun.focusSample && configured) { focusKey = "sample"; firstRun.focusSample = false; }
-    if (!focusKey && firstRun.refocus && !firstRun.busy && (!active || active === document.body)) focusKey = firstRun.refocus;
-    if (!firstRun.busy) firstRun.refocus = "";
-    firstRun.body.innerHTML = "";
-    if (!configured) firstRun.body.appendChild(firstRunSetup(online, providers));
-    firstRun.body.appendChild(firstRunSample(configured, online));
+    var focusKey = active && aiSetup.body.contains(active) ? active.getAttribute("data-ai-setup-focus") : null;
+    aiSetup.body.innerHTML = "";
+    if (configured) return;
+    aiSetup.body.appendChild(aiSetupCard(online, providers));
     if (focusKey) {
-      var target = Array.prototype.find.call(firstRun.body.querySelectorAll("[data-first-run-focus]"), function (node) {
-        return node.getAttribute("data-first-run-focus") === focusKey && !node.disabled;
+      var target = Array.prototype.find.call(aiSetup.body.querySelectorAll("[data-ai-setup-focus]"), function (node) {
+        return node.getAttribute("data-ai-setup-focus") === focusKey && !node.disabled;
       });
       if (target) target.focus();
     }
@@ -8864,6 +8364,14 @@
       agentnetView.error(error.message);
     });
   }
+
+  var diagnosticsView = window.MistlDiagnostics.create({
+    root: document.getElementById("panel-diagnostics"), t: t,
+    checks: [
+      { id: "storage", run: function () { return api("diag.storage", {}); }, open: function () { navigateTo("panel-store"); } },
+      { id: "ai", run: function () { return api("diag.ai", {}); }, open: function () { navigateTo("panel-ai"); } }
+    ]
+  });
 
   var escrowRequested = false;
   var escrowPoll = null;
@@ -10308,33 +9816,16 @@
   }
 
   /* ---------- bot: pipeline editor ---------- */
-  /* Selection-first pipeline builder: a recipe (radio card, see
-     #bot-recipe-grid) picks a fixed source/transform/sink shape; "custom"
-     exposes the full builder via toggle checkboxes on each transform/sink
-     group. Either way the *checkbox* elements (bot-summarize-enabled etc.)
-     are the single source of truth for what's included -- for a fixed
-     recipe, botOnRecipeChange() force-syncs them to the recipe definition
-     whenever the recipe changes, so submit-time logic never has to branch
-     on recipe vs. custom. Room/schedule/language fields are all
-     select-plus-"custom…"-reveal pairs (see botWireRoomPicker /
+  /* Pipeline builder: pick a source, then turn on any steps and destinations.
+     The toggle on each group (bot-summarize-enabled etc.) is the single
+     source of truth for what's included. Room/schedule/language fields are
+     all select-plus-"custom…"-reveal pairs (see botWireRoomPicker /
      botWireSimplePicker) so free text is only ever an explicit escape
      hatch. There's still no per-pipeline IPC (unlike sched.add/set/rm): the
      whole `bot.pipelines` array is read via config.show and written back
      via `config.set { path: "bot.pipelines", value: [...] }` (see
      `crate::config::BotConfig`/`PipelineConfig`). The daemon re-reads
      pipelines on its next 1s tick, so saves apply live -- no restart. */
-
-  var BOT_RECIPES = {
-    "news-audio": { source: "global-articles", transforms: ["summarize", "tts"], sinks: ["chat-post"] },
-    "news-digest": { source: "global-articles", transforms: ["summarize"], sinks: ["chat-post"] },
-    "news-translate": { source: "global-articles", transforms: ["translate"], sinks: ["article-publish"] },
-    "chat-digest": { source: "chat-room", transforms: ["summarize"], sinks: ["chat-post"] },
-    "news-webhook": { source: "global-articles", transforms: [], sinks: ["webhook"] }
-  };
-  var BOT_OPTIONAL_GROUPS = [
-    "transform-summarize", "transform-translate", "transform-tts",
-    "sink-chat-post", "sink-article-publish", "sink-webhook"
-  ];
 
   var botForm = document.getElementById("bot-form");
   var botFormTitle = document.getElementById("bot-form-title");
@@ -10353,6 +9844,7 @@
   var botChatRoomSelect = document.getElementById("bot-chatroom-select");
   var botChatRoomCustom = document.getElementById("bot-chatroom-custom");
   var botSummarizeEnabled = document.getElementById("bot-summarize-enabled");
+  var botSummarizePrompt = document.getElementById("bot-summarize-prompt");
   var botSummarizeModelPicker = document.getElementById("bot-summarize-model");
   var botTranslateEnabled = document.getElementById("bot-translate-enabled");
   var botTranslateModelPicker = document.getElementById("bot-translate-model");
@@ -10577,35 +10069,8 @@
     botUpdateTtsVoiceHint();
   }
 
-  /* ---- recipe selection: drives which field groups are visible, and (for
-     a fixed recipe) force-syncs the underlying include/exclude checkboxes
-     to match the recipe definition -- see the module doc above. ---- */
-
-  function botCurrentRecipe() {
-    var checked = document.querySelector('input[name="bot-recipe"]:checked');
-    return checked ? checked.value : "news-audio";
-  }
-
   function botSetGroupHidden(name, isHidden) {
     document.querySelectorAll('[data-bot-group="' + name + '"]').forEach(function (g) { g.hidden = isHidden; });
-  }
-
-  function botUpdateToggleLabels(isCustom) {
-    BOT_OPTIONAL_GROUPS.forEach(function (name) {
-      document.querySelectorAll('[data-bot-group="' + name + '"]').forEach(function (groupEl) {
-        var toggle = groupEl.querySelector(".bot-toggle");
-        var plain = groupEl.querySelector(".bot-group-plain-label");
-        if (toggle) toggle.hidden = !isCustom;
-        if (plain) plain.hidden = isCustom;
-      });
-    });
-  }
-
-  function botUpdateRecipeCardClasses() {
-    document.querySelectorAll("#bot-recipe-grid .bot-recipe-card").forEach(function (card) {
-      var input = card.querySelector('input[name="bot-recipe"]');
-      card.classList.toggle("selected", !!(input && input.checked));
-    });
   }
 
   /* ---- webhook sink: custom header rows (name/value pair + remove button) ---- */
@@ -10653,62 +10118,27 @@
   botSinkWebhookBodyTemplateInput.addEventListener("input", botUpdateWebhookTemplateMode);
 
   function botApplyVisibility() {
-    var isCustom = !BOT_RECIPES[botCurrentRecipe()];
-    botSetGroupHidden("custom-source-kind", !isCustom);
-
     var sourceKind = botCustomSourceKind.value;
     botSetGroupHidden("source-global-articles", sourceKind !== "global-articles");
     botSetGroupHidden("source-chat-room", sourceKind !== "chat-room");
 
-    botSetGroupHidden("transform-summarize", !botSummarizeEnabled.checked);
-    botSetGroupHidden("transform-translate", !botTranslateEnabled.checked);
-    botSetGroupHidden("transform-tts", !botTtsEnabled.checked);
-    botSetGroupHidden("sink-chat-post", !botSinkChatPostEnabled.checked);
-    botSetGroupHidden("sink-article-publish", !botSinkArticlePublishEnabled.checked);
-    botSetGroupHidden("sink-webhook", !botSinkWebhookEnabled.checked);
-
-    botUpdateToggleLabels(isCustom);
     botUpdateTtsVoiceHint();
     botUpdateWebhookTemplateMode();
   }
 
-  function botNextId(recipe) {
+  function botNextId() {
     var existing = {};
     (state.botPipelines || []).forEach(function (p) { existing[p.id] = true; });
     var n = 1;
     var candidate;
     do {
-      candidate = recipe + "-" + n;
+      candidate = "pipeline-" + n;
       n++;
     } while (existing[candidate]);
     return candidate;
   }
 
-  function botOnRecipeChange() {
-    var recipe = botCurrentRecipe();
-    var def = BOT_RECIPES[recipe];
-    if (def) {
-      botCustomSourceKind.value = def.source;
-      botSummarizeEnabled.checked = def.transforms.indexOf("summarize") >= 0;
-      botTranslateEnabled.checked = def.transforms.indexOf("translate") >= 0;
-      botTtsEnabled.checked = def.transforms.indexOf("tts") >= 0;
-      botSinkChatPostEnabled.checked = def.sinks.indexOf("chat-post") >= 0;
-      botSinkArticlePublishEnabled.checked = def.sinks.indexOf("article-publish") >= 0;
-      botSinkWebhookEnabled.checked = def.sinks.indexOf("webhook") >= 0;
-    }
-    botUpdateRecipeCardClasses();
-    if (!botEditingId && !botIdTouched) botIdInput.value = botNextId(recipe);
-    botApplyVisibility();
-  }
-
-  document.querySelectorAll('input[name="bot-recipe"]').forEach(function (r) {
-    r.addEventListener("change", botOnRecipeChange);
-  });
   botCustomSourceKind.addEventListener("change", botApplyVisibility);
-  [botSummarizeEnabled, botTranslateEnabled, botTtsEnabled,
-    botSinkChatPostEnabled, botSinkArticlePublishEnabled, botSinkWebhookEnabled].forEach(function (cb) {
-    cb.addEventListener("change", botApplyVisibility);
-  });
   botIdInput.addEventListener("input", function () { botIdTouched = true; });
 
   /* Refetches config.show + bot.options on every reset so the model/room
@@ -10725,8 +10155,6 @@
     [botSummarizeModelPicker, botTranslateModelPicker, botTtsModelPicker].forEach(function (picker) { picker._setRef(null); });
     botEnabledInput.checked = true;
     botIdInput.readOnly = false;
-    var defaultRecipe = document.querySelector('input[name="bot-recipe"][value="news-audio"]');
-    if (defaultRecipe) defaultRecipe.checked = true;
     botFormTitle.textContent = t("bot.form.addTitle");
     document.getElementById("bot-editor").querySelector("summary").textContent = t("bot.form.addTitle");
     botSaveBtn.textContent = t("bot.form.addBtn");
@@ -10753,7 +10181,8 @@
         botSetRoomPickerValue(botChatRoomSelect, botChatRoomCustom, "", {});
         botSetRoomPickerValue(botSinkChatRoomSelect, botSinkChatRoomCustom, "", {});
         botSetRoomPickerValue(botSinkArticleRoomSelect, botSinkArticleRoomCustom, "", {});
-        botOnRecipeChange();
+        if (!botEditingId && !botIdTouched) botIdInput.value = botNextId();
+        botApplyVisibility();
       });
   }
 
@@ -10770,40 +10199,12 @@
     return null;
   }
 
-  function botArraysEqual(a, b) {
-    if (a.length !== b.length) return false;
-    for (var i = 0; i < a.length; i++) { if (a[i] !== b[i]) return false; }
-    return true;
-  }
-
-  /* Detects whether a saved pipeline's shape (source kind + ordered
-     transform kinds + sink kinds) matches one of the fixed recipes, so
-     Edit can preselect that card instead of always falling back to
-     "custom". */
-  function botDetectRecipe(pipeline) {
-    var sourceKind = (pipeline.source && pipeline.source.kind) || "global-articles";
-    var transformKinds = (pipeline.transforms || []).map(function (x) { return x.kind; });
-    var sinkKinds = (pipeline.sinks || []).map(function (x) { return x.kind; });
-    var keys = Object.keys(BOT_RECIPES);
-    for (var i = 0; i < keys.length; i++) {
-      var def = BOT_RECIPES[keys[i]];
-      if (def.source === sourceKind && botArraysEqual(def.transforms, transformKinds) && botArraysEqual(def.sinks, sinkKinds)) {
-        return keys[i];
-      }
-    }
-    return "custom";
-  }
-
   function botStartEdit(pipeline, cfg) {
     botEditingId = pipeline.id;
     botEditingTrustedAuthors = (pipeline.source && pipeline.source.trusted_authors) || [];
     botIdInput.value = pipeline.id || "";
     botIdInput.readOnly = true; // id can't be changed once created (config.set below replaces by matching id)
     botEnabledInput.checked = !!pipeline.enabled;
-
-    var recipe = botDetectRecipe(pipeline);
-    var radio = document.querySelector('input[name="bot-recipe"][value="' + recipe + '"]');
-    if (radio) radio.checked = true;
 
     botSetSimplePickerValue(botScheduleSelect, botScheduleInput, pipeline.schedule || "");
 
@@ -10829,6 +10230,7 @@
       var tts = botFindByKind(pipeline.transforms, "tts");
       botSummarizeEnabled.checked = !!summarize;
       botSummarizeModelPicker._setRef(summarize ? summarize.model : null);
+      botSummarizePrompt.value = (summarize && summarize.prompt) || "";
       botSetEffort(botSummarizeEffort, summarize && summarize.reasoning_effort);
       botTranslateEnabled.checked = !!translate;
       botTranslateModelPicker._setRef(translate ? translate.model : null);
@@ -10861,7 +10263,7 @@
       });
       botUpdateWebhookTemplateMode();
 
-      botOnRecipeChange();
+      botApplyVisibility();
 
       botFormTitle.textContent = t("bot.form.editTitle", { id: pipeline.id || "" });
       botSaveBtn.textContent = t("bot.form.updateBtn");
@@ -10925,7 +10327,9 @@
 
     var transforms = [];
     if (botSummarizeEnabled.checked) {
-      transforms.push({ kind: "summarize", model: botSummarizeModelPicker._ref, reasoning_effort: botSummarizeEffort.value || null });
+      var summarizeStep = { kind: "summarize", model: botSummarizeModelPicker._ref, reasoning_effort: botSummarizeEffort.value || null };
+      if (botSummarizePrompt.value.trim()) summarizeStep.prompt = botSummarizePrompt.value.trim();
+      transforms.push(summarizeStep);
     }
     if (botTranslateEnabled.checked) {
       var targetLang = botSimplePickerValue(botTranslateTargetLang, botTranslateTargetLangCustom);
@@ -13294,7 +12698,7 @@
     header.appendChild(el("strong", { text: t("ai.tab.connection"), title: t("settings.ai.providers.desc") }));
     var add = el("button", { type: "button", "data-add-connection": "", text: t("ai.connection.add"), "aria-expanded": "false" }); header.appendChild(add);
     var popup = buildAiConnectionPopup(false, wrap);
-    aiConnectionPopup = popup; // The first-run guide opens the same popup.
+    aiConnectionPopup = popup; // The AI setup card opens the same popup.
     add.addEventListener("click", function () { popup.open(add); });
     var grid = el("div", { class: "ai-provider-grid" });
     wrap.appendChild(grid);
@@ -14390,7 +13794,7 @@
   var PANEL_IDS = [
     "panel-overview", "panel-chat", "panel-ai", "panel-agentnet", "panel-mcp",
     "panel-tunnel", "panel-nostr", "panel-store", "panel-escrow", "panel-vm", "panel-web",
-    "panel-scheduler", "panel-bot", "panel-access", "panel-settings"
+    "panel-scheduler", "panel-bot", "panel-access", "panel-diagnostics", "panel-settings"
   ];
   var sideLinks = Array.prototype.slice.call(document.querySelectorAll("#sidenav a"));
 

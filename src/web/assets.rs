@@ -38,6 +38,8 @@ feature_assets! {
     "topology.css" => "text/css; charset=utf-8",
     "nostr.js" => "text/javascript; charset=utf-8",
     "nostr.css" => "text/css; charset=utf-8",
+    "diagnostics.js" => "text/javascript; charset=utf-8",
+    "diagnostics.css" => "text/css; charset=utf-8",
     "escrow.js" => "text/javascript; charset=utf-8",
     "escrow.css" => "text/css; charset=utf-8",
     "agentnet.js" => "text/javascript; charset=utf-8",
@@ -55,33 +57,8 @@ feature_assets! {
     "webhost.css" => "text/css; charset=utf-8",
 }
 
-// Fictional notes for the dashboard's sample walkthrough. They are the files
-// the first-run guide copies, so the guide and the dashboard share one source.
-macro_rules! sample_notes {
-    ($($file:literal),* $(,)?) => {
-        const SAMPLE_NOTES: &[FeatureAsset] = &[$(
-            FeatureAsset {
-                route: concat!("/assets/samples/first-run/", $file),
-                content_type: "text/markdown; charset=utf-8",
-                embedded: include_bytes!(concat!("../../examples/first-run/", $file)),
-                #[cfg(debug_assertions)]
-                relative_path: concat!("../../../examples/first-run/", $file),
-            },
-        )*];
-    };
-}
-
-sample_notes! {
-    "desk-garden.md",
-    "reading-corner.md",
-    "weekend-plan.md",
-}
-
 fn find_feature(path: &str) -> Option<&'static FeatureAsset> {
-    FEATURES
-        .iter()
-        .chain(SAMPLE_NOTES)
-        .find(|asset| asset.route == path)
+    FEATURES.iter().find(|asset| asset.route == path)
 }
 
 #[cfg(debug_assertions)]
@@ -180,6 +157,7 @@ mod tests {
             "identity",
             "topology",
             "storage",
+            "diagnostics",
             "escrow",
             "nostr",
             "chat",
@@ -206,27 +184,6 @@ mod tests {
             "/assets/features/missing.js",
         ] {
             assert!(feature_asset(path).is_none());
-        }
-    }
-
-    #[test]
-    fn sample_notes_are_the_first_run_examples() {
-        for name in ["desk-garden.md", "reading-corner.md", "weekend-plan.md"] {
-            let (mime, bytes) =
-                feature_asset(&format!("/assets/samples/first-run/{name}")).unwrap();
-            assert_eq!(mime, "text/markdown; charset=utf-8");
-            let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("examples/first-run")
-                .join(name);
-            let expected = std::fs::read(example).unwrap();
-            assert_eq!(&*bytes, expected.as_slice(), "{name}");
-        }
-        for path in [
-            "/assets/samples/first-run/../../../.env",
-            "/assets/samples/first-run/missing.md",
-            "/assets/samples/desk-garden.md",
-        ] {
-            assert!(feature_asset(path).is_none(), "{path}");
         }
     }
 

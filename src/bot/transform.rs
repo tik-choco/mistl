@@ -16,13 +16,16 @@ use crate::daemon::AppState;
 
 use super::source::Article;
 
+/// Used when a `summarize` step sets no `prompt` of its own; kept unchanged so
+/// existing pipelines produce the same output.
+///
 /// Instructs the summarizer to produce a short, plain (Markdown-free)
 /// Japanese script suitable for text-to-speech -- per the Wave 2 brief's
 /// "長文対策" decision (item 5): keeping the script well under
 /// `crate::ai::tts::MAX_INPUT_CHARS` avoids the truncation path in
 /// [`truncate_for_tts`] in the common case. Worded generically (記事やメッセージ)
 /// since a source may be either an article or a chat post.
-const SUMMARIZE_SYSTEM_PROMPT: &str = "あなたは記事やメッセージを音声で読み上げるための台本を作成するアシスタントです。\
+const DEFAULT_SUMMARIZE_PROMPT: &str = "あなたは記事やメッセージを音声で読み上げるための台本を作成するアシスタントです。\
 与えられたタイトルと本文をもとに、聞き手にとって分かりやすい日本語の読み上げ台本を作成してください。\
 台本は日本語で1500文字以内にまとめ、見出し記号や箇条書き、Markdown記法は使わず、そのまま読み上げられる自然な文章のみを出力してください。";
 
@@ -67,6 +70,7 @@ pub(super) async fn run_chain(
         match step {
             TransformConfig::Summarize {
                 model,
+                prompt,
                 reasoning_effort,
                 ..
             } => {
@@ -76,6 +80,7 @@ pub(super) async fn run_chain(
                         &config.ai,
                         model.as_ref(),
                         reasoning_effort.as_deref(),
+                        prompt.as_deref(),
                         article,
                     )
                     .await?,
@@ -262,6 +267,12 @@ async fn translate(
     Ok((translated_title, translated_text))
 }
 
+fn summarize_system_prompt(configured: Option<&str>) -> &str {
+    configured
+        .filter(|prompt| !prompt.trim().is_empty())
+        .unwrap_or(DEFAULT_SUMMARIZE_PROMPT)
+}
+
 fn build_summarize_prompt(article: &Article) -> String {
     let mut prompt = format!("タイトル: {}\n", article.title);
     if !article.author_name.trim().is_empty() {
@@ -280,6 +291,7 @@ async fn summarize(
     ai: &AiConfig,
     model_ref: Option<&crate::config::ModelRef>,
     effort: Option<&str>,
+    prompt: Option<&str>,
     article: &Article,
 ) -> Result<String> {
     let resolved = crate::config::resolve_ref(ai, model_ref).with_context(|| {
@@ -298,7 +310,7 @@ async fn summarize(
     let messages = vec![
         ChatMessage {
             role: "system".to_string(),
-            content: SUMMARIZE_SYSTEM_PROMPT.to_string(),
+            content: summarize_system_prompt(prompt).to_string(),
             ..Default::default()
         },
         ChatMessage {
@@ -466,6 +478,31 @@ mod tests {
             author_name: "記者".to_string(),
             created_at: 1_700_000_000_000,
         }
+    }
+
+    #[test]
+    fn summarize_prompt_is_configurable_and_defaults_to_the_built_in_one() {
+        for configured in [None, Some(" \n")] {
+            assert_eq!(
+                summarize_system_prompt(configured),
+                DEFAULT_SUMMARIZE_PROMPT
+            );
+        }
+        assert_eq!(
+            summarize_system_prompt(Some("List action items.")),
+            "List action items."
+        );
+        let step = |value| serde_json::from_value::<TransformConfig>(value).unwrap();
+        let old = step(serde_json::json!({"kind": "summarize", "model": null}));
+        assert!(
+            serde_json::to_value(old).unwrap().get("prompt").is_none(),
+            "configs without a prompt keep their saved shape"
+        );
+        let new = step(serde_json::json!({"kind": "summarize", "prompt": "List action items."}));
+        assert_eq!(
+            serde_json::to_value(new).unwrap()["prompt"],
+            "List action items."
+        );
     }
 
     #[test]

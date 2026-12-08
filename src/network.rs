@@ -197,6 +197,9 @@ pub fn offline_command_allowed(cmd: &str) -> bool {
             | "ai.external.apply"
             | "ai.external.remove"
             | "ai.external.get"
+            // Storage is local; the AI check itself reports that it needs ON.
+            | "diag.storage"
+            | "diag.ai"
             | "stream.status"
             // The self-test feed joins no room. `stream::handle` still refuses it
             // while switching or when stream.rtsp_url would listen beyond loopback.
@@ -342,6 +345,8 @@ mod tests {
         for cmd in [
             "stream.selftest.start",
             "stream.stop",
+            "diag.storage",
+            "diag.ai",
             "store.ls",
             "store.put-file",
             "store.get-file",

@@ -139,7 +139,7 @@ try {
     'nav.group.data', '#panel-store', '#panel-escrow',
     'nav.group.hosting', '#panel-vm', '#panel-web',
     'nav.group.automation', '#panel-scheduler', '#panel-bot',
-    'nav.group.manage', '#panel-access', '#panel-settings'
+    'nav.group.manage', '#panel-access', '#panel-diagnostics', '#panel-settings'
   ], 'sidebar headings and links follow the intended order');
   document.querySelector('a[href="#panel-agentnet"]').click();
   await flush();
@@ -827,7 +827,7 @@ try {
   assert.equal(document.querySelector('.ai-model-dialog'),null,'a press starting on the overlay can close the picker');
   // Bot forms preserve disabled assignments during editing and serialize refs + voice.
   const pipeline={id:'model-bot',enabled:true,schedule:'@hourly',source:{kind:'global-articles',rooms:[room],langs:[]},transforms:[
-    {kind:'summarize',model:{provider_id:'old',model:'gem-old'},reasoning_effort:'high'},
+    {kind:'summarize',model:{provider_id:'old',model:'gem-old'},reasoning_effort:'high',prompt:'List action items.'},
     {kind:'translate',model:{provider_id:'local',model:'gem-small'},reasoning_effort:'low',target_lang:'ja'},
     {kind:'tts',model:{provider_id:'local',model:'speech-model'},voice:'pipeline-voice'}
   ],sinks:[{kind:'chat-post',room}]};
@@ -849,12 +849,22 @@ try {
   dialog.querySelector('[data-source=home]').click();assert.equal(dialog.querySelector('.ai-model-option').dataset.model,'network-auto','bot voice Room sentinel is first');
   dialog.querySelector('.modal-close').click();botTtsHost._setRef(explicitBotTts);
   await pick('bot-translate-model','home','gem-small');
+  // One generic editor: no fixed workflows, and a switched-off step keeps its switch.
+  assert.equal(document.querySelector('#panel-bot [name=bot-recipe]'),null);
+  const botPrompt=document.getElementById('bot-summarize-prompt');
+  assert.equal(botPrompt.value,'List action items.');
+  for(const id of ['summarize','translate','tts','sink-chat-post','sink-article-publish','sink-webhook'])
+    assert.equal(document.getElementById('bot-'+id+'-enabled').closest('[hidden]'),null,id+' can always be turned on or off');
+  botPrompt.value='  List decisions.  ';
   document.getElementById('btn-bot-save').click();await flush();
   const savedPipeline=fixtures['config.show'].bot.pipelines[0];
   assert.deepEqual(savedPipeline.transforms[0].model,{provider_id:'old',model:'gem-old'},'bot editing preserves a disabled assignment');
   assert.deepEqual(savedPipeline.transforms[1].model,{provider_id:'home',model:'gem-small'});
   assert.equal(savedPipeline.transforms[2].voice,'pipeline-voice');
   assert.equal(savedPipeline.transforms[0].reasoning_effort,'high');
+  assert.equal(savedPipeline.transforms[0].prompt,'List decisions.');
+  assert.equal(document.getElementById('bot-id').value,'pipeline-1','new pipelines get a neutral ID');
+  assert.equal(botPrompt.value,'','the next pipeline starts without instructions');
   assert.equal(savedPipeline.transforms[1].reasoning_effort,'low','task effort survives changing the model');
   assert.ok(!JSON.stringify(savedPipeline).includes('preset_id'));
   assert.ok(aiWrites().every(c=>['ai.providers','ai.default_ref','ai.tts','ai.stt'].includes(c.args.path)));

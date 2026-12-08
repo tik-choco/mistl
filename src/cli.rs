@@ -248,8 +248,8 @@ pub enum Command {
         action: SchedAction,
     },
     /// Bot pipeline automation: source -> transform(s) -> sink(s) runs on a
-    /// schedule (e.g. fetch tc-news global articles, summarize, synthesize
-    /// speech, and post to tc-chat / a webhook). Pipelines are defined in
+    /// schedule (read articles or chat posts, apply model steps, and
+    /// deliver to rooms or a webhook). Pipelines are defined in
     /// `config.toml`'s `[bot]` section (`mistl config set bot.pipelines
     /// <json>`) -- there is no add/edit subcommand in v1.
     Bot {
@@ -330,6 +330,11 @@ pub enum Command {
         /// Show a compact JSON summary without dashboard credentials.
         #[arg(long)]
         brief: bool,
+    },
+    /// Check one daemon feature on its own (exits non-zero if the check fails)
+    Diag {
+        #[command(subcommand)]
+        action: DiagAction,
     },
     /// Show or change configuration (applies without editing config.toml)
     Config {
@@ -1808,6 +1813,18 @@ pub enum NetworkAction {
 }
 
 #[derive(Subcommand)]
+pub enum DiagAction {
+    /// Write, read back and delete one random test block
+    Storage,
+    /// Send one short fixed prompt to a model
+    Ai {
+        /// Model to check instead of the default model
+        #[arg(long)]
+        model: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum McpAction {
     /// List paired browser providers, live connections and tool risks.
     Status {
@@ -2722,6 +2739,17 @@ pub fn dispatch(cli: Cli) -> Result<()> {
         },
         Command::Ui => open_dashboard(),
         Command::Status { brief } => status_overview(brief),
+        Command::Diag { action } => {
+            let result = match action {
+                DiagAction::Storage => request("diag.storage", json!({}))?,
+                DiagAction::Ai { model } => request("diag.ai", json!({ "model": model }))?,
+            };
+            println!("{}", serde_json::to_string_pretty(&result)?);
+            if result["ok"] != true {
+                bail!("{} check failed", result["check"].as_str().unwrap_or("the"));
+            }
+            Ok(())
+        }
         Command::Config { action } => match action {
             ConfigAction::Show => client_call("config.show", json!({})),
             ConfigAction::Get { path } => client_call("config.get", json!({"path": path})),

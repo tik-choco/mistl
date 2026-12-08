@@ -254,6 +254,7 @@ const READ_ONLY: &[&[&str]] = &[
     &["ai", "voices"],
     &["ai", "3d", "ls"],
     &["ai", "3d", "status"],
+    &["diag"],
     &["sched", "ls"],
     &["sched", "logs"],
     &["sched", "next"],
