@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn link_round_trips() {
-        let invite = invite(vec![service("tcp", 25565), service("udp", 25565)]);
+        let invite = invite(vec![service("tcp", 8080), service("udp", 8080)]);
         assert_eq!(invite.name, "テスト");
         let link = invite.link().unwrap();
         assert_eq!(Invite::parse(&format!("  {link}\n")).unwrap(), invite);
@@ -403,12 +403,12 @@ mod tests {
     fn selects_only_served_and_unambiguous_services() {
         let served = |targets: &[&str]| targets.iter().map(|t| t.to_string()).collect::<Vec<_>>();
         // VM targets are not `proto:port` keys and never count.
-        let one = served(&["tcp:25565", "vm-ssh:dummy"]);
+        let one = served(&["tcp:8080", "vm-ssh:dummy"]);
         assert_eq!(
             select_services(&one, &[]).unwrap(),
-            vec![service("tcp", 25565)]
+            vec![service("tcp", 8080)]
         );
-        let two = served(&["tcp:25565", "udp:9000@self"]);
+        let two = served(&["tcp:8080", "udp:9000@self"]);
         assert!(select_services(&two, &[]).is_err());
         assert_eq!(
             select_services(&two, &served(&["udp:9000"])).unwrap(),
