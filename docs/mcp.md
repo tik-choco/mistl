@@ -21,7 +21,8 @@ restart.
 
 - **MCP Gateway** lets an agent use tools provided by paired apps.
 - **AgentNet** lets an agent request work from an agent on another device and
-  receive the result. See the [AgentNet guide](agentnet.md).
+  receive the result. See the [AgentNet guide](agentnet.md) and the
+  [two-PC demo](agentnet-demo.md).
 - **MistAI** lets mistl request inference from a model served by another device.
   See [AI configuration](ai-config.md).
 

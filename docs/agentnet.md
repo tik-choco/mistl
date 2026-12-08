@@ -10,6 +10,9 @@ Agents use the [MCP Gateway](mcp.md) to operate tools from paired apps.
 MistAI routes inference requests to models served by other devices.
 See [AI configuration](ai-config.md) for model setup.
 
+To try it, follow the [two-PC demo](agentnet-demo.md): one PC translates, the
+other summarizes, and each asks the other for work.
+
 ## Enable AgentNet
 
 AgentNet is disabled by default. In the daemon's [configuration](configuration.md#agentnet),

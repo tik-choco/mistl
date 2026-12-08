@@ -1,0 +1,234 @@
+# Two PCs, two agents: share work with AgentNet
+
+English · [日本語](agentnet-demo.ja.md)
+
+PC A translates and PC B summarizes. Each side sees what the other offers, asks
+for one piece of work, and gets the result back. Both sample texts are
+fictional, and neither agent is given any tools.
+
+```
+PC A  offers translate   ──── "summarize this" ───▶   PC B  offers summarize
+      (A's model)        ◀─── the summary ─────────         (B's model)
+                         ◀─── "translate this" ────
+                         ──── the translation ────▶
+```
+
+## What AgentNet is for
+
+| | You connect to | You send | Who does the work | In this demo |
+| --- | --- | --- | --- | --- |
+| [MCP Gateway](mcp.md) | An app | A tool call, such as "list my notes" | The app runs the tool, and your agent decides what comes next | Not used |
+| [MistAI](ai-config.md) | A model on another device | A prompt | The other device's model answers, and your agent decides what comes next | Not used. Each PC uses its own model |
+| **AgentNet** | An agent on another device | A task, such as "summarize this" | The other agent, with its own instructions, model and limits | Both requests |
+
+In short, MCP operates apps, MistAI borrows a model, and AgentNet hands a task to
+another agent.
+
+## Before you start
+
+On each PC:
+
+- Install mistl ([Install](../README.md#install)) and check that
+  `mistl agentnet --help` runs. Releases up to v0.4.0-beta.1
+  do not have this command. Until a newer one is out,
+  [build the `develop` branch](building.md) and use that binary as `mistl`. Use
+  the same version on both PCs.
+- Set a default model that answers, with step 2 of the
+  [first-run guide](first-run.md#2-set-up-your-first-model). Very small models
+  often fail at the translation (see [Reference results](#reference-results)).
+- Have a private way to pass one line of text to the other PC, such as a direct
+  message.
+- On Windows, use PowerShell 7.4 or later, or Git Bash. Windows PowerShell 5.1
+  changes the quotes in the JSON below.
+
+The demo uses a private network, so only the two PCs can see the offers and send
+requests. The text you send is processed by the other PC's model. If that PC uses
+a hosted service, the service receives the text too.
+
+If you already use AgentNet, note your current `[agentnet]` settings first. Step 1
+replaces the name, the capability list and the `global` setting.
+
+## Steps
+
+To measure a first attempt, read [Record a first attempt](#record-a-first-attempt)
+before you begin, and note the time now.
+
+### 1. Offer one capability on each PC
+
+On **PC A**:
+
+```sh
+mistl config set agentnet.name "PC A"
+mistl config set agentnet.caps '[{"id":"translate","desc":"Translate the text into Japanese. Return only the translation.","executor":"agent"}]'
+```
+
+On **PC B**:
+
+```sh
+mistl config set agentnet.name "PC B"
+mistl config set agentnet.caps '[{"id":"summarize","desc":"Summarize the text in one sentence. Return only the summary.","executor":"agent"}]'
+```
+
+On **both**:
+
+```sh
+mistl config set agentnet.global false
+mistl config set agentnet.enabled true
+mistl network on
+```
+
+`desc` is what the other side reads, and it is also the instruction that your
+agent follows. mistl restarts by itself to apply the settings.
+
+- **Check:** after a few seconds, `mistl network status` shows `"state": "on"` and
+  `mistl agentnet status` shows `"enabled": true`.
+
+### 2. Put both PCs on one private network
+
+1. **PC B** prints its ID. Send the `did:key:...` value to PC A.
+
+   ```sh
+   mistl key did
+   ```
+
+2. **PC A** creates a network. Copy the `net` value from the output and use it
+   for `NET` from here on. Then create an invite for PC B, valid for one day.
+
+   ```sh
+   mistl agentnet net create demo
+   mistl agentnet net invite NET --did DID_OF_PC_B --ttl 86400
+   ```
+
+3. Send the `agentnet1....` line to PC B privately. It contains the network key.
+   **PC B** joins. The output shows the same `net` value.
+
+   ```sh
+   mistl agentnet net join INVITE
+   ```
+
+### 3. See what the other PC offers
+
+On **both**:
+
+```sh
+mistl agentnet peers --net NET
+```
+
+- **Check:** PC A lists `PC B` with `summarize`, and PC B lists `PC A` with
+  `translate`. Each entry has the description from step 1. The **AgentNet** panel
+  in the dashboard shows the same peers and capability names.
+- **If the list is empty:** wait 10 seconds and try again, for up to 3 minutes.
+  Check that `mistl agentnet status` shows the network as `"active": true` on
+  both PCs.
+
+### 4. Ask the other PC
+
+On **PC A**, ask for a summary:
+
+```sh
+mistl agentnet call summarize "Use the first half hour on Saturday for the desk garden labels. After that, move the books and check the shelf. If there is time left, sketch a bookmark. The bookmark can wait until Sunday." --net NET --timeout 60
+```
+
+On **PC B**, ask for a translation:
+
+```sh
+mistl agentnet call translate "Make the garden labels first on Saturday." --net NET --timeout 60
+```
+
+- **Check:** `output` holds the result, and `from` is the other PC's
+  `did:key:...` value, the same as in step 3. Read the result: the summary should
+  mention the garden labels, and the translation should say that the labels come
+  first on Saturday.
+
+| Message | What to do |
+| --- | --- |
+| `agentnet task failed: model` | The *other* PC's model did not answer. Check its default model there, then ask again |
+| `agentnet task failed: deadline` or `deadline has elapsed` | The model took too long, or nobody offers that capability. Run step 3 again. A model can be slow the first time it loads, so ask once more |
+| `agentnet global network is disabled` | `--net NET` is missing |
+| `agentnet is disabled` | Repeat the last part of step 1 on this PC |
+
+### 5. See the record of who agreed to what
+
+On **both**, open the **AgentNet** panel in the dashboard and press **Refresh**.
+
+- **Check:** **Recent agreements** has two rows with the status **Result**. Each
+  PC is **Caller** for the work it asked for and **Provider** for the work it did.
+
+The panel shows the agreement, not the text. `mistl agentnet agreements --net NET`
+prints the signed records, and
+[the AgentNet guide](agentnet.md#agreement-journal-and-verification) explains how
+to verify one.
+
+### 6. Clean up
+
+On **both**:
+
+```sh
+mistl agentnet net leave NET
+mistl config set agentnet.enabled false
+mistl config set agentnet.caps '[]'
+```
+
+Run `mistl config set agentnet.global true` too if you want the default back, and
+`mistl network off` if connections were off before.
+
+## Record a first attempt
+
+Use people who have not done the demo before. Have the model ready first, so that
+the time covers AgentNet only. Keep one record per attempt, including the ones that
+stop halfway. Do not include names, DIDs, invites or IP addresses.
+
+| Item | Example |
+| --- | --- |
+| Date, mistl version | 2026-12-08, output of `mistl --version` |
+| OS of A / B | Windows 11 / macOS 15 |
+| Connection of A / B | home fiber / phone tethering |
+| Model of A / B | gemma3:4b / gemma3:4b |
+| Start of step 1 | 20:00:00 |
+| Other PC listed on both (step 3) | 20:06:10 |
+| First result shown (step 4) | 20:07:30 |
+| Both results shown (step 4) | 20:08:20 |
+| Result A got / result B got | usable / wrong language |
+| Stopped at, message shown | step 2, `...` |
+| Help needed from someone else | none / which step |
+| In your own words, how do MCP, MistAI and AgentNet differ? | |
+
+- **Time to first result** is from the start of step 1 to the first result.
+- An attempt is a **success** when both PCs got a usable result without help
+  outside this page. Count retries described on this page as part of the attempt.
+- **Success rate** is successes divided by all attempts. Report it with the number
+  of attempts, and keep attempts on the same network apart from attempts across
+  different networks.
+
+## Automated check on one machine
+
+`scripts/test-agentnet-e2e.mjs` runs steps 1 to 5 with two isolated mistl
+instances and reports the success rate and the time of each stage:
+
+```sh
+cargo build
+node scripts/test-agentnet-e2e.mjs --runs 10 --out agentnet-e2e.json
+node scripts/test-agentnet-e2e.mjs --runs 10 --base-url http://127.0.0.1:11434/v1 --model MODEL_ID
+```
+
+The first form uses a built-in stub model on each side and checks that the work ran
+on the other PC. The second uses a real model. It passes any non-empty answer, so
+read `outputs` in the report to judge the quality. Your installed mistl and its
+settings are left alone. The machine needs network access, because the instances
+find each other through the normal signaling path.
+
+### Reference results
+
+One Linux PC, two instances, debug build, 2026-12-08. These times have no human
+steps in them and do not stand in for two separate PCs.
+
+| Model | Runs passed | First result, median (min–max) | Both results, median (min–max) |
+| --- | --- | --- | --- |
+| Built-in stub | 20 of 20 | 3.7 s (2.8–7.4) | 3.7 s (2.8–7.5) |
+| `gemma3:4b` (Ollama) | 10 of 10 | 5.7 s (4.9–7.8) | 6.9 s (6.2–9.0) |
+| `qwen2.5:1.5b` (Ollama) | 10 of 10 | 4.9 s (4.0–6.5) | 6.9 s (4.5–11.7) |
+
+Finding the other instance took about 3 s at the median in each set. All answers
+from `gemma3:4b` were usable. With `qwen2.5:1.5b` every request returned an
+answer, but most translations were wrong, and some repeated mistl's own
+instructions instead of translating.
