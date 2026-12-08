@@ -790,7 +790,7 @@ pub(super) async fn handle_connection_inner(
         ("GET", "/favicon.png") => {
             write_binary_response(stream, 200, "OK", "image/png", super::FAVICON_PNG).await
         }
-        ("GET", path) if path.starts_with("/assets/features/") => {
+        ("GET", path) if path.starts_with("/assets/") => {
             match super::assets::feature_asset(path) {
                 Some((content_type, body)) => {
                     write_feature_response(stream, content_type, &body).await
@@ -2102,12 +2102,28 @@ mod tests {
 
     #[tokio::test]
     async fn dashboard_assets_and_fingerprint_require_a_session() {
-        for path in ["/", "/assets/features/authz.js", "/api/dev/instance"] {
+        for path in [
+            "/",
+            "/assets/features/authz.js",
+            "/assets/samples/first-run/desk-garden.md",
+            "/api/dev/instance",
+        ] {
             let response = dashboard_request(path, false).await;
             assert!(response.starts_with("HTTP/1.1 401 "), "{path}");
         }
-        let traversal = dashboard_request("/assets/features/../../.env", true).await;
-        assert!(traversal.starts_with("HTTP/1.1 404 "));
+        for path in [
+            "/assets/features/../../.env",
+            "/assets/samples/first-run/../../../.env",
+            "/assets/index.html",
+        ] {
+            let response = dashboard_request(path, true).await;
+            assert!(response.starts_with("HTTP/1.1 404 "), "{path}");
+        }
+
+        let note = dashboard_request("/assets/samples/first-run/weekend-plan.md", true).await;
+        assert!(note.starts_with("HTTP/1.1 200 "));
+        assert!(note.contains("Content-Type: text/markdown; charset=utf-8\r\n"));
+        assert!(note.contains("# Weekend plan"));
 
         let html = dashboard_request("/", true).await;
         assert!(html.starts_with("HTTP/1.1 200 "));

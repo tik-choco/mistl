@@ -1291,6 +1291,17 @@ fn network_model(model: Option<String>) -> Option<String> {
     model.filter(|m| !m.is_empty() && m != "network-auto")
 }
 
+/// Use the same configured model resolution and effort as the local chat API.
+/// Keeping the request in the session future also lets task cancellation drop it.
+pub(crate) async fn complete_agent(
+    state: &Arc<AppState>,
+    messages: Vec<ChatMessage>,
+    tools: ToolOptions,
+) -> Result<ChatOutput> {
+    let service = ensure_started(state).await?;
+    Ok(service.chat(messages, tools, None, None).await?.0)
+}
+
 pub(crate) async fn chat_model(
     state: &Arc<AppState>,
     reference: Option<&crate::config::ModelRef>,

@@ -1147,7 +1147,15 @@ async fn public_record_logs_unmetered_escrow() {
     proof.with_op("put").record(1, 0);
     let page = test_command("authz.events", json!({})).unwrap();
     test_reset();
-    assert!(page["events"][0].get("output_chars").is_none());
-    assert_eq!(page["events"][0]["op"], "put");
-    assert_eq!(page["events"][0]["node"], "0123456789abcdef");
+    // Escrow tests that don't hold TEST_LOCK can record events into the same
+    // process-wide store concurrently, so find this test's event by node id.
+    let event = page["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["node"] == "0123456789abcdef")
+        .unwrap_or_else(|| panic!("no event for node 0123456789abcdef: {page}"));
+    assert!(event.get("output_chars").is_none());
+    assert_eq!(event["op"], "put");
+    assert_eq!(event["node"], "0123456789abcdef");
 }

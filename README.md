@@ -45,8 +45,9 @@ expect at each step.
 | **Web sites & games** | `mistl upload ./dist` publishes a static Web App or Game; anyone with mistl plays it at `http://<site>.localhost:6490/` (loopback only) ([details](docs/web.md)) |
 | **AI network** | Share LLMs with peers ([mistai](https://github.com/tik-choco-lab/mistai) protocol), and a local OpenAI-compatible API |
 | **Agent** | `mistl agent`: a terminal AI assistant that can operate mistl and your workspace |
+| **AgentNet** | Discover other agents, request work under signed agreements, and publish or subscribe to topics on global or private networks. Off by default; set `enabled = true` under `[agentnet]` ([guide](docs/agentnet.md)) |
 | **MCP gateway** | Pair browser apps and inspect their connection and tool catalog with `mistl mcp status` ([details](docs/mcp.md)) |
-| **Dashboard** | Everything above from the browser, in English, 日本語 and 中文, with a live network topology and a tunnel node graph |
+| **Dashboard** | Browser controls and status views in English, 日本語 and 中文, with a live network topology and a tunnel node graph |
 
 ## Install
 
@@ -99,6 +100,7 @@ retry, or discard them. Saved requests wait for your choice.
 | --- | --- |
 | [CLI reference](docs/cli.md) | Every command, VRChat relay, chat relay, distributed vault, updates, agent |
 | [Scheduled jobs](docs/cli.md#scheduled-jobs) | Cron, schedule time zones, and upcoming runs |
+| [AgentNet](docs/agentnet.md) | Peer discovery, task agreements, pub/sub, webhooks, and private networks |
 | [Web sites and games](docs/web.md) | `mistl upload`, playing sites on localhost, security model |
 | [Distributed vault](docs/escrow.md) | Encrypted checkpoint escrow and replication |
 | [Tunnel node graph](docs/tunnel-graph.md) | Dashboard links, port forwards, proposal rules |

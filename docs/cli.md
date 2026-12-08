@@ -1,6 +1,6 @@
 # CLI reference
 
-Every feature is also available from the web dashboard (`mistl ui`).
+Run `mistl ui` to open the web dashboard.
 
 ## Usage (CLI)
 
@@ -347,6 +347,19 @@ terminal supports bypassing mouse capture (including Windows Terminal).
 | `Ctrl+O` | Expand/collapse tool output |
 | `Ctrl+C` | Cancel the turn, copy the selection, or clear the input; press twice to quit |
 
+### AgentNet
+
+[AgentNet](agentnet.md) is off by default; enable it under `[agentnet]` in the
+[configuration](configuration.md#agentnet). Run `mistl agentnet status` to see
+network status and `mistl agentnet peers` to list discovered agent cards.
+`mistl agentnet call CAP INPUT` requests work and waits for the result.
+
+Run `mistl agentnet --help` for the full command list. See the
+[AgentNet guide](agentnet.md#configuration-and-commands) for network selection,
+pub/sub, publication webhooks, and private network commands. Agreement history
+and offline verification are covered in the
+[agreement journal guide](agentnet.md#agreement-journal-and-verification).
+
 ### Sharing a tc-chat screen into VRChat
 
 Someone shares their screen in a [tc-chat](https://github.com/tik-choco/tc-chat) room
@@ -394,7 +407,9 @@ See [Verifying the screen-share relay](stream-verify.md) for the full topology, 
 each stage (including cascade role/leader changes), and `mistl stream
 selftest` — a synthetic video+audio feed that exercises the exact two-track
 RTSP output VRChat consumes, so you can confirm the playback path locally
-(ffprobe/ffplay) without a live p2p share.
+(ffprobe/ffplay) without a live p2p share. It is the only stream that starts
+while external connections are OFF, and then only on a loopback
+`stream.rtsp_url`.
 
 ### Nostr relay
 

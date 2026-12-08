@@ -23,7 +23,7 @@
 //! - `dm.download {did, id}` -> `{sandbox_path, name, size}`
 
 mod history;
-mod limits;
+pub(crate) mod limits;
 mod wire;
 
 use std::path::{Component, Path, PathBuf};

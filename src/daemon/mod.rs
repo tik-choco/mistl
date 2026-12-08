@@ -618,9 +618,17 @@ fn remote_config_denied(path: &str) -> bool {
         "ai.api_allowed_origins",
         "stream.rtsp_url",
     ];
-    // Whole sections: update source/cadence, dashboard bind address, and the
-    // scheduler (its jobs are shell commands).
-    const DENIED_SECTIONS: &[&str] = &["update.", "ui.", "scheduler.", "vm.", "web."];
+    // Whole sections: update source/cadence, dashboard bind address, the
+    // scheduler (its jobs are shell commands), and AgentNet (joining rooms,
+    // which peers may run agent tasks here, and where webhooks may post).
+    const DENIED_SECTIONS: &[&str] = &[
+        "update.",
+        "ui.",
+        "scheduler.",
+        "vm.",
+        "web.",
+        "agentnet.",
+    ];
     // Catch-all for future path / listen-address fields.
     let field = path.rsplit('.').next().unwrap_or(path);
     let pathlike = field.ends_with("_dir")
@@ -633,8 +641,28 @@ fn remote_config_denied(path: &str) -> bool {
 /// External apply is IPC-only. Other restrictions below apply to remote HTTP
 /// callers; their errors name the CLI / a local browser as the way out.
 fn authorize(caller: Caller, cmd: &str, args: &Value) -> Result<()> {
+    if cmd == "agentnet.overview" {
+        return match caller {
+            Caller::Ipc | Caller::Http { remote: false } => Ok(()),
+            _ => bail!("AgentNet overview requires a local dashboard session or local IPC"),
+        };
+    }
     if cmd.starts_with("mcp.") && caller == (Caller::Http { remote: true }) {
         bail!("`{cmd}` requires a local dashboard session or a Service API management token");
+    }
+    if caller != Caller::Ipc
+        && (cmd.starts_with("agentnet.net.")
+            || cmd.starts_with("agentnet.hook.")
+            || matches!(
+                cmd,
+                "agentnet.subscribe" | "agentnet.poll" | "agentnet.agreements"
+            )
+            || (cmd.starts_with("agentnet.")
+                && args
+                    .get("net")
+                    .is_some_and(|net| !net.is_null() && net != crate::agentnet::GLOBAL)))
+    {
+        bail!("`{cmd}` is available only through local IPC");
     }
     if cmd == "ai.external.apply" && caller != Caller::Ipc {
         bail!("`ai.external.apply` is available only through the local mistl CLI");
@@ -789,13 +817,25 @@ pub async fn dispatch_as(
     // Local policy edits work offline; cap delivery / revocation broadcasts
     // simply report that nothing was sent.
     if !state.network.permitted()
-        && !crate::network::offline_command_allowed(cmd)
+        && (!crate::network::offline_command_allowed(cmd)
+            // The offline self-test is for this machine, not remote sessions.
+            || (caller == (Caller::Http { remote: true }) && cmd == "stream.selftest.start"))
         && !cmd.starts_with("authz.")
         // Local VMs run offline; creating one may download its base image.
         && !(cmd.starts_with("vm.") && cmd != "vm.create")
         && !matches!(
             cmd,
             "escrow.status"
+                | "agentnet.status"
+                | "agentnet.peers"
+                | "agentnet.agreements"
+                | "agentnet.hook.add"
+                | "agentnet.hook.ls"
+                | "agentnet.hook.rm"
+                | "agentnet.overview"
+                | "agentnet.net.list"
+                | "agentnet.net.leave"
+                | "agentnet.net.policy"
                 | "escrow.auto.slots"
                 | "escrow.rooms.list"
                 | "escrow.rooms.add"
@@ -981,6 +1021,16 @@ pub async fn dispatch_as(
             Some("escrow") => crate::escrow::handle(cmd, args, state).await,
             Some("authz") => crate::authz::handle(cmd, args, state).await,
             Some("dm") => crate::dm::handle(cmd, args, state).await,
+            Some("agentnet") => {
+                let mut args = args;
+                if caller != Caller::Ipc && matches!(cmd, "agentnet.status" | "agentnet.peers") {
+                    if !args.is_object() {
+                        args = json!({});
+                    }
+                    args["net"] = json!(crate::agentnet::GLOBAL);
+                }
+                crate::agentnet::handle(cmd, args, state).await
+            }
             Some("peers") => crate::net::peer_profile::handle(cmd, args, state).await,
             Some("sched") => crate::scheduler::handle(cmd, args, state).await,
             Some("bot") => crate::bot::handle(cmd, args, state).await,
@@ -1180,6 +1230,73 @@ mod tests {
         ] {
             authorize(REMOTE, cmd, &json!({})).unwrap_or_else(|e| panic!("{cmd}: {e}"));
         }
+    }
+
+    #[test]
+    fn agentnet_history_is_ipc_only_and_overview_allows_local_dashboard() {
+        let args = json!({"net": "0123456789abcdef0123456789abcdef"});
+        authorize(Caller::Ipc, "agentnet.agreements", &args).unwrap();
+        assert!(authorize(LOCAL, "agentnet.agreements", &args).is_err());
+        assert!(authorize(REMOTE, "agentnet.agreements", &json!({})).is_err());
+        authorize(LOCAL, "agentnet.overview", &args).unwrap();
+        assert!(authorize(REMOTE, "agentnet.overview", &json!({})).is_err());
+    }
+
+    #[test]
+    fn agentnet_hooks_require_local_ipc() {
+        for cmd in ["agentnet.hook.add", "agentnet.hook.ls", "agentnet.hook.rm"] {
+            authorize(Caller::Ipc, cmd, &json!({})).unwrap();
+            for caller in [LOCAL, REMOTE, Caller::Internal] {
+                assert!(authorize(caller, cmd, &json!({})).is_err(), "{cmd}");
+            }
+        }
+        let opt_in = json!({"path": "agentnet.hook_allow_external", "value": true});
+        assert!(authorize(REMOTE, "config.set", &opt_in).is_err());
+    }
+
+    #[test]
+    fn agentnet_settings_are_not_remote_dashboard_writable() {
+        for path in [
+            "agentnet.enabled",
+            "agentnet.global",
+            "agentnet.accept",
+            "agentnet.allow",
+            "agentnet.caps",
+            "agentnet.hook_allow_external",
+        ] {
+            let set = json!({"path": path, "value": null});
+            assert!(authorize(REMOTE, "config.set", &set).is_err(), "{path}");
+            authorize(LOCAL, "config.set", &set).unwrap();
+            authorize(Caller::Ipc, "config.set", &set).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn agentnet_network_commands_are_refused_while_offline() {
+        let dir =
+            std::env::temp_dir().join(format!("mistl-agentnet-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = AppState::for_test();
+        Arc::get_mut(&mut state).unwrap().network = crate::network::NetworkControl::load(&dir);
+        assert!(!state.network.permitted());
+        // Commands that join a room or send to peers never reach the handler.
+        for cmd in [
+            "agentnet.call",
+            "agentnet.publish",
+            "agentnet.subscribe",
+            "agentnet.poll",
+            "agentnet.net.create",
+            "agentnet.net.join",
+            "agentnet.net.invite",
+            "agentnet.net.revoke",
+        ] {
+            let err = dispatch_as(Caller::Ipc, cmd, json!({}), &state)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("external connections are OFF"), "{cmd}: {err}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1551,6 +1668,160 @@ mod tests {
             assert_eq!(err, crate::network::SCHED_RUN_OFFLINE);
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A loopback port nothing listens on right now.
+    fn free_loopback_port() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    fn set_rtsp_url(state: &AppState, url: String) {
+        let mut config = state.config();
+        config.stream.rtsp_url = url;
+        state.set_config(config);
+    }
+
+    /// Waits until nothing listens on `ip:port` (the RTSP accept task is
+    /// aborted asynchronously, so its listener closes shortly after stop).
+    async fn assert_port_released(ip: &str, port: u16) {
+        for _ in 0..100 {
+            if std::net::TcpListener::bind((ip, port)).is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("something still listens on {ip}:{port}");
+    }
+
+    async fn stream_running(state: &Arc<AppState>) -> bool {
+        let status = dispatch_as(Caller::Ipc, "stream.status", json!({}), state)
+            .await
+            .unwrap();
+        status["running"].as_bool().unwrap()
+    }
+
+    async fn start_selftest(caller: Caller, args: &Value, state: &Arc<AppState>) -> Result<Value> {
+        dispatch_as(caller, "stream.selftest.start", args.clone(), state).await
+    }
+
+    // One test owns the process-wide stream pipeline slot, so the cases run in
+    // sequence here instead of racing each other in parallel tests.
+    #[tokio::test]
+    async fn stream_selftest_offline_is_loopback_only_and_stoppable() {
+        let dir = std::env::temp_dir().join(format!(
+            "mistl-offline-selftest-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = AppState::for_test();
+        Arc::get_mut(&mut state).unwrap().network = crate::network::NetworkControl::load(&dir);
+        assert!(!state.network.permitted());
+        let selftest = json!({"audio": "none", "fps": 5});
+
+        // Loopback listeners start, report status and stop while OFF. Names
+        // and IPv6 hosts are not IP literals to the binder: they bind 127.0.0.1.
+        for host in ["127.0.0.1", "localhost", "[::1]"] {
+            let port = free_loopback_port();
+            set_rtsp_url(&state, format!("rtsp://{host}:{port}/stream"));
+            let started = start_selftest(Caller::Ipc, &selftest, &state)
+                .await
+                .unwrap_or_else(|error| panic!("{host}: {error:#}"));
+            let url = started["rtsp_url"].as_str().unwrap();
+            assert!(url.contains(&format!(":{port}/")), "{url}");
+            let status = dispatch_as(Caller::Ipc, "stream.status", json!({}), &state)
+                .await
+                .unwrap();
+            assert_eq!(status["running"], true, "{host}");
+            assert_eq!(status["backend"], "selftest", "{host}");
+            // Allowing it offline does not open it to remote dashboard sessions.
+            let err = start_selftest(REMOTE, &selftest, &state)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("external connections are OFF"), "{err}");
+            let stopped = dispatch_as(LOCAL, "stream.stop", json!({}), &state)
+                .await
+                .unwrap();
+            assert_eq!(stopped["stopped"], true, "{host}");
+            assert!(!stream_running(&state).await);
+            assert_port_released("127.0.0.1", port).await;
+        }
+
+        // A listener other machines could reach is refused before it binds,
+        // and the error says how to fix it.
+        for host in ["0.0.0.0", "192.0.2.10"] {
+            let port = free_loopback_port();
+            set_rtsp_url(&state, format!("rtsp://{host}:{port}/stream"));
+            let err = start_selftest(Caller::Ipc, &selftest, &state)
+                .await
+                .unwrap_err();
+            let err = format!("{err:#}");
+            let reason = format!("would listen on {host}:{port}");
+            assert!(err.contains(&reason), "{err}");
+            assert!(err.contains("stream.rtsp_url"), "{err}");
+            assert!(err.contains("mistl network on"), "{err}");
+            assert!(!err.contains("binding RTSP listener"), "{err}");
+            assert!(!stream_running(&state).await);
+            assert_port_released("0.0.0.0", port).await;
+        }
+
+        // Every other way of starting a stream stays blocked.
+        let port = free_loopback_port();
+        set_rtsp_url(&state, format!("rtsp://127.0.0.1:{port}/stream"));
+        for (cmd, args) in [
+            ("stream.start", json!({})),
+            ("stream.relay.start", json!({"room": "r"})),
+            ("stream.share.start", json!({"room": "r"})),
+        ] {
+            let err = dispatch_as(Caller::Ipc, cmd, args, &state)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("external connections are OFF"), "{cmd}: {err}");
+        }
+
+        // Nothing new starts while the daemon is about to restart.
+        assert!(state.network.set(true).unwrap());
+        let err = start_selftest(Caller::Ipc, &selftest, &state)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("switching"), "{err}");
+        assert!(!stream_running(&state).await);
+        let stopped = dispatch_as(Caller::Ipc, "stream.stop", json!({}), &state)
+            .await
+            .unwrap();
+        assert_eq!(stopped["stopped"], false);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // ON: no loopback rule (an unassigned address fails at bind instead).
+        let state = AppState::for_test();
+        let port = free_loopback_port();
+        set_rtsp_url(&state, format!("rtsp://192.0.2.10:{port}/stream"));
+        let err = start_selftest(Caller::Ipc, &selftest, &state)
+            .await
+            .unwrap_err();
+        let err = format!("{err:#}");
+        assert!(err.contains("binding RTSP listener"), "{err}");
+
+        // `seconds` ends the whole self-test: the RTSP server stops and status
+        // reports it stopped, without `stream stop`.
+        let port = free_loopback_port();
+        set_rtsp_url(&state, format!("rtsp://127.0.0.1:{port}/stream"));
+        let timed = json!({"audio": "none", "fps": 5, "seconds": 1});
+        start_selftest(Caller::Ipc, &timed, &state).await.unwrap();
+        assert!(stream_running(&state).await);
+        let mut running = true;
+        for _ in 0..100 {
+            running = stream_running(&state).await;
+            if !running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!running, "selftest outlived its seconds");
+        assert_port_released("127.0.0.1", port).await;
     }
 
     #[tokio::test]

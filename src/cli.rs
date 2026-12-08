@@ -31,6 +31,143 @@ pub struct Cli {
 }
 
 #[derive(Subcommand)]
+pub enum AgentnetAction {
+    /// Show the configured and joined networks
+    Status {
+        #[arg(long)]
+        net: Option<String>,
+    },
+    /// List discovered agent cards
+    Peers {
+        #[arg(long)]
+        net: Option<String>,
+    },
+    /// List recent locally recorded agreements
+    Agreements {
+        #[arg(long)]
+        net: Option<String>,
+        /// Maximum number of agreements to return (default 20)
+        #[arg(long)]
+        limit: Option<usize>,
+    },
+    /// Verify one JSON agreement record offline
+    VerifyAgreement { file: std::path::PathBuf },
+    /// Offer a task and wait for its result
+    Call {
+        cap: String,
+        /// JSON input, or a plain string
+        input: String,
+        /// Provider did:key (otherwise discover by capability)
+        #[arg(long)]
+        to: Option<String>,
+        /// Overall task timeout in seconds (default 30, maximum 60)
+        #[arg(long)]
+        timeout: Option<u64>,
+        /// Network ID (defaults to global)
+        #[arg(long)]
+        net: Option<String>,
+    },
+    /// Publish data to subscribers of a topic
+    Publish {
+        topic: String,
+        /// JSON data, or a plain string
+        data: String,
+        /// Network ID (defaults to global)
+        #[arg(long)]
+        net: Option<String>,
+    },
+    /// Subscribe to a topic or wildcard pattern
+    Subscribe {
+        topic: String,
+        /// Network ID (defaults to global)
+        #[arg(long)]
+        net: Option<String>,
+    },
+    /// Read one queued publication as a JSON line
+    Poll {
+        /// Topic or pattern used to subscribe
+        topic: String,
+        /// Network ID (defaults to global)
+        #[arg(long)]
+        net: Option<String>,
+        /// Seconds to wait for a publication (default 0, maximum 30)
+        #[arg(long, value_name = "SECONDS", default_value_t = 0)]
+        wait: u64,
+    },
+    /// Manage persistent webhooks for topic publications
+    Hook {
+        #[command(subcommand)]
+        action: AgentnetHookAction,
+    },
+    /// Manage private networks
+    Net {
+        #[command(subcommand)]
+        action: AgentnetNetAction,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum AgentnetHookAction {
+    /// Register an HTTP(S) callback and return its signing secret once
+    Add {
+        pattern: String,
+        #[arg(long)]
+        url: String,
+        /// Network ID (defaults to global)
+        #[arg(long)]
+        net: Option<String>,
+    },
+    /// List registered hooks without their signing secrets
+    Ls {
+        /// Filter by network ID (defaults to all networks)
+        #[arg(long)]
+        net: Option<String>,
+    },
+    /// Remove a hook by ID
+    Rm { id: String },
+}
+
+#[derive(Subcommand)]
+pub enum AgentnetNetAction {
+    /// Create a private network
+    Create { name: String },
+    /// Issue a DID-bound invite
+    Invite {
+        net: String,
+        #[arg(long)]
+        did: String,
+        /// Credential lifetime in seconds (defaults to 30 days)
+        #[arg(long)]
+        ttl: Option<u64>,
+        /// Invite an administrator (owner only)
+        #[arg(long, default_value = "member", value_parser = ["member", "admin"])]
+        role: String,
+    },
+    /// Join with an invite string
+    Join { invite: String },
+    /// Leave a private network and remove its local state
+    Leave { net: String },
+    /// Revoke a member DID or credential ID
+    Revoke { net: String, did: String },
+    /// List saved private networks
+    List,
+    /// Read or update this daemon's task acceptance policy for a private network
+    Policy {
+        net: String,
+        #[arg(long, value_parser = ["members", "allowlist", "off"])]
+        accept: Option<String>,
+        #[arg(long, value_delimiter = ',', conflicts_with = "clear_allow")]
+        allow: Vec<String>,
+        #[arg(long, value_delimiter = ',', conflicts_with = "clear_deny")]
+        deny: Vec<String>,
+        #[arg(long)]
+        clear_allow: bool,
+        #[arg(long)]
+        clear_deny: bool,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum Command {
     /// Allow/block external connections, persistently across PC restarts.
     Network {
@@ -181,6 +318,11 @@ pub enum Command {
     /// Natural-language agent (TUI) that runs mistl commands and workspace
     /// tools, using the AI network through the local API
     Agent(crate::agent::AgentArgs),
+    /// Discover and call agents on global or private networks
+    Agentnet {
+        #[command(subcommand)]
+        action: AgentnetAction,
+    },
     /// Open the web dashboard in the default browser (starts the daemon if needed)
     Ui,
     /// Show a combined status overview (daemon, stream, AI)
@@ -402,7 +544,8 @@ pub enum StoreAction {
     /// Retrieve content by id
     Get {
         id: String,
-        /// Output file path (stdout if omitted)
+        /// Output file path, relative to the current directory (defaults to
+        /// the downloads dir). Missing parent directories are created
         #[arg(short, long)]
         output: Option<String>,
     },
@@ -602,6 +745,13 @@ pub enum StreamAction {
     },
     /// Serve a synthetic moving test pattern + tone over RTSP, to verify the
     /// VRChat/AVPro playback path locally (ffprobe/ffplay) without the p2p leg
+    ///
+    /// Checks the RTSP output VRChat/AVPro reads (video, the audio track,
+    /// several viewers at once). It does not check the p2p relay or a real
+    /// screen share. While external connections are OFF it runs only when
+    /// stream.rtsp_url listens on loopback (the default, 127.0.0.1:8554);
+    /// another address is refused until you change it or run `mistl network
+    /// on`. Stop it with `mistl stream stop`, or pass --seconds.
     Selftest {
         /// Audio track: "aac" (default, what VRChat plays), "opus", or "none"
         #[arg(short, long)]
@@ -1742,7 +1892,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             }
             StoreAction::Get { id, output } => store_call(
                 "store.get",
-                json!({ "id": id, "output": output }),
+                json!({ "id": id, "output": caller_output(output) }),
                 json,
                 render_get,
             ),
@@ -1762,7 +1912,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 output,
             } => store_call(
                 "store.get-file",
-                json!({ "cid": id, "passphrase": passphrase, "output": output }),
+                json!({ "cid": id, "passphrase": passphrase, "output": caller_output(output) }),
                 json,
                 render_get_file,
             ),
@@ -1774,7 +1924,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             ),
             StoreAction::FetchShare { url, output } => store_call(
                 "store.fetch-share",
-                json!({ "url": url, "output": output }),
+                json!({ "url": url, "output": caller_output(output) }),
                 json,
                 render_get,
             ),
@@ -1789,7 +1939,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 ),
                 StoreSandboxAction::Export { path, output } => store_call(
                     "store.sandbox.export",
-                    json!({ "path": path, "output": output }),
+                    json!({ "path": path, "output": caller_output(output) }),
                     json,
                     render_sandbox_export,
                 ),
@@ -2377,6 +2527,116 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             TunnelAction::Tui => crate::tunnel::tui::run(),
         },
         Command::Agent(args) => crate::agent::run(args),
+        Command::Agentnet { action } => match action {
+            AgentnetAction::Status { net } => client_call("agentnet.status", json!({ "net": net })),
+            AgentnetAction::Peers { net } => client_call("agentnet.peers", json!({ "net": net })),
+            AgentnetAction::Agreements { net, limit } => {
+                client_call("agentnet.agreements", json!({ "net": net, "limit": limit }))
+            }
+            AgentnetAction::VerifyAgreement { file } => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&crate::agentnet::verify_file(&file)?)?
+                );
+                Ok(())
+            }
+            AgentnetAction::Call {
+                cap,
+                input,
+                to,
+                timeout,
+                net,
+            } => {
+                let input = serde_json::from_str(&input).unwrap_or(Value::String(input));
+                client_call(
+                    "agentnet.call",
+                    json!({ "cap": cap, "input": input, "to": to, "timeout": timeout, "net": net }),
+                )
+            }
+            AgentnetAction::Publish { topic, data, net } => {
+                let data = serde_json::from_str(&data).unwrap_or(Value::String(data));
+                client_call(
+                    "agentnet.publish",
+                    json!({ "topic": topic, "data": data, "net": net }),
+                )
+            }
+            AgentnetAction::Subscribe { topic, net } => {
+                client_call("agentnet.subscribe", json!({ "topic": topic, "net": net }))
+            }
+            AgentnetAction::Poll { topic, net, wait } => {
+                let response = request(
+                    "agentnet.poll",
+                    json!({ "topic": topic, "net": net, "wait_secs": wait }),
+                )?;
+                let publication = response
+                    .get("publication")
+                    .context("missing agentnet publication")?;
+                if !publication.is_null() {
+                    println!("{publication}");
+                }
+                Ok(())
+            }
+            AgentnetAction::Hook { action } => match action {
+                AgentnetHookAction::Add { pattern, url, net } => client_call(
+                    "agentnet.hook.add",
+                    json!({ "pattern": pattern, "url": url, "net": net }),
+                ),
+                AgentnetHookAction::Ls { net } => {
+                    client_call("agentnet.hook.ls", json!({ "net": net }))
+                }
+                AgentnetHookAction::Rm { id } => {
+                    client_call("agentnet.hook.rm", json!({ "id": id }))
+                }
+            },
+            AgentnetAction::Net { action } => match action {
+                AgentnetNetAction::Create { name } => {
+                    client_call("agentnet.net.create", json!({ "name": name }))
+                }
+                AgentnetNetAction::Invite {
+                    net,
+                    did,
+                    ttl,
+                    role,
+                } => {
+                    let response = request(
+                        "agentnet.net.invite",
+                        json!({ "net": net, "did": did, "ttl": ttl, "role": role }),
+                    )?;
+                    println!(
+                        "{}",
+                        response["invite"]
+                            .as_str()
+                            .context("missing agentnet invite")?
+                    );
+                    Ok(())
+                }
+                AgentnetNetAction::Join { invite } => {
+                    client_call("agentnet.net.join", json!({ "invite": invite }))
+                }
+                AgentnetNetAction::Leave { net } => {
+                    client_call("agentnet.net.leave", json!({ "net": net }))
+                }
+                AgentnetNetAction::Revoke { net, did } => {
+                    client_call("agentnet.net.revoke", json!({ "net": net, "did": did }))
+                }
+                AgentnetNetAction::List => client_call("agentnet.net.list", json!({})),
+                AgentnetNetAction::Policy {
+                    net,
+                    accept,
+                    allow,
+                    deny,
+                    clear_allow,
+                    clear_deny,
+                } => {
+                    let allow = (!allow.is_empty() || clear_allow).then_some(allow);
+                    let deny = (!deny.is_empty() || clear_deny).then_some(deny);
+                    client_call(
+                        "agentnet.net.policy",
+                        json!({ "net": net, "accept": accept, "allow": allow, "deny": deny }),
+                    )
+                }
+            },
+        },
         Command::Ui => open_dashboard(),
         Command::Status { brief } => status_overview(brief),
         Command::Config { action } => match action {
@@ -5856,6 +6116,15 @@ fn canonicalize_or_die(path: &str) -> std::path::PathBuf {
     }
 }
 
+/// The daemon writes `--output` files from its own working directory, so a
+/// relative path is resolved here, against the directory the user typed it in.
+fn caller_output(output: Option<String>) -> Option<String> {
+    output.map(|path| match std::path::absolute(&path) {
+        Ok(abs) => abs.to_string_lossy().into_owned(),
+        Err(_) => path,
+    })
+}
+
 /// Send a `store.*` request and print either pretty JSON (`--json`) or a
 /// human-rendered line built by `render` from the response. Errors (from
 /// the request itself, or from JSON formatting) go through [`store_error`].
@@ -6905,6 +7174,24 @@ mod tunnel_rule_cli_tests {
              r-1234\tallow\t0123456789abcdef\ttcp\t22,80\tloopback\tSSH\\tand\\nweb\\u{1b}\n\
              r-5678\tdeny\t*\t*\t*\t*\t日本語"
         );
+    }
+}
+
+#[cfg(test)]
+mod store_output_tests {
+    use super::*;
+
+    #[test]
+    fn relative_output_paths_resolve_against_the_callers_directory() {
+        let cwd = std::env::current_dir().unwrap();
+        let resolved = caller_output(Some("restored/notes.md".into())).unwrap();
+        assert_eq!(
+            std::path::Path::new(&resolved),
+            cwd.join("restored").join("notes.md")
+        );
+        let absolute = cwd.join("already-absolute.md").to_string_lossy().into_owned();
+        assert_eq!(caller_output(Some(absolute.clone())), Some(absolute));
+        assert_eq!(caller_output(None), None);
     }
 }
 

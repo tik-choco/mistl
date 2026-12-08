@@ -21,6 +21,11 @@ const fixtures = {
   'stream.status': {running:false},
   'ai.external.get': {registrations:[]},
   'ai.media.list': {jobs:[]},
+  'agentnet.overview': {
+    networks: [{net:'global',name:'Public agents',active:true,joined:true,peers:1}],
+    cards: [{net:'global',name:'Agent <img src=x>',did:longId,caps:[{id:'echo'}],topics:['news/**']}],
+    agreements: [{net:'global',task:'task-1',role:'caller',recorded_ms:1789999200000,outcome:null}]
+  },
   'mcp.pair.status': [],
   'mcp.providers': [{origin:'https://browser.example',did:'did:key:short',namespace:'notes',tools:2,grant:{read:true,write:false,destructive:false}}],
   'mcp.audit': [{time_ms:1789999200000,agent:'agent-1',tool:'notes__list',outcome:'success'}],
@@ -129,13 +134,26 @@ try {
   assert.deepEqual(errors, [], 'page boots without runtime errors');
   assert.deepEqual([...document.querySelector('#sidenav').children].map(node =>
     node.getAttribute('href') || node.getAttribute('data-i18n')), [
-    '#panel-overview', '#panel-chat', 'nav.group.aiTools', '#panel-ai', '#panel-mcp',
+    '#panel-overview', '#panel-chat', 'nav.group.aiTools', '#panel-ai', '#panel-mcp', '#panel-agentnet',
     'nav.group.network', '#panel-tunnel', '#panel-nostr',
     'nav.group.data', '#panel-store', '#panel-escrow',
     'nav.group.hosting', '#panel-vm', '#panel-web',
     'nav.group.automation', '#panel-scheduler', '#panel-bot',
     'nav.group.manage', '#panel-access', '#panel-settings'
   ], 'sidebar headings and links follow the intended order');
+  document.querySelector('a[href="#panel-agentnet"]').click();
+  await flush();
+  const agentnet = document.getElementById('panel-agentnet');
+  assert.equal(agentnet.classList.contains('active'), true);
+  assert.match(agentnet.querySelector('[data-agentnet-networks]').textContent, /Public agents/);
+  assert.match(agentnet.querySelector('[data-agentnet-cards]').textContent, /Agent <img src=x>.*news\/\*\*/);
+  assert.equal(agentnet.querySelector('[data-agentnet-cards] img'), null);
+  assert.match(agentnet.querySelector('[data-agentnet-agreements]').textContent, /task-1.*受諾済み/);
+  fixtures['agentnet.overview'].agreements[0].outcome = {kind:'error',code:'executor'};
+  agentnet.querySelector('[data-agentnet-refresh]').click();
+  await flush();
+  assert.match(agentnet.querySelector('[data-agentnet-agreements]').textContent, /エラー \(executor\)/);
+  assert.equal(calls.filter(call => call.cmd === 'agentnet.overview').length, 2);
   document.querySelector('a[href="#panel-mcp"]').click();
   await flush();
   assert.equal(document.querySelector('#panel-mcp').classList.contains('active'), true);

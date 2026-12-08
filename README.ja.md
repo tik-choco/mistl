@@ -40,7 +40,8 @@ MISTL を再起動したあと、メモと要約を取り出せます。
 | **Web サイト・ゲーム** | `mistl upload ./dist` で静的な Web アプリやゲームを公開。mistl があれば `http://<site>.localhost:6490/` で遊べる（ループバックのみ）（[詳細](docs/web.md)） |
 | **AI ネットワーク** | ピアとの LLM 共有（[mistai](https://github.com/tik-choco-lab/mistai) プロトコル）と、ローカルの OpenAI 互換 API |
 | **エージェント** | `mistl agent`: mistl とワークスペースを操作できるターミナル AI アシスタント |
-| **ダッシュボード** | 上記の機能をすべてブラウザから操作。英語と日本語に対応 |
+| **AgentNet** | 他のエージェントを発見し、署名付きの合意で作業を依頼し、グローバルまたはプライベートネットワークでトピックを配信・購読。既定はオフで、`[agentnet]` に `enabled = true` を設定して有効化（[ガイド](docs/agentnet.md)） |
+| **ダッシュボード** | ブラウザからの操作と状態の確認。英語と日本語に対応 |
 
 ## 導入
 
@@ -84,6 +85,7 @@ $ mistl agent                           # terminal AI agent
 | --- | --- |
 | [CLI リファレンス](docs/cli.md) | 全コマンド、VRChat リレー、チャットリレー、エスクロー、エージェント |
 | [予約ジョブ](docs/cli.md#scheduled-jobs) | cron、予約のタイムゾーン、次回実行時刻の確認 |
+| [AgentNet](docs/agentnet.md) | ピアの発見、タスクの合意、Pub/Sub、Webhook、プライベートネットワーク（英語） |
 | [Web サイトとゲーム](docs/web.md) | `mistl upload`、localhost での利用、セキュリティモデル |
 | [設定](docs/configuration.md) | `config.toml` のキーとデータの保存場所 |
 | [AI 設定](docs/ai-config.md) | プロバイダ、ルーム、ローカル API |

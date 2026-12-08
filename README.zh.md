@@ -37,7 +37,8 @@ Windows 版本只有一个独立的 `mistl.exe`：内置屏幕捕获、H264 编�
 | **网站与游戏** | `mistl upload ./dist` 发布静态 Web 应用或游戏；装有 mistl 的人可在 `http://<site>.localhost:6490/` 打开（仅限本机回环）（[详情](docs/web.md)） |
 | **AI 网络** | 与其他节点共享 LLM（[mistai](https://github.com/tik-choco-lab/mistai) 协议），并提供兼容 OpenAI 的本地 API |
 | **智能体** | `mistl agent`：可操作 mistl 和你的工作区的终端 AI 助手 |
-| **控制面板** | 在浏览器中使用上述所有功能，支持英语和日语 |
+| **AgentNet** | 发现其他智能体，通过签名协议委托任务，并在全局或私有网络中发布和订阅主题。默认关闭，在 `[agentnet]` 下设置 `enabled = true` 启用（[指南](docs/agentnet.md)） |
+| **控制面板** | 在浏览器中操作并查看状态，支持英语和日语 |
 
 ## 安装
 
@@ -77,6 +78,7 @@ $ mistl agent                           # terminal AI agent
 | --- | --- |
 | [CLI 参考](docs/cli.md) | 所有命令、VRChat 中继、聊天中继、托管、智能体 |
 | [计划任务](docs/cli.md#scheduled-jobs) | Cron、计划时区和下次运行时间 |
+| [AgentNet](docs/agentnet.md) | 节点发现、任务协议、发布/订阅、Webhook 和私有网络（英文） |
 | [网站与游戏](docs/web.md) | `mistl upload`、在 localhost 上打开、安全模型 |
 | [配置](docs/configuration.md) | `config.toml` 配置键和数据存放位置 |
 | [AI 配置](docs/ai-config.md) | 提供商、房间和本地 API |

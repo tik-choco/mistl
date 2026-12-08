@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::config::Config;
+use crate::agent::mesh;
 use crate::agent::mistl_tool::{self, MistlRunner, split_args};
 use crate::agent::process::{self, CommandSpec, ProcessManager};
 use crate::agent::types::{FunctionSpec, Safety, ToolOutput, ToolSpec};
@@ -74,6 +75,7 @@ fn sanitize_output(mut output: ToolOutput) -> ToolOutput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Invocation {
     Mistl(mistl_tool::Invocation),
+    Mesh(mesh::Invocation),
     Just {
         recipe: String,
         args: Vec<String>,
@@ -112,6 +114,16 @@ pub enum Invocation {
 }
 
 pub fn specs(workspace: &Workspace) -> Vec<ToolSpec> {
+    workspace_specs(workspace, false)
+}
+
+pub(super) fn isolated_specs(workspace: &Workspace) -> Vec<ToolSpec> {
+    let mut specs = workspace_specs(workspace, true);
+    specs.extend(mesh::specs());
+    specs
+}
+
+fn workspace_specs(workspace: &Workspace, isolated: bool) -> Vec<ToolSpec> {
     let mut tools = if workspace.vm.is_some() {
         Vec::new()
     } else {
@@ -130,7 +142,7 @@ pub fn specs(workspace: &Workspace) -> Vec<ToolSpec> {
             },
         });
     };
-    if workspace.vm.is_none() && public_recipes(workspace).next().is_some() {
+    if workspace.vm.is_none() && (isolated || public_recipes(workspace).next().is_some()) {
         add(
             "just",
             "Run a loaded justfile recipe. Requires approval. Use background for long-lived apps.",
@@ -199,21 +211,22 @@ fn public_recipes(workspace: &Workspace) -> impl Iterator<Item = &str> {
         .map(|r| r.name.as_str())
 }
 
-pub(super) fn is_builtin_name(name: &str) -> bool {
-    matches!(
-        name,
-        mistl_tool::TOOL_MISTL
-            | mistl_tool::TOOL_HELP
-            | "just"
-            | "list_dir"
-            | "find_files"
-            | "grep"
-            | "read_file"
-            | "shell"
-            | "process_list"
-            | "process_output"
-            | "process_stop"
-    )
+pub(crate) fn is_builtin_name(name: &str) -> bool {
+    mesh::is_name(name)
+        || matches!(
+            name,
+            mistl_tool::TOOL_MISTL
+                | mistl_tool::TOOL_HELP
+                | "just"
+                | "list_dir"
+                | "find_files"
+                | "grep"
+                | "read_file"
+                | "shell"
+                | "process_list"
+                | "process_output"
+                | "process_stop"
+        )
 }
 
 pub fn parse_call(name: &str, arguments: &str) -> Result<Invocation> {
@@ -227,6 +240,9 @@ pub fn parse_call(name: &str, arguments: &str) -> Result<Invocation> {
     };
     if !value.is_object() {
         bail!("tool arguments must be a JSON object");
+    }
+    if mesh::is_name(name) {
+        return mesh::Invocation::parse(name, value).map(Invocation::Mesh);
     }
     let required = |key| -> Result<String> {
         optional_string(&value, key)?
@@ -341,6 +357,7 @@ pub fn classify(inv: &Invocation, workspace: &Workspace) -> Safety {
             Safety::Blocked(VM_TOOL_DISABLED.into())
         }
         Invocation::Mistl(inv) => mistl_tool::classify(inv),
+        Invocation::Mesh(inv) if inv.outward() => Safety::Mutating,
         Invocation::Just { recipe, .. }
             if !public_recipes(workspace).any(|name| name == recipe) =>
         {
@@ -384,6 +401,10 @@ fn quote(word: &str) -> String {
 pub fn title(inv: &Invocation) -> String {
     redact_output(&match inv {
         Invocation::Mistl(inv) => mistl_tool::title(inv),
+        Invocation::Mesh(inv) => {
+            let (name, args) = inv.arguments();
+            format!("{name} {args}")
+        }
         Invocation::Just {
             recipe,
             args,
@@ -431,6 +452,7 @@ pub fn prompt_render(inv: &Invocation) -> (&'static str, String) {
     // break must travel in the JSON `tool` fence instead.
     let multiline = |words: &[String]| words.iter().any(|w| w.contains(['\n', '\r']));
     let (name, arguments) = match inv {
+        Invocation::Mesh(inv) => inv.arguments(),
         Invocation::Mistl(mistl_tool::Invocation::Run(args)) if multiline(args) => {
             (mistl_tool::TOOL_MISTL, json!({"args": args}))
         }
@@ -580,6 +602,7 @@ impl Toolbox {
                 failure(VM_TOOL_DISABLED)
             }
             Invocation::Mistl(inv) => self.mistl.run(inv, token, on_output).await,
+            Invocation::Mesh(_) => failure("mesh tools require an agent session"),
             Invocation::Just {
                 recipe,
                 args,

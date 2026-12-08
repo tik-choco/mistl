@@ -17,6 +17,16 @@ Until a provider connects and its namespace catalog is approved, `tools/list`
 is empty. No provider definitions or connection grants survive a daemon
 restart.
 
+## Apps, peer agents, and models
+
+- **MCP Gateway** lets an agent use tools provided by paired apps.
+- **AgentNet** lets an agent request work from an agent on another device and
+  receive the result. See the [AgentNet guide](agentnet.md).
+- **MistAI** lets mistl request inference from a model served by another device.
+  See [AI configuration](ai-config.md).
+
+See the [mistl overview](../README.md#features) for the full feature list.
+
 ## Pair a browser provider
 
 1. Enable the daemon's external network connections with `mistl network on`

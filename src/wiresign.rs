@@ -140,16 +140,21 @@ pub(crate) fn signing_payload(wire: &Map<String, Value>) -> String {
 /// `identity.did()` -- mirrors `signWireFields`'s
 /// `identity.did !== fields.fromId` check.
 pub fn sign_wire(obj: &mut Value, identity: &Identity) -> Result<()> {
+    sign_wire_from(obj, identity, "fromId")
+}
+
+/// Signs an envelope whose protocol specifies a different sender key.
+pub(crate) fn sign_wire_from(obj: &mut Value, identity: &Identity, sender: &str) -> Result<()> {
     let map = obj
         .as_object_mut()
         .ok_or_else(|| anyhow!("wire must be a JSON object"))?;
 
     let from_id = map
-        .get("fromId")
+        .get(sender)
         .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("wire is missing a string `fromId` field"))?;
+        .ok_or_else(|| anyhow!("wire is missing a string `{sender}` field"))?;
     if from_id != identity.did() {
-        bail!("wire fromId does not match the local DID identity");
+        bail!("wire {sender} does not match the local DID identity");
     }
 
     let payload = signing_payload(map);
@@ -165,10 +170,15 @@ pub fn sign_wire(obj: &mut Value, identity: &Identity) -> Result<()> {
 /// `fromId`/`signature`, `fromId` not an Ed25519 `did:key`, signature
 /// mismatch). `Err` is reserved for truly unexpected conditions.
 pub fn verify_wire(obj: &Value) -> Result<bool> {
+    verify_wire_from(obj, "fromId")
+}
+
+/// Verifies an envelope using its protocol's sender key.
+pub(crate) fn verify_wire_from(obj: &Value, sender: &str) -> Result<bool> {
     let Some(map) = obj.as_object() else {
         return Ok(false);
     };
-    let Some(from_id) = map.get("fromId").and_then(Value::as_str) else {
+    let Some(from_id) = map.get(sender).and_then(Value::as_str) else {
         return Ok(false);
     };
     let Some(signature_str) = map.get("signature").and_then(Value::as_str) else {

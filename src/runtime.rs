@@ -71,6 +71,11 @@ pub fn legacy_default() -> bool {
     CHANNEL == "stable" && context().instance == "default" && context().root.is_none()
 }
 pub fn dirs(config: bool) -> Result<PathBuf> {
+    let path = dir_path(config)?;
+    crate::statefile::create_private_dir(&path)?;
+    Ok(path)
+}
+pub(crate) fn dir_path(config: bool) -> Result<PathBuf> {
     let base =
         directories::ProjectDirs::from("com", "tik-choco", "mistl").context("no home directory")?;
     let path = if let Some(root) = &context().root {
@@ -93,7 +98,6 @@ pub fn dirs(config: bool) -> Result<PathBuf> {
             .join(CHANNEL)
             .join(&context().instance)
     };
-    crate::statefile::create_private_dir(&path)?;
     Ok(path)
 }
 pub fn child_args(command: &mut std::process::Command) {
