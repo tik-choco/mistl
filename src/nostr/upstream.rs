@@ -1,6 +1,6 @@
 //! Gateway-only WebSocket connections to external (non-mistl) Nostr relays.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -25,6 +25,7 @@ use tracing::{debug, warn};
 
 use super::event::Event;
 use super::filter::Filter;
+use super::interest::DISCOVERY_KIND;
 use super::{Origin, Relay, now_secs};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -35,6 +36,25 @@ const OUTBOUND_BUFFER: usize = 1024;
 const RELAY_LIST_CAP: usize = 256 * 1024;
 const RELAY_LIST_REFRESH: Duration = Duration::from_secs(3600);
 const INTEREST_DEBOUNCE: Duration = Duration::from_secs(1);
+/// Mirror subscription id; further parts add `-1`, `-2`, ...
+const MIRROR: &str = "mistl-mirror";
+/// Filters per mirror REQ: public relays commonly cap a message at 128 KB.
+const MAX_REQ_BYTES: usize = 100_000;
+/// Signaling (and stored) events waiting for a rate-limited relay.
+const MAX_QUEUED: usize = 1024;
+const MAX_QUEUED_ADS: usize = 256;
+/// Publications remembered until the relay answers.
+const MAX_IN_FLIGHT: usize = 1024;
+const MAX_RETRIES: u8 = 3;
+/// A peer has given up on signaling older than this.
+const MAX_RETRY_AGE: u64 = 60;
+/// Events per second after the first `rate-limited:`, halved on further ones.
+const PACED_RATE: f64 = 20.0;
+const MIN_RATE: f64 = 1.0;
+/// Added per second without a rejection; pacing ends at `MAX_PACED_RATE`.
+const RATE_STEP: f64 = 2.0;
+const MAX_PACED_RATE: f64 = 200.0;
+const REJECT_PAUSE: Duration = Duration::from_secs(1);
 type Interest = watch::Receiver<Arc<Vec<Filter>>>;
 trait UpstreamIo: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> UpstreamIo for T {}
@@ -75,6 +95,8 @@ struct RelayStatus {
     state: &'static str,
     received: u64,
     published: u64,
+    rate_limited: u64,
+    dropped: u64,
     error: Option<String>,
 }
 type Status = Arc<Mutex<RelayStatus>>;
@@ -87,6 +109,8 @@ fn relay_status(url: String, role: &'static str) -> Status {
         state: "idle",
         received: 0,
         published: 0,
+        rate_limited: 0,
+        dropped: 0,
         error: None,
     }))
 }
@@ -106,7 +130,7 @@ impl Connection {
     }
 
     fn ingests(&self, kind: u32, subscription: &str) -> bool {
-        (!(self.bridge || (self.mirror && subscription == "mistl-mirror")))
+        (!(self.bridge || (self.mirror && is_mirror(subscription))))
             || self.mirror_kinds.contains(&kind)
     }
 }
@@ -294,7 +318,8 @@ impl Upstreams {
                     ("idle", None)
                 };
                 json!({ "url": status.url, "role": status.role, "state": state, "received": status.received,
-                    "published": status.published, "error": error })
+                    "published": status.published, "rate_limited": status.rate_limited,
+                    "dropped": status.dropped, "error": error })
             })
             .collect();
         json!({ "gateway": gateway, "publish": self.publish, "interest": interest, "relays": relays })
@@ -634,14 +659,172 @@ fn request(filters: &[Filter], last_seen: Option<u64>, now: u64, sync_days: u64)
     Value::Array(req)
 }
 
-fn mirror_request(filters: &[Filter], now: u64) -> Value {
-    let mut req = vec![json!("REQ"), json!("mistl-mirror")];
-    for filter in filters {
-        let mut value = filter_json(filter);
-        value["since"] = json!(now.saturating_sub(60));
-        req.push(value);
+fn mirror_id(part: usize) -> String {
+    if part == 0 {
+        MIRROR.to_string()
+    } else {
+        format!("{MIRROR}-{part}")
     }
-    Value::Array(req)
+}
+
+fn is_mirror(subscription: &str) -> bool {
+    subscription
+        .strip_prefix(MIRROR)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+}
+
+/// The messages that turn the mirror subscriptions `sent` into `filters`.
+/// Usually one REQ; large interest is spread over several.
+fn mirror_update(sent: &mut Vec<Vec<Value>>, filters: &[Filter], now: u64) -> Vec<Value> {
+    let mut parts: Vec<Vec<Value>> = Vec::new();
+    let mut bytes = 0;
+    for filter in filters.iter().map(filter_json) {
+        let size = filter.to_string().len();
+        match parts.last_mut() {
+            Some(part) if bytes + size <= MAX_REQ_BYTES => part.push(filter),
+            _ => {
+                parts.push(vec![filter]);
+                bytes = 0;
+            }
+        }
+        bytes += size;
+    }
+    let mut messages = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        if sent.get(i) == Some(part) {
+            continue;
+        }
+        let mut req = vec![json!("REQ"), json!(mirror_id(i))];
+        for filter in part {
+            let mut filter = filter.clone();
+            filter["since"] = json!(now.saturating_sub(60));
+            req.push(filter);
+        }
+        messages.push(Value::Array(req));
+    }
+    messages.extend((parts.len()..sent.len()).map(|i| json!(["CLOSE", mirror_id(i)])));
+    *sent = parts;
+    messages
+}
+
+struct Publication {
+    event: Arc<Event>,
+    retries: u8,
+}
+
+/// Publication to one relay: immediate until the relay answers
+/// `rate-limited:`, then paced, with discovery ads (periodic, replaceable)
+/// behind everything else. Rejected events are sent again.
+struct Publisher {
+    queue: VecDeque<Publication>,
+    ads: VecDeque<Publication>,
+    in_flight: HashMap<String, (Publication, Instant)>,
+    order: VecDeque<String>,
+    /// `None`: not paced.
+    rate: Option<f64>,
+    raised: Instant,
+    /// Rejections of events sent before the last cut are the same burst.
+    cut: Option<Instant>,
+    next: Instant,
+    dropped: u64,
+}
+
+impl Publisher {
+    fn new(now: Instant) -> Self {
+        Self {
+            queue: VecDeque::new(),
+            ads: VecDeque::new(),
+            in_flight: HashMap::new(),
+            order: VecDeque::new(),
+            rate: None,
+            raised: now,
+            cut: None,
+            next: now,
+            dropped: 0,
+        }
+    }
+
+    fn push(&mut self, event: Arc<Event>, retries: u8) {
+        let ad = event.kind == DISCOVERY_KIND;
+        let (queue, max) = if ad {
+            // Only a client's latest ad for a scope matters.
+            let same = |other: &Event| {
+                other.pubkey == event.pubkey && other.tag_values("d").eq(event.tag_values("d"))
+            };
+            if let Some(i) = self.ads.iter().position(|ad| same(&ad.event)) {
+                if self.ads[i].event.created_at <= event.created_at {
+                    self.ads[i] = Publication { event, retries };
+                }
+                return;
+            }
+            (&mut self.ads, MAX_QUEUED_ADS)
+        } else {
+            (&mut self.queue, MAX_QUEUED)
+        };
+        if queue.len() >= max {
+            queue.pop_front();
+            self.dropped += 1;
+        }
+        queue.push_back(Publication { event, retries });
+    }
+
+    /// When to call [`Self::take`] next; `None` if nothing is waiting.
+    fn due(&self) -> Option<Instant> {
+        (!self.queue.is_empty() || !self.ads.is_empty()).then_some(self.next)
+    }
+
+    /// The event to send now, if any.
+    fn take(&mut self, now: Instant, wall: u64) -> Option<Arc<Event>> {
+        if now < self.next {
+            return None;
+        }
+        let publication = loop {
+            let next = self.queue.pop_front().or_else(|| self.ads.pop_front())?;
+            if next.event.expiration().is_none_or(|expires| expires > wall) {
+                break next;
+            }
+            self.dropped += 1;
+        };
+        if let Some(rate) = self.rate {
+            let secs = now.saturating_duration_since(self.raised).as_secs();
+            self.raised += Duration::from_secs(secs);
+            let rate = rate + RATE_STEP * secs as f64;
+            self.rate = (rate < MAX_PACED_RATE).then_some(rate);
+            self.next = now + Duration::from_secs_f64(1.0 / rate);
+        }
+        let event = publication.event.clone();
+        self.order.push_back(event.id.clone());
+        self.in_flight.insert(event.id.clone(), (publication, now));
+        // A relay that never answers must not make this grow.
+        while self.order.len() > MAX_IN_FLIGHT {
+            if let Some(id) = self.order.pop_front() {
+                self.in_flight.remove(&id);
+            }
+        }
+        Some(event)
+    }
+
+    /// Handles the relay's `OK` for `id`.
+    fn answered(&mut self, id: &str, rate_limited: bool, now: Instant, wall: u64) {
+        let Some((publication, sent)) = self.in_flight.remove(id) else {
+            return;
+        };
+        if !rate_limited {
+            return;
+        }
+        if self.cut.is_none_or(|cut| sent > cut) {
+            self.rate = Some(self.rate.map_or(PACED_RATE, |r| (r / 2.0).max(MIN_RATE)));
+            self.cut = Some(now);
+            self.next = now + REJECT_PAUSE;
+            self.raised = self.next;
+        }
+        let Publication { event, retries } = publication;
+        if retries < MAX_RETRIES && event.created_at.saturating_add(MAX_RETRY_AGE) > wall {
+            self.push(event, retries + 1);
+        } else {
+            self.dropped += 1;
+        }
+    }
 }
 
 struct Bucket {
@@ -703,26 +886,30 @@ async fn session(
     }
     let mut interest = relay.interest();
     let initial = interest.borrow_and_update().clone();
-    let mut mirroring = connection.mirror && !initial.is_empty();
-    if mirroring {
-        send(
-            socket,
-            Message::Text(mirror_request(&initial, now_secs()).to_string().into()),
-        )
-        .await?;
+    let mut mirrors = Vec::new();
+    if connection.mirror {
+        for message in mirror_update(&mut mirrors, &initial, now_secs()) {
+            send(socket, Message::Text(message.to_string().into())).await?;
+        }
     }
+    let mut publisher = Publisher::new(Instant::now());
+    let mut dropped = 0;
     let mut update_at = None;
     let mut bucket = Bucket::new(Instant::now());
     let mut last_frame = Instant::now();
     let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     loop {
+        if publisher.dropped != dropped {
+            let mut status = status.lock().expect("nostr upstream status poisoned");
+            status.dropped += publisher.dropped - dropped;
+            dropped = publisher.dropped;
+        }
         tokio::select! {
             _ = changed(&mut interest), if connection.mirror => {
                 if interest.borrow().is_empty() {
                     update_at = None;
-                    if mirroring {
-                        send(socket, Message::Text(json!(["CLOSE", "mistl-mirror"]).to_string().into())).await?;
-                        mirroring = false;
+                    for message in mirror_update(&mut mirrors, &[], now_secs()) {
+                        send(socket, Message::Text(message.to_string().into())).await?;
                     }
                 } else if update_at.is_none() {
                     update_at = Some(Instant::now() + INTEREST_DEBOUNCE);
@@ -736,21 +923,29 @@ async fn session(
             } => {
                 update_at = None;
                 let filters = interest.borrow_and_update().clone();
-                if !filters.is_empty() {
-                    send(socket, Message::Text(mirror_request(&filters, now_secs()).to_string().into())).await?;
-                    mirroring = true;
+                for message in mirror_update(&mut mirrors, &filters, now_secs()) {
+                    send(socket, Message::Text(message.to_string().into())).await?;
                 }
             },
             _ = tokio::time::sleep_until(last_frame + IDLE_TIMEOUT) => bail!("upstream idle timeout"),
             _ = ping.tick() => send(socket, Message::Ping(Vec::new().into())).await?,
             event = outbound.recv() => match event {
                 Ok(event) => {
-                    if !connection.publishes(event.kind) { continue; }
-                    send(socket, Message::Text(json!(["EVENT", &*event]).to_string().into())).await?;
-                    status.lock().expect("nostr upstream status poisoned").published += 1;
+                    if connection.publishes(event.kind) { publisher.push(event, 0); }
                 }
                 Err(broadcast::error::RecvError::Lagged(count)) => debug!(%url, count, "nostr: upstream publish lagged"),
                 Err(broadcast::error::RecvError::Closed) => return Ok(()),
+            },
+            _ = async {
+                match publisher.due() {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                if let Some(event) = publisher.take(Instant::now(), now_secs()) {
+                    send(socket, Message::Text(json!(["EVENT", &*event]).to_string().into())).await?;
+                    status.lock().expect("nostr upstream status poisoned").published += 1;
+                }
             },
             message = socket.next() => {
                 let message = message.context("upstream closed")??;
@@ -776,7 +971,7 @@ async fn session(
                         if !connection.ingests(event.kind, subscription) { continue; }
                         // Live mirror traffic must not move the resume point of
                         // the static subscription forward.
-                        let mirrored = subscription == "mistl-mirror";
+                        let mirrored = is_mirror(subscription);
                         // Known ids (incl. our own publications echoed back)
                         // need no verification round trip.
                         if relay.knows(&event.id) { continue; }
@@ -788,8 +983,19 @@ async fn session(
                         if submitted.accepted && !mirrored { *last_seen = Some(last_seen.unwrap_or(0).max(created_at)); }
                         if submitted.fresh { status.lock().expect("nostr upstream status poisoned").received += 1; }
                     }
-                    Some("OK") if parts.get(2).and_then(Value::as_bool) == Some(false) =>
-                        debug!(%url, message = ?parts.get(3), "nostr: upstream rejected publication"),
+                    Some("OK") => {
+                        let accepted = parts.get(2).and_then(Value::as_bool) != Some(false);
+                        let reason = parts.get(3).and_then(Value::as_str).unwrap_or_default();
+                        let rate_limited = !accepted && reason.starts_with("rate-limited:");
+                        if !accepted {
+                            debug!(%url, reason, "nostr: upstream rejected publication");
+                        }
+                        let id = parts.get(1).and_then(Value::as_str).unwrap_or_default();
+                        publisher.answered(id, rate_limited, Instant::now(), now_secs());
+                        if rate_limited {
+                            status.lock().expect("nostr upstream status poisoned").rate_limited += 1;
+                        }
+                    }
                     Some("NOTICE") => debug!(%url, message = ?parts.get(1), "nostr: upstream notice"),
                     Some("CLOSED") => warn!(%url, message = ?parts.get(2), "nostr: upstream subscription closed"),
                     _ => {},
@@ -904,12 +1110,196 @@ mod tests {
     #[test]
     fn mirror_subscription_uses_live_overlap() {
         let filter = Filter::parse(&json!({"kinds": [25049], "#d": ["room"], "since": 1})).unwrap();
-        let req = mirror_request(&[filter], 1000);
+        let mut sent = Vec::new();
         assert_eq!(
-            req,
-            json!(["REQ", "mistl-mirror", {"kinds": [25049], "#d": ["room"], "since": 940}])
+            mirror_update(&mut sent, std::slice::from_ref(&filter), 1000),
+            [json!(["REQ", "mistl-mirror", {"kinds": [25049], "#d": ["room"], "since": 940}])]
         );
-        assert_eq!(mirror_request(&[Filter::default()], 10)[2]["since"], 0);
+        assert!(mirror_update(&mut sent, &[filter], 2000).is_empty());
+        assert_eq!(
+            mirror_update(&mut sent, &[Filter::default()], 10)[0][2]["since"],
+            0
+        );
+    }
+
+    #[test]
+    fn large_mirror_is_split_and_only_changed_parts_are_sent() {
+        let filter = |part: usize, values: usize| {
+            let d: Vec<_> = (0..values)
+                .map(|i| format!("{part:032x}{i:032x}"))
+                .collect();
+            Filter::parse(&json!({"kinds": [25050], "#d": d})).unwrap()
+        };
+        let ids = |messages: &[Value]| -> Vec<String> {
+            messages
+                .iter()
+                .map(|m| format!("{} {}", m[0].as_str().unwrap(), m[1].as_str().unwrap()))
+                .collect()
+        };
+        let mut sent = Vec::new();
+        let messages = mirror_update(&mut sent, &[0, 1, 2].map(|i| filter(i, 800)), 1000);
+        assert_eq!(
+            ids(&messages),
+            [
+                "REQ mistl-mirror",
+                "REQ mistl-mirror-1",
+                "REQ mistl-mirror-2"
+            ]
+        );
+        assert!(messages.iter().all(|m| m.to_string().len() < 128 * 1024));
+        let changed = [filter(0, 800), filter(1, 801)];
+        assert_eq!(
+            ids(&mirror_update(&mut sent, &changed, 1000)),
+            ["REQ mistl-mirror-1", "CLOSE mistl-mirror-2"]
+        );
+        assert_eq!(
+            ids(&mirror_update(&mut sent, &[], 1000)),
+            ["CLOSE mistl-mirror", "CLOSE mistl-mirror-1"]
+        );
+        assert!(is_mirror("mistl-mirror-12"));
+        assert!(!is_mirror("mistl-up") && !is_mirror("mistl-mirrored"));
+    }
+
+    fn publication(kind: u32, n: u32) -> Arc<Event> {
+        let mut secret = [1; 32];
+        secret[..4].copy_from_slice(&n.to_be_bytes());
+        let tags = vec![vec!["d".into(), format!("scope-{n}")]];
+        Arc::new(test_event(&secret, now_secs(), kind, tags, ""))
+    }
+
+    #[test]
+    fn publisher_paces_retries_and_recovers() {
+        let start = Instant::now();
+        let wall = now_secs();
+        let mut publisher = Publisher::new(start);
+        let [a, b, ad] = [(25050, 1), (25050, 2), (25049, 3)].map(|(kind, n)| publication(kind, n));
+        // Unpaced: everything goes out at once, ads last.
+        for event in [&ad, &a, &b] {
+            publisher.push(event.clone(), 0);
+        }
+        for expected in [&a, &b, &ad] {
+            assert_eq!(publisher.take(start, wall).unwrap().id, expected.id);
+        }
+        assert_eq!(publisher.due(), None);
+        // One burst of rejections is one cut; other rejections are final.
+        publisher.answered(&a.id, true, start, wall);
+        publisher.answered(&b.id, true, start, wall);
+        publisher.answered(&ad.id, false, start, wall);
+        assert_eq!(publisher.rate, Some(PACED_RATE));
+        assert_eq!(publisher.due(), Some(start + REJECT_PAUSE));
+        assert!(publisher.take(start, wall).is_none());
+        let mut now = start + REJECT_PAUSE;
+        assert_eq!(publisher.take(now, wall).unwrap().id, a.id);
+        assert!(publisher.take(now, wall).is_none());
+        // Rejected again: halve, and give up after MAX_RETRIES.
+        for _ in 1..MAX_RETRIES {
+            publisher.answered(&a.id, true, now, wall);
+            now += Duration::from_secs(2);
+            assert_eq!(publisher.take(now, wall).unwrap().id, b.id);
+            publisher.answered(&b.id, false, now, wall);
+            now += Duration::from_secs(2);
+            publisher.push(b.clone(), 0);
+            while publisher.take(now, wall).is_some_and(|e| e.id != a.id) {
+                now += Duration::from_secs(2);
+            }
+        }
+        assert!(publisher.rate.unwrap() < PACED_RATE + 2.0 * RATE_STEP * 10.0);
+        publisher.answered(&a.id, true, now, wall);
+        assert_eq!(publisher.dropped, 1);
+        // Quiet for long enough: no pacing.
+        now += Duration::from_secs(120);
+        publisher.push(ad.clone(), 0);
+        publisher.take(now, wall).unwrap();
+        assert_eq!(publisher.rate, None);
+    }
+
+    #[test]
+    fn publisher_queues_are_bounded_and_keep_the_latest_ad() {
+        let now = Instant::now();
+        let wall = now_secs();
+        let mut publisher = Publisher::new(now);
+        let old = Arc::new(test_event(&[7; 32], wall - 5, 25049, vec![], "old"));
+        let new = Arc::new(test_event(&[7; 32], wall, 25049, vec![], "new"));
+        for event in [&old, &new, &old] {
+            publisher.push(event.clone(), 0);
+        }
+        assert_eq!(publisher.take(now, wall).unwrap().id, new.id);
+        assert!(publisher.take(now, wall).is_none());
+        let tags = vec![vec!["expiration".into(), wall.to_string()]];
+        publisher.push(Arc::new(test_event(&[7; 32], wall - 5, 25050, tags, "")), 0);
+        assert!(publisher.take(now, wall).is_none());
+        assert_eq!(publisher.dropped, 1);
+        let event = publication(25050, 1);
+        for _ in 0..=MAX_QUEUED {
+            publisher.push(event.clone(), 0);
+        }
+        assert_eq!((publisher.queue.len(), publisher.dropped), (MAX_QUEUED, 2));
+        for i in 0..MAX_IN_FLIGHT + 10 {
+            let mut event = (*event).clone();
+            event.id = i.to_string();
+            publisher.push(Arc::new(event), 0);
+            publisher.take(now, wall).unwrap();
+        }
+        assert!(publisher.in_flight.len() <= MAX_IN_FLIGHT);
+    }
+
+    /// The gateway publishes for the whole cluster, so a join wave exceeds
+    /// what a public relay takes from one connection.
+    #[tokio::test]
+    async fn signaling_survives_a_rate_limited_relay() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/", listener.local_addr().unwrap());
+        let (tx, rx) = mpsc::channel(400);
+        let upstreams = Upstreams::start(
+            relay(),
+            plan(vec![url], vec![], true),
+            watch::channel(true).1,
+            rx,
+        );
+        let mut socket = accept(&listener).await;
+        wait_status(&upstreams, "state", json!("connected")).await;
+        for n in 0..300 {
+            let kind = if n % 3 == 0 { 25050 } else { 25049 };
+            tx.send(publication(kind, n)).await.unwrap();
+        }
+        let started = Instant::now();
+        let (mut tokens, mut updated) = (50.0f64, started);
+        let (mut signals, mut ads, mut rejected) = (HashSet::new(), HashSet::new(), 0);
+        while signals.len() < 100 && started.elapsed() < Duration::from_secs(15) {
+            let Ok(message) = timeout(Duration::from_secs(3), socket.next()).await else {
+                break;
+            };
+            let message = message.unwrap().unwrap();
+            let value: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            let now = Instant::now();
+            tokens = (tokens + (now - updated).as_secs_f64() * 50.0).min(50.0);
+            updated = now;
+            let accepted = tokens >= 1.0;
+            let reason = if accepted {
+                tokens -= 1.0;
+                let seen = if value[1]["kind"] == 25050 {
+                    &mut signals
+                } else {
+                    &mut ads
+                };
+                seen.insert(value[1]["id"].to_string());
+                ""
+            } else {
+                rejected += 1;
+                "rate-limited: slow down"
+            };
+            let reply = json!(["OK", value[1]["id"], accepted, reason]).to_string();
+            socket.send(Message::Text(reply.into())).await.unwrap();
+        }
+        eprintln!(
+            "rate-limited relay: {} of 100 signaling, {} of 200 ads, {rejected} rejected, {:?}",
+            signals.len(),
+            ads.len(),
+            started.elapsed()
+        );
+        assert_eq!(signals.len(), 100);
+        assert!(upstreams.status()["relays"][0]["rate_limited"].as_u64() > Some(0));
+        timeout(TEST_TIMEOUT, upstreams.stop()).await.unwrap();
     }
 
     #[test]

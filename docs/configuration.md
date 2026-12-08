@@ -219,7 +219,7 @@ Relays in the same mistl room elect a Raft leader for that room. Every node
 forwards accepted events to the leader, which redistributes them to all nodes
 in one sequence so their state converges. Nodes re-fetch gaps and catch up after
 leader changes; without an elected leader, they fall back to direct broadcast.
-Ephemeral kinds 25050 (signaling) and 25049 (discovery scope) instead use unsequenced interest-routed delivery, directly from the origin when all peers have fresh compatible reports; otherwise they use the leader path. Recent discovery ads may be replayed peer-to-peer on newly reported scope interest.
+Ephemeral kinds 25050 (signaling) and 25049 (discovery scope) instead use unsequenced interest-routed delivery, directly from the origin when all peers have fresh compatible reports; otherwise they use the leader path. A peer that has just connected receives these events unconditionally for up to 10 seconds while its first report arrives. A relay with too many subscriptions to report exactly asks for whole rooms, and for everything only when that is still too much (`wildcard_reports` in the mesh status counts such reports). Recent discovery ads may be replayed peer-to-peer on newly reported scope interest.
 An empty `rooms` list keeps the relay standalone. `write_pubkeys` restricts
 writes from both clients and mesh peers to the listed hexadecimal Nostr public
 keys; an empty list allows any author.
@@ -270,6 +270,11 @@ Loopback addresses are excluded. Configured upstream connections also carry
 signaling subscriptions when the bridge is enabled, and remain open according
 to their upstream settings even when there is no signaling interest. Configure
 the bridge on each relay that may become a gateway.
+
+When an external relay answers `rate-limited:`, the gateway slows down for that
+relay, sends discovery ads after other events, and retries the rejected events
+up to three times. `rate_limited` and `dropped` in the status of each
+upstream relay count rejections and events given up on.
 
 Set `signaling_bridge = false` to disable the bridge. Without explicit
 signaling seeds, this does not change mistlib's local-first behavior:

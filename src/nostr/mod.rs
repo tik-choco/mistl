@@ -334,11 +334,15 @@ impl Relay {
     }
 
     fn publish_interest(&self, map: &HashMap<InterestSource, InterestEntry>) {
-        let all = interest::merge(map.values().flat_map(|e| e.filters.iter()));
+        let all = interest::merge(
+            map.values().flat_map(|e| e.filters.iter()),
+            interest::MAX_MIRROR_FILTERS,
+        );
         let local = interest::merge(
             map.iter()
                 .filter(|(k, _)| matches!(k, InterestSource::Conn(_)))
                 .flat_map(|(_, e)| e.filters.iter()),
+            interest::MAX_FILTERS,
         );
         for (tx, merged) in [(&self.interest_all, all), (&self.interest_local, local)] {
             tx.send_if_modified(|current| {

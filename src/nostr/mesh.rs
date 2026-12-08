@@ -54,6 +54,9 @@ const ENTROPY_WINDOW: u64 = 86_400;
 const INTEREST_DEBOUNCE: Duration = Duration::from_secs(1);
 const INTEREST_REFRESH: Duration = Duration::from_secs(60);
 const INTEREST_TTL: Duration = Duration::from_secs(180);
+/// How long a newly connected peer may take to send its first report before
+/// it counts as a legacy relay (which needs the forwarder).
+const REPORT_GRACE: Duration = Duration::from_secs(10);
 const AD_TTL: Duration = Duration::from_secs(60);
 const AD_CACHE_ENTRIES: usize = 256;
 const AD_CACHE_BYTES: usize = 1024 * 1024;
@@ -315,17 +318,22 @@ fn filter_json(filter: &Filter) -> Value {
 }
 
 fn want_bytes(filters: &[Filter]) -> Option<Vec<u8>> {
-    if filters.len() > interest::MAX_FILTERS {
-        return None;
-    }
-    let values: Vec<_> = filters.iter().map(filter_json).collect();
-    // Merged local filters can exceed the individual wire filter's limits.
-    // Do not send a report the receiver cannot parse.
-    if values.iter().any(|value| Filter::parse(value).is_err()) {
-        return None;
-    }
-    let bytes = serde_json::to_vec(&json!({"t": TAG, "op": "want", "f": values})).ok()?;
-    (bytes.len() <= MAX_WIRE_BYTES).then_some(bytes)
+    let encode = |filters: &[Filter]| {
+        if filters.len() > interest::MAX_FILTERS {
+            return None;
+        }
+        let values: Vec<_> = filters.iter().map(filter_json).collect();
+        // Merged local filters can exceed the individual wire filter's limits.
+        // Do not send a report the receiver cannot parse.
+        if values.iter().any(|value| Filter::parse(value).is_err()) {
+            return None;
+        }
+        let bytes = serde_json::to_vec(&json!({"t": TAG, "op": "want", "f": values})).ok()?;
+        (bytes.len() <= MAX_WIRE_BYTES).then_some(bytes)
+    };
+    // Without a report the gateway mirrors nothing for our clients; whole
+    // rooms are better than that.
+    encode(filters).or_else(|| encode(&interest::coarsen(filters)))
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -702,6 +710,8 @@ struct RoomState {
     /// Transport senders with live interest, bounded per room by MAX_PEERS.
     interest_peers: HashMap<String, Instant>,
     delivery: [RoomDelivery; 2],
+    /// When peers (re)connected, kept for `REPORT_GRACE`.
+    connected: HashMap<String, Instant>,
 }
 
 enum ForwardSend {
@@ -794,8 +804,10 @@ impl RoomState {
         replay
     }
 
-    /// None means use the existing forwarding path. Only an admitted, fully
-    /// reported room with a known forwarder can skip that path.
+    /// None means use the existing forwarding path. Only an admitted room with
+    /// a known forwarder and no legacy relays can skip that path. A peer that
+    /// just connected gets the event unconditionally until its report lands,
+    /// so one join does not send the whole room through the forwarder.
     fn origin_send(
         &self,
         event: &Event,
@@ -813,8 +825,15 @@ impl RoomState {
         let reports = &self.delivery[kind as usize].peers;
         let mut selected = Vec::new();
         for peer in peers {
-            let report = reports.get(peer)?;
-            if now >= report.expires || !report.caps.origin {
+            let Some(report) = reports.get(peer).filter(|report| now < report.expires) else {
+                let at = self.connected.get(peer)?;
+                if now.saturating_duration_since(*at) >= REPORT_GRACE {
+                    return None;
+                }
+                selected.push(peer.clone());
+                continue;
+            };
+            if !report.caps.origin {
                 return None;
             }
             if report.interest.matches(event)
@@ -1273,12 +1292,21 @@ impl Inner {
 
     /// A reconnect can mean a restarted relay (possibly an older version).
     /// Do not reuse its previous connection's selective report.
-    fn forget_delivery(&self, room: &str, peer: &str) {
+    fn forget_delivery(&self, room: &str, peer: &str, connected: Option<Instant>) {
         let mut cluster = self.cluster.lock().expect("nostr mesh cluster poisoned");
         if let Some(state) = cluster.get_mut(room) {
             for report in &mut state.delivery {
                 report.peers.remove(peer);
                 report.sent.remove(peer);
+            }
+            state.connected.remove(peer);
+            if let Some(now) = connected {
+                state
+                    .connected
+                    .retain(|_, at| now.saturating_duration_since(*at) < REPORT_GRACE);
+                if state.connected.len() < MAX_PEERS {
+                    state.connected.insert(peer.to_string(), now);
+                }
             }
             self.delivery_changed.notify_waiters();
         }
@@ -1771,10 +1799,10 @@ fn register() {
             }
             if event == crate::net::EVENT_PEER_CONNECTED {
                 // Admission is checked after the DID hello has had time to arrive.
-                inner.forget_delivery(room, from);
+                inner.forget_delivery(room, from, Some(Instant::now()));
                 inner.queue_join(room, from);
             } else if event == crate::net::EVENT_PEER_DISCONNECTED {
-                inner.forget_delivery(room, from);
+                inner.forget_delivery(room, from, None);
             } else if event == crate::net::EVENT_RAW && inner.gate(room, from, bytes, &admitted) {
                 let _ = inner.inbound.try_send(Inbound {
                     room: room.to_string(),
@@ -2419,14 +2447,27 @@ impl Mesh {
                 json!({"room": room, "peers": count, "role": role, "leader": leader, "members": members, "epoch": epoch, "seq": seq})
             })
             .collect();
-        let interest_peers: usize = self
-            .inner
-            .cluster
-            .lock()
-            .expect("nostr mesh cluster poisoned")
-            .values()
-            .map(|state| state.interest_peers.len())
-            .sum();
+        let (interest_peers, wildcard_reports) = {
+            let cluster = self
+                .inner
+                .cluster
+                .lock()
+                .expect("nostr mesh cluster poisoned");
+            (
+                cluster
+                    .values()
+                    .map(|state| state.interest_peers.len())
+                    .sum::<usize>(),
+                // Peers that get every event of a kind: too many (or
+                // unconstrained) subscriptions to report selectively.
+                cluster
+                    .values()
+                    .flat_map(|state| &state.delivery)
+                    .flat_map(|delivery| delivery.peers.values())
+                    .filter(|report| report.interest == DeliveryInterest::All)
+                    .count(),
+            )
+        };
         json!({"gateway": *self.inner.gateway.borrow(), "rooms": rooms, "sent": self.inner.sent.load(Ordering::Relaxed),
             "interest_peers": interest_peers,
             "received": self.inner.received.load(Ordering::Relaxed),
@@ -2439,6 +2480,7 @@ impl Mesh {
             "discovery_fallback_broadcasts": self.inner.discovery_fallback_broadcasts.load(Ordering::Relaxed),
             "origin_routed": self.inner.origin_routed.load(Ordering::Relaxed),
             "origin_fallback": self.inner.origin_fallback.load(Ordering::Relaxed),
+            "wildcard_reports": wildcard_reports,
             "replayed_ads": self.inner.replayed_ads.load(Ordering::Relaxed),
             "sync_requests": self.inner.sync_requests.load(Ordering::Relaxed),
             "sync_served": self.inner.sync_served.load(Ordering::Relaxed)})
@@ -2733,7 +2775,7 @@ mod tests {
                 plan(now + INTEREST_TTL),
                 Route::Origin(vec!["target".into()])
             );
-            sender.forget_delivery("room", "target");
+            sender.forget_delivery("room", "target", None);
             assert_eq!(plan(now + INTEREST_TTL), fallback);
         }
         let (disabled, _, _) = routed_relay(
@@ -2757,6 +2799,89 @@ mod tests {
             ),
             Route::Forward("leader".into())
         );
+    }
+
+    /// A joining relay is verified before its first report lands. Until then
+    /// it gets events directly; a relay that never reports is legacy.
+    #[tokio::test]
+    async fn newly_connected_peer_does_not_disable_origin_routing() {
+        let (sender, _, _) = routed_relay("sender", no_bridge());
+        let (leader, _, _) = routed_relay("leader", no_bridge());
+        let (joiner, _, _) = routed_relay("joiner", no_bridge());
+        sender.update_room("room", Some("leader".into()));
+        let peers = vec!["leader".into(), "joiner".into()];
+        let now = Instant::now();
+        let event = signal("target", "scope", "signal");
+        let plan = |at| origin_plan(&sender, &event, &Origin::Client, &peers, at);
+        let fallback = Route::Forward("leader".into());
+        advertise_kind(Signal, &sender, &leader, now);
+        sender.forget_delivery("room", "joiner", Some(now));
+        assert_eq!(plan(now), Route::Origin(vec!["joiner".into()]));
+        assert_eq!(plan(now + REPORT_GRACE), fallback);
+        // Known to be legacy: no grace.
+        sender.receive_delivery(
+            Signal,
+            "room",
+            "joiner",
+            DeliveryInterest::empty(),
+            DeliveryCaps::default(),
+            now,
+        );
+        assert_eq!(plan(now), fallback);
+        advertise_kind(Signal, &sender, &joiner, now);
+        assert_eq!(plan(now), Route::Origin(Vec::new()));
+        // Gone, then still listed as verified: not a join.
+        sender.forget_delivery("room", "joiner", None);
+        assert_eq!(plan(now), fallback);
+        // An unreported gateway is still included (it may publish upstream).
+        advertise_kind(Signal, &sender, &joiner, now);
+        sender.forget_delivery("room", "leader", Some(now));
+        assert_eq!(plan(now), Route::Origin(vec!["leader".into()]));
+    }
+
+    /// 30 relays, one event per second; a relay is replaced every 10 s and its
+    /// report lands 2 s after it connects.
+    #[tokio::test]
+    async fn relay_churn_keeps_origin_routing() {
+        let (sender, _, _) = routed_relay("sender", no_bridge());
+        sender.update_room("room", Some("peer-0".into()));
+        let start = Instant::now();
+        let mut peers: Vec<String> = (0..29).map(|i| format!("peer-{i}")).collect();
+        let report = |peer: &str, at| {
+            let flags = DeliveryCaps {
+                origin: true,
+                publish: false,
+            };
+            sender.receive_delivery(Signal, "room", peer, DeliveryInterest::empty(), flags, at);
+        };
+        let (mut direct, mut legacy_rule_direct, mut sends) = (0, 0, 0);
+        for second in 0..600u64 {
+            let now = start + Duration::from_secs(second);
+            if second % 60 == 0 {
+                for peer in &peers {
+                    report(peer, now);
+                }
+            }
+            let slot = 1 + (second / 10) as usize % 28;
+            if second % 10 == 5 {
+                sender.forget_delivery("room", &peers[slot], None);
+                peers[slot] = format!("joiner-{second}");
+                sender.forget_delivery("room", &peers[slot], Some(now));
+            } else if second % 10 == 7 {
+                report(&peers[slot], now);
+            }
+            let event = signal("nobody", "scope", "churn");
+            if let Route::Origin(selected) =
+                origin_plan(&sender, &event, &Origin::Client, &peers, now)
+            {
+                direct += 1;
+                sends += selected.len();
+                // Every unreported peer used to send the event to the leader.
+                legacy_rule_direct += usize::from(selected.is_empty());
+            }
+        }
+        eprintln!("direct {legacy_rule_direct} -> {direct} of 600, {sends} extra copies");
+        assert_eq!((legacy_rule_direct, direct, sends), (480, 600, 120));
     }
 
     #[tokio::test]
@@ -3244,7 +3369,7 @@ mod tests {
             .set_interest(InterestSource::Conn(1), &[Filter::default()], None);
         advertise(&leader, &wildcard, later);
         let filters: Vec<_> = (0..=interest::MAX_DELIVERY_FILTERS)
-            .map(|i| signal_filter(&[&i.to_string()], "scope"))
+            .map(|i| signal_filter(&["target"], &format!("scope-{i}")))
             .collect();
         overflow
             .relay
@@ -3891,7 +4016,7 @@ mod tests {
                     .interest,
                 precise
             );
-            leader.forget_delivery("room", "peer");
+            leader.forget_delivery("room", "peer", None);
             leader.update_room("room", Some("leader".into()));
             assert!(!leader.gate("room", "denied", &bytes, &|_, _| false));
             leader.process("room", "denied", &bytes, &|_, _| false);
@@ -4034,8 +4159,8 @@ mod tests {
                 .delivery[kind as usize]
                 .sent
                 .insert("new".into(), SentDelivery { delivery, at: now });
-            new.forget_delivery("room", "follower");
-            follower.forget_delivery("room", "new");
+            new.forget_delivery("room", "follower", None);
+            follower.forget_delivery("room", "new", None);
             assert!(
                 follower.cluster.lock().unwrap()["room"].delivery[kind as usize]
                     .sent
@@ -4081,15 +4206,20 @@ mod tests {
         assert!(matches!(decode(&exact), Some(Wire::Want(_))));
         exact.push(b' ');
         assert!(decode(&exact).is_none());
-        let wide =
-            Filter::parse(&json!({"kinds": [25049], "#d": vec!["x".repeat(1024); 60]})).unwrap();
+        let long: Vec<_> = (0..60).map(|i| format!("{i:01024}")).collect();
+        let wide = Filter::parse(&json!({"kinds": [25049], "#d": long})).unwrap();
         assert!(want_bytes(&[wide]).is_none());
         let mut wide = interest_filter("room");
         wide.tags.insert(
             'd',
-            vec!["x".into(); super::super::filter::MAX_FILTER_VALUES + 1],
+            (0..=super::super::filter::MAX_FILTER_VALUES)
+                .map(|i| i.to_string())
+                .collect(),
         );
-        assert!(want_bytes(&[wide]).is_none());
+        // Split, as the receiver parses at most MAX_FILTER_VALUES per filter.
+        assert!(
+            matches!(decode(&want_bytes(&[wide]).unwrap()), Some(Wire::Want(f)) if f.len() == 2)
+        );
     }
 
     #[test]
@@ -4101,6 +4231,38 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(Filter::parse(&filter_json(&filter)).unwrap(), filter);
+    }
+
+    #[test]
+    fn oversized_want_reports_whole_rooms() {
+        let hex = |kind: u8, room: usize, n: usize| format!("{kind:02x}{room:030x}{n:032x}");
+        let wants = |rooms: usize| {
+            let filters: Vec<_> = (0..rooms)
+                .flat_map(|room| {
+                    let d: Vec<_> = (0..3).map(|n| hex(1, room, n)).collect();
+                    let p: Vec<_> = (0..4).map(|n| hex(2, room, n)).collect();
+                    [
+                        json!({"kinds": [25049], "#d": d}),
+                        json!({"kinds": [25050], "#d": d, "#p": p}),
+                    ]
+                })
+                .map(|value| Filter::parse(&value).unwrap())
+                .collect();
+            let bytes = want_bytes(&interest::merge(&filters, interest::MAX_FILTERS))?;
+            match decode(&bytes) {
+                Some(Wire::Want(filters)) => Some(filters),
+                _ => panic!("want expected"),
+            }
+        };
+        assert!(wants(80).unwrap().iter().any(|f| f.tags.contains_key(&'p')));
+        // Over 89 rooms there used to be no report at all.
+        for rooms in [100, 256] {
+            let filters = wants(rooms).unwrap();
+            assert_eq!(filters.len(), 1);
+            assert_eq!(filters[0].kinds, Some(vec![25049, 25050]));
+            assert_eq!(filters[0].tags[&'d'].len(), 3 * rooms);
+        }
+        assert!(wants(1000).is_none());
     }
 
     #[test]

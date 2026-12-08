@@ -11,7 +11,8 @@
 //! tag's values. That can let a few extra events through (mistlib's
 //! `#d`x`#p` cross product), never fewer, and it keeps the upstream REQ at a
 //! handful of filters however many rooms and nodes there are. `since`,
-//! `until` and `limit` are dropped -- mirrored kinds are live traffic.
+//! `until` and `limit` are dropped -- mirrored kinds are live traffic. A merge
+//! too large for one filter is split, then widened to whole rooms ([`coarsen`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,8 +21,13 @@ use serde::{Deserialize, Serialize};
 use super::event::Event;
 use super::filter::Filter;
 
-/// Merged filters kept at most; extra groups are dropped (logged by callers).
+/// Merged filters in one cluster report; also the wire limit.
 pub const MAX_FILTERS: usize = 8;
+/// Merged filters the gateway mirrors for the whole cluster.
+pub const MAX_MIRROR_FILTERS: usize = 16;
+/// Serialized tag values per merged filter: public relays commonly cap a
+/// message at 128 KB.
+const MAX_FILTER_BYTES: usize = 60_000;
 /// Values per tag letter in one merged filter: the parser's own cap, so a
 /// merged filter always re-parses (over the mesh and on upstream relays).
 pub const MAX_TAG_VALUES: usize = super::filter::MAX_FILTER_VALUES;
@@ -77,7 +83,8 @@ impl DeliveryFilter {
 }
 
 /// Unlike upstream mirroring, delivery interest must never truncate. An
-/// unconstrained filter or any exceeded budget makes the entire report All.
+/// unconstrained filter makes the entire report All, and so does a budget
+/// still exceeded after widening.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeliveryInterest {
     All,
@@ -134,18 +141,15 @@ impl DeliveryInterest {
                 .as_ref()
                 .is_none_or(|kinds| kinds.contains(&ROUTED_KIND))
         }) {
-            let projected = DeliveryFilter {
+            builder.add(&DeliveryFilter {
                 p: filter.tags.get(&'p').cloned(),
                 d: filter.tags.get(&'d').cloned(),
-            };
-            if !builder.add(projected) {
-                return Self::All;
-            }
+            });
         }
         builder.finish()
     }
 
-    /// Union of per-connection projections, retaining the filter boundaries.
+    /// Union of per-connection projections, retaining the #p/#d pairs.
     pub fn combine<'a>(sources: impl IntoIterator<Item = &'a Self>) -> Self {
         let mut builder = DeliveryBuilder::default();
         for source in sources {
@@ -153,9 +157,7 @@ impl DeliveryInterest {
                 return Self::All;
             };
             for filter in filters {
-                if !builder.add(filter.clone()) {
-                    return Self::All;
-                }
+                builder.add(filter);
             }
         }
         builder.finish()
@@ -237,27 +239,58 @@ impl ScopeBuilder {
     }
 }
 
+/// Filters by their exact #d set. Filters that differ only in #p are one
+/// filter with the union of their #p values (`None`: any #p), so clients in
+/// the same room share its scopes instead of repeating them.
 #[derive(Default)]
 struct DeliveryBuilder {
-    filters: Vec<DeliveryFilter>,
+    filters: BTreeMap<Option<Vec<String>>, Option<BTreeSet<String>>>,
 }
 
 impl DeliveryBuilder {
-    fn add(&mut self, mut filter: DeliveryFilter) -> bool {
-        for values in [&mut filter.p, &mut filter.d].into_iter().flatten() {
+    fn add(&mut self, filter: &DeliveryFilter) {
+        let d = filter.d.clone().map(|mut values| {
             values.sort_unstable();
             values.dedup();
+            values
+        });
+        let targets = self
+            .filters
+            .entry(d)
+            .or_insert_with(|| Some(BTreeSet::new()));
+        match (&mut *targets, &filter.p) {
+            (Some(targets), Some(p)) => targets.extend(p.iter().cloned()),
+            _ => *targets = None,
         }
-        if self.filters.contains(&filter) {
-            return true;
-        }
-        self.filters.push(filter);
-        DeliveryInterest::bounded(&self.filters)
     }
 
-    fn finish(mut self) -> DeliveryInterest {
-        self.filters.sort_unstable();
-        DeliveryInterest::Filters(self.filters)
+    /// Over budget, widen scopes to any #p, longest #p list first, before
+    /// giving up on selective delivery. Only the final size counts, so the
+    /// result does not depend on the order filters were added in.
+    fn finish(self) -> DeliveryInterest {
+        let mut filters: Vec<_> = self
+            .filters
+            .into_iter()
+            .map(|(d, p)| DeliveryFilter {
+                p: p.map(|p| p.into_iter().collect()),
+                d,
+            })
+            .collect();
+        if !DeliveryInterest::bounded(&filters) {
+            let mut widen: Vec<_> = (0..filters.len())
+                .filter(|&i| filters[i].d.is_some() && filters[i].p.is_some())
+                .collect();
+            widen.sort_by_key(|&i| std::cmp::Reverse(filters[i].p.as_ref().map_or(0, Vec::len)));
+            let fits = widen.into_iter().any(|i| {
+                filters[i].p = None;
+                DeliveryInterest::bounded(&filters)
+            });
+            if !fits {
+                return DeliveryInterest::All;
+            }
+        }
+        filters.sort_unstable();
+        DeliveryInterest::Filters(filters)
     }
 }
 
@@ -273,43 +306,123 @@ pub fn mirrored(filter: &Filter, kinds: &[u32]) -> bool {
 
 type GroupKey = (Vec<u32>, Option<Vec<String>>, Vec<char>);
 
-/// Merges mirrored filters into at most [`MAX_FILTERS`] superset filters,
+/// Merges mirrored filters into at most `max` superset filters,
 /// deterministically ordered (so an unchanged interest compares equal).
-pub fn merge<'a>(filters: impl IntoIterator<Item = &'a Filter>) -> Vec<Filter> {
-    let mut groups: BTreeMap<GroupKey, BTreeMap<char, BTreeSet<String>>> = BTreeMap::new();
+pub fn merge<'a>(filters: impl IntoIterator<Item = &'a Filter>, max: usize) -> Vec<Filter> {
+    let mut merged = pack(filters);
+    if merged.len() > max {
+        merged = coarsen(&merged);
+    }
+    if merged.len() > max {
+        tracing::warn!(
+            filters = merged.len(),
+            max,
+            "nostr: too many mirrored subscriptions, some are not mirrored"
+        );
+        merged.truncate(max);
+    }
+    merged
+}
+
+/// A smaller superset: whole rooms (#d) instead of their #p targets, with one
+/// kind list, so mistlib's two filters per room need its scopes only once.
+pub fn coarsen(filters: &[Filter]) -> Vec<Filter> {
+    let mut filters = filters.to_vec();
+    let mut kinds = BTreeSet::new();
+    let whole_room = |f: &Filter| f.authors.is_none() && f.tags.keys().eq([&'d']);
+    for filter in &mut filters {
+        if filter.tags.contains_key(&'d') {
+            filter.tags.remove(&'p');
+        }
+        if whole_room(filter) {
+            kinds.extend(filter.kinds.iter().flatten().copied());
+        }
+    }
+    for filter in filters.iter_mut().filter(|f| whole_room(f)) {
+        filter.kinds = Some(kinds.iter().copied().collect());
+    }
+    pack(&filters)
+}
+
+/// Unions filters of the same shape, starting another one when the size
+/// limits are reached. A source filter with several letters is never split:
+/// its #d and #p values have to stay together.
+fn pack<'a>(filters: impl IntoIterator<Item = &'a Filter>) -> Vec<Filter> {
+    let mut groups: BTreeMap<GroupKey, BTreeSet<BTreeMap<char, Vec<String>>>> = BTreeMap::new();
+    let sorted = |values: &Vec<String>| {
+        let mut values = values.clone();
+        values.sort_unstable();
+        values.dedup();
+        values
+    };
     for filter in filters {
         let mut kinds = filter.kinds.clone().unwrap_or_default();
         kinds.sort_unstable();
         kinds.dedup();
-        let authors = filter.authors.clone().map(|mut a| {
-            a.sort();
-            a.dedup();
-            a
-        });
-        let letters: Vec<char> = filter.tags.keys().copied().collect();
-        let tags = groups.entry((kinds, authors, letters)).or_default();
-        for (letter, values) in &filter.tags {
-            let set = tags.entry(*letter).or_default();
-            for value in values {
-                if set.len() < MAX_TAG_VALUES {
-                    set.insert(value.clone());
-                }
+        let letters = filter.tags.keys().copied().collect();
+        let sources = groups
+            .entry((kinds, filter.authors.as_ref().map(sorted), letters))
+            .or_default();
+        match filter.tags.iter().next() {
+            Some((letter, values)) if filter.tags.len() == 1 && !values.is_empty() => {
+                sources.extend(
+                    values
+                        .iter()
+                        .map(|value| BTreeMap::from([(*letter, vec![value.clone()])])),
+                );
+            }
+            _ => {
+                sources.insert(filter.tags.iter().map(|(l, v)| (*l, sorted(v))).collect());
             }
         }
     }
-    groups
-        .into_iter()
-        .take(MAX_FILTERS)
-        .map(|((kinds, authors, _), tags)| Filter {
-            kinds: Some(kinds),
-            authors,
-            tags: tags
-                .into_iter()
-                .map(|(letter, values)| (letter, values.into_iter().collect()))
-                .collect(),
-            ..Filter::default()
-        })
-        .collect()
+    let mut result = Vec::new();
+    for ((kinds, authors, _), sources) in groups {
+        let mut finish = |tags: BTreeMap<char, BTreeSet<String>>| {
+            result.push(Filter {
+                kinds: Some(kinds.clone()),
+                authors: authors.clone(),
+                tags: tags
+                    .into_iter()
+                    .map(|(letter, values)| (letter, values.into_iter().collect()))
+                    .collect(),
+                ..Filter::default()
+            });
+        };
+        let mut tags: BTreeMap<char, BTreeSet<String>> = BTreeMap::new();
+        let mut bytes = 0;
+        for source in sources {
+            let added = |tags: &BTreeMap<char, BTreeSet<String>>| {
+                let mut fits = true;
+                let mut added = 0;
+                for (letter, values) in &source {
+                    let current = tags.get(letter);
+                    let new = values
+                        .iter()
+                        .filter(|value| current.is_none_or(|set| !set.contains(*value)));
+                    let mut count = current.map_or(0, BTreeSet::len);
+                    for value in new {
+                        count += 1;
+                        added += value.len() + 3; // quotes and comma
+                    }
+                    fits &= count <= MAX_TAG_VALUES;
+                }
+                (fits, added)
+            };
+            let (fits, mut more) = added(&tags);
+            if !tags.is_empty() && (!fits || bytes + more > MAX_FILTER_BYTES) {
+                finish(std::mem::take(&mut tags));
+                bytes = 0;
+                more = added(&tags).1;
+            }
+            bytes += more;
+            for (letter, values) in source {
+                tags.entry(letter).or_default().extend(values);
+            }
+        }
+        finish(tags);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -347,7 +460,7 @@ mod tests {
             f(json!({"kinds": [25050], "#d": ["r2a"], "#p": ["pk2", "s2"], "limit": 3})),
             f(json!({"kinds": [25050], "#d": ["r1a"], "#p": ["pk1", "s1"]})),
         ];
-        let merged = merge(&filters);
+        let merged = merge(&filters, MAX_FILTERS);
         assert_eq!(merged.len(), 2);
         assert_eq!(
             merged[0],
@@ -360,7 +473,7 @@ mod tests {
         // Order of input does not matter.
         let mut reversed = filters.to_vec();
         reversed.reverse();
-        assert_eq!(merge(&reversed), merged);
+        assert_eq!(merge(&reversed, MAX_FILTERS), merged);
     }
 
     #[test]
@@ -370,15 +483,73 @@ mod tests {
             f(json!({"kinds": [25050], "#d": ["a"]})),
             f(json!({"kinds": [25050], "authors": ["b".repeat(64)], "#d": ["a"]})),
         ];
-        assert_eq!(merge(&filters).len(), 3);
+        assert_eq!(merge(&filters, MAX_FILTERS).len(), 3);
         let many: Vec<Filter> = (0..20)
             .map(|i| f(json!({"kinds": [25049], "authors": [format!("{i:064x}")]})))
             .collect();
-        assert_eq!(merge(&many).len(), MAX_FILTERS);
+        assert_eq!(merge(&many, MAX_FILTERS).len(), MAX_FILTERS);
         let wide: Vec<Filter> = (0..2000)
             .map(|i| f(json!({"kinds": [25049], "#d": [format!("{i}")]})))
             .collect();
-        assert_eq!(merge(&wide)[0].tags[&'d'].len(), MAX_TAG_VALUES);
+        let merged = merge(&wide, MAX_FILTERS);
+        assert_eq!(merged.len(), 2);
+        assert!(merged.iter().all(|f| f.tags[&'d'].len() == MAX_TAG_VALUES));
+    }
+
+    /// Rooms whose clients all stay reachable through the merged filters.
+    fn mirrored_rooms(merged: &[Filter], rooms: usize) -> usize {
+        (0..rooms)
+            .filter(|&room| {
+                let client = room_client(room, 0);
+                let own = client.tags[&'p'].last().unwrap();
+                client.tags[&'d'].iter().all(|d| {
+                    merged.iter().any(|f| {
+                        f.kinds.as_ref().unwrap().contains(&25050)
+                            && f.tags[&'d'].binary_search(d).is_ok()
+                            && f.tags
+                                .get(&'p')
+                                .is_none_or(|p| p.binary_search(own).is_ok())
+                    })
+                })
+            })
+            .count()
+    }
+
+    #[test]
+    fn large_merges_split_then_widen_without_losing_rooms() {
+        let filters = |rooms: usize| -> Vec<Filter> {
+            (0..rooms)
+                .flat_map(|room| {
+                    let client = room_client(room, 0);
+                    let ad = f(json!({"kinds": [25049], "#d": client.tags[&'d']}));
+                    [ad, client]
+                })
+                .collect()
+        };
+        // Truncating at 1000 values used to lose every room over 333.
+        for rooms in [100, 334, 1000, 3000] {
+            let source = filters(rooms);
+            let merged = merge(&source, MAX_MIRROR_FILTERS);
+            assert!(merged.len() <= MAX_MIRROR_FILTERS);
+            assert_eq!(mirrored_rooms(&merged, rooms), rooms);
+            for filter in &merged {
+                let bytes: usize = filter.tags.values().flatten().map(|v| v.len() + 3).sum();
+                assert!(bytes <= MAX_FILTER_BYTES);
+                assert!(mirrored(filter, &[25049, 25050]));
+            }
+            let mut reversed = source.clone();
+            reversed.reverse();
+            assert_eq!(merge(&reversed, MAX_MIRROR_FILTERS), merged);
+        }
+        // While it fits, directed traffic stays constrained to its target.
+        let scope = room_client(5, 0).tags[&'d'][0].clone();
+        let hits = |rooms| {
+            merge(&filters(rooms), MAX_MIRROR_FILTERS)
+                .iter()
+                .any(|f| f.matches(&signal("stranger", &scope)))
+        };
+        assert!(!hits(334));
+        assert!(hits(3000));
     }
 
     fn signal(p: &str, d: &str) -> Event {
@@ -431,7 +602,7 @@ mod tests {
         }
         assert!(DeliveryInterest::from_filters(&[f(json!({"kinds": [25049]}))]).is_empty());
         let many: Vec<_> = (0..=MAX_DELIVERY_FILTERS)
-            .map(|i| f(json!({"#p": [format!("{i}")]})))
+            .map(|i| f(json!({"#d": [format!("{i}")]})))
             .collect();
         assert_eq!(DeliveryInterest::from_filters(&many), DeliveryInterest::All);
         let sources: Vec<_> = many
@@ -452,6 +623,65 @@ mod tests {
             DeliveryInterest::from_filters(&[too_large]),
             DeliveryInterest::All
         );
+    }
+
+    /// mistlib's 25050 filter: three room scopes, own key and three sentinels.
+    fn room_client(room: usize, client: usize) -> Filter {
+        let tag = |kind: u8, n: usize| format!("{kind:02x}{room:030x}{n:032x}");
+        f(json!({
+            "kinds": [25050],
+            "#d": (0..3).map(|n| tag(1, n)).collect::<Vec<_>>(),
+            "#p": (0..3).map(|n| tag(2, n)).chain([tag(3, client)]).collect::<Vec<_>>(),
+        }))
+    }
+
+    /// Clients that can be added before the report stops being selective.
+    fn selective_capacity(client: impl Fn(usize) -> Filter) -> usize {
+        let mut filters = Vec::new();
+        while DeliveryInterest::from_filters(&filters) != DeliveryInterest::All {
+            filters.push(client(filters.len()));
+            if filters.len() > 1000 {
+                break;
+            }
+        }
+        filters.len() - 1
+    }
+
+    #[test]
+    fn delivery_shares_room_scopes_and_widens_before_giving_up() {
+        // One filter per client used to overflow at 19 clients in both cases.
+        assert_eq!(selective_capacity(|i| room_client(i, 0)), 42);
+        assert_eq!(selective_capacity(|i| room_client(0, i)), 1000);
+
+        let exact: Vec<_> = (0..122).map(|i| room_client(0, i)).collect();
+        let DeliveryInterest::Filters(report) = DeliveryInterest::from_filters(&exact) else {
+            panic!("selective report expected");
+        };
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].p.as_ref().unwrap().len(), 125);
+
+        // A busy room loses its #p constraint; a small one keeps it.
+        let mut filters: Vec<_> = (0..200).map(|i| room_client(0, i)).collect();
+        filters.push(room_client(1, 0));
+        let report = DeliveryInterest::from_filters(&filters);
+        for filter in &filters {
+            for p in &filter.tags[&'p'] {
+                for d in &filter.tags[&'d'] {
+                    assert!(report.matches(&signal(p, d)));
+                }
+            }
+        }
+        assert!(report.matches(&signal("stranger", &filters[0].tags[&'d'][0])));
+        assert!(!report.matches(&signal("stranger", &filters[200].tags[&'d'][0])));
+        assert!(!report.matches(&signal("stranger", "other room")));
+        filters.reverse();
+        assert_eq!(DeliveryInterest::from_filters(&filters), report);
+        // Same result when each client is its own connection.
+        let sources: Vec<_> = filters
+            .iter()
+            .map(|filter| DeliveryInterest::from_filters(std::slice::from_ref(filter)))
+            .collect();
+        assert_eq!(DeliveryInterest::combine(&sources), report);
     }
 
     #[test]
