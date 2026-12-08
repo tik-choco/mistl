@@ -40,6 +40,7 @@ rooms = []                                   # tc-chat room(s) to relay (require
 
 [network]
 signaling_relays = []                        # override public signaling list with up to 16 ws:// or wss:// URLs
+# ice_servers = []                           # omit to use mistlib defaults; empty disables STUN/TURN
 
 [nostr]
 enabled = false                              # start the relay with the daemon
@@ -144,6 +145,27 @@ settings, `room_ids` is a list: the store joins **all** listed rooms
 simultaneously, and the list can be changed at any time without a daemon
 restart. The legacy single-room form (`room_id =
 "my-room"`) still parses, loading as a one-element `room_ids` list.
+
+### Network
+
+Set `network.ice_servers` to supply STUN/TURN servers for peer connections.
+Omit it to use mistlib's defaults, or set `ice_servers = []` to use no STUN/TURN
+servers on a LAN or private network. Each entry has a `urls` array. Include
+`username` and `credential` for TURN servers.
+
+```toml
+[network]
+ice_servers = [
+    { urls = ["stun:stun.example.com:3478"] },
+    { urls = ["turn:turn.example.com:3478"], username = "user", credential = "password" },
+]
+```
+
+As with `network.signaling_relays`, changing this setting with `mistl config set`
+schedules an idle-only daemon restart. Remote dashboard sessions cannot change
+this setting. `mistl config get network.ice_servers` and `mistl config show` mask
+TURN credentials as `***`. Re-enter the real credentials when saving the list,
+or use `mistl config set network.ice_servers null` to restore mistlib's defaults.
 
 ### AgentNet
 

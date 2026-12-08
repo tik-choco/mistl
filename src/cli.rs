@@ -1651,12 +1651,11 @@ pub enum TunnelAction {
         new: bool,
     },
     /// Serve one or more forward targets to peers in the tunnel's room
-    /// (starts the session first if it isn't already running). Each target
-    /// is `[tcp://|udp://]port` (listen and reach the same port, e.g. `22`)
-    /// or `[tcp://|udp://]listen:remote` (e.g. `10022:22`); default
-    /// protocol is tcp.
+    /// (starts the session first if needed). Each target is
+    /// `[tcp://|udp://]host:port`. The default protocol is TCP, which also
+    /// accepts a port alone as shorthand for `127.0.0.1:port`.
     Serve {
-        /// Forward targets, e.g. `22` or `udp://5000` or `8080:80`
+        /// Forward targets, e.g. `22` or `udp://127.0.0.1:5000`
         forwards: Vec<String>,
     },
     /// Connect into `room`, requesting one or more forwards from whichever

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use mistlib_core::config::IceServer;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -195,6 +196,8 @@ pub struct NetworkConfig {
     /// Explicit WebSocket signaling relays, replacing the public list.
     /// Read when the process-wide mistlib engine starts.
     pub signaling_relays: Vec<String>,
+    /// STUN/TURN servers. Unset uses mistlib's defaults; an empty list disables them.
+    pub ice_servers: Option<Vec<IceServer>>,
     /// did:key identities allowed to be "members" for the modules that
     /// consult `peer_auth::admitted` (e.g. consensus). Empty (the default)
     /// means open: any DID-verified peer is admitted. Applied live by
@@ -207,6 +210,7 @@ impl Default for NetworkConfig {
         Self {
             ice_quic: true,
             signaling_relays: Vec::new(),
+            ice_servers: None,
             membership_allowlist: Vec::new(),
         }
     }
@@ -1597,6 +1601,17 @@ fn substitute_masked_provider_keys(
 
 const MASK: &str = "***";
 
+/// Masks configured TURN credentials for `config.show` and `config.get`.
+pub fn mask_turn_credentials(value: &mut serde_json::Value) {
+    if let Some(servers) = value["network"]["ice_servers"].as_array_mut() {
+        for server in servers {
+            if matches!(server["credential"].as_str(), Some(c) if !c.is_empty()) {
+                server["credential"] = serde_json::Value::String(MASK.into());
+            }
+        }
+    }
+}
+
 /// `scheme://host:port` of a URL, lowercased, with userinfo/path/query
 /// dropped. A masked secret may only be restored when this is unchanged --
 /// otherwise a client (or an attacker driving `config.set`) could re-point a
@@ -1818,6 +1833,15 @@ pub fn set_by_path(config: &Config, path: &str, value: serde_json::Value) -> Res
     if value == serde_json::Value::String("***".into()) {
         anyhow::bail!("refusing to store the masked placeholder \"***\" (re-enter the real value)");
     }
+    if path == "network.ice_servers"
+        && value.as_array().is_some_and(|servers| {
+            servers
+                .iter()
+                .any(|server| server["credential"].as_str() == Some(MASK))
+        })
+    {
+        anyhow::bail!("network.ice_servers: re-enter the real TURN credential instead of \"***\"");
+    }
     // Legacy alias: `storage.room_id` used to be the field name (a single
     // `Option<String>`). Rewrite both the path and the value shape so
     // `mistl config set storage.room_id foo` keeps working against the new
@@ -1872,9 +1896,9 @@ pub fn set_by_path(config: &Config, path: &str, value: serde_json::Value) -> Res
 pub fn applies_when(path: &str) -> &'static str {
     match path {
         "ui.enabled" | "ui.listen" | "network.ice_quic" => "daemon restart",
-        // Signaling relays redirect outbound connections and are read once
+        // Relay and ICE settings redirect outbound connections and are read once
         // per engine lifetime; use the idle-only restart path, local-only.
-        "network.signaling_relays" => "auto restart",
+        "network.signaling_relays" | "network.ice_servers" => "auto restart",
         path if path.starts_with("escrow.") => "auto restart",
         // The web host is a process-lifetime OnceCell (state, room, port).
         "web.enabled" | "web.listen" => "auto restart",
@@ -3077,6 +3101,7 @@ mod tests {
         // Both the current field name and its legacy alias answer the same.
         let next_service_start = ["storage.room_ids", "storage.room_id"];
         let auto_restart = [
+            "network.ice_servers",
             "chat_relay.rooms",
             "chat_relay.enabled",
             "ai.room_id",
@@ -3917,6 +3942,36 @@ mod tests {
             );
         }
         assert!(Config::default().network.membership_allowlist.is_empty());
+    }
+
+    #[test]
+    fn ice_servers_default_to_mistlib_defaults() {
+        for input in ["", "[network]", "[network]\nice_quic = false"] {
+            let (config, _) = Config::parse_loaded(input).unwrap();
+            assert_eq!(config.network.ice_servers, None);
+        }
+    }
+
+    #[test]
+    fn ice_servers_round_trip_through_config_set_and_toml() {
+        let path = "network.ice_servers";
+        let servers = json!([
+            {"urls": ["stun:stun.example.com:3478"]},
+            {"urls": ["turn:turn.example.com:3478"], "username": "user", "credential": "password"},
+        ]);
+        let expected: Vec<IceServer> = serde_json::from_value(servers.clone()).unwrap();
+        let mut config = Config::default();
+        for (value, expected) in [
+            (servers, Some(expected)),
+            (json!([]), Some(vec![])),
+            (serde_json::Value::Null, None),
+        ] {
+            config = set_by_path(&config, path, value).unwrap();
+            assert_eq!(config.network.ice_servers, expected);
+            let (loaded, _) =
+                Config::parse_loaded(&toml::to_string_pretty(&config).unwrap()).unwrap();
+            assert_eq!(loaded.network.ice_servers, expected);
+        }
     }
 
     #[test]

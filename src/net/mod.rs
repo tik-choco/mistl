@@ -511,7 +511,7 @@ fn embedded_signaling_relay(config: &NostrConfig) -> Option<String> {
     valid_signaling_relay(&relay).then_some(relay)
 }
 
-// Partial configs use mistlib's flat spelling for webrtc.iceQuic.
+// Partial configs use mistlib's flat spelling for WebRTC settings.
 fn engine_config(config: &Config) -> String {
     use mistlib_core::config::DEFAULT_NOSTR_RELAY_LIST_URL;
     use mistlib_core::signaling::nostr::is_local_relay;
@@ -554,6 +554,9 @@ fn engine_config(config: &Config) -> String {
     if !relays.is_empty() && config.network.signaling_relays.is_empty() {
         value["signaling"]["nostr"]["relayListUrl"] = json!(DEFAULT_NOSTR_RELAY_LIST_URL);
     }
+    if let Some(servers) = &config.network.ice_servers {
+        value["iceServers"] = json!(servers);
+    }
     value.to_string()
 }
 
@@ -571,21 +574,28 @@ async fn start_engine(state: &Arc<AppState>) -> Result<Arc<Engine>> {
         warn!("net: embedded signaling relay needs a valid listen address with a nonzero port");
     }
     let config_json = engine_config(&config);
+    let explicit_ice_servers = config.network.ice_servers.is_some();
 
     // mistlib's sync app entry points block_on its internal runtime, which
     // panics on a tokio worker thread -- run them on a blocking thread.
     {
         let node_id = node_id.clone();
-        tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || -> Result<()> {
             if !mistlib::app::init_with_config(node_id.clone(), config_json.as_bytes()) {
+                if explicit_ice_servers {
+                    anyhow::bail!(
+                        "net: mistlib rejected the engine configuration with explicit ICE servers"
+                    );
+                }
                 warn!(
                     "net: init_with_config rejected the signaling config; falling back to init()"
                 );
                 mistlib::app::init(node_id, String::new());
             }
+            Ok(())
         })
         .await
-        .context("net: initializing mistlib engine")?;
+        .context("net: initializing mistlib engine")??;
     }
 
     // Room sessions inherit the global handlers. Install all of them before
@@ -799,6 +809,37 @@ mod room_tests {
             let mut config = mistlib_core::config::Config::new_default();
             config.update_from_json(&engine_config(&app)).unwrap();
             assert_eq!(config.webrtc.ice_quic, enabled);
+        }
+    }
+
+    #[test]
+    fn engine_config_distinguishes_default_empty_and_explicit_ice_servers() {
+        use mistlib_core::config::{IceServer, default_ice_servers};
+
+        let servers = vec![IceServer {
+            urls: vec!["turn:turn.example.com:3478".into()],
+            username: Some("user".into()),
+            credential: Some("password".into()),
+        }];
+        for (configured, expected) in [
+            (None, default_ice_servers()),
+            (Some(vec![]), vec![]),
+            (Some(servers.clone()), servers),
+        ] {
+            let mut app = Config::default();
+            app.network.ice_servers = configured;
+            let engine_json = engine_config(&app);
+            let value: serde_json::Value = serde_json::from_str(&engine_json).unwrap();
+            assert_eq!(
+                value.get("iceServers").cloned(),
+                app.network
+                    .ice_servers
+                    .as_ref()
+                    .map(|servers| json!(servers))
+            );
+            let mut mistlib = mistlib_core::config::Config::new_default();
+            mistlib.update_from_json(&engine_json).unwrap();
+            assert_eq!(mistlib.webrtc.ice_servers, expected);
         }
     }
 
