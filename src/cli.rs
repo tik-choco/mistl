@@ -1443,7 +1443,7 @@ pub enum NostrAction {
         #[arg(long)]
         json: bool,
     },
-    /// Start the relay
+    /// Start the relay and join its rooms (`nostr.rooms`; the open common room by default)
     Start {
         /// Print the full JSON response
         #[arg(long)]

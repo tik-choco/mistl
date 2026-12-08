@@ -1461,6 +1461,7 @@ pub struct NostrConfig {
     /// mistl rooms whose nostr relays form a cluster with this one. Each
     /// room elects a Raft leader; events reach the leader and the leader
     /// re-distributes them to every relay in the room, so all converge.
+    /// Defaults to the open common room, joined only while the relay runs.
     /// Empty means a standalone relay.
     pub rooms: Vec<String>,
     /// Route signaling and discovery directly when every room peer supports it.
@@ -1518,7 +1519,7 @@ impl Default for NostrConfig {
             cert_path: String::new(),
             key_path: String::new(),
             tls_hosts: Vec::new(),
-            rooms: Vec::new(),
+            rooms: vec![crate::nostr::COMMON_ROOM.to_string()],
             origin_routing: true,
             upstreams: Vec::new(),
             upstream_filters: Vec::new(),
@@ -1961,6 +1962,8 @@ impl Config {
                 // Dev instances must not take the stable gateway's port.
                 let web = std::net::TcpListener::bind("127.0.0.1:0")?;
                 config.web.listen = web.local_addr()?.to_string();
+                // Keep development events out of the common relay cluster.
+                config.nostr.rooms.clear();
                 config.ai.api_listen = api.local_addr()?.to_string();
                 config.stream.rtsp_url = format!("rtsp://{}/stream", rtsp.local_addr()?);
                 let room = format!("mistl-dev-{}", crate::runtime::context().instance);
@@ -3977,6 +3980,19 @@ mod tests {
             let (loaded, _) =
                 Config::parse_loaded(&toml::to_string_pretty(&config).unwrap()).unwrap();
             assert_eq!(loaded.network.ice_servers, expected);
+        }
+    }
+
+    #[test]
+    fn nostr_defaults_to_the_common_room_without_starting_or_changing_saved_rooms() {
+        let defaults = Config::default().nostr;
+        assert!(!defaults.enabled);
+        assert_eq!(defaults.rooms, ["mistl-nostr-global-v1"]);
+
+        for (saved, expected) in [("[]", vec![]), (r#"["mine"]"#, vec!["mine"])] {
+            let text = format!("[nostr]\nenabled = true\nrooms = {saved}\n");
+            let (config, _) = Config::parse_loaded(&text).unwrap();
+            assert_eq!(config.nostr.rooms, expected);
         }
     }
 

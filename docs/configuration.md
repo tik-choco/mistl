@@ -49,7 +49,7 @@ tls = false                                  # plain ws://; true enables wss://
 cert_path = ""                               # with TLS: PEM chain; empty generates a self-signed certificate
 key_path = ""                                # PEM private key; set together with cert_path
 tls_hosts = []                               # extra DNS names or IPs on the self-signed certificate
-rooms = []                                   # mistl rooms for the Nostr relay cluster
+rooms = ["mistl-nostr-global-v1"]            # relay cluster rooms; open common room by default, [] for standalone
 origin_routing = true                        # direct signaling/discovery when all peers support it
 upstreams = []                               # external ws:// or wss:// relay URLs
 upstream_filters = []                        # JSON filter strings; empty disables subscriptions
@@ -190,6 +190,28 @@ Amethyst reject self-signed certificates. For those clients, set both
 Let's Encrypt certificate), or serve `ws://` behind a TLS-terminating reverse
 proxy that presents a trusted certificate.
 
+The relay is off by default. Once started, it joins the common room
+`mistl-nostr-global-v1`, so everyone who runs `mistl nostr start` with the
+default settings shares one relay cluster. The room is open: any participant can
+read and publish events, and events already stored on your relay are shared too.
+Use your own room name for a separate cluster, or an empty list for a standalone
+relay.
+
+Configurations saved by earlier versions contain `rooms = []` and stay
+standalone. Development, named and custom-root instances also start with an
+empty list. To join the
+common room from either one:
+
+```sh
+mistl network on
+mistl config set nostr.rooms '["mistl-nostr-global-v1"]'
+mistl nostr stop
+mistl nostr start
+```
+
+To go back to a standalone relay, set `nostr.rooms` to `'[]'` and restart the
+relay the same way.
+
 Relays in the same mistl room elect a Raft leader for that room. Every node
 forwards accepted events to the leader, which redistributes them to all nodes
 in one sequence so their state converges. Nodes re-fetch gaps and catch up after
@@ -205,8 +227,11 @@ events through the cluster. The gateway subscribes using the JSON filter
 objects in `upstream_filters`. An empty filter list disables subscriptions,
 leaving a publish-only connection when `upstream_publish` is enabled. With
 `upstream_publish = true` (the default), the gateway publishes events accepted
-by the cluster to those relays. Configure these settings on each relay that may
-become a gateway:
+by the cluster to those relays. In the common room the leader can be anyone's
+node, so your upstreams are used only while your node leads, and then carry
+other participants' events too. To use upstreams reliably, choose your own room
+or a standalone relay. Configure these settings on each relay that may become a
+gateway:
 
 ```toml
 [nostr]

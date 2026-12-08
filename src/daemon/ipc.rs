@@ -632,9 +632,10 @@ mod tests {
 
     #[test]
     fn stale_legacy_discovery_does_not_block_startup() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let discovery = LegacyDiscovery::new(listener.local_addr().unwrap().port());
-        drop(listener);
+        // Held without listening, so the port refuses connections and stays ours.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let discovery = LegacyDiscovery::new(socket.local_addr().unwrap().port());
 
         let error = client_request_at(&discovery.0, "daemon.status", Value::Null).unwrap_err();
         assert!(error.to_string().contains("daemon is not running"));

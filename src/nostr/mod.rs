@@ -59,6 +59,9 @@ use filter::Filter;
 use interest::{DeliveryInterest, DeliveryKind};
 use store::{Insert, Store, StoreLimits};
 
+/// Default `[nostr] rooms` entry: the shared, open cluster a relay joins when
+/// it is started. Changing it splits the cluster between versions.
+pub const COMMON_ROOM: &str = "mistl-nostr-global-v1";
 /// How often new / removed events are written to disk.
 const FLUSH_INTERVAL: Duration = Duration::from_secs(2);
 /// Live fan-out buffer to connections; a connection that falls further

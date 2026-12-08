@@ -1756,10 +1756,11 @@ mod tests {
     async fn completion_retries_once_after_a_connection_failure() {
         let (mut agent, mut events) = test_agent(ApprovalMode::Auto);
         let (url, server) = review_endpoint(vec!["allow"]).await;
-        let unavailable = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // Held without listening, so the port refuses connections and stays ours.
+        let unavailable = tokio::net::TcpSocket::new_v4().unwrap();
+        unavailable.bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let unavailable_url = format!("http://{}/v1", unavailable.local_addr().unwrap());
         agent.llm.set_base_url(unavailable_url.clone());
-        drop(unavailable);
         agent.endpoint = Endpoint::Ready;
         agent
             .messages

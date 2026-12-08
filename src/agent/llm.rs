@@ -397,9 +397,11 @@ mod tests {
 
     #[tokio::test]
     async fn connection_error_requires_a_transport_failure() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        drop(listener);
+        // Bound but not listening: connections are refused, and no parallel
+        // test can take the port while the socket is held.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = socket.local_addr().unwrap();
         let error = reqwest::Client::builder()
             .no_proxy()
             .build()
@@ -408,6 +410,7 @@ mod tests {
             .send()
             .await
             .unwrap_err();
+        drop(socket);
         assert!(is_connection_error(
             &anyhow::Error::new(error).context("request failed")
         ));

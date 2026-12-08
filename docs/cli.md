@@ -431,6 +431,11 @@ authors. Filters are alternatives; fields within one filter are combined.
 `--limit` caps the total returned events, up to the relay's configured
 `max_limit`. With no filters, the query returns recent stored events.
 
+`mistl nostr start` joins the rooms in `nostr.rooms`: by default the open common
+room `mistl-nostr-global-v1`, shared by everyone who starts the relay with the
+default settings. Configurations saved by earlier versions stay standalone until
+[the room is added](configuration.md#nostr-relay).
+
 The default listener is plain `ws://` on loopback. Set `tls = true` for
 `wss://`; clients must trust or pin a generated self-signed certificate.
 Status shows each cluster room's role, leader, membership and sequence, plus
