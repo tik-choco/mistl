@@ -1150,6 +1150,8 @@ pub enum AiAction {
         action: AiExternalAction,
     },
     /// One-shot chat completion (local provider or first p2p provider)
+    ///
+    /// Prints only the answer text. Use --json for the full response.
     Chat {
         /// The user prompt
         prompt: String,
@@ -1161,6 +1163,9 @@ pub enum AiAction {
             help = "Reasoning effort override / 推論労力の上書き / 覆盖推理强度"
         )]
         reasoning_effort: Option<String>,
+        /// Print the full JSON response (content, via, provider)
+        #[arg(long)]
+        json: bool,
     },
     /// Synthesize speech and save the audio to a file
     Speech(crate::ai::media_cli::SpeechArgs),
@@ -2160,10 +2165,15 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 prompt,
                 model,
                 reasoning_effort,
-            } => client_call(
-                "ai.chat",
-                json!({ "prompt": prompt, "model": model, "reasoning_effort": reasoning_effort }),
-            ),
+                json,
+            } => {
+                let response = request(
+                    "ai.chat",
+                    json!({ "prompt": prompt, "model": model, "reasoning_effort": reasoning_effort }),
+                )?;
+                println!("{}", render_ai_chat(&response, json)?);
+                Ok(())
+            }
             AiAction::Speech(args) => {
                 crate::ai::media_cli::run(crate::ai::media_cli::Action::Speech(args), || {
                     request("ai.serve.start", json!({}))
@@ -3540,6 +3550,50 @@ fn client_call(cmd: &str, args: Value) -> Result<()> {
     let response = request(cmd, args)?;
     println!("{}", serde_json::to_string_pretty(&response)?);
     Ok(())
+}
+
+fn render_ai_chat(response: &Value, json_only: bool) -> Result<String> {
+    if json_only {
+        return Ok(serde_json::to_string_pretty(response)?);
+    }
+    Ok(response["content"]
+        .as_str()
+        .context("ai.chat response has no content")?
+        .to_string())
+}
+
+#[cfg(test)]
+mod ai_chat_cli_tests {
+    use super::*;
+
+    #[test]
+    fn chat_prints_only_the_answer_unless_json_is_requested() {
+        let response = json!({
+            "content": "first \"line\"\n二行目",
+            "via": "local",
+            "provider": null,
+        });
+        for (args, expect_json) in [
+            (vec!["mistl", "ai", "chat", "hi"], false),
+            (vec!["mistl", "ai", "chat", "hi", "--json"], true),
+        ] {
+            let parsed = Cli::try_parse_from(args).unwrap();
+            let Some(Command::Ai {
+                action: AiAction::Chat { json, .. },
+            }) = parsed.command
+            else {
+                panic!("expected ai chat");
+            };
+            assert_eq!(json, expect_json);
+            let output = render_ai_chat(&response, json).unwrap();
+            if expect_json {
+                assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), response);
+            } else {
+                assert_eq!(output, "first \"line\"\n二行目");
+            }
+        }
+        assert!(render_ai_chat(&json!({}), false).is_err());
+    }
 }
 
 fn render_mcp_status(response: &Value, json_only: bool) -> Result<String> {

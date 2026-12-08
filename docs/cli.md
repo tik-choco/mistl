@@ -110,7 +110,8 @@ $ mistl update status
 $ mistl ai provide start      # turn provide on for enabled Rooms with a nonempty shared list
 $ mistl ai provide stop       # turn provide off for every Room
 $ mistl ai serve start        # local OpenAI-compatible API -> http://127.0.0.1:6478/v1
-$ mistl ai chat "hello" --model chat-model
+$ mistl ai chat "hello" --model chat-model   # prints only the answer text
+$ mistl ai chat "hello" --json   # full response: content, via, provider
 $ mistl ai speech "hello" -o speech.wav --format wav
 $ mistl ai voices
 $ mistl ai transcribe audio.wav
@@ -136,7 +137,10 @@ With `ai serve` running, OpenAI clients use the configured `ai.default_ref` or
 resolve an explicit raw model id through the enabled providers' model caches.
 HTTP providers call their endpoint directly; Room providers use the p2p network.
 
-`ai chat` is for chat models. For speech, transcription, voice catalogs and
+`ai chat` is for chat models. It writes only the answer text to stdout, so the
+output can be piped or redirected as is; errors and daemon startup messages go
+to stderr. Scripts that read the JSON object `ai chat` used to print by default
+need `--json`. For speech, transcription, voice catalogs and
 3D generation, use the media commands above. They start the local API as needed;
 each accepts `--room <room>` to select a Room provider. Speech uses the
 configured TTS model unless `-m` is supplied, and accepts `--voice`, `--format`
