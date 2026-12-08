@@ -111,6 +111,16 @@ install *args: _ensure-mistlib _ensure-mistlib-consensus
 install-ssh +args: _ensure-mistlib _ensure-mistlib-consensus
     node scripts/install-ssh.mjs {{args}}
 
+# Checks run by automation from a fresh clone: fetches the pinned dependencies,
+# then builds and tests. An existing .env is kept.
+[unix]
+ci:
+    [ -f .env ] || cp .env.example .env
+    sh scripts/fetch-mistlib.sh
+    sh scripts/fetch-mistlib-consensus.sh
+    cargo build --workspace --locked
+    cargo test --workspace --locked
+
 # Validate the current dependency checkout without updating it.
 verify: _ensure-mistlib _ensure-mistlib-consensus fmt-check lint test test-fetch-safety
 
