@@ -2650,20 +2650,23 @@
         </button>
         <span class="muted" id="tunnel-peer-count" hidden style="font-size: 12px;">0 peers</span>
         <span style="flex: 1 1 auto;"></span>
+        <select id="tunnel-invite-target" hidden data-i18n-aria-label="tunnel.invite.target" aria-label="Service to invite to"></select>
+        <button type="button" id="btn-tunnel-invite" hidden data-i18n="tunnel.invite.copy">Copy invite link</button>
         <button type="button" id="btn-tunnel-room-toggle" hidden aria-expanded="false" aria-controls="tunnel-room-connect-form" data-i18n="tunnel.room.switchTitle">Switch room</button>
         <button type="button" class="danger" id="btn-tunnel-stop" hidden data-i18n="tunnel.stop">Disconnect</button>
       </div>
 
       <form class="inline" id="tunnel-room-connect-form">
         <div class="field" style="flex: 1; min-width: 160px;">
-          <label for="tunnel-room-input" data-i18n="tunnel.room.joinLabel">Room id</label>
-          <input type="text" id="tunnel-room-input" list="tunnel-room-datalist" data-i18n-placeholder="tunnel.room.joinPlaceholder" placeholder="room id" autocomplete="off">
+          <label for="tunnel-room-input" data-i18n="tunnel.room.joinLabel">Room id or invite link</label>
+          <input type="text" id="tunnel-room-input" list="tunnel-room-datalist" data-i18n-placeholder="tunnel.room.joinPlaceholder" placeholder="room id or mistl://…" autocomplete="off">
           <datalist id="tunnel-room-datalist"></datalist>
         </div>
         <button type="submit" class="primary" id="btn-tunnel-room-connect" data-i18n="tunnel.room.connect">Connect</button>
         <button type="button" id="btn-tunnel-room-new" data-i18n="tunnel.room.new">Start a new room</button>
       </form>
       <p class="muted tunnel-room-hint" id="tunnel-room-hint" data-i18n="tunnel.room.hint">Nodes that enter the same room id can see each other. Share the id only with people you trust.</p>
+      <div id="tunnel-invite-joined" role="status" hidden></div>
     </div>
 
     <!-- Pending: pinned above everything else and hidden when empty, so an
@@ -4181,8 +4184,15 @@
       "tunnel.node.label": "node",
       "tunnel.node.copyTitle": "Click to copy node id",
       "tunnel.room.switchTitle": "Switch room",
-      "tunnel.room.joinLabel": "Room id",
-      "tunnel.room.joinPlaceholder": "room id",
+      "tunnel.room.joinLabel": "Room id or invite link",
+      "tunnel.room.joinPlaceholder": "room id or mistl://…",
+      "tunnel.invite.copy": "Copy invite link",
+      "tunnel.invite.target": "Service to invite to",
+      "tunnel.invite.unnamed": "(no name)",
+      "tunnel.invite.confirm": "Join this invite?\n\nName: {name}\nHost node: {peer}\nServices: {services}\n\nOnly continue if you trust the person who sent it.",
+      "tunnel.invite.confirmSwitch": "This leaves the current tunnel room ({room}).",
+      "tunnel.invite.joined": "Joined. Open this address in your app:",
+      "tunnel.invite.approval": "The host may have to approve your first connection.",
       "tunnel.room.connect": "Connect",
       "tunnel.room.new": "Start a new room",
       "tunnel.room.enterIdError": "Enter a room id.",
@@ -5480,8 +5490,15 @@
       "tunnel.node.label": "ノード",
       "tunnel.node.copyTitle": "クリックしてノードIDをコピー",
       "tunnel.room.switchTitle": "ルームを切り替え",
-      "tunnel.room.joinLabel": "ルームID",
-      "tunnel.room.joinPlaceholder": "ルームID",
+      "tunnel.room.joinLabel": "ルームIDまたは招待リンク",
+      "tunnel.room.joinPlaceholder": "ルームID または mistl://…",
+      "tunnel.invite.copy": "招待リンクをコピー",
+      "tunnel.invite.target": "招待するサービス",
+      "tunnel.invite.unnamed": "（名前なし）",
+      "tunnel.invite.confirm": "この招待に参加しますか？\n\n名前: {name}\nホストのノード: {peer}\nサービス: {services}\n\n送り主を信頼できる場合だけ続けてください。",
+      "tunnel.invite.confirmSwitch": "現在のトンネルのルーム（{room}）から離れます。",
+      "tunnel.invite.joined": "参加しました。アプリでこのアドレスを開いてください:",
+      "tunnel.invite.approval": "最初の接続では、ホストの承認が必要な場合があります。",
       "tunnel.room.connect": "接続",
       "tunnel.room.new": "新しいルームで開始",
       "tunnel.room.enterIdError": "ルームIDを入力してください。",
@@ -6779,8 +6796,15 @@
       "tunnel.node.label": "节点",
       "tunnel.node.copyTitle": "点击复制节点 ID",
       "tunnel.room.switchTitle": "切换房间",
-      "tunnel.room.joinLabel": "房间 ID",
-      "tunnel.room.joinPlaceholder": "房间 ID",
+      "tunnel.room.joinLabel": "房间 ID 或邀请链接",
+      "tunnel.room.joinPlaceholder": "房间 ID 或 mistl://…",
+      "tunnel.invite.copy": "复制邀请链接",
+      "tunnel.invite.target": "要邀请的服务",
+      "tunnel.invite.unnamed": "（无名称）",
+      "tunnel.invite.confirm": "要加入此邀请吗？\n\n名称：{name}\n主机节点：{peer}\n服务：{services}\n\n仅在信任发送者时继续。",
+      "tunnel.invite.confirmSwitch": "这将离开当前的隧道房间（{room}）。",
+      "tunnel.invite.joined": "已加入。请在应用中打开此地址：",
+      "tunnel.invite.approval": "首次连接可能需要主机批准。",
       "tunnel.room.connect": "连接",
       "tunnel.room.new": "新建房间并连接",
       "tunnel.room.enterIdError": "请输入房间 ID。",
@@ -11041,6 +11065,9 @@
   var tunnelRoomChipBtn = document.getElementById("tunnel-room-chip");
   var tunnelNodeChipBtn = document.getElementById("tunnel-node-chip");
   var tunnelRoomToggleBtn = document.getElementById("btn-tunnel-room-toggle");
+  var tunnelInviteBtn = document.getElementById("btn-tunnel-invite");
+  var tunnelInviteTarget = document.getElementById("tunnel-invite-target");
+  var tunnelInviteJoined = document.getElementById("tunnel-invite-joined");
   var tunnelRoomDatalist = document.getElementById("tunnel-room-datalist");
   var tunnelRoomConnectForm = document.getElementById("tunnel-room-connect-form");
   var tunnelRoomConnectInput = document.getElementById("tunnel-room-input");
@@ -11590,7 +11617,29 @@
     if (open) tunnelRoomConnectInput.focus();
   }
 
+  // Services an invite link can carry: `tcp:port` / `udp:port` this node serves.
+  function renderTunnelInvite(data) {
+    var targets = [];
+    ((data && data.running && data.forwards) || []).forEach(function (f) {
+      var base = String(f.target || "").split("@")[0];
+      if (f.direction === "serve" && /^(tcp|udp):\d+$/.test(base) && targets.indexOf(base) < 0) targets.push(base);
+    });
+    tunnelInviteBtn.hidden = !targets.length;
+    tunnelInviteTarget.hidden = targets.length < 2;
+    // Rebuild only on change, so polling does not close an open list.
+    if (Array.from(tunnelInviteTarget.options).map(function (o) { return o.value; }).join() === targets.join()) return;
+    var selected = tunnelInviteTarget.value;
+    tunnelInviteTarget.textContent = "";
+    targets.forEach(function (target) {
+      var option = el("option", { value: target });
+      option.textContent = target;
+      tunnelInviteTarget.appendChild(option);
+    });
+    if (targets.indexOf(selected) >= 0) tunnelInviteTarget.value = selected;
+  }
+
   function renderTunnelSession(data) {
+    renderTunnelInvite(data);
     var running = !!(data && data.running);
     tunnelStatePill.className = "pill " + (running ? "ok" : "err");
     tunnelStateLabel.textContent = !data
@@ -11667,6 +11716,7 @@
 
   tunnelStopBtn.addEventListener("click", function (e) {
     runAction(e.currentTarget, "tunnel.stop", {}, function () {
+      tunnelInviteJoined.hidden = true;
       showToast(t("tunnel.toast.stopped"), "success");
       pollTunnelStatus();
     });
@@ -11721,6 +11771,54 @@
     });
   }
 
+  tunnelInviteBtn.addEventListener("click", function () {
+    withBusy(tunnelInviteBtn, function () {
+      return api("tunnel.invite.create", { targets: [tunnelInviteTarget.value] });
+    }).then(function (data) {
+      copyToClipboard(data.link);
+    }, function (err) { showToast(err.message || String(err), "error"); });
+  });
+
+  function renderTunnelInviteJoined(data) {
+    tunnelInviteJoined.textContent = "";
+    var title = el("strong");
+    title.textContent = t("tunnel.invite.joined");
+    tunnelInviteJoined.appendChild(title);
+    data.services.forEach(function (service) {
+      tunnelInviteJoined.appendChild(document.createTextNode(" "));
+      tunnelInviteJoined.appendChild(copyButton(service.local, service.local, "mono"));
+    });
+    var note = el("p", { class: "muted tunnel-room-hint" });
+    note.textContent = t("tunnel.invite.approval");
+    tunnelInviteJoined.appendChild(note);
+    tunnelInviteJoined.hidden = false;
+  }
+
+  // The link comes from someone else: show what it does before joining.
+  function tunnelJoinInvite(link) {
+    withBusy(tunnelRoomConnectBtn, function () {
+      return api("tunnel.invite.parse", { link: link }).then(function (invite) {
+        var text = t("tunnel.invite.confirm", {
+          name: invite.name || t("tunnel.invite.unnamed"),
+          peer: invite.peer,
+          services: invite.services.map(function (s) { return s.proto.toUpperCase() + " " + s.port; }).join(", ")
+        });
+        if (invite.switches_room) text += "\n\n" + t("tunnel.invite.confirmSwitch", { room: invite.current_room });
+        return confirm(text) ? api("tunnel.invite.join", { link: link }) : null;
+      });
+    }).then(function (data) {
+      if (!data) return;
+      tunnelRoomConnectInput.value = "";
+      tunnelRoomFormOpen = false;
+      renderTunnelInviteJoined(data);
+      pollTunnelStatus();
+      pollTunnelRoomList();
+    }, function (err) {
+      showToast(err.message || String(err), "error");
+      pollTunnelStatus();
+    });
+  }
+
   tunnelRoomNewBtn.addEventListener("click", function (e) {
     tunnelEnterRoom(e.currentTarget, "tunnel.room.new", {}, "");
   });
@@ -11732,6 +11830,11 @@
       showToast(t("tunnel.room.enterIdError"), "error");
       return;
     }
+    if (room.indexOf("mistl://") === 0) {
+      tunnelJoinInvite(room);
+      return;
+    }
+    tunnelInviteJoined.hidden = true;
     var current = state.tunnel || {};
     if (current.running && current.room === room) {
       setTunnelRoomFormOpen(false);

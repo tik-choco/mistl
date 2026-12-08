@@ -83,6 +83,7 @@ pub mod forward_args;
 pub mod forward_runtime;
 pub mod forward_store;
 pub mod graph;
+pub mod invite;
 pub mod negotiation;
 pub mod notice;
 pub(crate) mod origin;
@@ -109,6 +110,7 @@ use tracing::{info, warn};
 use crate::daemon::AppState;
 use crate::tunnel::auth::{AuthDecision, TrustKey};
 use crate::tunnel::controller::{Direction, ForwardSpec, Proto};
+use crate::tunnel::invite::Invite;
 use crate::tunnel::negotiation::OutgoingForward;
 use crate::tunnel::room_store::{RoomStore, default_room_store_path};
 use crate::tunnel::session::{SessionContext, SessionError};
@@ -553,6 +555,12 @@ async fn forward_add(args: Value) -> Result<Value> {
         listen_port,
         target,
     };
+    add_local_forward(&ctx, spec).await?;
+    Ok(json!({ "added": true }))
+}
+
+/// Adds and persists a forward the local user asked for.
+async fn add_local_forward(ctx: &SessionContext, spec: ForwardSpec) -> Result<()> {
     crate::tunnel::controller::check_listen_available(&spec)?;
     ctx.controller
         .add_forward(spec.clone())
@@ -566,7 +574,122 @@ async fn forward_add(args: Value) -> Result<Value> {
     if let Err(error) = ctx.forward_store.add(&spec).await {
         warn!(%error, forward_target = %spec.target, "tunnel: forward added but failed to persist; it will not survive a restart");
     }
-    Ok(json!({ "added": true }))
+    Ok(())
+}
+
+fn invite_arg(args: &Value) -> Result<Invite> {
+    Invite::parse(
+        args.get("link")
+            .and_then(Value::as_str)
+            .context("an invite link (`link`) is required")?,
+    )
+}
+
+/// `tunnel.invite.create {"targets":["tcp:8080"]?,"name":".."?} ->
+/// {"link":"..","room":"..","peer":"..","services":[{"proto":"tcp","port":8080}],"name":".."}`
+///
+/// `targets` may be omitted while exactly one service is served. Forwards a
+/// remote peer created through a graph grant are never offered.
+async fn invite_create(args: Value) -> Result<Value> {
+    let ctx = running_ctx().await?;
+    let targets: Vec<String> = match args.get("targets") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(targets) => serde_json::from_value(targets.clone())
+            .context("tunnel.invite.create: `targets` must be a list of strings")?,
+    };
+    let graph = ctx.manager.graph();
+    let mut served = Vec::new();
+    for forward in ctx.controller.list_forwards().await {
+        if forward.spec.direction == Direction::Serve
+            && !graph.is_remote_forward(&forward.spec.target).await
+        {
+            served.push(forward.spec.target);
+        }
+    }
+    let room = ctx.room.lock().await.clone();
+    let invite = Invite::new(
+        room,
+        ctx.manager.self_id().to_string(),
+        invite::select_services(&served, &targets)?,
+        args.get("name").and_then(Value::as_str).unwrap_or_default(),
+    )?;
+    let mut value = invite.to_json();
+    value["link"] = json!(invite.link()?);
+    Ok(value)
+}
+
+/// `tunnel.invite.parse {"link":".."} -> {"room","peer","services","name",
+/// "current_room":"..","switches_room":bool}`. Shows what a link would do,
+/// without doing it.
+async fn invite_parse(state: &Arc<AppState>, args: Value) -> Result<Value> {
+    let invite = invite_arg(&args)?;
+    let current = state.config().tunnel.room_id;
+    let mut value = invite.to_json();
+    value["switches_room"] = json!(!current.trim().is_empty() && current != invite.room);
+    value["current_room"] = json!(current);
+    Ok(value)
+}
+
+/// `tunnel.invite.join {"link":"..","listen_port":0?} -> {"room","peer","name",
+/// "previous_room":null|"..","services":[{"proto","port","target",
+/// "local":"127.0.0.1:8080","already_connected":bool}]}`
+///
+/// Enters the invite's room and opens a loopback listener per service, pinned
+/// to the host. Repeating it keeps the listeners (see [`invite::plan`]).
+async fn invite_join(state: &Arc<AppState>, args: Value) -> Result<Value> {
+    let invite = invite_arg(&args)?;
+    let listen_port = match args.get("listen_port") {
+        None | Some(Value::Null) => None,
+        Some(port) => Some(
+            serde_json::from_value::<u16>(port.clone())
+                .ok()
+                .filter(|port| *port > 0)
+                .context("the local port must be 1-65535")?,
+        ),
+    };
+    if crate::identity::current(state).await?.node_id() == invite.peer {
+        bail!("this invite link was made on this node; open it on the other machine");
+    }
+    // Refuse a bad request before leaving the current room.
+    let current = match running_ctx().await {
+        Ok(ctx) => ctx.controller.list_forwards().await,
+        Err(_) => Vec::new(),
+    };
+    // A stopped session may hold this very forward on disk, so this pass only
+    // rejects what `plan` refuses in any state.
+    invite::plan(&invite, &current, listen_port)?;
+
+    let previous = state.config().tunnel.room_id;
+    set_room(state, invite.room.clone(), false).await?;
+    start(state).await?;
+    let ctx = running_ctx().await?;
+    let plans = invite::plan(&invite, &ctx.controller.list_forwards().await, listen_port)?;
+    let mut services = Vec::new();
+    for (service, plan) in invite.services.iter().zip(plans) {
+        services.push(json!({
+            "proto": service.proto,
+            "port": service.port,
+            "target": plan.spec().target,
+            "local": plan.local(),
+            "already_connected": matches!(plan, invite::Plan::Keep(_)),
+        }));
+        if let invite::Plan::Add { spec, replace } = plan {
+            if replace {
+                ctx.remove_forward(&spec.target)
+                    .await
+                    .map_err(session_err)?;
+            }
+            add_local_forward(&ctx, spec).await?;
+        }
+    }
+    let switched = !previous.trim().is_empty() && previous != invite.room;
+    Ok(json!({
+        "room": invite.room,
+        "peer": invite.peer,
+        "name": invite.name,
+        "previous_room": switched.then_some(previous),
+        "services": services,
+    }))
 }
 
 /// `tunnel.forward.propose` accepts either of two argument shapes:
@@ -968,6 +1091,9 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
         "tunnel.forward.propose.cancel" => forward_propose_cancel(args).await,
         "tunnel.forward.remove" => forward_remove(args).await,
         "tunnel.port.check" => port_check(args).await,
+        "tunnel.invite.create" => invite_create(args).await,
+        "tunnel.invite.parse" => invite_parse(state, args).await,
+        "tunnel.invite.join" => invite_join(state, args).await,
         "tunnel.auth.approve" => auth_resolve(args, true).await,
         "tunnel.auth.deny" => auth_resolve(args, false).await,
         "tunnel.forward.accept" => forward_resolve(args, true).await,

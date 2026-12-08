@@ -888,6 +888,8 @@ mod tests {
             Safety::Mutating
         );
         assert_eq!(classify(&run(&["tunnel", "room"])), Safety::Mutating);
+        assert_eq!(classify(&run(&["tunnel", "invite"])), Safety::Mutating);
+        assert_eq!(classify(&run(&["tunnel", "join", "x"])), Safety::Mutating);
         assert_eq!(classify(&run(&["update", "apply"])), Safety::Mutating);
         assert_eq!(classify(&run(&["update", "list"])), Safety::ReadOnly);
         assert_eq!(

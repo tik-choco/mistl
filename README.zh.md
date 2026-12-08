@@ -80,6 +80,7 @@ $ mistl agent                           # terminal AI agent
 | [计划任务](docs/cli.md#scheduled-jobs) | Cron、计划时区和下次运行时间 |
 | [AgentNet](docs/agentnet.md) | 节点发现、任务协议、发布/订阅、Webhook 和私有网络（英文） |
 | [网站与游戏](docs/web.md) | `mistl upload`、在 localhost 上打开、安全模型 |
+| [隧道邀请链接](docs/tunnel-invite.md) | 用一个链接共享服务、加入、重新连接，以及供其他应用使用（英文） |
 | [配置](docs/configuration.md) | `config.toml` 配置键和数据存放位置 |
 | [AI 配置](docs/ai-config.md) | 提供商、房间和本地 API |
 | [身份](docs/identity.md) | 个人资料文档和 DID 委托 |

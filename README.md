@@ -103,6 +103,7 @@ retry, or discard them. Saved requests wait for your choice.
 | [AgentNet](docs/agentnet.md) | Peer discovery, task agreements, pub/sub, webhooks, and private networks |
 | [Web sites and games](docs/web.md) | `mistl upload`, playing sites on localhost, security model |
 | [Distributed vault](docs/escrow.md) | Encrypted checkpoint escrow and replication |
+| [Tunnel invite links](docs/tunnel-invite.md) | Share a service with one link, join, reconnect, use from other apps |
 | [Tunnel node graph](docs/tunnel-graph.md) | Dashboard links, port forwards, proposal rules |
 | [Configuration](docs/configuration.md) | `config.toml` keys and where data lives |
 | [AI configuration](docs/ai-config.md) | Providers, rooms and the local API |

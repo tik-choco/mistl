@@ -1674,6 +1674,32 @@ pub enum TunnelAction {
         /// Forward targets, e.g. `10022:22` or `udp://19000:9000@peer-id`
         forwards: Vec<String>,
     },
+    /// Print an invite link for services this node serves. Share it
+    /// privately. You still approve each connection.
+    Invite {
+        /// Served targets in the `tunnel serve` form, e.g. `8080` (default:
+        /// the only one served)
+        targets: Vec<String>,
+        /// Label shown to the person who opens the link
+        #[arg(long)]
+        name: Option<String>,
+        /// Print the link and its contents as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Join with an invite link and print the local address to open. Running
+    /// it again with the same link keeps the address.
+    Join {
+        /// Invite link, or `-` to read it from stdin
+        link: String,
+        /// Local port to listen on (default: the service's port, or the next
+        /// free one)
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        port: Option<u16>,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// List configured forwards and their state
     Ls,
     /// Remove a forward by its target (see `tunnel ls`)
@@ -2465,6 +2491,54 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                     )?;
                     println!("connecting {target} (local port {listen_port})");
                 }
+                Ok(())
+            }
+            TunnelAction::Invite {
+                targets,
+                name,
+                json,
+            } => {
+                let targets: Vec<String> = targets
+                    .iter()
+                    .map(|target| {
+                        let (proto, addr, _) = forward_args::parse_forward(target);
+                        // Also accept the form `tunnel ls` prints.
+                        if forward_args::is_valid_remote_target(addr) {
+                            addr.to_string()
+                        } else {
+                            forward_args::forward_key(proto, addr)
+                        }
+                    })
+                    .collect();
+                let args = json!({ "targets": targets, "name": name });
+                if json {
+                    return client_call("tunnel.invite.create", args);
+                }
+                let response = request("tunnel.invite.create", args)?;
+                let link = response["link"].as_str().context("missing invite link")?;
+                println!("{link}");
+                eprintln!(
+                    "Share this link privately. You still approve each connection \
+                     (`mistl tunnel status`, `mistl tunnel approve <id> --remember`)."
+                );
+                Ok(())
+            }
+            TunnelAction::Join { link, port, json } => {
+                let link = if link == "-" {
+                    let mut line = String::new();
+                    std::io::stdin()
+                        .read_line(&mut line)
+                        .context("reading the invite link from stdin")?;
+                    line
+                } else {
+                    link
+                };
+                let args = json!({ "link": link, "listen_port": port });
+                if json {
+                    return client_call("tunnel.invite.join", args);
+                }
+                let response = request("tunnel.invite.join", args)?;
+                println!("{}", render_tunnel_join(&response));
                 Ok(())
             }
             TunnelAction::Ls => {
@@ -7041,6 +7115,30 @@ fn render_tunnel_forwards(response: &Value) -> String {
     lines.join("\n")
 }
 
+/// `mistl tunnel join`: what to open, and what to expect next.
+fn render_tunnel_join(response: &Value) -> String {
+    let mut lines = Vec::new();
+    match response["name"].as_str().filter(|name| !name.is_empty()) {
+        Some(name) => lines.push(format!("joined: {name}")),
+        None => lines.push("joined".to_string()),
+    }
+    for service in response["services"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "open {} ({} port {} on the host)",
+            service["local"].as_str().unwrap_or("-"),
+            service["proto"].as_str().unwrap_or("-"),
+            service["port"],
+        ));
+    }
+    lines.push("The host may have to approve your first connection.".to_string());
+    if let Some(room) = response["previous_room"].as_str() {
+        lines.push(format!(
+            "This left the tunnel room {room}. To go back: mistl tunnel room {room}"
+        ));
+    }
+    lines.join("\n")
+}
+
 /// `mistl tunnel trust` (no `--revoke`): one row per entry in
 /// `tunnel.status`'s `trust` list, plus a reminder of the `--revoke` syntax
 /// (`<peer_id>@<forward_key>`, matched against the PEER/TARGET columns
@@ -7139,6 +7237,45 @@ fn render_tunnel_rules(response: &Value) -> String {
             .join("\t")
     }));
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tunnel_invite_cli_tests {
+    use super::*;
+
+    #[test]
+    fn parses_invite_and_join() {
+        let parsed =
+            Cli::try_parse_from(["mistl", "tunnel", "invite", "8080", "--name", "Demo"]).unwrap();
+        assert!(matches!(
+            parsed.command,
+            Some(Command::Tunnel { action: TunnelAction::Invite { targets, name: Some(name), json: false } })
+                if targets == ["8080"] && name == "Demo"
+        ));
+        let parsed =
+            Cli::try_parse_from(["mistl", "tunnel", "join", "-", "--port", "8081", "--json"])
+                .unwrap();
+        assert!(matches!(
+            parsed.command,
+            Some(Command::Tunnel { action: TunnelAction::Join { link, port: Some(8081), json: true } })
+                if link == "-"
+        ));
+        assert!(Cli::try_parse_from(["mistl", "tunnel", "join"]).is_err());
+        assert!(Cli::try_parse_from(["mistl", "tunnel", "join", "-", "--port", "0"]).is_err());
+    }
+
+    #[test]
+    fn join_output_names_the_address_and_the_way_back() {
+        let mut response = json!({
+            "name": "Demo", "previous_room": "dummy-room",
+            "services": [{ "proto": "tcp", "port": 8080, "local": "127.0.0.1:8081" }],
+        });
+        let text = render_tunnel_join(&response);
+        assert!(text.contains("joined: Demo") && text.contains("open 127.0.0.1:8081"));
+        assert!(text.contains("mistl tunnel room dummy-room"));
+        response["previous_room"] = Value::Null;
+        assert!(!render_tunnel_join(&response).contains("go back"));
+    }
 }
 
 #[cfg(test)]

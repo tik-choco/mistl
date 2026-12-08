@@ -224,6 +224,7 @@ pub fn offline_command_allowed(cmd: &str) -> bool {
             | "sched.rm"
             | "sched.enable"
             | "tunnel.room.list"
+            | "tunnel.invite.parse"
             | "store.put"
             | "store.get"
             | "store.ls"
@@ -334,6 +335,7 @@ mod tests {
             "stream.relay.start",
             "stream.share.start",
             "bot.run",
+            "tunnel.invite.join",
         ] {
             assert!(!offline_command_allowed(cmd));
         }
@@ -345,6 +347,7 @@ mod tests {
             "store.get-file",
             "store.parse-link",
             "store.sandbox.rm",
+            "tunnel.invite.parse",
         ] {
             assert!(offline_command_allowed(cmd), "{cmd}");
         }

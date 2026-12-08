@@ -87,6 +87,7 @@ $ mistl agent                           # terminal AI agent
 | [予約ジョブ](docs/cli.md#scheduled-jobs) | cron、予約のタイムゾーン、次回実行時刻の確認 |
 | [AgentNet](docs/agentnet.md) | ピアの発見、タスクの合意、Pub/Sub、Webhook、プライベートネットワーク（英語） |
 | [Web サイトとゲーム](docs/web.md) | `mistl upload`、localhost での利用、セキュリティモデル |
+| [トンネルの招待リンク](docs/tunnel-invite.md) | リンク 1 つでのサービス共有、参加、再接続、他アプリからの利用（英語） |
 | [設定](docs/configuration.md) | `config.toml` のキーとデータの保存場所 |
 | [AI 設定](docs/ai-config.md) | プロバイダ、ルーム、ローカル API |
 | [アイデンティティ](docs/identity.md) | プロフィールドキュメントと DID 委任 |

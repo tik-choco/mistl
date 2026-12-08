@@ -64,6 +64,11 @@ test-web-host-e2e *args:
 test-agentnet-e2e *args:
     node scripts/test-agentnet-e2e.mjs {{args}}
 
+# Live tunnel invite flow with two isolated daemons on this machine (needs
+# network access): invite, join, approve once, reconnect after restarts
+test-tunnel-invite-e2e *args:
+    node scripts/test-tunnel-invite-e2e.mjs {{args}}
+
 # --- mistlib-consensus dependency -------------------------------------------
 
 # Fetch/update mistlib-consensus into .mistlib-consensus-src

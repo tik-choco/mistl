@@ -299,6 +299,43 @@ try {
   assert.equal(roomForm.hidden, true, 'a running session folds the room form behind Switch room');
   document.getElementById('btn-tunnel-room-toggle').click();
   assert.equal(roomForm.hidden, false);
+  // Invite links: copy one for a served port; joining shows the host first.
+  const inviteCalls = () => calls.filter(c => c.cmd.startsWith('tunnel.invite.')).map(c => c.cmd.split('.').at(-1));
+  const inviteConfirm = window.confirm, inviteClipboard = window.navigator.clipboard.writeText;
+  const inviteCopies = [], invitePrompts = [];
+  window.navigator.clipboard.writeText = async value => { inviteCopies.push(value); };
+  const inviteButton = document.getElementById('btn-tunnel-invite');
+  assert.equal(inviteButton.hidden, true, 'nothing is served yet');
+  fixtures['tunnel.status'].forwards = ['tcp:8080', 'udp:9000'].map(target => ({direction:'serve', proto:target.slice(0, 3), addr:'127.0.0.1:' + target.slice(4), target, state:'listening', peers:[]}));
+  fixtures['tunnel.invite.create'] = {link:'mistl://tunnel/dummy'};
+  document.querySelector('[data-target="tunnel"]').click();
+  await flush();
+  assert.equal(inviteButton.hidden, false);
+  document.getElementById('tunnel-invite-target').value = 'udp:9000';
+  inviteButton.click();
+  await flush();
+  assert.deepEqual(calls.filter(c => c.cmd === 'tunnel.invite.create').map(c => c.args), [{targets:['udp:9000']}]);
+  assert.deepEqual(inviteCopies, ['mistl://tunnel/dummy']);
+  fixtures['tunnel.invite.parse'] = {room:'other', peer:'host-node', name:'<img src=x>', services:[{proto:'tcp', port:8080}], current_room:'graph-room', switches_room:true};
+  fixtures['tunnel.invite.join'] = {services:[{local:'127.0.0.1:8081'}]};
+  const submitInvite = async accept => {
+    window.confirm = text => { invitePrompts.push(text); return accept; };
+    document.getElementById('tunnel-room-input').value = 'mistl://tunnel/dummy';
+    roomForm.dispatchEvent(new window.Event('submit', {bubbles:true, cancelable:true}));
+    await flush();
+  };
+  await submitInvite(false);
+  assert.deepEqual(inviteCalls(), ['create', 'parse'], 'declining joins nothing');
+  for (const part of ['host-node', 'TCP 8080', 'graph-room']) assert.ok(invitePrompts[0].includes(part), part);
+  const inviteJoined = document.getElementById('tunnel-invite-joined');
+  assert.equal(inviteJoined.hidden, true);
+  await submitInvite(true);
+  assert.deepEqual(inviteCalls(), ['create', 'parse', 'parse', 'join']);
+  assert.equal(inviteJoined.hidden, false);
+  assert.equal(inviteJoined.querySelector('button').textContent, '127.0.0.1:8081');
+  assert.equal(calls.filter(c => c.cmd === 'tunnel.room.set').length, 1, 'a link is never used as a room id');
+  window.confirm = inviteConfirm; window.navigator.clipboard.writeText = inviteClipboard;
+  fixtures['tunnel.status'].forwards = [];
   // One pending table for decisions this user must make; ids stay full and literal.
   const evilPeer = longId + '<img src=x onerror=alert(1)>';
   Object.assign(fixtures['tunnel.status'], {
