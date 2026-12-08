@@ -959,6 +959,9 @@ pub async fn dispatch_as(
                 .context("config.set needs a string `path` (e.g. \"ai.default_ref\")")?;
             let value = args.get("value").cloned().unwrap_or(Value::Null);
             let previous_ai = state.config().ai;
+            if path == "nostr.enabled" && value == json!(true) {
+                crate::nostr::check_enable(state).await?;
+            }
             state.set_config_path(path, value)?;
             if config::applies_when(path) == "auto restart" {
                 state.schedule_config_restart();

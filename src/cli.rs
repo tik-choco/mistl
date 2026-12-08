@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
+use std::io::IsTerminal;
 use std::time::{Duration, Instant};
 
 use crate::daemon;
@@ -1443,8 +1444,19 @@ pub enum NostrAction {
         #[arg(long)]
         json: bool,
     },
-    /// Start the relay and join its rooms (`nostr.rooms`; the open common room by default)
+    /// Start the relay, shared in the open common room or standalone
+    ///
+    /// Without --common or --standalone, uses the rooms in `nostr.rooms`, and
+    /// asks first when they include the common room (the default).
     Start {
+        /// Join the open common room: anyone in it can read this relay's
+        /// stored and new events (saved to `nostr.rooms`)
+        #[arg(long, conflicts_with = "standalone")]
+        common: bool,
+        /// Join no room and copy no events to other mistl relays (clears
+        /// `nostr.rooms`)
+        #[arg(long)]
+        standalone: bool,
         /// Print the full JSON response
         #[arg(long)]
         json: bool,
@@ -2353,8 +2365,35 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 println!("{}", render_nostr_status(&response, json)?);
                 Ok(())
             }
-            NostrAction::Start { json } => {
-                let response = request("nostr.start", json!({}))?;
+            NostrAction::Start {
+                common,
+                standalone,
+                json,
+            } => {
+                let mut scope = match (common, standalone) {
+                    (true, _) => Some("common"),
+                    (_, true) => Some("standalone"),
+                    _ => None,
+                };
+                // Scripts get the same explanation as an error from the daemon.
+                if scope.is_none()
+                    && !json
+                    && std::io::stdin().is_terminal()
+                    && std::io::stderr().is_terminal()
+                {
+                    let status = request("nostr.status", json!({}))?;
+                    if status["running"] == false && status["common"] == true {
+                        eprintln!(
+                            "Who shares this Nostr relay?\n\n{}\n",
+                            crate::nostr::SCOPE_HELP
+                        );
+                        eprint!("Type common or standalone (anything else cancels): ");
+                        let mut answer = String::new();
+                        std::io::stdin().read_line(&mut answer)?;
+                        scope = Some(nostr_scope_answer(&answer)?);
+                    }
+                }
+                let response = request("nostr.start", json!({ "scope": scope }))?;
                 println!("{}", render_nostr_status(&response, json)?);
                 Ok(())
             }
@@ -5800,6 +5839,14 @@ mod authz_cli_tests {
     }
 }
 
+fn nostr_scope_answer(answer: &str) -> Result<&'static str> {
+    match answer.trim().to_ascii_lowercase().as_str() {
+        "common" => Ok("common"),
+        "standalone" => Ok("standalone"),
+        _ => bail!("cancelled; the relay was not started"),
+    }
+}
+
 fn render_nostr_status(response: &Value, json_only: bool) -> Result<String> {
     if json_only {
         return Ok(serde_json::to_string_pretty(response)?);
@@ -6015,6 +6062,33 @@ fn render_nostr_events(response: &Value, json_only: bool) -> Result<String> {
 #[cfg(test)]
 mod nostr_cli_tests {
     use super::*;
+
+    #[test]
+    fn nostr_start_scope_is_explicit_and_exclusive() {
+        let parse = |args: &[&str]| {
+            let cli = Cli::try_parse_from(["mistl", "nostr", "start"].iter().chain(args))?;
+            let Some(Command::Nostr {
+                action:
+                    NostrAction::Start {
+                        common, standalone, ..
+                    },
+            }) = cli.command
+            else {
+                panic!("not nostr start")
+            };
+            Ok::<_, clap::Error>((common, standalone))
+        };
+        assert_eq!(parse(&[]).unwrap(), (false, false));
+        assert_eq!(parse(&["--common"]).unwrap(), (true, false));
+        assert_eq!(parse(&["--standalone"]).unwrap(), (false, true));
+        assert!(parse(&["--common", "--standalone"]).is_err());
+
+        assert_eq!(nostr_scope_answer(" Common\n").unwrap(), "common");
+        assert_eq!(nostr_scope_answer("standalone\r\n").unwrap(), "standalone");
+        for cancelled in ["", "\n", "y\n"] {
+            assert!(nostr_scope_answer(cancelled).is_err());
+        }
+    }
 
     #[test]
     fn parses_nostr_actions_and_repeated_query_options() {

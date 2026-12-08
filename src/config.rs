@@ -1461,8 +1461,10 @@ pub struct NostrConfig {
     /// mistl rooms whose nostr relays form a cluster with this one. Each
     /// room elects a Raft leader; events reach the leader and the leader
     /// re-distributes them to every relay in the room, so all converge.
-    /// Defaults to the open common room, joined only while the relay runs.
-    /// Empty means a standalone relay.
+    /// New configurations name the open common room, joined only after
+    /// `nostr.start` is told to. Empty, or missing from a saved `[nostr]`
+    /// section (which may already be enabled), means a standalone relay.
+    #[serde(default)]
     pub rooms: Vec<String>,
     /// Route signaling and discovery directly when every room peer supports it.
     pub origin_routing: bool,
@@ -3989,8 +3991,12 @@ mod tests {
         assert!(!defaults.enabled);
         assert_eq!(defaults.rooms, ["mistl-nostr-global-v1"]);
 
-        for (saved, expected) in [("[]", vec![]), (r#"["mine"]"#, vec!["mine"])] {
-            let text = format!("[nostr]\nenabled = true\nrooms = {saved}\n");
+        for (saved, expected) in [
+            ("", vec![]),
+            ("rooms = []", vec![]),
+            (r#"rooms = ["mine"]"#, vec!["mine"]),
+        ] {
+            let text = format!("[nostr]\nenabled = true\n{saved}\n");
             let (config, _) = Config::parse_loaded(&text).unwrap();
             assert_eq!(config.nostr.rooms, expected);
         }

@@ -2642,6 +2642,13 @@
           <button type="button" class="primary" data-nostr-toggle disabled></button>
         </div>
         <p class="nostr-error" data-nostr-error role="alert" hidden></p>
+        <fieldset class="nostr-scope" data-nostr-scope hidden>
+          <legend data-i18n="nostr.scope.title">Who shares this relay?</legend>
+          <label><input type="radio" name="nostr-scope" value="common"><span><strong data-i18n="nostr.scope.common">Common room (open to everyone)</strong><span class="nostr-help" data-i18n="nostr.scope.commonDesc">Joins mistl-nostr-global-v1. Anyone in it can read and publish events. Events already stored on this relay and new ones are copied to other relays, and stopping does not remove those copies.</span></span></label>
+          <label><input type="radio" name="nostr-scope" value="standalone"><span><strong data-i18n="nostr.scope.standalone">Standalone (this relay only)</strong><span class="nostr-help" data-i18n="nostr.scope.standaloneDesc">Joins no room. Events are not copied to other mistl relays. Peer discovery still uses public relays, and any upstream relays you set still receive events.</span></span></label>
+          <label data-nostr-saved hidden><input type="radio" name="nostr-scope" value="saved"><span><strong data-nostr-saved-rooms></strong><span class="nostr-help" data-i18n="nostr.scope.savedDesc">Stored and new events are copied to the relays in these rooms. Choosing another option replaces this list.</span></span></label>
+          <p class="nostr-help" data-i18n="nostr.scope.note">Choose one to start the relay. The choice is saved and also applies when mistl restarts.</p>
+        </fieldset>
         <h4 data-i18n="nostr.url">Relay URL</h4>
         <div class="nostr-url"><code data-nostr-url>—</code><button type="button" data-nostr-copy data-i18n="nostr.copy" disabled>Copy URL</button></div>
         <p><span data-nostr-tls>—</span><code class="nostr-fingerprint" data-nostr-fingerprint></code></p>
@@ -2845,13 +2852,20 @@
       "nostr.upstreamState.connected": "Connected",
       "nostr.upstreamState.backoff": "Retrying",
       "nostr.upstreamState.unknown": "Unknown",
+      "nostr.scope.title": "Who shares this relay?",
+      "nostr.scope.common": "Common room (open to everyone)",
+      "nostr.scope.commonDesc": "Joins mistl-nostr-global-v1. Anyone in it can read and publish events. Events already stored on this relay and new ones are copied to other relays, and stopping does not remove those copies.",
+      "nostr.scope.standalone": "Standalone (this relay only)",
+      "nostr.scope.standaloneDesc": "Joins no room. Events are not copied to other mistl relays. Peer discovery still uses public relays, and any upstream relays you set still receive events.",
+      "nostr.scope.saved": "Your rooms: {rooms}",
+      "nostr.scope.savedDesc": "Stored and new events are copied to the relays in these rooms. Choosing another option replaces this list.",
+      "nostr.scope.note": "Choose one to start the relay. The choice is saved and also applies when mistl restarts.",
       "nostr.roomsHint": "Add mistl-nostr-global-v1 (the open common room) or your own room to the replication rooms in settings to share events with other mistl nodes. Leave it empty for a standalone relay.",
       "nostr.settingsHint": "Settings apply the next time the relay starts. Stop and start the relay after making changes.",
       "nostr.certSetting": "Set both cert_path and key_path to PEM files; leave both empty for a self-signed certificate.",
       "nostr.pubkeysSetting": "64-character hex public keys. Empty allows anyone to publish.",
       "settings.section.nostr": "Nostr relay",
       "settings.drawer.nostr": "Nostr relay settings",
-      "settings.field.nostr.enabled.label": "Start at daemon startup",
       "settings.field.nostr.listen.label": "Listen address (host:port)",
       "settings.field.nostr.tls.label": "Enable TLS (wss)",
       "settings.field.nostr.cert_path.label": "Certificate path (cert_path)",
@@ -4120,13 +4134,20 @@
       "nostr.upstreamState.connected": "接続済み",
       "nostr.upstreamState.backoff": "再試行中",
       "nostr.upstreamState.unknown": "不明",
+      "nostr.scope.title": "このリレーを誰と共有しますか？",
+      "nostr.scope.common": "共通ルーム（誰でも参加可能）",
+      "nostr.scope.commonDesc": "mistl-nostr-global-v1 に参加します。参加者は誰でもイベントを読み書きできます。このリレーに保存済みのイベントと新しいイベントがほかのリレーにコピーされ、停止してもコピーは消えません。",
+      "nostr.scope.standalone": "単独（このリレーのみ）",
+      "nostr.scope.standaloneDesc": "ルームに参加しません。イベントはほかの mistl リレーにコピーされません。ただし、接続相手を探す通信には公開リレーを使い、上流リレーを設定している場合はそこにもイベントを送ります。",
+      "nostr.scope.saved": "設定済みのルーム: {rooms}",
+      "nostr.scope.savedDesc": "保存済みのイベントと新しいイベントが、これらのルームのリレーにコピーされます。ほかを選ぶと、このルーム一覧は置き換わります。",
+      "nostr.scope.note": "どれかを選ぶと開始できます。選択は保存され、mistl の再起動後にも使われます。",
       "nostr.roomsHint": "設定の複製ルームに mistl-nostr-global-v1（誰でも参加できる共通ルーム）か独自のルームを追加すると、他の mistl ノードとイベントを共有できます。空にすると単独のリレーになります。",
       "nostr.settingsHint": "設定は次回のリレー開始時に反映されます。変更後はリレーを停止してから開始してください。",
       "nostr.certSetting": "cert_path と key_path に PEM ファイルを両方指定します。両方空の場合は自己署名証明書を使用します。",
       "nostr.pubkeysSetting": "64 文字の16進公開鍵を指定します。空の場合は誰でも投稿できます。",
       "settings.section.nostr": "Nostr リレー",
       "settings.drawer.nostr": "Nostr リレー設定",
-      "settings.field.nostr.enabled.label": "デーモン起動時に開始",
       "settings.field.nostr.listen.label": "待受アドレス（host:port）",
       "settings.field.nostr.tls.label": "TLS（wss）を有効化",
       "settings.field.nostr.cert_path.label": "証明書パス（cert_path）",
@@ -5395,13 +5416,20 @@
       "nostr.upstreamState.connected": "已连接",
       "nostr.upstreamState.backoff": "正在重试",
       "nostr.upstreamState.unknown": "未知",
+      "nostr.scope.title": "与谁共享此中继？",
+      "nostr.scope.common": "公共房间（任何人都可加入）",
+      "nostr.scope.commonDesc": "加入 mistl-nostr-global-v1。房间内的任何人都可以读取和发布事件。此中继已保存的事件和新事件会复制到其他中继，停止后这些副本也不会删除。",
+      "nostr.scope.standalone": "独立（仅此中继）",
+      "nostr.scope.standaloneDesc": "不加入任何房间。事件不会复制到其他 mistl 中继。但查找连接对象时仍会使用公共中继；如果设置了上游中继，事件也会发送到那里。",
+      "nostr.scope.saved": "已设置的房间：{rooms}",
+      "nostr.scope.savedDesc": "已保存的事件和新事件会复制到这些房间中的中继。选择其他选项会替换此房间列表。",
+      "nostr.scope.note": "选择一项后即可启动。该选择会被保存，mistl 重启后仍然有效。",
       "nostr.roomsHint": "在设置的复制房间中添加 mistl-nostr-global-v1（任何人都可加入的公共房间）或自己的房间，即可与其他 mistl 节点共享事件。留空则作为独立中继运行。",
       "nostr.settingsHint": "设置在下次启动中继时生效。更改后请停止并重新启动中继。",
       "nostr.certSetting": "cert_path 和 key_path 必须同时指定 PEM 文件；均留空时使用自签名证书。",
       "nostr.pubkeysSetting": "64 位十六进制公钥。留空时允许任何人发布。",
       "settings.section.nostr": "Nostr 中继",
       "settings.drawer.nostr": "Nostr 中继设置",
-      "settings.field.nostr.enabled.label": "随守护进程启动",
       "settings.field.nostr.listen.label": "监听地址（host:port）",
       "settings.field.nostr.tls.label": "启用 TLS（wss）",
       "settings.field.nostr.cert_path.label": "证书路径（cert_path）",
@@ -8704,11 +8732,11 @@
   var nostrPoll = null, nostrChanging = false;
   var nostrView = window.MistlNostr.create({
     root: document.getElementById("panel-nostr"), t: t, copy: copyToClipboard,
-    setRunning: function (running) {
+    setRunning: function (running, scope) {
       nostrChanging = true;
       // Finish an older poll before changing state so it cannot overwrite the result.
       return Promise.resolve(nostrPoll).catch(function () {}).then(function () {
-        return api(running ? "nostr.start" : "nostr.stop", {});
+        return api(running ? "nostr.start" : "nostr.stop", running && scope ? { scope: scope } : {});
       }).then(function (data) {
         nostrView.setStatusError("");
         pollConfig().catch(function () { /* keep the successful relay result */ });
@@ -11524,7 +11552,6 @@
       { key: "dead_after_secs", labelKey: "settings.field.escrow.dead_after_secs.label", descKey: "settings.field.escrow.dead_after_secs.desc", type: "number", advanced: true }
     ] },
     { section: "nostr", titleKey: "settings.section.nostr", container: "settings-drawer-body-nostr", fields: [
-      { key: "enabled", labelKey: "settings.field.nostr.enabled.label", descKey: "nostr.settingsHint", type: "toggle" },
       { key: "listen", labelKey: "settings.field.nostr.listen.label", descKey: "nostr.settingsHint", type: "text" },
       { key: "tls", labelKey: "settings.field.nostr.tls.label", descKey: "nostr.settingsHint", type: "toggle" },
       { key: "cert_path", labelKey: "settings.field.nostr.cert_path.label", descKey: "nostr.certSetting", type: "text" },

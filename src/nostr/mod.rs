@@ -28,7 +28,9 @@
 //!
 //! IPC (`nostr.*`):
 //! - `nostr.status {}` -> `{running, url?, listen, tls, events, connections, mesh}`
-//! - `nostr.start {}` / `nostr.stop {}` -> status (also persist `[nostr] enabled`)
+//! - `nostr.start {scope?: "common"|"standalone"}` / `nostr.stop {}` -> status
+//!   (also persist `[nostr] enabled`; a scope is saved to `[nostr] rooms`, and
+//!   starting in the common room requires naming it)
 //! - `nostr.query {filters: [..] | filter: {..}, limit?}` -> `{events}`
 
 pub mod event;
@@ -60,7 +62,7 @@ use interest::{DeliveryInterest, DeliveryKind};
 use store::{Insert, Store, StoreLimits};
 
 /// Default `[nostr] rooms` entry: the shared, open cluster a relay joins when
-/// it is started. Changing it splits the cluster between versions.
+/// it is started with scope `common`. Changing it splits the cluster between versions.
 pub const COMMON_ROOM: &str = "mistl-nostr-global-v1";
 /// How often new / removed events are written to disk.
 const FLUSH_INTERVAL: Duration = Duration::from_secs(2);
@@ -587,13 +589,69 @@ fn upstream_filters(cfg: &NostrConfig) -> Result<Vec<Filter>> {
         .collect()
 }
 
-async fn start(state: &Arc<AppState>) -> Result<Value> {
+/// What each choice shares. Shown by the CLI before it asks, and in the error
+/// when a start does not say which one is meant.
+pub const SCOPE_HELP: &str = "\
+Common:     joins the open room mistl-nostr-global-v1. Anyone in it can read and
+            publish events. Events already stored on this relay and new ones are
+            copied to the other relays, and stopping does not remove those copies.
+Standalone: joins no room. Events are not copied to other mistl relays. Peer
+            discovery still uses public relays, and any nostr.upstreams you set
+            still receive events.
+The choice is saved and also applies when mistl restarts.";
+
+fn joins_common(rooms: &[String]) -> bool {
+    rooms.iter().any(|room| room == COMMON_ROOM)
+}
+
+/// The rooms a start uses. The common room is the default, so being configured
+/// is not consent: the caller has to name the scope.
+fn rooms_for_start(saved: &[String], scope: Option<&str>) -> Result<Vec<String>> {
+    match scope {
+        Some("common") if joins_common(saved) => Ok(saved.to_vec()),
+        Some("common") => Ok(vec![COMMON_ROOM.to_string()]),
+        Some("standalone") => Ok(Vec::new()),
+        Some(other) => bail!("unknown scope {other:?}; use \"common\" or \"standalone\""),
+        None if joins_common(saved) => bail!(
+            "choose who shares this relay before starting it\n{SCOPE_HELP}\n\
+             Run `mistl nostr start --common` or `mistl nostr start --standalone`, \
+             or choose on the dashboard's Nostr relay page."
+        ),
+        None => Ok(saved.to_vec()),
+    }
+}
+
+/// Refuses `config.set nostr.enabled true` where `nostr.start` would ask for a
+/// scope, before the setting is saved and starts the relay at the next launch.
+pub async fn check_enable(state: &Arc<AppState>) -> Result<()> {
+    if RUNNING.lock().await.is_none() {
+        rooms_for_start(&state.config().nostr.rooms, None)?;
+    }
+    Ok(())
+}
+
+async fn start(args: &Value, state: &Arc<AppState>) -> Result<Value> {
+    let scope = match args.get("scope") {
+        None | Some(Value::Null) => None,
+        Some(scope) => Some(scope.as_str().context("`scope` must be a string")?),
+    };
     let mut guard = RUNNING.lock().await;
-    if guard.is_none() {
+    if let Some(running) = guard.as_ref() {
+        let rooms = &running.relay.cfg.rooms;
+        if scope.is_some() && rooms_for_start(rooms, scope)? != *rooms {
+            bail!("the relay is already running with other rooms; stop it first");
+        }
+    } else {
+        let saved = state.config().nostr.rooms;
+        let rooms = rooms_for_start(&saved, scope)?;
+        if rooms != saved {
+            // Saved first: a restart must not fall back to another scope.
+            state.set_config_path("nostr.rooms", json!(rooms))?;
+        }
         *guard = Some(launch(state).await?);
     }
     persist_enabled(state, true);
-    Ok(status_of(guard.as_ref()))
+    Ok(status(guard.as_ref(), state))
 }
 
 async fn launch(state: &Arc<AppState>) -> Result<Running> {
@@ -744,7 +802,7 @@ async fn stop(state: &Arc<AppState>) -> Result<Value> {
         }
         info!("nostr: relay stopped");
     }
-    Ok(status_of(guard.as_ref()))
+    Ok(status(guard.as_ref(), state))
 }
 
 /// Persists `[nostr] enabled` (best-effort, like `tunnel`'s): the live
@@ -763,9 +821,11 @@ fn persist_enabled(state: &Arc<AppState>, enabled: bool) {
     }
 }
 
-fn status_of(running: Option<&Running>) -> Value {
+/// While stopped, `rooms` are the saved ones the next start would use.
+fn status(running: Option<&Running>, state: &AppState) -> Value {
     let Some(running) = running else {
-        return json!({ "running": false });
+        let rooms = state.config().nostr.rooms;
+        return json!({ "running": false, "common": joins_common(&rooms), "rooms": rooms });
     };
     let relay = &running.relay;
     json!({
@@ -782,6 +842,7 @@ fn status_of(running: Option<&Running>) -> Value {
         "subscriptions": relay.subscriptions.load(Ordering::Relaxed),
         "accepted": relay.accepted.load(Ordering::Relaxed),
         "rejected": relay.rejected.load(Ordering::Relaxed),
+        "common": joins_common(&relay.cfg.rooms),
         "rooms": relay.cfg.rooms,
         "mesh": running.mesh.as_ref().map(|m| m.status()),
         "upstreams": running.upstreams.as_ref().map(|u| u.status()),
@@ -825,8 +886,8 @@ fn filters_arg(args: &Value) -> Result<Vec<Filter>> {
 /// IPC entry point for `nostr.*` commands.
 pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Value> {
     match cmd {
-        "nostr.status" => Ok(status_of(RUNNING.lock().await.as_ref())),
-        "nostr.start" => start(state).await,
+        "nostr.status" => Ok(status(RUNNING.lock().await.as_ref(), state)),
+        "nostr.start" => start(&args, state).await,
         "nostr.stop" => stop(state).await,
         "nostr.query" => {
             let filters = filters_arg(&args)?;
@@ -853,6 +914,58 @@ mod tests {
     fn relay(cfg: NostrConfig) -> Relay {
         let store = Store::open(None, StoreLimits { max_events: 100 }, 0).unwrap();
         Relay::new(cfg, store, None, None, None)
+    }
+
+    #[test]
+    fn common_room_needs_an_explicit_scope() {
+        let common = vec![COMMON_ROOM.to_string()];
+        let mixed = vec!["mine".to_string(), COMMON_ROOM.to_string()];
+        let mine = vec!["mine".to_string()];
+        assert!(SCOPE_HELP.contains(COMMON_ROOM));
+        for saved in [&common, &mixed] {
+            let error = rooms_for_start(saved, None).unwrap_err().to_string();
+            assert!(error.contains("--common") && error.contains("--standalone"));
+            assert_eq!(rooms_for_start(saved, Some("common")).unwrap(), *saved);
+        }
+        for saved in [&mine, &vec![]] {
+            assert_eq!(rooms_for_start(saved, None).unwrap(), *saved);
+            assert_eq!(rooms_for_start(saved, Some("common")).unwrap(), common);
+        }
+        for saved in [&common, &mixed, &mine] {
+            assert!(
+                rooms_for_start(saved, Some("standalone"))
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        assert!(rooms_for_start(&mine, Some("public")).is_err());
+    }
+
+    #[tokio::test]
+    async fn unscoped_start_and_enable_leave_the_default_relay_stopped() {
+        use crate::daemon::{Caller, dispatch_as};
+        let state = AppState::for_test();
+        let mut config = state.config();
+        config.nostr = NostrConfig::default();
+        state.set_config(config);
+        for (cmd, args) in [
+            ("nostr.start", json!({})),
+            (
+                "config.set",
+                json!({"path": "nostr.enabled", "value": true}),
+            ),
+        ] {
+            let error = dispatch_as(Caller::Ipc, cmd, args, &state)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("--standalone"), "{cmd}: {error}");
+            assert!(!state.config().nostr.enabled);
+        }
+        let status = handle("nostr.status", json!({}), &state).await.unwrap();
+        assert_eq!(
+            status,
+            json!({"running": false, "common": true, "rooms": [COMMON_ROOM]})
+        );
     }
 
     #[test]

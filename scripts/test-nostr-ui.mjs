@@ -17,11 +17,15 @@ window.document.body.innerHTML = html.slice(start, end);
 window.eval(fs.readFileSync(new URL('../src/web/assets/features/nostr.js', import.meta.url), 'utf8'));
 const root = window.document.getElementById('panel-nostr');
 let locale = 'en';
+const calls = [];
 const view = window.MistlNostr.create({
   root,
   t: (key, values = {}) => (translations[locale][key] || key).replace(/\{(\w+)\}/g, (_, name) => values[name] ?? ''),
   copy: () => {},
-  setRunning: () => Promise.resolve({ running: true }),
+  setRunning: (running, scope) => {
+    calls.push([running, scope]);
+    return Promise.resolve({ running });
+  },
 });
 const status = {
   running: true,
@@ -69,5 +73,48 @@ view.render({ running: true, upstreams: { interest: -1 } });
 assert.equal(interest.hidden, true, 'Invalid interest is not displayed');
 view.render({ running: true });
 assert.equal(root.querySelector('[data-nostr-upstreams]').hidden, true);
-console.log('PASS: Nostr relay roles, signaling interest, localization and safe rendering');
+
+// Starting: the default common room is never preselected.
+const scope = root.querySelector('[data-nostr-scope]');
+const toggle = root.querySelector('[data-nostr-toggle]');
+const radio = value => scope.querySelector(`input[value="${value}"]`);
+const checked = () => scope.querySelector('input:checked')?.value ?? null;
+const pick = value => {
+  radio(value).checked = true;
+  radio(value).dispatchEvent(new window.Event('change', { bubbles: true }));
+};
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(scope.hidden, true, 'No choice while running');
+const fresh = { running: false, common: true, rooms: ['mistl-nostr-global-v1'] };
+view.render(fresh);
+assert.equal(scope.hidden, false);
+assert.equal(checked(), null);
+assert.equal(toggle.disabled, true, 'Start waits for a choice');
+toggle.click();
+await settle();
+assert.deepEqual(calls, []);
+for (const value of ['standalone', 'common']) {
+  view.render(fresh);
+  pick(value);
+  assert.equal(toggle.disabled, false);
+  view.render({ ...fresh });
+  assert.equal(checked(), value, 'A poll keeps the choice');
+  toggle.click();
+  await settle();
+  assert.deepEqual(calls.pop(), [true, value]);
+  assert.equal(scope.hidden, true);
+}
+view.render(fresh);
+assert.equal(checked(), null, 'The next start asks again');
+view.render({ running: false, common: false, rooms: [] });
+assert.equal(checked(), 'standalone');
+assert.equal(toggle.disabled, false);
+view.render({ running: false, common: false, rooms: ['<img>', 'mine'] });
+assert.equal(checked(), 'saved');
+assert.equal(root.querySelector('[data-nostr-saved]').hidden, false);
+assert.equal(root.querySelector('[data-nostr-saved-rooms]').textContent, 'Your rooms: <img>, mine');
+toggle.click();
+await settle();
+assert.deepEqual(calls.pop(), [true, ''], 'Saved rooms start unchanged');
+console.log('PASS: Nostr relay start choice, roles, signaling interest, localization and safe rendering');
 window.happyDOM.abort();

@@ -82,7 +82,9 @@ $ mistl sched ls
 $ mistl sched next '@daily' --json
 
 # Nostr relay
-$ mistl nostr start           # start the relay; persists the enabled setting
+$ mistl nostr start           # start the relay; asks before joining the common room
+$ mistl nostr start --standalone  # start without sharing events with other mistl relays
+$ mistl nostr start --common  # start in the open common room
 $ mistl nostr status          # URL, counters, cluster rooms and upstream relays
 $ mistl nostr status --json   # full machine-readable status
 $ mistl nostr query --kind 1 --author <hex-pubkey> --limit 20
@@ -431,10 +433,14 @@ authors. Filters are alternatives; fields within one filter are combined.
 `--limit` caps the total returned events, up to the relay's configured
 `max_limit`. With no filters, the query returns recent stored events.
 
-`mistl nostr start` joins the rooms in `nostr.rooms`: by default the open common
-room `mistl-nostr-global-v1`, shared by everyone who starts the relay with the
-default settings. Configurations saved by earlier versions stay standalone until
-[the room is added](configuration.md#nostr-relay).
+`mistl nostr start --common` joins the open common room `mistl-nostr-global-v1`,
+which copies stored and new events to other people's relays. `--standalone`
+joins no room. Either choice replaces `nostr.rooms` and is kept across restarts
+(`--common` keeps a list that already includes the common room).
+Without an option, the relay uses the saved rooms. If they include the common
+room, which is the default, the command explains the difference and asks;
+without a terminal, or with `--json`, it fails until you pass an option. See
+[what each choice shares](configuration.md#nostr-relay).
 
 The default listener is plain `ws://` on loopback. Set `tls = true` for
 `wss://`; clients must trust or pin a generated self-signed certificate.

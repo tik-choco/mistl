@@ -49,7 +49,7 @@ tls = false                                  # plain ws://; true enables wss://
 cert_path = ""                               # with TLS: PEM chain; empty generates a self-signed certificate
 key_path = ""                                # PEM private key; set together with cert_path
 tls_hosts = []                               # extra DNS names or IPs on the self-signed certificate
-rooms = ["mistl-nostr-global-v1"]            # relay cluster rooms; open common room by default, [] for standalone
+rooms = ["mistl-nostr-global-v1"]            # relay cluster rooms; the open common room needs confirmation at start, [] for standalone
 origin_routing = true                        # direct signaling/discovery when all peers support it
 upstreams = []                               # external ws:// or wss:// relay URLs
 upstream_filters = []                        # JSON filter strings; empty disables subscriptions
@@ -190,27 +190,30 @@ Amethyst reject self-signed certificates. For those clients, set both
 Let's Encrypt certificate), or serve `ws://` behind a TLS-terminating reverse
 proxy that presents a trusted certificate.
 
-The relay is off by default. Once started, it joins the common room
-`mistl-nostr-global-v1`, so everyone who runs `mistl nostr start` with the
-default settings shares one relay cluster. The room is open: any participant can
-read and publish events, and events already stored on your relay are shared too.
-Use your own room name for a separate cluster, or an empty list for a standalone
-relay.
+The relay is off by default. Before it starts, choose who shares it:
 
-Configurations saved by earlier versions contain `rooms = []` and stay
-standalone. Development, named and custom-root instances also start with an
-empty list. To join the
-common room from either one:
+| | Common | Standalone |
+|---|---|---|
+| Start with | `mistl nostr start --common` | `mistl nostr start --standalone` |
+| `nostr.rooms` | `["mistl-nostr-global-v1"]` | `[]` |
+| Who can read and publish | Anyone who joins the open room, and apps connected to your relay | Only apps connected to your relay |
+| Events copied to other mistl relays | Those already stored on your relay and new ones | None |
+| After you stop | Copies on other relays remain | — |
 
-```sh
-mistl network on
-mistl config set nostr.rooms '["mistl-nostr-global-v1"]'
-mistl nostr stop
-mistl nostr start
-```
+In both cases the signaling bridge (described below) uses public relays to find
+peers, and any `upstreams` you set receive events.
 
-To go back to a standalone relay, set `nostr.rooms` to `'[]'` and restart the
-relay the same way.
+New configurations name the common room, but that alone does not join it:
+`mistl nostr start` asks first, the dashboard's Nostr relay page needs a choice
+before **Start** works, and `mistl config set nostr.enabled true` is refused
+while the relay is stopped and `nostr.rooms` includes the common room. The choice is saved, so a relay left running starts
+the same way when mistl restarts. To change it, stop the relay and start it with
+the other option.
+
+Configurations saved by earlier versions, and development, named and custom-root
+instances, start out standalone. Use `--common` to join the common room. For a
+separate cluster, set `nostr.rooms` to your own room name and run
+`mistl nostr start`.
 
 Relays in the same mistl room elect a Raft leader for that room. Every node
 forwards accepted events to the leader, which redistributes them to all nodes

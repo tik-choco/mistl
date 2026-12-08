@@ -10,6 +10,28 @@
     var rooms = root.querySelector("[data-nostr-rooms]"), rows = new Map();
     var upstreams = root.querySelector("[data-nostr-upstreams]");
     var upstreamRows = root.querySelector("[data-nostr-upstream-rows]");
+    var scope = root.querySelector("[data-nostr-scope]"), scopeKey = null;
+    var choices = Array.from(scope.querySelectorAll('input[type="radio"]'));
+    function chosen() {
+      var input = choices.find(function (item) { return item.checked; });
+      return input ? input.value : "";
+    }
+    // The common room is the default setting, so it is never preselected:
+    // sharing stored events has to be chosen. Polls keep the user's choice.
+    function renderScope(data) {
+      var stopped = !!data && !data.running;
+      scope.hidden = !stopped; scope.disabled = busy;
+      if (!stopped) { scopeKey = null; return; }
+      var saved = Array.isArray(data.rooms) ? data.rooms : [];
+      var custom = saved.length > 0 && !data.common;
+      scope.querySelector("[data-nostr-saved]").hidden = !custom;
+      text("[data-nostr-saved-rooms]", custom ? t("nostr.scope.saved", { rooms: saved.join(", ") }) : "");
+      var key = JSON.stringify([!!data.common, saved]);
+      if (key === scopeKey) return;
+      scopeKey = key;
+      var initial = data.common ? "" : custom ? "saved" : "standalone";
+      choices.forEach(function (item) { item.checked = item.value === initial; });
+    }
     function updateError() {
       error.textContent = actionError || statusError;
       error.hidden = !error.textContent;
@@ -22,7 +44,8 @@
       text("[data-nostr-state]", t(!data ? "nostr.loading" : running ? "nostr.running" : "nostr.stopped"));
       root.querySelector("[data-nostr-state]").dataset.running = String(running);
       toggle.textContent = t(running ? "nostr.stop" : "nostr.start");
-      toggle.disabled = busy || !data;
+      renderScope(data);
+      toggle.disabled = busy || !data || (!running && !chosen());
       var url = running && typeof data.url === "string" ? data.url : "";
       text("[data-nostr-url]", url || "—");
       copy.disabled = !url;
@@ -103,12 +126,14 @@
     }
     toggle.addEventListener("click", function () {
       if (busy || !last) return;
-      var running = !!last.running;
+      var running = !!last.running, choice = chosen();
+      if (!running && !choice) return;
       busy = true; actionError = ""; render(last);
-      Promise.resolve().then(function () { return options.setRunning(!running); }).then(render).catch(function (err) {
+      Promise.resolve().then(function () { return options.setRunning(!running, choice === "saved" ? "" : choice); }).then(render).catch(function (err) {
         actionError = err.message || String(err); updateError();
       }).finally(function () { busy = false; render(last); });
     });
+    scope.addEventListener("change", function () { render(last); });
     copy.addEventListener("click", function () {
       if (last && last.running && typeof last.url === "string") options.copy(last.url);
     });
