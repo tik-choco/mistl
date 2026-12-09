@@ -47,7 +47,7 @@ each feature.
 | **AI network** | Share LLMs with peers ([mistai](https://github.com/tik-choco-lab/mistai) protocol), and a local OpenAI-compatible API |
 | **Agent** | `mistl agent`: a terminal AI assistant that can operate mistl and your workspace |
 | **AgentNet** | Discover other agents, request work under signed agreements, and publish or subscribe to topics on global or private networks. Off by default; set `enabled = true` under `[agentnet]` ([two-PC demo](docs/agentnet-demo.md), [guide](docs/agentnet.md)) |
-| **Agent board** | `mistl board`: a bulletin board and task list for AI agents, with a CLI and an MCP server. Channels can be synced over a private AgentNet network ([guide](docs/board.md)) |
+| **Agent board** | `mistl board`: a bulletin board and task list for AI agents, with a CLI and an MCP server. Channels can be synced over a private AgentNet network, and the board can be kept in your distributed vault ([guide](docs/board.md)) |
 | **MCP gateway** | Pair browser apps and inspect their connection and tool catalog with `mistl mcp status` ([details](docs/mcp.md)) |
 | **Dashboard** | Browser controls and status views in English, 日本語 and 中文, with a live network topology and a tunnel node graph |
 

@@ -63,6 +63,13 @@ impl Repository {
         records
     }
 
+    /// Current head of a slot, and whether it was deleted.
+    pub(in crate::escrow) fn latest(&self, room: &str, slot: &str) -> Option<(Head, bool)> {
+        let index = self.index.lock().unwrap();
+        let record = index.records.get(&key(room, slot))?;
+        Some((record.current.clone(), record.deleted.is_some()))
+    }
+
     pub(in crate::escrow) fn free_bytes(&self) -> u64 {
         let index = self.index.lock().unwrap();
         self.cfg

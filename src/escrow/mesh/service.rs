@@ -108,8 +108,59 @@ impl Mesh {
     pub fn did(&self) -> &str {
         self.me.did()
     }
+    /// This daemon's node id, as peers see it.
+    pub fn node(&self) -> String {
+        self.me.node_id()
+    }
     pub fn notify(&self) {
         self.wake.notify_one();
+    }
+    /// Number of other providers online, once there was time to find them and
+    /// to learn which slots they know.
+    pub fn settled(&self, room: &str) -> Option<usize> {
+        let now = now_ms();
+        let rooms = self.rooms.lock().unwrap();
+        let online: Vec<_> = rooms
+            .get(room)?
+            .peers
+            .values()
+            .filter(|p| now.saturating_sub(p.seen) <= ONLINE_MS)
+            .collect();
+        (decision::informed(self.since, now, 0, 0)
+            && online.iter().all(|p| !p.syncing && !p.digest.is_empty()))
+        .then_some(online.len())
+    }
+    /// An online provider reported a newer generation than this one knows.
+    pub fn behind(&self, room: &str, slot: &str) -> bool {
+        let Some(service) = self.service.upgrade() else {
+            return true;
+        };
+        let local = service.repo.latest(room, slot);
+        let (seq, deleted) = local.map_or((0, false), |(head, deleted)| (head.seq, deleted));
+        let now = now_ms();
+        let rooms = self.rooms.lock().unwrap();
+        rooms.get(room).is_some_and(|r| {
+            r.peers
+                .values()
+                .filter(|p| now.saturating_sub(p.seen) <= ONLINE_MS)
+                .filter_map(|p| p.entries.get(slot))
+                .any(|e| e.seq > seq || (e.seq == seq && e.kind == "tombstone" && !deleted))
+        })
+    }
+    pub fn conflict(&self, room: &str, slot: &str) -> bool {
+        let rooms = self.rooms.lock().unwrap();
+        rooms.get(room).is_some_and(|r| r.conflicts.contains(slot))
+    }
+    /// A head accepted here outranks the ones that were in conflict.
+    pub fn superseded(&self, room: &str, slot: &str) {
+        if let Some(room) = self.rooms.lock().unwrap().get_mut(room) {
+            room.conflicts.remove(slot);
+            room.manifests.remove(slot);
+        }
+    }
+    #[cfg(test)]
+    pub fn settle_for_test(&mut self) {
+        self.since = 0;
     }
     pub fn start(self: &Arc<Self>) {
         if self.started.swap(true, Ordering::SeqCst) {

@@ -671,3 +671,54 @@ fn export_counts_metadata_only_slots_as_not_held() {
     drop(service);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn vault_clients_read_through_other_providers_and_settle_conflicts() {
+    use crate::escrow::vault::{Content, Master, Vault};
+    let data = |content: Content| match content {
+        Content::Data(data) => String::from_utf8(data).unwrap(),
+        _ => panic!("expected data"),
+    };
+    let queue = Queue::default();
+    let sources = Sources::default();
+    let (da, a, ma) = node(&queue, config(), &sources);
+    let (db, b, mb) = node(&queue, config(), &sources);
+    let keys = Master::derive("test", "dummy").main();
+    let (va, vb) = (
+        Vault::new(a.clone(), ROOM).unwrap(),
+        Vault::new(b.clone(), ROOM).unwrap(),
+    );
+    assert_eq!(vb.ready().unwrap(), 0);
+    let empty = va.get(&keys).await.unwrap();
+    va.put(&keys, &empty, "t/1", b"one").await.unwrap();
+    connect(&queue, &[&ma, &mb]).await;
+    assert_eq!(vb.ready().unwrap(), 1);
+    let one = vb.get(&keys).await.unwrap();
+    assert!(!b.repo.held(ROOM, &b.repo.head(ROOM, &keys.slot).unwrap()));
+    assert_eq!(data(one.content), "one");
+
+    // Both write before they hear of each other.
+    let (one_a, one_b) = (va.get(&keys).await.unwrap(), vb.get(&keys).await.unwrap());
+    va.put(&keys, &one_a, "t/1", b"two a").await.unwrap();
+    vb.put(&keys, &one_b, "t/1", b"two b").await.unwrap();
+    deliver(&queue, &[&ma, &mb]).await;
+    assert!(va.conflict(&keys) && vb.conflict(&keys));
+    let two = va.get(&keys).await.unwrap();
+    va.put(&keys, &two, "t/1", b"three").await.unwrap();
+    deliver(&queue, &[&ma, &mb]).await;
+    connect(&queue, &[&ma, &mb]).await;
+    assert!(!va.conflict(&keys) && !vb.conflict(&keys));
+    assert_eq!(data(vb.get(&keys).await.unwrap().content), "three");
+
+    // A provider that only heard of a newer version must not write.
+    let three = vb.get(&keys).await.unwrap();
+    {
+        let mut rooms = mb.rooms.lock().unwrap();
+        let peer = rooms.get_mut(ROOM).unwrap().peers.values_mut().next();
+        peer.unwrap().entries.get_mut(&keys.slot).unwrap().seq += 1;
+    }
+    assert!(vb.put(&keys, &three, "t/1", b"four").await.is_err());
+    for dir in [da, db] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

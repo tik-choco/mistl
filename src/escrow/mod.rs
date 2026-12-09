@@ -11,6 +11,7 @@ mod repository;
 #[cfg(test)]
 mod tests;
 mod transfer;
+pub(crate) mod vault;
 
 use crate::config::EscrowConfig;
 use crate::daemon::AppState;
@@ -296,12 +297,20 @@ impl Service {
         };
         let (blob, manifest) = self.transfers.pull(room, from, &head).await?;
         self.repo.commit(room, &head, &blob, &manifest)?;
+        self.publish(room, &head).await?;
+        Ok(head.ack(id))
+    }
+
+    /// Tell the other providers about a head committed here. Caller holds the
+    /// slot stripe.
+    async fn publish(&self, room: &str, head: &Head) -> Result<(), Error> {
         if let Some(mesh) = self.mesh(room) {
-            self.repo.set_home(room, &head, mesh.did())?;
+            self.repo.set_home(room, head, mesh.did())?;
+            mesh.superseded(room, &head.slot);
             mesh.advertise(room, &head.slot, None).await;
             mesh.notify();
         }
-        Ok(head.ack(id))
+        Ok(())
     }
 
     async fn delete(&self, room: &str, request: Delete, id: &str) -> Result<Value, Error> {

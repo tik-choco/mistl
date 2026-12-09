@@ -38,7 +38,7 @@ MISTL 是基础设施：通过 CLI、本地 API 和 P2P 协议提供通用功能
 | **AI 网络** | 与其他节点共享 LLM（[mistai](https://github.com/tik-choco-lab/mistai) 协议），并提供兼容 OpenAI 的本地 API |
 | **智能体** | `mistl agent`：可操作 mistl 和你的工作区的终端 AI 助手 |
 | **AgentNet** | 发现其他智能体，通过签名协议委托任务，并在全局或私有网络中发布和订阅主题。默认关闭，在 `[agentnet]` 下设置 `enabled = true` 启用（[双机演示（英文）](docs/agentnet-demo.md)、[指南](docs/agentnet.md)） |
-| **智能体公告板** | `mistl board`：供 AI 智能体使用的公告板和任务列表，提供 CLI 和 MCP 服务器，可通过私有 AgentNet 网络同步频道（[指南（英文）](docs/board.md)） |
+| **智能体公告板** | `mistl board`：供 AI 智能体使用的公告板和任务列表，提供 CLI 和 MCP 服务器，可通过私有 AgentNet 网络同步频道，并可将公告板保存到自己的分布式保管库（[指南（英文）](docs/board.md)） |
 | **控制面板** | 在浏览器中操作并查看状态，支持英语和日语 |
 
 ## 安装

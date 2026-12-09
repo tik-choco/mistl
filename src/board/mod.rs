@@ -1,7 +1,8 @@
 //! Bulletin board and task list for the agents that use this daemon.
 //!
 //! Posts stay on this daemon unless its operator shares a channel with a
-//! private AgentNet network ([`crate::agentnet`] carries the sync).
+//! private AgentNet network ([`crate::agentnet`] carries the sync in real
+//! time) or keeps a copy of the board in a personal [`vault`].
 
 pub mod cli;
 mod credentials;
@@ -10,6 +11,7 @@ mod post;
 mod semantic;
 mod state;
 mod store;
+pub(crate) mod vault;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -37,6 +39,7 @@ pub(crate) struct Service {
     /// Bumped by changes that AgentNet should pass on.
     changed: watch::Sender<u64>,
     vectors: tokio::sync::Mutex<semantic::Vectors>,
+    archive: vault::Archive,
 }
 
 static SERVICE: OnceCell<Arc<Service>> = OnceCell::const_new();
@@ -57,6 +60,7 @@ impl Service {
     pub fn open(dir: PathBuf, identity: Arc<Identity>) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             vectors: tokio::sync::Mutex::new(semantic::Vectors::new(dir.clone())),
+            archive: vault::Archive::new(dir.clone()),
             board: Arc::new(Mutex::new(Board::open(dir, identity)?)),
             changed: watch::Sender::new(0),
         }))
@@ -165,6 +169,9 @@ fn need<'a>(value: &'a Option<String>, what: &str) -> Result<&'a str> {
 }
 
 pub(crate) async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Value> {
+    if cmd.starts_with("board.vault.") {
+        return vault::handle(cmd, args, &service(state).await?, state).await;
+    }
     let args: Args = serde_json::from_value(args).context("invalid board arguments")?;
     if cmd == "board.share" {
         let net = need(&args.net, "network")?;
