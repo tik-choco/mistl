@@ -135,3 +135,24 @@ IPC/dashboard bridge:
 - `key.pair.start` `{ttl?, timeout?}` → `{code, formatted_code, room, expires_at}`
 - `key.pair.status` `{}` → `{status, code?, leaf?, app?, delegation?, expires_at?}`
 - `key.pair.cancel` `{}` → `{cancelled: bool}`
+
+### Signing files (tc-sign)
+
+mistl has no `sign` command. File signatures use
+[tc-sign](https://github.com/tik-choco/tc-sign), a separate CLI that writes and
+verifies detached `.tcsig` files. Web apps use the
+[mistsign](https://github.com/tik-choco-lab/mistsign) library for the same
+format. tc-sign keeps its own key. To make its signatures belong to this mistl
+identity, delegate to that key with the manual transfer path:
+
+```sh
+tc-sign key generate
+mistl key delegate --leaf "$(tc-sign key did)" > link.json
+tc-sign key link link.json
+tc-sign report.pdf                                    # writes report.pdf.tcsig
+tc-sign verify --expect <did from mistl key did> report.pdf
+```
+
+Signatures made after `key link` carry the delegation. A verifier that expects
+this identity's DID accepts them while the delegation is valid. Reissue the
+delegation before it expires (default 60 days).

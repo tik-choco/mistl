@@ -32,7 +32,7 @@ MISTL を使う上位のアプリケーションが担う（[責務の範囲](do
 
 |  |  |
 | --- | --- |
-| **アイデンティティ** | `did:key` Ed25519 鍵と tc-chat / tc-storage 共通のプロフィール。ブラウザアプリ向けのルート → リーフ委任にも対応 |
+| **アイデンティティ** | `did:key` Ed25519 鍵と tc-chat / tc-storage 共通のプロフィール。ブラウザアプリ向けのルート → リーフ委任と、[tc-sign](docs/identity.md#signing-files-tc-sign) によるファイル署名にも対応 |
 | **ストレージ** | コンテンツアドレス指定ストレージ（CIDv1、1 MiB チャンク）。[tc-storage](https://github.com/tik-choco/tc-storage) と互換 |
 | **画面共有** | 自分の画面や [tc-chat](https://github.com/tik-choco/tc-chat) の共有映像を、VRChat の動画プレイヤー向けに RTSP で配信 |
 | **チャットリレー** | tc-chat のルームに常駐し、後から参加したピアへ署名付きの履歴を再送 |

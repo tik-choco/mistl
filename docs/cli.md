@@ -37,6 +37,7 @@ $ mistl key list
 # be recognized as the same person as this mistl-held root identity
 $ mistl key delegate --leaf did:key:z6Mk...   # manual transfer: prints a DelegationV1 JSON to paste into the app
 $ mistl key delegations                       # list delegations issued so far
+$ mistl key delegate --leaf "$(tc-sign key did)" > link.json  # sign files as this identity with tc-sign (identity.md)
 $ mistl key pair                              # no-copy-paste: prints a pairing code, waits for the app to claim it
 
 $ mistl profile set display_name "yourname"

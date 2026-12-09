@@ -29,7 +29,7 @@ MISTL 是基础设施：通过 CLI、本地 API 和 P2P 协议提供通用功能
 
 |  |  |
 | --- | --- |
-| **身份** | `did:key` Ed25519 密钥，与 tc-chat / tc-storage 共享的个人资料，以及供浏览器应用使用的根密钥 → 叶密钥委托 |
+| **身份** | `did:key` Ed25519 密钥，与 tc-chat / tc-storage 共享的个人资料，以及供浏览器应用使用的根密钥 → 叶密钥委托和 [tc-sign](docs/identity.md#signing-files-tc-sign) 文件签名 |
 | **存储** | 内容寻址存储（CIDv1，1 MiB 分块），兼容 [tc-storage](https://github.com/tik-choco/tc-storage) |
 | **屏幕共享** | 将你的屏幕或 [tc-chat](https://github.com/tik-choco/tc-chat) 中的共享内容作为 RTSP 提供给 VRChat 视频播放器 |
 | **聊天中继** | 持续驻留 tc-chat 房间，向后加入的用户重放带签名的历史记录 |

@@ -36,7 +36,7 @@ each feature.
 
 |  |  |
 | --- | --- |
-| **Identity** | `did:key` Ed25519 keys and a profile shared with tc-chat / tc-storage, plus root → leaf delegation for browser apps |
+| **Identity** | `did:key` Ed25519 keys and a profile shared with tc-chat / tc-storage, plus root → leaf delegation for browser apps and [tc-sign](docs/identity.md#signing-files-tc-sign) file signatures |
 | **Storage** | Content-addressed store (CIDv1, 1 MiB chunks), compatible with [tc-storage](https://github.com/tik-choco/tc-storage) |
 | **Screen share** | Serve your screen, or a [tc-chat](https://github.com/tik-choco/tc-chat) share, as RTSP for the VRChat video player |
 | **Chat relay** | Stays in tc-chat rooms and replays signed history to late joiners |
