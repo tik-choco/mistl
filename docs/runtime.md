@@ -79,9 +79,19 @@ connections, so peers drop the old session at once and accept the new one.
 After a crash or `kill -9` peers keep the old session until their liveness
 checks give up (about 5–10 seconds). Direct messages are sent once and not
 retried: one sent into that stale session is lost even though the sender shows
-it as sent, not delivered. Traffic toward the restarted node can also lag up to
-about 8 seconds after it reconnects (the mistlib reorder buffer's gap timeout).
-`just test-node-reuse-e2e` measures both with two isolated daemons.
+it as sent, not delivered. With mistlib `17cdb6a` a peer restarts its
+numbering toward the restarted node, so traffic toward it no longer waits for
+the reorder buffer's gap timeout (about 8 seconds before). After a clean stop,
+traffic from the restarted node to a peer that stayed up can instead take
+several seconds, in some runs up to about 30, before it gets through.
+`just test-node-reuse-e2e` measures these with two isolated daemons.
+
+The daemon handles a restarted app the same way: requests from a peer that
+comes back under the same node ID are answered again. Block transfers to such
+a peer can still fail: a browser or CLI vault client (MistVault) that keeps its
+node ID between runs gets its escrow requests answered on the second run, but
+its block fetches or saves time out. Until that is fixed, vault clients use a
+new node ID for each run, as tc-books and tc-presenter do.
 
 New instances and legacy instances without a saved choice initially start OFF.
 Select ON once to permit external connections. A corrupt/unreadable state starts

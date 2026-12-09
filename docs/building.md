@@ -25,7 +25,8 @@ $ just release                # fetches mistlib on first build, then cargo build
 ```
 
 `MISTLIB_REPO`/`MISTLIB_REF` in `.env` select the source: the public
-[mistlib](https://github.com/tik-choco-lab/mistlib) (`main`, the default) or
+[mistlib](https://github.com/tik-choco-lab/mistlib) at a pinned commit (the
+default; `.env.example` and the release workflow carry the same commit) or
 the private `mistlib-dev` (`develop`) for unreleased upstream commits — the
 example file carries both, one commented out. Changing them re-points the
 existing `.mistlib-src/` clone on the next fetch, so there is no need to delete
