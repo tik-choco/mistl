@@ -929,6 +929,7 @@ pub(super) mod tests {
             vec!["key", "export"],
             vec!["key", "delegate"],
             vec!["key", "pair"],
+            vec!["key", "link-mistsign"],
             vec!["sign", "file"],
             vec!["profile", "set", "bio", "text"],
             vec!["authz", "mode", "ai", "open"],

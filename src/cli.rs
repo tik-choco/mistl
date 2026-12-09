@@ -199,32 +199,29 @@ pub enum Command {
         #[command(subcommand)]
         action: KeyAction,
     },
-    /// Sign a file with this identity: writes a detached tc-sign `.tcsig` v1
-    /// signature that tc-sign and mistsign can verify
+    /// Sign a file with mistsign, as this identity (writes FILE.tcsig)
+    ///
+    /// Runs `mistsign sign ARGS...`: mistl does not sign files itself.
+    /// mistsign is a separate CLI (install: `go install
+    /// github.com/tik-choco/tc-sign/cmd/mistsign@latest`). Run `mistsign key
+    /// generate` and `mistl key link-mistsign` once so its signatures carry a
+    /// delegation from this identity. Options: see `mistsign help`.
     Sign {
-        /// Output file (default: <FILE>.tcsig). An existing file is never overwritten
-        #[arg(short = 'o', long)]
-        output: Option<std::path::PathBuf>,
-        /// Free text stored in the signature
-        #[arg(long)]
-        comment: Option<String>,
-        /// File to sign
-        file: std::path::PathBuf,
+        /// Arguments passed to `mistsign sign` (options, then the file)
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
     },
-    /// Verify a tc-sign `.tcsig` signature offline (exit 0 valid, 2 invalid,
-    /// 1 error). Timestamps, revocations and signer lists need tc-sign
+    /// Verify a `.tcsig` file signature with mistsign (offline)
+    ///
+    /// Runs `mistsign verify ARGS...`. Exit 0 valid, 2 invalid, 1 error.
+    /// `--expect <DID from mistl key did>` requires the signer to be this
+    /// identity (directly or through a delegation). Options: see `mistsign
+    /// help`.
     Verify {
-        /// Signature file (default: <INPUT>.tcsig)
-        #[arg(long)]
-        sig: Option<std::path::PathBuf>,
-        /// DID that must have signed: the signer or the delegated key
-        #[arg(long)]
-        expect: Option<String>,
-        /// Print the result as JSON
-        #[arg(long)]
-        json: bool,
-        /// The signed file, or its .tcsig signature
-        input: std::path::PathBuf,
+        /// Arguments passed to `mistsign verify` (options, then the file or
+        /// its signature)
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
     },
     /// Content storage
     Store {
@@ -558,6 +555,19 @@ pub enum KeyAction {
     /// List delegations this identity has issued as root (most recent
     /// last), including expired ones
     Delegations,
+    /// Let mistsign sign files as this identity (`mistl sign`)
+    ///
+    /// Reads `mistsign key did`, issues a delegation to that key (as `key
+    /// delegate`) and installs it with `mistsign key link`. Signatures made
+    /// afterwards verify as this DID. Re-run before the delegation expires.
+    LinkMistsign {
+        /// Delegation lifetime (same format as `key delegate --ttl`)
+        #[arg(long, default_value = "60d")]
+        ttl: String,
+        /// mistsign key store directory (passed to mistsign as --keystore)
+        #[arg(long)]
+        keystore: Option<std::path::PathBuf>,
+    },
     /// Pair with a browser app over a short-lived mistlib room ("経路A"
     /// from did-delegation.md): prints a one-time code to read aloud/type
     /// into the browser, then waits for it to be claimed and a delegation
@@ -1951,17 +1961,8 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 client_call("profile.set", json!({ "field": field, "value": value }))
             }
         },
-        Command::Sign {
-            output,
-            comment,
-            file,
-        } => sign_file_cli(&file, output, comment),
-        Command::Verify {
-            sig,
-            expect,
-            json,
-            input,
-        } => verify_file_cli(&input, sig, expect, json),
+        Command::Sign { args } => crate::mistsign::sign(&args),
+        Command::Verify { args } => crate::mistsign::run("verify", &args),
         Command::Key { action } => match action {
             KeyAction::Generate => client_call("key.generate", json!({})),
             KeyAction::List => client_call("key.list", json!({})),
@@ -1980,6 +1981,9 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 let response = request("key.delegations", json!({}))?;
                 println!("{}", render_delegations(&response));
                 Ok(())
+            }
+            KeyAction::LinkMistsign { ttl, keystore } => {
+                crate::mistsign::link(&ttl, keystore.as_deref())
             }
             KeyAction::Pair { ttl, timeout } => key_pair(ttl, timeout),
         },
@@ -3794,122 +3798,6 @@ fn request_or_start(cmd: &str, args: Value) -> Result<Value> {
 }
 
 /// Send one request to the daemon and pretty-print the JSON response.
-fn sign_file_cli(
-    file: &std::path::Path,
-    output: Option<std::path::PathBuf>,
-    comment: Option<String>,
-) -> Result<()> {
-    let meta = std::fs::metadata(file).with_context(|| format!("read {}", file.display()))?;
-    if !meta.is_file() {
-        bail!("{} is not a regular file", file.display());
-    }
-    let name = file
-        .file_name()
-        .and_then(|n| n.to_str())
-        .context("file name is not valid UTF-8")?
-        .to_string();
-    let output = output.unwrap_or_else(|| {
-        let mut path = file.as_os_str().to_owned();
-        path.push(".tcsig");
-        path.into()
-    });
-    if output.exists() {
-        bail!("{} already exists; remove it or pass -o", output.display());
-    }
-    let mut reader =
-        std::fs::File::open(file).with_context(|| format!("open {}", file.display()))?;
-    let (size, sha256) = crate::filesig::hash_reader(&mut reader)?;
-    let mut args = json!({ "name": name, "size": size, "sha256": sha256 });
-    if let Some(comment) = comment {
-        args["comment"] = json!(comment);
-    }
-    let doc = request("key.sign_file", args)?;
-    let mut out = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&output)
-        .with_context(|| format!("create {}", output.display()))?;
-    std::io::Write::write_all(&mut out, crate::filesig::pretty(&doc).as_bytes())?;
-    eprintln!(
-        "signed {} as {}",
-        file.display(),
-        doc["fromId"].as_str().unwrap_or("")
-    );
-    println!("{}", output.display());
-    Ok(())
-}
-
-fn verify_file_cli(
-    input: &std::path::Path,
-    sig: Option<std::path::PathBuf>,
-    expect: Option<String>,
-    json_out: bool,
-) -> Result<()> {
-    let (target, sig_path) = verify_paths(input, sig);
-    let signature = {
-        let file = std::fs::File::open(&sig_path)
-            .with_context(|| format!("open {}", sig_path.display()))?;
-        let mut buf = Vec::new();
-        let mut limited = std::io::Read::take(file, crate::filesig::MAX_SIGNATURE_SIZE as u64 + 1);
-        std::io::Read::read_to_end(&mut limited, &mut buf)?;
-        buf
-    };
-    let mut content =
-        std::fs::File::open(&target).with_context(|| format!("open {}", target.display()))?;
-    let name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let outcome = crate::filesig::verify(
-        &signature,
-        &mut content,
-        &name,
-        &crate::filesig::VerifyOptions { expect },
-        chrono::Utc::now().timestamp_millis(),
-    );
-    if json_out {
-        let body = match &outcome {
-            crate::filesig::Outcome::Valid { result, .. }
-            | crate::filesig::Outcome::Invalid { result } => result.clone(),
-            crate::filesig::Outcome::Error { diagnostic } => {
-                json!({ "valid": false, "status": outcome.status(), "error": diagnostic })
-            }
-        };
-        println!("{}", serde_json::to_string_pretty(&body)?);
-    } else {
-        print!("{}", crate::filesig::render(&outcome));
-    }
-    let code = outcome.exit_code();
-    if code != 0 {
-        std::process::exit(code);
-    }
-    Ok(())
-}
-
-/// `verify INPUT`: a `.tcsig` input names its signed file by dropping the
-/// suffix; otherwise the signature is `--sig` or `<INPUT>.tcsig`.
-fn verify_paths(
-    input: &std::path::Path,
-    sig: Option<std::path::PathBuf>,
-) -> (std::path::PathBuf, std::path::PathBuf) {
-    let text = input.to_string_lossy();
-    let stem_len = text.len().saturating_sub(6);
-    if sig.is_none() && stem_len > 0 && text.as_bytes()[stem_len..].eq_ignore_ascii_case(b".tcsig")
-    {
-        // The suffix is ASCII, so `stem_len` is a char boundary.
-        return (
-            std::path::PathBuf::from(&text[..stem_len]),
-            input.to_path_buf(),
-        );
-    }
-    let sig = sig.unwrap_or_else(|| {
-        let mut path = input.as_os_str().to_owned();
-        path.push(".tcsig");
-        path.into()
-    });
-    (input.to_path_buf(), sig)
-}
-
 fn client_call(cmd: &str, args: Value) -> Result<()> {
     let response = request(cmd, args)?;
     println!("{}", serde_json::to_string_pretty(&response)?);

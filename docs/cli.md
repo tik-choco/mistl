@@ -38,10 +38,12 @@ $ mistl key list
 $ mistl key delegate --leaf did:key:z6Mk...   # manual transfer: prints a DelegationV1 JSON to paste into the app
 $ mistl key delegations                       # list delegations issued so far
 
-# File signatures (tc-sign .tcsig v1; see identity.md#signing-files)
-$ mistl sign ./report.pdf                     # writes report.pdf.tcsig, signed by this identity
-$ mistl sign --comment "v2 final" -o out.tcsig ./report.pdf
-$ mistl verify --expect did:key:z6Mk... ./report.pdf  # exit 0 valid, 2 invalid, 1 error; --json for details
+# File signatures: run by mistsign, a separate CLI (see identity.md#signing-files-mistsign)
+$ go install github.com/tik-choco/tc-sign/cmd/mistsign@latest
+$ mistsign key generate                       # once: mistsign's own key
+$ mistl key link-mistsign                     # once (and before it expires): delegate this identity to it
+$ mistl sign ./report.pdf                     # = mistsign sign; writes report.pdf.tcsig
+$ mistl verify --expect did:key:z6Mk... ./report.pdf  # = mistsign verify; exit 0 valid, 2 invalid, 1 error
 $ mistl key pair                              # no-copy-paste: prints a pairing code, waits for the app to claim it
 
 $ mistl profile set display_name "yourname"

@@ -135,37 +135,51 @@ IPC/dashboard bridge:
 - `key.pair.start` `{ttl?, timeout?}` → `{code, formatted_code, room, expires_at}`
 - `key.pair.status` `{}` → `{status, code?, leaf?, app?, delegation?, expires_at?}`
 - `key.pair.cancel` `{}` → `{cancelled: bool}`
-- `key.sign_file` `{name, size, sha256, comment?}` → signed `.tcsig` v1 document (see below)
 
-### Signing files
+### Signing files (mistsign)
 
-`mistl sign <file>` writes a detached signature, `<file>.tcsig`, signed by this
-identity. The format is tc-sign's `.tcsig` v1, so
-[tc-sign](https://github.com/tik-choco/tc-sign) and the
+File signatures are made by **mistsign**, a separate CLI (formerly tc-sign,
+source: [tik-choco/tc-sign](https://github.com/tik-choco/tc-sign)). mistl does
+not sign files itself: `mistl sign` and `mistl verify` run `mistsign sign` and
+`mistsign verify` with the same arguments. mistsign keeps its own key, and this
+identity delegates to it with the root → leaf delegation above, so its
+signatures verify as this DID. The format is the detached `.tcsig` v1
+(`type: "tc-sign:signature"`), unchanged by the rename: tc-sign, mistsign and the
 [mistsign](https://github.com/tik-choco-lab/mistsign) library for web apps
-verify it too. Signing works with external connections OFF. The daemon signs
-only this document type, describing a file the CLI hashed.
+verify each other's signatures.
+
+Install (Go 1.26 or later, [go.dev/dl](https://go.dev/dl/)), then put
+`$(go env GOPATH)/bin` on PATH:
 
 ```sh
-mistl sign ./report.pdf                        # report.pdf.tcsig; never overwrites
+go install github.com/tik-choco/tc-sign/cmd/mistsign@latest
+```
+
+mistl looks for `mistsign`, then the old name `tc-sign`, on PATH;
+`MISTL_MISTSIGN=/path/to/mistsign` overrides the lookup. Without it,
+`mistl sign` / `mistl verify` print these install steps and exit 1.
+
+Set up once, then sign and verify:
+
+```sh
+mistsign key generate                  # mistsign's own key (keychain or password)
+mistl key link-mistsign                # this identity delegates to it (default 60d)
+mistl sign ./report.pdf                # report.pdf.tcsig; never overwrites
 mistl sign --comment "v2 final" -o out.tcsig ./report.pdf
-mistl verify --expect <did from mistl key did> ./report.pdf
-mistl verify ./report.pdf.tcsig --json
+mistl verify --expect <did from mistl key did> ./report.pdf   # 0 valid, 2 invalid, 1 error
+mistsign inspect ./report.pdf.tcsig    # show the signature without the file
 ```
 
-`mistl verify` runs offline and does not need the daemon. It checks the
-signature, the file's size and SHA-256, a `signedAt` no more than 5 minutes in
-the future, and an attached delegation, which attributes the signature to its
-root. `--expect <DID>` must match the attributed signer or the signing key;
-without it, a valid signature is reported with an unconfirmed signer. Exit
-codes are 0 (valid), 2 (invalid) and 1 (could not verify). `signedAt` is
-declared by the signer.
+`mistl key link-mistsign` reads `mistsign key did`, issues a delegation to that
+key (it appears in `mistl key delegations`) and installs it with `mistsign key
+link -`. `--ttl` sets its lifetime and `--keystore` selects another mistsign key
+store. Re-run it before the delegation expires; signatures made after that
+point carry the new one. `mistl sign` prints a hint when the mistsign key has
+no delegation yet. Signing and verifying work with external connections OFF.
+Only `key link-mistsign` needs the mistl daemon.
 
-RFC 3161 timestamps, revocation documents and allowed-signer lists are not
-implemented in mistl; use tc-sign for those. To sign with a tc-sign key that
-belongs to this identity, delegate to it:
-
-```sh
-mistl key delegate --leaf "$(tc-sign key did)" > link.json
-tc-sign key link link.json
-```
+Everything else, such as RFC 3161 timestamps, revocation (`mistsign key
+revoke`), allowed-signer lists, and signature requests and agreements
+(`mistsign request` / `accept`), is mistsign's. See `mistsign help` and its
+README. Delegating by hand is the same as
+`mistl key delegate --leaf "$(mistsign key did)" | mistsign key link -`.

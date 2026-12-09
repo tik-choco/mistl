@@ -29,7 +29,7 @@ MISTL 是基础设施：通过 CLI、本地 API 和 P2P 协议提供通用功能
 
 |  |  |
 | --- | --- |
-| **身份** | `did:key` Ed25519 密钥，与 tc-chat / tc-storage 共享的个人资料，以及供浏览器应用使用的根密钥 → 叶密钥委托和兼容 tc-sign 的文件签名（`mistl sign`，[详情](docs/identity.md#signing-files)） |
+| **身份** | `did:key` Ed25519 密钥，与 tc-chat / tc-storage 共享的个人资料，以及供浏览器应用和 [mistsign](https://github.com/tik-choco/tc-sign) 文件签名使用的根密钥 → 叶密钥委托（`mistl sign`，[详情](docs/identity.md#signing-files-mistsign)） |
 | **存储** | 内容寻址存储（CIDv1，1 MiB 分块），兼容 [tc-storage](https://github.com/tik-choco/tc-storage) |
 | **屏幕共享** | 将你的屏幕或 [tc-chat](https://github.com/tik-choco/tc-chat) 中的共享内容作为 RTSP 提供给 VRChat 视频播放器 |
 | **聊天中继** | 持续驻留 tc-chat 房间，向后加入的用户重放带签名的历史记录 |
@@ -67,7 +67,7 @@ MISTL 是基础设施：通过 CLI、本地 API 和 P2P 协议提供通用功能
 ```console
 $ mistl status                          # daemon, stream and AI at a glance
 $ mistl store put ./file.bin            # -> CID
-$ mistl sign ./report.pdf               # -> report.pdf.tcsig（用 mistl verify ./report.pdf 验证）
+$ mistl sign ./report.pdf               # -> report.pdf.tcsig（由 mistsign 签名；首次先运行 mistl key link-mistsign）
 $ mistl stream relay --room <room>      # paste the rtspt:// URL into VRChat's AVPro player
 $ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
 $ mistl ai serve start                  # OpenAI-compatible API on http://127.0.0.1:6478/v1
@@ -86,7 +86,7 @@ $ mistl agent                           # terminal AI agent
 | [隧道邀请链接](docs/tunnel-invite.md) | 用一个链接共享服务、加入、重新连接，以及供其他应用使用（英文） |
 | [配置](docs/configuration.md) | `config.toml` 配置键和数据存放位置 |
 | [AI 配置](docs/ai-config.md) | 提供商、房间和本地 API |
-| [身份](docs/identity.md) | 个人资料文档和 DID 委托 |
+| [身份](docs/identity.md) | 个人资料文档、DID 委托，以及[使用 mistsign 的文件签名](docs/identity.md#signing-files-mistsign)（安装、签名、验证） |
 | [架构](docs/architecture.md) | 模块、互操作、机器人投递、已知限制 |
 | [运行环境](docs/runtime.md) | dev 和稳定版实例、连接控制 |
 | [从源码构建](docs/building.md) | 环境要求、构建、发布 |

@@ -36,7 +36,7 @@ each feature.
 
 |  |  |
 | --- | --- |
-| **Identity** | `did:key` Ed25519 keys and a profile shared with tc-chat / tc-storage, plus root → leaf delegation for browser apps and file signatures compatible with tc-sign (`mistl sign`, [details](docs/identity.md#signing-files)) |
+| **Identity** | `did:key` Ed25519 keys and a profile shared with tc-chat / tc-storage, plus root → leaf delegation for browser apps and for [mistsign](https://github.com/tik-choco/tc-sign) file signatures (`mistl sign`, [details](docs/identity.md#signing-files-mistsign)) |
 | **Storage** | Content-addressed store (CIDv1, 1 MiB chunks), compatible with [tc-storage](https://github.com/tik-choco/tc-storage) |
 | **Screen share** | Serve your screen, or a [tc-chat](https://github.com/tik-choco/tc-chat) share, as RTSP for the VRChat video player |
 | **Chat relay** | Stays in tc-chat rooms and replays signed history to late joiners |
@@ -80,7 +80,7 @@ The same things from the CLI:
 ```console
 $ mistl status                          # daemon, stream and AI at a glance
 $ mistl store put ./file.bin            # -> CID (also works with connections off)
-$ mistl sign ./report.pdf               # -> report.pdf.tcsig; check with mistl verify ./report.pdf
+$ mistl sign ./report.pdf               # -> report.pdf.tcsig via mistsign (set up: mistl key link-mistsign)
 $ mistl store put-file ./secret.pdf <passphrase>  # encrypted local copy; sharing it needs connections on
 $ mistl stream relay --room <room>      # paste the rtspt:// URL into VRChat's AVPro player
 $ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
@@ -111,7 +111,7 @@ retry, or discard them. Saved requests wait for your choice.
 | [Tunnel node graph](docs/tunnel-graph.md) | Dashboard links, port forwards, proposal rules |
 | [Configuration](docs/configuration.md) | `config.toml` keys and where data lives |
 | [AI configuration](docs/ai-config.md) | Providers, rooms and the local API |
-| [Identity](docs/identity.md) | Profile document and DID delegation |
+| [Identity](docs/identity.md) | Profile document, DID delegation, and [file signatures with mistsign](docs/identity.md#signing-files-mistsign) (install, sign, verify) |
 | [Authorization](docs/authorization.md) | Allow/deny peers, API tokens, usage limits, capabilities |
 | [Service API](docs/service-api.md) | HTTP integration for membership, billing, grants, and usage events |
 | [Architecture](docs/architecture.md) | Modules, interop, bot delivery, known limitations |
