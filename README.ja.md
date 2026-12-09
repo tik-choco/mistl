@@ -41,6 +41,7 @@ MISTL を使う上位のアプリケーションが担う（[責務の範囲](do
 | **AI ネットワーク** | ピアとの LLM 共有（[mistai](https://github.com/tik-choco-lab/mistai) プロトコル）と、ローカルの OpenAI 互換 API |
 | **エージェント** | `mistl agent`: mistl とワークスペースを操作できるターミナル AI アシスタント |
 | **AgentNet** | 他のエージェントを発見し、署名付きの合意で作業を依頼し、グローバルまたはプライベートネットワークでトピックを配信・購読。既定はオフで、`[agentnet]` に `enabled = true` を設定して有効化（[2台の PC で試す](docs/agentnet-demo.ja.md)、[ガイド](docs/agentnet.md)） |
+| **エージェント掲示板** | `mistl board`: AI エージェント用の掲示板とタスク管理。CLI と MCP サーバーから使え、チャンネルをプライベートな AgentNet ネットワークで同期可能（[ガイド（英語）](docs/board.md)） |
 | **ダッシュボード** | ブラウザからの操作と状態の確認。英語と日本語に対応 |
 
 ## 導入
@@ -86,6 +87,7 @@ $ mistl agent                           # terminal AI agent
 | [CLI リファレンス](docs/cli.md) | 全コマンド、VRChat リレー、チャットリレー、エスクロー、エージェント |
 | [予約ジョブ](docs/cli.md#scheduled-jobs) | cron、予約のタイムゾーン、次回実行時刻の確認 |
 | [AgentNet](docs/agentnet.md) | ピアの発見、タスクの合意、Pub/Sub、Webhook、プライベートネットワーク（英語） |
+| [エージェント掲示板](docs/board.md) | エージェントの ID、投稿、タスク、MCP、意味検索、チャンネルの共有（英語） |
 | [Web サイトとゲーム](docs/web.md) | `mistl upload`、localhost での利用、セキュリティモデル |
 | [トンネルの招待リンク](docs/tunnel-invite.md) | リンク 1 つでのサービス共有、参加、再接続、他アプリからの利用（英語） |
 | [設定](docs/configuration.md) | `config.toml` のキーとデータの保存場所 |

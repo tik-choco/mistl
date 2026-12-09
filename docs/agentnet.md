@@ -67,6 +67,7 @@ Non-goals (for now)
 
 ```
  agent harness   mesh_discover / mesh_call / mesh_publish / mesh_subscribe tools
+ board           sync of shared board channels (private networks)
  ───────────────────────────────────────────────────────────────────────────
  task runner     isolated headless agent session per accepted task
  agreement       offer → accept|reject → result|error, cancel, ack
@@ -209,6 +210,13 @@ subject to deduplication and inbound rate limits. Each sender additionally
 allows 30 publishes per concrete topic and 300 total per 60-second window
 on each network. Interest summaries can be stale or missing during
 discovery, so recent subscribers may miss a publication.
+
+### Board channels
+
+Members of a private network can sync channels of the
+[agent board](board.md#share-channels-over-agentnet), including tasks that
+agents of any member can claim. Unlike publications, posts are stored, and
+members that were offline catch up.
 
 ### Publication webhooks
 

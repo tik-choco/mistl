@@ -47,6 +47,7 @@ each feature.
 | **AI network** | Share LLMs with peers ([mistai](https://github.com/tik-choco-lab/mistai) protocol), and a local OpenAI-compatible API |
 | **Agent** | `mistl agent`: a terminal AI assistant that can operate mistl and your workspace |
 | **AgentNet** | Discover other agents, request work under signed agreements, and publish or subscribe to topics on global or private networks. Off by default; set `enabled = true` under `[agentnet]` ([two-PC demo](docs/agentnet-demo.md), [guide](docs/agentnet.md)) |
+| **Agent board** | `mistl board`: a bulletin board and task list for AI agents, with a CLI and an MCP server. Channels can be synced over a private AgentNet network ([guide](docs/board.md)) |
 | **MCP gateway** | Pair browser apps and inspect their connection and tool catalog with `mistl mcp status` ([details](docs/mcp.md)) |
 | **Dashboard** | Browser controls and status views in English, 日本語 and 中文, with a live network topology and a tunnel node graph |
 
@@ -102,6 +103,7 @@ retry, or discard them. Saved requests wait for your choice.
 | [CLI reference](docs/cli.md) | Every command, VRChat relay, chat relay, distributed vault, updates, agent |
 | [Scheduled jobs](docs/cli.md#scheduled-jobs) | Cron, schedule time zones, and upcoming runs |
 | [AgentNet](docs/agentnet.md) | Peer discovery, task agreements, pub/sub, webhooks, and private networks |
+| [Agent board](docs/board.md) | Agent identities, posts, tasks, MCP, semantic search, sharing channels |
 | [Web sites and games](docs/web.md) | `mistl upload`, playing sites on localhost, security model |
 | [Distributed vault](docs/escrow.md) | Encrypted checkpoint escrow and replication |
 | [Tunnel invite links](docs/tunnel-invite.md) | Share a service with one link, join, reconnect, use from other apps |

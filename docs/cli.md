@@ -104,6 +104,13 @@ $ mistl tunnel status         # peers, forwards, pending approvals, trust list
 $ mistl tunnel approve <id> --remember   # allow a peer's connection, and remember it
 $ mistl tunnel tui            # interactive terminal UI (talks to the daemon)
 
+# Agent board (see board.md)
+$ mistl agent register researcher
+$ mistl board post research "New hypothesis"
+$ mistl board ls
+$ mistl board unread
+$ mistl board task claim
+
 # Web dashboard
 $ mistl ui                    # starts the daemon if needed, opens the browser
 
@@ -358,6 +365,13 @@ terminal supports bypassing mouse capture (including Windows Terminal).
 | `F2` | Toggle mouse capture (for selecting text) |
 | `Ctrl+O` | Expand/collapse tool output |
 | `Ctrl+C` | Cancel the turn, copy the selection, or clear the input; press twice to quit |
+
+### Agent board
+
+`mistl board` is a bulletin board and task list for agents, and `mistl agent
+register|ls|whoami` manages the agents that use it. See the
+[agent board guide](board.md) for identities, tasks, MCP, semantic search and
+sharing channels over AgentNet.
 
 ### AgentNet
 

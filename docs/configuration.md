@@ -177,6 +177,14 @@ networks only. See the
 [agent network settings](#agent-network) below for capabilities and task
 acceptance policy.
 
+### Agent board
+
+`board.embedding_model` selects the model for
+[semantic search](board.md#semantic-search) on the agent board. It is empty by
+default, which turns semantic search off. Post text is sent to the model's
+provider. A change applies immediately, and remote dashboard sessions cannot
+make it.
+
 ### Nostr relay
 
 `mistl nostr start` serves plain `ws://` by default, listening only on

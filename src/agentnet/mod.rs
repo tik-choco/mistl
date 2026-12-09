@@ -1,6 +1,7 @@
 //! Signed agent discovery, publications and task agreements.
 
 mod agreement;
+mod board;
 mod call;
 mod card;
 mod exec;
@@ -22,7 +23,7 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant as StdInstant};
 
 use anyhow::{Result, ensure};
@@ -53,7 +54,7 @@ pub(crate) use card::MAX_INPUT;
 pub(crate) use exec::Execution;
 pub(crate) use policy::{DEFAULT_TIMEOUT_SECS, MAX_TIMEOUT_SECS};
 pub(crate) use pubsub::{MAX_WAIT_SECS, Publication, valid_subscription, valid_topic};
-pub(crate) use service::{handle, spawn_background, valid_net};
+pub(crate) use service::{board_task, handle, has_private_network, spawn_background, valid_net};
 
 pub(crate) const GLOBAL: &str = "global";
 const GLOBAL_ROOM: &str = "mistl-agentnet-global-v1";
@@ -70,6 +71,7 @@ struct Engine {
     private: Option<PrivateNetwork>,
     journal: Option<Arc<journal::Journal>>,
     hooks: Option<Arc<hooks::Hooks>>,
+    board: OnceLock<board::Link>,
     processing: Mutex<()>,
     stopped: CancellationToken,
     inbox: Mutex<Inbox>,
@@ -111,6 +113,7 @@ impl Engine {
             private,
             journal,
             hooks,
+            board: OnceLock::new(),
             processing: Mutex::new(()),
             stopped: CancellationToken::new(),
             inbox: Mutex::new(Inbox::new(StdInstant::now())),
@@ -550,6 +553,11 @@ impl Engine {
                     && pubsub::valid_topic(&publication.topic)
                 {
                     self.deliver(&publication, envelope.from, now);
+                }
+            }
+            Op::Board => {
+                if let Some(board) = self.board.get() {
+                    board.receive(envelope.from, envelope.body);
                 }
             }
             // Agreements are between a specific caller and provider.

@@ -2,6 +2,7 @@ mod agent;
 mod agentnet;
 mod ai;
 mod authz;
+mod board;
 mod bot;
 mod chat_relay;
 mod child_process;

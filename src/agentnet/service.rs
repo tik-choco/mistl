@@ -101,7 +101,7 @@ fn start_engine(
     journal: Arc<Journal>,
     hooks: Option<Arc<Hooks>>,
 ) -> Arc<Engine> {
-    Engine::start(
+    let engine = Engine::start(
         identity,
         config,
         Arc::new(MistTransport::new(room)),
@@ -109,7 +109,35 @@ fn start_engine(
         private,
         Some(journal),
         hooks,
-    )
+    );
+    if engine.private.is_some() {
+        let (state, engine) = (state.clone(), engine.clone());
+        tokio::spawn(async move {
+            match crate::board::service(&state).await {
+                Ok(board) => super::board::attach(&engine, board),
+                Err(error) => tracing::warn!(%error, "shared board channels are not synced"),
+            }
+        });
+    }
+    engine
+}
+
+pub(crate) async fn has_private_network(net: &str) -> Result<bool> {
+    Ok(store().await?.get(net).is_some())
+}
+
+/// Ask the daemon `owner` on `net` to change a task it created.
+pub(crate) async fn board_task(
+    state: &Arc<AppState>,
+    net: &str,
+    owner: &str,
+    who: &crate::board::Who,
+    request: crate::board::TaskRequest,
+) -> Result<Option<u64>> {
+    service(state, net)
+        .await?
+        .board_task(owner, who, request)
+        .await
 }
 
 fn validate_card(

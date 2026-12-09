@@ -537,6 +537,10 @@ fn read_timeout_secs(cmd: &str) -> u64 {
         "diag.ai" => crate::diag::AI_TIMEOUT_SECS + 15,
         "agentnet.call" => crate::agentnet::MAX_TIMEOUT_SECS + 15,
         "agentnet.poll" => crate::agentnet::MAX_WAIT_SECS + 15,
+        // Up to three answers from other daemons.
+        "board.task.claim" | "board.task.release" | "board.task.done" => 90,
+        // The first semantic search embeds every post.
+        "board.search" => 600,
         _ => 30,
     }
 }

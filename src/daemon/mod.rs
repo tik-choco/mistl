@@ -620,7 +620,8 @@ fn remote_config_denied(path: &str) -> bool {
     ];
     // Whole sections: update source/cadence, dashboard bind address, the
     // scheduler (its jobs are shell commands), and AgentNet (joining rooms,
-    // which peers may run agent tasks here, and where webhooks may post).
+    // which peers may run agent tasks here, and where webhooks may post), and
+    // the board (which provider receives post text).
     const DENIED_SECTIONS: &[&str] = &[
         "update.",
         "ui.",
@@ -628,6 +629,7 @@ fn remote_config_denied(path: &str) -> bool {
         "vm.",
         "web.",
         "agentnet.",
+        "board.",
     ];
     // Catch-all for future path / listen-address fields.
     let field = path.rsplit('.').next().unwrap_or(path);
@@ -646,6 +648,9 @@ fn authorize(caller: Caller, cmd: &str, args: &Value) -> Result<()> {
             Caller::Ipc | Caller::Http { remote: false } => Ok(()),
             _ => bail!("AgentNet overview requires a local dashboard session or local IPC"),
         };
+    }
+    if cmd.starts_with("board.") && caller != Caller::Ipc {
+        bail!("`{cmd}` is available only through the local mistl CLI");
     }
     if cmd.starts_with("mcp.") && caller == (Caller::Http { remote: true }) {
         bail!("`{cmd}` requires a local dashboard session or a Service API management token");
@@ -821,6 +826,8 @@ pub async fn dispatch_as(
             // The offline self-test is for this machine, not remote sessions.
             || (caller == (Caller::Http { remote: true }) && cmd == "stream.selftest.start"))
         && !cmd.starts_with("authz.")
+        // Stored locally; the parts that need peers or a model check again.
+        && !cmd.starts_with("board.")
         // Local VMs run offline; creating one may download its base image.
         && !(cmd.starts_with("vm.") && cmd != "vm.create")
         && !matches!(
@@ -1024,6 +1031,7 @@ pub async fn dispatch_as(
             Some("chat") => crate::chat_relay::handle(cmd, args, state).await,
             Some("escrow") => crate::escrow::handle(cmd, args, state).await,
             Some("authz") => crate::authz::handle(cmd, args, state).await,
+            Some("board") => crate::board::handle(cmd, args, state).await,
             Some("dm") => crate::dm::handle(cmd, args, state).await,
             Some("agentnet") => {
                 let mut args = args;
@@ -1296,6 +1304,31 @@ mod tests {
         }
         let opt_in = json!({"path": "agentnet.hook_allow_external", "value": true});
         assert!(authorize(REMOTE, "config.set", &opt_in).is_err());
+    }
+
+    #[tokio::test]
+    async fn board_is_ipc_only_and_works_offline() {
+        for cmd in ["board.ls", "board.post", "board.agent.register"] {
+            authorize(Caller::Ipc, cmd, &json!({})).unwrap();
+            for caller in [LOCAL, REMOTE, Caller::Internal] {
+                assert!(authorize(caller, cmd, &json!({})).is_err(), "{cmd}");
+            }
+        }
+        let model = json!({"path": "board.embedding_model", "value": "m"});
+        assert!(authorize(REMOTE, "config.set", &model).is_err());
+
+        let dir = std::env::temp_dir().join(format!("mistl-board-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = AppState::for_test();
+        Arc::get_mut(&mut state).unwrap().network = crate::network::NetworkControl::load(&dir);
+        assert!(!state.network.permitted());
+        // Rejected by the board's argument check, past the offline gate and
+        // before it opens any file.
+        let error = dispatch_as(Caller::Ipc, "board.ls", json!({"limit": "x"}), &state)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("board arguments"), "{error:#}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

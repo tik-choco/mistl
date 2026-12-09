@@ -29,6 +29,7 @@ pub(super) enum Op {
     Announce,
     Query,
     Publish,
+    Board,
     Offer,
     Accept,
     Reject,

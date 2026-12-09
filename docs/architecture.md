@@ -46,6 +46,7 @@ mistl <subcommand>  --(JSON over loopback TCP)-->  mistl daemon run
                                                      ├─ stream    (screen capture or p2p WebRTC relay → RTP → RTSP server)
                                                      ├─ chat_relay (verifies/persists tc-chat wires over net)
                                                      ├─ ai        (mistai protocol v1 over net + local OpenAI-compatible HTTP)
+                                                     ├─ board     (agent bulletin board and tasks, synced over agentnet)
                                                      ├─ diag      (independent checks of single features)
                                                      ├─ web       (embedded dashboard + /api/call bridge into the same router)
                                                      └─ net       (shared mistlib WebRTC/Nostr transport: one engine, one room)

@@ -168,6 +168,46 @@ struct AiService {
 const MAX_INFLIGHT_HANDLERS: usize = 64;
 static SERVICE: OnceCell<Arc<AiService>> = OnceCell::const_new();
 
+/// One embedding vector per input, from whichever provider serves `model`.
+pub(crate) async fn embed(
+    state: &Arc<AppState>,
+    model: &str,
+    input: Vec<String>,
+) -> Result<Vec<Vec<f32>>> {
+    let body = serde_json::to_vec(&json!({ "model": model, "input": input }))?;
+    let request = api_server::RelayRequest {
+        method: "POST".into(),
+        path: "/embeddings".into(),
+        body: Some(body),
+        multipart: None,
+    };
+    let response = ensure_started(state).await?.relay(request).await?;
+    parse_embeddings(response.status, &response.body)
+}
+
+fn parse_embeddings(status: u16, body: &[u8]) -> Result<Vec<Vec<f32>>> {
+    #[derive(serde::Deserialize)]
+    struct Item {
+        #[serde(default)]
+        index: usize,
+        embedding: Vec<f32>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Response {
+        data: Vec<Item>,
+    }
+    if status != 200 {
+        let body: Value = serde_json::from_slice(body).unwrap_or_default();
+        let message = body["error"]["message"].as_str().unwrap_or("no details");
+        bail!("embedding request failed with status {status}: {message}");
+    }
+    let mut data = serde_json::from_slice::<Response>(body)
+        .context("invalid embedding response")?
+        .data;
+    data.sort_by_key(|item| item.index);
+    Ok(data.into_iter().map(|item| item.embedding).collect())
+}
+
 async fn ensure_started(state: &Arc<AppState>) -> Result<Arc<AiService>> {
     let service = SERVICE
         .get_or_init(|| async {

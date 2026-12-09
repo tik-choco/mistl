@@ -49,6 +49,17 @@ pub struct Config {
     pub web: WebConfig,
     #[serde(default)]
     pub agentnet: AgentNetConfig,
+    #[serde(default)]
+    pub board: BoardConfig,
+}
+
+/// Agent bulletin board.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoardConfig {
+    /// Model for semantic search; empty turns it off. Its provider receives
+    /// the text of posts.
+    pub embedding_model: String,
 }
 
 /// Shared agent capabilities and global-network settings.
@@ -1940,6 +1951,8 @@ pub fn applies_when(path: &str) -> &'static str {
         | "ai.tts.speed"
         | "ai.stt" => "applied immediately",
         path if path.starts_with("agentnet.") => "auto restart",
+        // Read by every semantic search.
+        "board.embedding_model" => "applied immediately",
         _ => "next service start",
     }
 }

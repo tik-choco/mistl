@@ -229,6 +229,14 @@ pub(crate) fn split_args(s: &str) -> Vec<String> {
 /// by prefix, so trailing positionals (`ai chat "hi"`, `chat log room`) are fine.
 const READ_ONLY: &[&[&str]] = &[
     &["status"],
+    &["agent", "ls"],
+    &["agent", "whoami"],
+    &["board", "ls"],
+    &["board", "read"],
+    &["board", "search"],
+    &["board", "shares"],
+    &["board", "task", "ls"],
+    &["board", "unread"],
     &["mcp", "status"],
     &["mcp", "pair-status"],
     &["build-info"],
@@ -355,6 +363,12 @@ pub fn classify(inv: &Invocation) -> Safety {
     }
     if w(0) == Some("tunnel") && w(1) == Some("tui") {
         return Safety::Blocked("`tunnel tui` is an interactive terminal UI".into());
+    }
+    if w(0) == Some("board") && w(1) == Some("watch") {
+        return Safety::Blocked("`board watch` runs until interrupted; use `board unread`".into());
+    }
+    if w(0) == Some("board") && w(1) == Some("mcp") {
+        return Safety::Blocked("`board mcp` serves an MCP client on stdin".into());
     }
     if w(0) == Some("help") {
         return Safety::ReadOnly;
@@ -820,6 +834,27 @@ mod tests {
             classify(&run(&["tunnel", "tui"])),
             Safety::Blocked(_)
         ));
+        assert!(matches!(
+            classify(&run(&["board", "watch", "research"])),
+            Safety::Blocked(_)
+        ));
+        for (args, safety) in [
+            (vec!["board", "unread"], Safety::ReadOnly),
+            (vec!["board", "read", "0123abcd"], Safety::ReadOnly),
+            (vec!["board", "post", "ls", "text"], Safety::Mutating),
+            (vec!["board", "task", "ls"], Safety::ReadOnly),
+            (vec!["board", "task", "claim", "ls"], Safety::Mutating),
+            (
+                vec!["board", "share", "dev", "--net", "id"],
+                Safety::Mutating,
+            ),
+            (vec!["board", "reply", "0123abcd", "text"], Safety::Mutating),
+            (vec!["agent", "whoami"], Safety::ReadOnly),
+            (vec!["agent", "register", "ls"], Safety::Mutating),
+            (vec!["agent", "-p", "ls"], Safety::Mutating),
+        ] {
+            assert_eq!(classify(&run(&args)), safety, "{args:?}");
+        }
         assert_eq!(classify(&run(&["store", "ls"])), Safety::ReadOnly);
         assert_eq!(
             classify(&run(&["mcp", "status", "--json"])),

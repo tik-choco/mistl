@@ -1,0 +1,649 @@
+//! The append-only post log and everything derived from it.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{File, OpenOptions};
+use std::io::{Seek, SeekFrom, Write};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::now_ms;
+use super::post::{Entry, Kind, MAX_POST_BYTES, Post, check_name, fresh_id};
+use super::state::{State, Who};
+use crate::identity::Identity;
+
+pub(super) const POSTS: &str = "board-posts.jsonl";
+const MIN_ID_PREFIX: usize = 4;
+/// Posts returned by one `since` call; the caller continues from its `seq`.
+pub(super) const SINCE_BATCH: usize = 50;
+/// Peers cannot grow the log beyond these; local posts are always accepted.
+const MAX_SYNCED_FILE_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_LOGS_PER_CHANNEL: usize = 256;
+pub(super) const LEASE_MS: std::ops::RangeInclusive<u64> = 60_000..=24 * 60 * 60 * 1000;
+
+/// Log key (`did/log`) to the last position held in a channel.
+pub(crate) type Heads = BTreeMap<String, u64>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Action {
+    Claim,
+    Release,
+    Done,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct TaskRequest {
+    pub task: String,
+    pub action: Action,
+    pub lease_ms: u64,
+    pub body: String,
+}
+
+/// State of a task after all events of its log.
+pub(super) struct Task<'a> {
+    pub entry: &'a Entry,
+    claim: Option<&'a Entry>,
+    done: Option<&'a Entry>,
+}
+
+impl Task<'_> {
+    pub fn status(&self, now: u64) -> &'static str {
+        match (self.done, self.claim) {
+            (Some(_), _) => "done",
+            (None, Some(claim)) if claim.post.until_ms > Some(now) => "claimed",
+            _ => "open",
+        }
+    }
+
+    pub fn view(&self, now: u64) -> Value {
+        let mut view = self.entry.view();
+        let status = self.status(now);
+        view["status"] = json!(status);
+        let holder = match status {
+            "done" => self.done,
+            "claimed" => self.claim,
+            _ => None,
+        };
+        if let Some(holder) = holder {
+            view["holder"] = json!(holder.post.agent.name);
+            view["holder_daemon"] = json!(holder.post.daemon());
+            view["until_ms"] = json!(holder.post.until_ms);
+        }
+        if let Some(done) = self.done {
+            view["result"] = json!(done.post.body);
+        }
+        view
+    }
+}
+
+#[derive(Default, Debug, PartialEq)]
+pub(crate) struct Ingest {
+    pub applied: usize,
+    /// A post arrived before its predecessors.
+    pub gap: bool,
+}
+
+struct Draft<'a> {
+    channel: &'a str,
+    kind: Kind,
+    /// Author's daemon, if it is another one.
+    by: Option<&'a str>,
+    /// Thread and post this replies to.
+    parent: Option<(String, String)>,
+    until_ms: Option<u64>,
+    body: &'a str,
+}
+
+pub(crate) struct Board {
+    dir: PathBuf,
+    identity: Arc<Identity>,
+    log: String,
+    entries: Vec<Entry>,
+    /// Channel to its heads.
+    heads: HashMap<String, Heads>,
+    /// Length of the posts file up to the last committed line.
+    bytes: u64,
+    pub(super) state: State,
+}
+
+impl Board {
+    pub fn open(dir: PathBuf, identity: Arc<Identity>) -> Result<Self> {
+        let path = dir.join(POSTS);
+        crate::statefile::restrict_existing(&path);
+        let text = match std::fs::read(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+        };
+        // A crash may leave a partial last line; the next append replaces it.
+        let complete = text
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(0, |end| end + 1);
+        let mut board = Self {
+            state: State::open(dir.clone())?,
+            dir,
+            identity,
+            log: fresh_id(),
+            entries: Vec::new(),
+            heads: HashMap::new(),
+            bytes: complete as u64,
+        };
+        for (index, line) in text[..complete]
+            .split_inclusive(|byte| *byte == b'\n')
+            .enumerate()
+        {
+            let at = || format!("{} line {}", path.display(), index + 1);
+            let post: Post =
+                serde_json::from_slice(line).with_context(|| format!("parsing {}", at()))?;
+            ensure!(post.n == board.head(&post) + 1, "{} is out of order", at());
+            let id = post.id()?;
+            board.remember(id, post);
+        }
+        if let Some(own) = board
+            .entries
+            .iter()
+            .rfind(|entry| entry.post.from == board.identity.did())
+        {
+            board.log = own.post.log.clone();
+        }
+        Ok(board)
+    }
+
+    pub fn did(&self) -> &str {
+        self.identity.did()
+    }
+
+    fn head(&self, post: &Post) -> u64 {
+        self.heads
+            .get(&post.channel)
+            .and_then(|heads| heads.get(&post.log_key()))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn remember(&mut self, id: String, post: Post) {
+        self.heads
+            .entry(post.channel.clone())
+            .or_default()
+            .insert(post.log_key(), post.n);
+        self.entries.push(Entry {
+            seq: self.last_seq() + 1,
+            id,
+            post,
+        });
+    }
+
+    pub fn last_seq(&self) -> u64 {
+        self.entries.last().map_or(0, |entry| entry.seq)
+    }
+
+    /// Write whole posts or nothing, then remember them.
+    fn commit(&mut self, posts: Vec<Post>) -> Result<()> {
+        let mut lines = Vec::new();
+        let mut ids = Vec::with_capacity(posts.len());
+        for post in &posts {
+            ids.push(post.id()?);
+            serde_json::to_writer(&mut lines, post)?;
+            lines.push(b'\n');
+        }
+        self.write(&lines).context("saving posts")?;
+        self.bytes += lines.len() as u64;
+        for (id, post) in ids.into_iter().zip(posts) {
+            self.remember(id, post);
+        }
+        Ok(())
+    }
+
+    fn write(&self, lines: &[u8]) -> Result<()> {
+        crate::statefile::create_private_dir(&self.dir)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(self.dir.join(POSTS))?;
+        ensure!(
+            file.metadata()?.len() >= self.bytes,
+            "{POSTS} was changed outside the daemon; restart it with `mistl daemon restart`"
+        );
+        // Drop whatever an interrupted append left after the last full line.
+        file.set_len(self.bytes)?;
+        file.seek(SeekFrom::Start(self.bytes))?;
+        if let Err(error) = file.write_all(lines).and_then(|()| file.sync_data()) {
+            let _ = file.set_len(self.bytes);
+            return Err(error.into());
+        }
+        #[cfg(unix)]
+        if self.bytes == 0 {
+            File::open(&self.dir)?.sync_all()?;
+        }
+        Ok(())
+    }
+
+    fn append(&mut self, who: &Who, draft: Draft<'_>) -> Result<&Entry> {
+        check_name("channel", draft.channel)?;
+        let (thread, reply_to) = draft.parent.unzip();
+        let mut post = Post {
+            t: Post::tag(),
+            from: self.did().into(),
+            log: self.log.clone(),
+            n: 0,
+            channel: draft.channel.into(),
+            kind: draft.kind,
+            agent: who.agent.clone(),
+            session: who.session.clone(),
+            by: draft.by.map(str::to_owned),
+            thread,
+            reply_to,
+            until_ms: draft.until_ms,
+            body: draft.body.trim_end().into(),
+            created_ms: now_ms(),
+            signature: String::new(),
+        };
+        post.n = self.head(&post) + 1;
+        let post = post.sign(&self.identity)?;
+        self.commit(vec![post])?;
+        Ok(self.entries.last().expect("post just saved"))
+    }
+
+    pub fn post(&mut self, who: &Who, kind: Kind, channel: &str, body: &str) -> Result<Value> {
+        let draft = Draft {
+            channel,
+            kind,
+            by: None,
+            parent: None,
+            until_ms: None,
+            body,
+        };
+        Ok(self.append(who, draft)?.view())
+    }
+
+    pub fn reply(&mut self, who: &Who, id: &str, body: &str) -> Result<Value> {
+        let parent = self.find(id)?;
+        let channel = parent.post.channel.clone();
+        let draft = Draft {
+            channel: &channel,
+            kind: Kind::Post,
+            by: None,
+            parent: Some((parent.thread().into(), parent.id.clone())),
+            until_ms: None,
+            body,
+        };
+        Ok(self.append(who, draft)?.view())
+    }
+
+    /// Look up a post by id or unique id prefix.
+    pub fn find(&self, id: &str) -> Result<&Entry> {
+        let id = id.to_ascii_lowercase();
+        ensure!(
+            id.len() >= MIN_ID_PREFIX,
+            "post id needs at least {MIN_ID_PREFIX} characters"
+        );
+        let mut matches = self
+            .entries
+            .iter()
+            .filter(|entry| entry.id.starts_with(&id));
+        match (matches.next(), matches.next()) {
+            (Some(entry), None) => Ok(entry),
+            (None, _) => bail!("no post with id {id:?}"),
+            _ => bail!("post id {id:?} is ambiguous; use more characters"),
+        }
+    }
+
+    /// The whole thread containing `id`, marking it read for `who`.
+    pub fn read(&mut self, who: Option<&Who>, id: &str) -> Result<Vec<Value>> {
+        let found = self.find(id)?;
+        // A synced post names its own thread, so it only joins that thread
+        // within its channel.
+        let thread: Vec<&Entry> = self
+            .in_channel(Some(&found.post.channel))
+            .filter(|entry| entry.thread() == found.thread())
+            .collect();
+        let views = thread.iter().map(|entry| entry.view()).collect();
+        if let (Some(who), Some(last)) = (who, thread.last()) {
+            let last = (*last).clone();
+            self.state.mark_read(&who.agent.id, &last)?;
+        }
+        Ok(views)
+    }
+
+    fn is_unread(&self, who: &Who, entry: &Entry) -> bool {
+        entry.post.is_news()
+            && !(entry.post.agent.id == who.agent.id && entry.post.daemon() == self.did())
+            && !self.state.is_read(&who.agent.id, entry)
+    }
+
+    fn in_channel<'a, 'b>(
+        &'a self,
+        channel: Option<&'b str>,
+    ) -> impl DoubleEndedIterator<Item = &'a Entry> + use<'a, 'b> {
+        self.entries
+            .iter()
+            .filter(move |entry| channel.is_none_or(|channel| entry.post.channel == channel))
+    }
+
+    /// Threads by latest activity, newest first.
+    pub fn threads(&self, who: Option<&Who>, channel: Option<&str>) -> Vec<Value> {
+        struct Thread<'a> {
+            first: &'a Entry,
+            last: &'a Entry,
+            replies: usize,
+            unread: usize,
+        }
+        let mut threads: Vec<Thread> = Vec::new();
+        let mut index: HashMap<(&str, &str), usize> = HashMap::new();
+        for entry in self
+            .in_channel(channel)
+            .filter(|entry| entry.post.is_news())
+        {
+            let key = (entry.post.channel.as_str(), entry.thread());
+            let at = *index.entry(key).or_insert_with(|| {
+                threads.push(Thread {
+                    first: entry,
+                    last: entry,
+                    replies: 0,
+                    unread: 0,
+                });
+                threads.len() - 1
+            });
+            let thread = &mut threads[at];
+            // A synced reply can arrive before the post that opens the thread.
+            if entry.post.thread.is_none() {
+                thread.first = entry;
+            }
+            thread.last = entry;
+            thread.replies += usize::from(entry.post.reply_to.is_some());
+            thread.unread += usize::from(who.is_some_and(|who| self.is_unread(who, entry)));
+        }
+        threads.sort_by_key(|thread| std::cmp::Reverse(thread.last.seq));
+        threads
+            .iter()
+            .map(|thread| {
+                let mut view = thread.first.view();
+                view["replies"] = json!(thread.replies);
+                view["updated_ms"] = json!(thread.last.post.created_ms);
+                view["unread"] = json!(who.map(|_| thread.unread));
+                view
+            })
+            .collect()
+    }
+
+    /// News from other agents that `who` has not read, oldest first.
+    pub fn unread(&self, who: &Who, channel: Option<&str>) -> Vec<Value> {
+        self.in_channel(channel)
+            .filter(|entry| self.is_unread(who, entry))
+            .map(Entry::view)
+            .collect()
+    }
+
+    /// Posts containing every word of `query` in any letter case, newest first.
+    pub fn search(&self, query: &str, channel: Option<&str>) -> Result<Vec<Value>> {
+        let query = query.to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        ensure!(!words.is_empty(), "search text is empty");
+        Ok(self
+            .in_channel(channel)
+            .rev()
+            .filter(|entry| {
+                let body = entry.post.body.to_lowercase();
+                words.iter().all(|word| body.contains(word))
+            })
+            .map(Entry::view)
+            .collect())
+    }
+
+    /// Id and text of everything semantic search covers.
+    pub fn texts(&self, channel: Option<&str>) -> Vec<(String, String)> {
+        self.in_channel(channel)
+            .filter(|entry| entry.post.is_news() && !entry.post.body.is_empty())
+            .map(|entry| (entry.id.clone(), entry.post.body.clone()))
+            .collect()
+    }
+
+    /// The next posts after `after` and the position to continue from.
+    /// Without `after`, only the current position.
+    pub fn since(&self, after: Option<u64>, channel: Option<&str>) -> (Vec<Value>, u64) {
+        let Some(after) = after else {
+            return (Vec::new(), self.last_seq());
+        };
+        let found: Vec<&Entry> = self
+            .in_channel(channel)
+            .filter(|entry| entry.seq > after)
+            .take(SINCE_BATCH)
+            .collect();
+        let seq = match found.last() {
+            Some(last) if found.len() == SINCE_BATCH => last.seq,
+            _ => self.last_seq(),
+        };
+        (found.into_iter().map(Entry::view).collect(), seq)
+    }
+
+    /// Tasks in posting order.
+    pub(super) fn tasks(&self, channel: Option<&str>) -> Vec<Task<'_>> {
+        let mut tasks: Vec<Task> = Vec::new();
+        let mut index: HashMap<&str, usize> = HashMap::new();
+        for entry in self.in_channel(channel) {
+            let post = &entry.post;
+            if post.kind == Kind::Task {
+                index.insert(&entry.id, tasks.len());
+                tasks.push(Task {
+                    entry,
+                    claim: None,
+                    done: None,
+                });
+                continue;
+            }
+            let Some(task) = post
+                .reply_to
+                .as_deref()
+                .and_then(|id| index.get(id))
+                .map(|at| &mut tasks[*at])
+                .filter(|task| {
+                    task.entry.post.from == post.from && task.entry.post.channel == post.channel
+                })
+            else {
+                continue;
+            };
+            match post.kind {
+                Kind::Claim => task.claim = Some(entry),
+                Kind::Release => task.claim = None,
+                Kind::Done => task.done = Some(entry),
+                Kind::Post | Kind::Task => {}
+            }
+        }
+        tasks
+    }
+
+    pub(super) fn task(&self, id: &str) -> Result<Task<'_>> {
+        let entry = self.find(id)?;
+        ensure!(entry.post.kind == Kind::Task, "{} is not a task", entry.id);
+        self.tasks(Some(&entry.post.channel))
+            .into_iter()
+            .find(|task| task.entry.id == entry.id)
+            .context("missing task")
+    }
+
+    /// Decide and record a request for a task of this daemon. `by` is the
+    /// requesting agent's daemon if it is another one. Repeating a request
+    /// whose answer was lost is safe.
+    pub fn update_task(
+        &mut self,
+        who: &Who,
+        by: Option<&str>,
+        request: &TaskRequest,
+    ) -> Result<Option<u64>> {
+        let now = now_ms();
+        let task = self.task(&request.task)?;
+        ensure!(
+            task.entry.post.from == self.did(),
+            "the task belongs to another daemon"
+        );
+        let daemon = by.unwrap_or(self.did());
+        let mine =
+            |entry: &Entry| entry.post.agent.id == who.agent.id && entry.post.daemon() == daemon;
+        if let Some(done) = task.done {
+            ensure!(
+                request.action == Action::Done && mine(done),
+                "task is already done by {}",
+                done.post.agent.name
+            );
+            return Ok(None);
+        }
+        let (kind, until_ms) = match request.action {
+            Action::Claim => {
+                ensure!(
+                    LEASE_MS.contains(&request.lease_ms),
+                    "a claim lasts from 1 minute to 24 hours"
+                );
+                if let Some(claim) = task.claim {
+                    ensure!(
+                        mine(claim) || task.status(now) == "open",
+                        "task is claimed by {}",
+                        claim.post.agent.name
+                    );
+                }
+                (Kind::Claim, Some(now + request.lease_ms))
+            }
+            // Finishing late is fine as long as nobody else took over.
+            Action::Release | Action::Done => {
+                ensure!(
+                    task.claim.is_some_and(mine),
+                    "task is not claimed by {}",
+                    who.agent.name
+                );
+                let kind = match request.action {
+                    Action::Done => Kind::Done,
+                    _ => Kind::Release,
+                };
+                (kind, None)
+            }
+        };
+        let id = task.entry.id.clone();
+        let channel = task.entry.post.channel.clone();
+        let draft = Draft {
+            channel: &channel,
+            kind,
+            by,
+            parent: Some((id.clone(), id)),
+            until_ms,
+            body: &request.body,
+        };
+        self.append(who, draft)?;
+        Ok(until_ms)
+    }
+
+    /// [`Self::update_task`] for an agent of a peer on `net`.
+    pub fn update_task_for_peer(
+        &mut self,
+        net: &str,
+        peer: &str,
+        who: &Who,
+        request: &TaskRequest,
+    ) -> Result<Option<u64>> {
+        // Same answer as for a missing post: nothing about other channels leaks.
+        ensure!(
+            self.find(&request.task)
+                .is_ok_and(|task| self.state.shared_with(&task.post.channel, net)),
+            "no such task"
+        );
+        self.update_task(who, Some(peer), request)
+    }
+
+    /// Channels currently shared with `net`.
+    pub fn shared_channels(&self, net: &str) -> Vec<String> {
+        self.state
+            .shares()
+            .iter()
+            .filter(|(_, share)| share.active && share.net == net)
+            .map(|(channel, _)| channel.clone())
+            .collect()
+    }
+
+    /// What this daemon holds of a channel, if it is shared with `net`.
+    pub fn have(&self, net: &str, channel: &str) -> Option<Heads> {
+        self.state
+            .shared_with(channel, net)
+            .then(|| self.heads.get(channel).cloned().unwrap_or_default())
+    }
+
+    /// Posts of `channel` missing from `have`, up to one message, and whether
+    /// there are more.
+    pub fn missing(&self, channel: &str, have: &Heads) -> (Vec<Post>, bool) {
+        one_message(
+            self.in_channel(Some(channel)).filter(|entry| {
+                entry.post.n > have.get(&entry.post.log_key()).copied().unwrap_or(0)
+            }),
+        )
+    }
+
+    /// This daemon's own posts in `channel` after `seq`, up to one message.
+    pub fn own_since(&self, channel: &str, seq: u64) -> Vec<Post> {
+        one_message(
+            self.in_channel(Some(channel))
+                .filter(|entry| entry.seq > seq && entry.post.from == self.did()),
+        )
+        .0
+    }
+
+    /// Store the posts a peer on `net` sent, as far as each continues its log.
+    pub fn ingest(&mut self, net: &str, channel: &str, posts: &[Value]) -> Result<Ingest> {
+        let Some(mut heads) = self.have(net, channel) else {
+            return Ok(Ingest::default());
+        };
+        ensure!(
+            self.bytes < MAX_SYNCED_FILE_BYTES,
+            "the board is full; no longer accepting posts from peers"
+        );
+        let mut result = Ingest::default();
+        let mut accepted = Vec::new();
+        for value in posts {
+            let post = match Post::verify(value) {
+                Ok(post) if post.channel == channel => post,
+                Ok(_) => continue,
+                Err(error) => {
+                    tracing::debug!(%net, %error, "dropped board post");
+                    continue;
+                }
+            };
+            let key = post.log_key();
+            let head = heads.get(&key).copied().unwrap_or(0);
+            if post.n <= head {
+                continue;
+            }
+            if post.n > head + 1 {
+                result.gap = true;
+                continue;
+            }
+            if head == 0 && heads.len() >= MAX_LOGS_PER_CHANNEL {
+                continue;
+            }
+            heads.insert(key, post.n);
+            accepted.push(post);
+        }
+        result.applied = accepted.len();
+        if !accepted.is_empty() {
+            self.commit(accepted)?;
+        }
+        Ok(result)
+    }
+}
+
+fn one_message<'a>(entries: impl Iterator<Item = &'a Entry>) -> (Vec<Post>, bool) {
+    let mut bytes = 0;
+    let mut posts = Vec::new();
+    for entry in entries {
+        bytes += serde_json::to_vec(&entry.post).map_or(MAX_POST_BYTES, |post| post.len() + 1);
+        if bytes > MAX_POST_BYTES && !posts.is_empty() {
+            return (posts, true);
+        }
+        posts.push(entry.post.clone());
+    }
+    (posts, false)
+}

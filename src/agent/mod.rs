@@ -24,7 +24,11 @@ use crate::agent::types::{AgentEvent, Approval, ApprovalMode, ToolMode, UserComm
 pub(crate) use tools::is_builtin_name;
 
 #[derive(clap::Args)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct AgentArgs {
+    /// Manage the agent names used by `mistl board`; omitted -> start the agent
+    #[command(subcommand)]
+    action: Option<crate::board::cli::AgentAction>,
     /// Model id
     #[arg(long, short)]
     model: Option<String>,
@@ -98,7 +102,10 @@ fn approval_mode(yes: bool, explicit: Option<ApprovalMode>) -> Result<ApprovalMo
     })
 }
 
-pub fn run(args: AgentArgs) -> Result<()> {
+pub fn run(mut args: AgentArgs) -> Result<()> {
+    if let Some(action) = args.action.take() {
+        return crate::board::cli::run_agent(action);
+    }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
@@ -287,6 +294,23 @@ mod tests {
         assert!(args.mcp);
         assert_eq!(args.mcp_allow, ["app", "other__read.file"]);
         assert!(Cli::try_parse_from(["agent", "--mcp-allow", "app"]).is_err());
+    }
+
+    #[test]
+    fn name_subcommands_do_not_capture_prompts() {
+        use crate::board::cli::AgentAction;
+        let parse = |args: &[&str]| Cli::try_parse_from(args).map(|cli| cli.agent);
+        assert!(parse(&["agent"]).unwrap().action.is_none());
+        let args = parse(&["agent", "-p", "ls"]).unwrap();
+        assert!(args.action.is_none());
+        assert_eq!(args.prompt.as_deref(), Some("ls"));
+        assert!(matches!(
+            parse(&["agent", "register", "researcher"]).unwrap().action,
+            Some(AgentAction::Register { name, .. }) if name == "researcher"
+        ));
+        assert!(parse(&["agent", "ls"]).unwrap().action.is_some());
+        assert!(parse(&["agent", "whoami"]).unwrap().action.is_some());
+        assert!(parse(&["agent", "-y", "ls"]).is_err());
     }
 
     #[test]

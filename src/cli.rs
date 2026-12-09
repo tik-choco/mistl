@@ -319,6 +319,8 @@ pub enum Command {
     /// Natural-language agent (TUI) that runs mistl commands and workspace
     /// tools, using the AI network through the local API
     Agent(crate::agent::AgentArgs),
+    /// Bulletin board and task list for agents
+    Board(crate::board::cli::BoardArgs),
     /// Discover and call agents on global or private networks
     Agentnet {
         #[command(subcommand)]
@@ -2666,6 +2668,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             TunnelAction::Tui => crate::tunnel::tui::run(),
         },
         Command::Agent(args) => crate::agent::run(args),
+        Command::Board(args) => crate::board::cli::run(args),
         Command::Agentnet { action } => match action {
             AgentnetAction::Status { net } => client_call("agentnet.status", json!({ "net": net })),
             AgentnetAction::Peers { net } => client_call("agentnet.peers", json!({ "net": net })),
@@ -3668,7 +3671,7 @@ fn mcp_pair(write: bool, destructive: bool) -> Result<()> {
 /// Send one request to the daemon, transparently starting it first if it
 /// isn't running (`daemon.*` commands are exempt so `daemon stop`/`status`
 /// never boot a daemon just to talk to it).
-fn request(cmd: &str, args: Value) -> Result<Value> {
+pub(crate) fn request(cmd: &str, args: Value) -> Result<Value> {
     if cmd.starts_with("daemon.") {
         return daemon::ipc::client_request(cmd, args);
     }
