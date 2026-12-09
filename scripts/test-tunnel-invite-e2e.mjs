@@ -1,6 +1,6 @@
 // Live check of tunnel invite links (docs/tunnel-invite.md) with two isolated
-// daemons on ONE machine: the host serves a local echo server and makes a
-// link, the guest joins with it, the host approves once, and the guest
+// daemons on ONE machine: the host shares a local echo server with one
+// `tunnel invite <port>`, the guest joins with it, the host approves once, and the guest
 // reconnects after each side was restarted without a second approval.
 //
 // Nothing outside a temp directory is written, and only daemons this script
@@ -205,8 +205,8 @@ try {
     }
   });
   await stage('invite', async () => {
-    await host.run(['tunnel', 'serve', String(echo.port)]);
-    const invite = await host.json(['tunnel', 'invite', '--name', 'Demo', '--json']);
+    // One command serves the port and makes the link.
+    const invite = await host.json(['tunnel', 'invite', String(echo.port), '--name', 'Demo', '--json']);
     ({ link } = invite);
     secrets.add(invite.room).add(invite.peer);
   });
@@ -225,6 +225,10 @@ try {
     check(!done, 'the connection did not wait for approval');
     await waitFor('the guest to show that it waits', async () =>
       (await guest.status()).forwards.some(forward => forward.awaiting_approval), 30_000);
+    const listed = await host.run(['tunnel', 'approve']);
+    check(listed.split('\n').some(line => line.startsWith(`${request.id}\t`)), '`tunnel approve` did not list the request');
+    await waitFor('the guest to show that it waits in `tunnel ls`', async () =>
+      (await guest.run(['tunnel', 'ls'])).includes('waiting for the host to approve'), 30_000);
     await host.run(['tunnel', 'approve', String(request.id), '--remember']);
     await connection;
   });

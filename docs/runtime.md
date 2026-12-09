@@ -58,7 +58,9 @@ starts until ON. `mistl stream status` and `mistl stream stop` work while OFF.
 The choice is saved immediately to `network-state.json`. Applying a change
 briefly restarts **only that instance** to terminate native network threads and
 existing connections. `restarting` means the transition is pending; `off` in the
-new daemon means the transition has completed. ON permits configured services
+new daemon means the transition has completed. `mistl network on` waits up to
+60 seconds for the new daemon to report `on` before it returns, so the next
+command can use the connections. ON permits configured services
 to run; it does not imply that any particular remote peer is reachable.
 
 An OFF startup never starts the network services first. OFF survives shutdown,

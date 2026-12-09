@@ -2544,7 +2544,8 @@
         <button type="button" id="btn-tunnel-room-new" data-i18n="tunnel.room.new">Start a new room</button>
       </form>
       <p class="muted tunnel-room-hint" id="tunnel-room-hint" data-i18n="tunnel.room.hint">Nodes that enter the same room id can see each other. Share the id only with people you trust.</p>
-      <div id="tunnel-invite-joined" role="status" hidden></div>
+      <p class="muted tunnel-room-hint" id="tunnel-network-hint" hidden data-i18n="tunnel.networkOff">External connections are off. Turn them on with the switch at the top first.</p>
+      <div id="tunnel-invite-joined" role="status" aria-live="polite" hidden></div>
     </div>
 
     <!-- Pending: pinned above everything else and hidden when empty, so an
@@ -4061,6 +4062,15 @@
       "tunnel.invite.confirmSwitch": "This leaves the current tunnel room ({room}).",
       "tunnel.invite.joined": "Joined. Open this address in your app:",
       "tunnel.invite.approval": "The host may have to approve your first connection.",
+      "tunnel.invite.askPort": "Which port on this PC should the guest reach?\nFor example 8080, or udp:9000 for UDP.",
+      "tunnel.invite.badPort": "Enter a port (1-65535), optionally with tcp: or udp:.",
+      "tunnel.invite.copied": "Invite link copied. Send it privately; you approve the first connection here.",
+      "tunnel.invite.state.ready": "ready",
+      "tunnel.invite.state.connected": "connected",
+      "tunnel.invite.state.waiting": "waiting for the host to approve",
+      "tunnel.invite.state.denied": "denied by the host",
+      "tunnel.invite.state.error": "error: {error}",
+      "tunnel.networkOff": "External connections are off. Turn them on with the switch at the top first.",
       "tunnel.room.connect": "Connect",
       "tunnel.room.new": "Start a new room",
       "tunnel.room.enterIdError": "Enter a room id.",
@@ -5343,6 +5353,15 @@
       "tunnel.invite.confirmSwitch": "現在のトンネルのルーム（{room}）から離れます。",
       "tunnel.invite.joined": "参加しました。アプリでこのアドレスを開いてください:",
       "tunnel.invite.approval": "最初の接続では、ホストの承認が必要な場合があります。",
+      "tunnel.invite.askPort": "相手につなげる、この PC のポート番号は？\n例: 8080（UDP なら udp:9000）",
+      "tunnel.invite.badPort": "ポート番号（1〜65535）を入力してください。前に tcp: か udp: を付けられます。",
+      "tunnel.invite.copied": "招待リンクをコピーしました。個別に送ってください。最初の接続はここで承認します。",
+      "tunnel.invite.state.ready": "準備完了",
+      "tunnel.invite.state.connected": "接続中",
+      "tunnel.invite.state.waiting": "ホストの承認待ち",
+      "tunnel.invite.state.denied": "ホストに拒否されました",
+      "tunnel.invite.state.error": "エラー: {error}",
+      "tunnel.networkOff": "外部接続がオフです。先に上部のスイッチでオンにしてください。",
       "tunnel.room.connect": "接続",
       "tunnel.room.new": "新しいルームで開始",
       "tunnel.room.enterIdError": "ルームIDを入力してください。",
@@ -6625,6 +6644,15 @@
       "tunnel.invite.confirmSwitch": "这将离开当前的隧道房间（{room}）。",
       "tunnel.invite.joined": "已加入。请在应用中打开此地址：",
       "tunnel.invite.approval": "首次连接可能需要主机批准。",
+      "tunnel.invite.askPort": "要让对方连接到本机的哪个端口？\n例如 8080（UDP 则为 udp:9000）",
+      "tunnel.invite.badPort": "请输入端口号（1-65535），可在前面加 tcp: 或 udp:。",
+      "tunnel.invite.copied": "邀请链接已复制。请私下发送；首次连接在此处批准。",
+      "tunnel.invite.state.ready": "就绪",
+      "tunnel.invite.state.connected": "已连接",
+      "tunnel.invite.state.waiting": "等待主机批准",
+      "tunnel.invite.state.denied": "已被主机拒绝",
+      "tunnel.invite.state.error": "错误：{error}",
+      "tunnel.networkOff": "外部连接已关闭。请先用顶部的开关打开。",
       "tunnel.room.connect": "连接",
       "tunnel.room.new": "新建房间并连接",
       "tunnel.room.enterIdError": "请输入房间 ID。",
@@ -10500,6 +10528,10 @@
   var tunnelInviteBtn = document.getElementById("btn-tunnel-invite");
   var tunnelInviteTarget = document.getElementById("tunnel-invite-target");
   var tunnelInviteJoined = document.getElementById("tunnel-invite-joined");
+  var tunnelNetworkHint = document.getElementById("tunnel-network-hint");
+  // The last invite joined from this page, kept so its addresses stay on
+  // screen with their live state until the forwards go away.
+  var tunnelJoined = null;
   var tunnelRoomDatalist = document.getElementById("tunnel-room-datalist");
   var tunnelRoomConnectForm = document.getElementById("tunnel-room-connect-form");
   var tunnelRoomConnectInput = document.getElementById("tunnel-room-input");
@@ -11056,7 +11088,8 @@
       var base = String(f.target || "").split("@")[0];
       if (f.direction === "serve" && /^(tcp|udp):\d+$/.test(base) && targets.indexOf(base) < 0) targets.push(base);
     });
-    tunnelInviteBtn.hidden = !targets.length;
+    // With nothing served yet the button asks for the port to share.
+    tunnelInviteBtn.hidden = !data;
     tunnelInviteTarget.hidden = targets.length < 2;
     // Rebuild only on change, so polling does not close an open list.
     if (Array.from(tunnelInviteTarget.options).map(function (o) { return o.value; }).join() === targets.join()) return;
@@ -11072,6 +11105,8 @@
 
   function renderTunnelSession(data) {
     renderTunnelInvite(data);
+    var network = state.daemon && state.daemon.network;
+    tunnelNetworkHint.hidden = !network || network.state === "on";
     var running = !!(data && data.running);
     tunnelStatePill.className = "pill " + (running ? "ok" : "err");
     tunnelStateLabel.textContent = !data
@@ -11111,6 +11146,7 @@
     // while stopped would only repeat it.
     tunnelGraphHost.hidden = !(data && data.running);
     renderTunnelSession(data);
+    renderTunnelInviteJoined();
     if (!data) return;
     tunnelSelfIdEl.textContent = data.self_id || "-";
     tunnelRoomValueEl.textContent = data.room || "-";
@@ -11148,6 +11184,7 @@
 
   tunnelStopBtn.addEventListener("click", function (e) {
     runAction(e.currentTarget, "tunnel.stop", {}, function () {
+      tunnelJoined = null;
       tunnelInviteJoined.hidden = true;
       showToast(t("tunnel.toast.stopped"), "success");
       pollTunnelStatus();
@@ -11203,22 +11240,82 @@
     });
   }
 
+  // "8080", "tcp:8080", "udp://9000" -> "udp:9000"; null when not a port.
+  function tunnelServiceKey(text) {
+    var match = /^(?:(tcp|udp)(?::\/\/|:))?(\d{1,5})$/i.exec(String(text || "").trim());
+    var port = match ? Number(match[2]) : 0;
+    return port >= 1 && port <= 65535 ? (match[1] || "tcp").toLowerCase() + ":" + port : null;
+  }
+
+  // One click for a first-time host: start the session, serve the port when
+  // nothing is served yet (the same forward `mistl tunnel serve` adds), and
+  // copy the link. Each connection still waits for approval here.
   tunnelInviteBtn.addEventListener("click", function () {
+    var key = tunnelInviteTarget.value;
+    if (!key) {
+      var answer = prompt(t("tunnel.invite.askPort"), "");
+      if (answer === null) return;
+      key = tunnelServiceKey(answer);
+      if (!key) { showToast(t("tunnel.invite.badPort"), "error"); return; }
+    }
+    var served = !!tunnelInviteTarget.value;
     withBusy(tunnelInviteBtn, function () {
-      return api("tunnel.invite.create", { targets: [tunnelInviteTarget.value] });
+      return api("tunnel.start", {}).then(function () {
+        return served ? null : api("tunnel.status", {});
+      }).then(function (status) {
+        // Starting may have restored this very forward from disk.
+        var restored = status && (status.forwards || []).some(function (f) {
+          return f.direction === "serve" && String(f.target || "").split("@")[0] === key;
+        });
+        if (!status || restored) return null;
+        var parts = key.split(":");
+        return api("tunnel.forward.add", { direction: "serve", proto: parts[0], addr: parts[1], listen_port: -1, target: key });
+      }).then(function () {
+        return api("tunnel.invite.create", { targets: [key] });
+      });
     }).then(function (data) {
-      copyToClipboard(data.link);
-    }, function (err) { showToast(err.message || String(err), "error"); });
+      copyToClipboard(data.link, function () { showToast(t("tunnel.invite.copied"), "success"); });
+      pollTunnelStatus();
+    }, function (err) {
+      showToast(err.message || String(err), "error");
+      pollTunnelStatus();
+    });
   });
 
+  // What the guest sees for one joined service, from its connect forward.
+  function tunnelJoinedState(forward) {
+    if (forward.state === "error") return { key: "error", text: t("tunnel.invite.state.error", { error: forward.error || "" }) };
+    if (forward.awaiting_approval) return { key: "waiting", text: t("tunnel.invite.state.waiting") };
+    if (forward.denied_at_ms) return { key: "denied", text: t("tunnel.invite.state.denied") };
+    if (forward.active_conns > 0) return { key: "connected", text: t("tunnel.invite.state.connected") };
+    return { key: "ready", text: t("tunnel.invite.state.ready") };
+  }
+
   function renderTunnelInviteJoined(data) {
+    if (data !== undefined) tunnelJoined = data;
+    var joined = tunnelJoined;
+    var forwards = (state.tunnel && state.tunnel.running && state.tunnel.forwards) || null;
+    var services = joined ? joined.services.map(function (service) {
+      var forward = forwards && forwards.filter(function (f) { return f.direction === "connect" && f.target === service.target; })[0];
+      return { service: service, forward: forward };
+    }) : [];
+    // Forget the box once the session no longer has these forwards (a
+    // status fetched before the join finished may not list them yet).
+    if (joined && services.some(function (s) { return s.forward; })) joined.seen = true;
+    else if (joined && joined.seen && forwards) tunnelJoined = null;
+    if (!tunnelJoined) { tunnelInviteJoined.hidden = true; return; }
     tunnelInviteJoined.textContent = "";
     var title = el("strong");
     title.textContent = t("tunnel.invite.joined");
     tunnelInviteJoined.appendChild(title);
-    data.services.forEach(function (service) {
+    services.forEach(function (item) {
       tunnelInviteJoined.appendChild(document.createTextNode(" "));
-      tunnelInviteJoined.appendChild(copyButton(service.local, service.local, "mono"));
+      tunnelInviteJoined.appendChild(copyButton(item.service.local, item.service.local, "mono"));
+      if (!item.forward) return;
+      var shown = tunnelJoinedState(item.forward);
+      var badge = shown.key === "connected" || shown.key === "ready" ? "ok-badge" : shown.key === "waiting" ? "deposited" : "status-error";
+      tunnelInviteJoined.appendChild(document.createTextNode(" "));
+      tunnelInviteJoined.appendChild(el("span", { class: "badge " + badge, text: shown.text }));
     });
     var note = el("p", { class: "muted tunnel-room-hint" });
     note.textContent = t("tunnel.invite.approval");
@@ -11266,6 +11363,7 @@
       tunnelJoinInvite(room);
       return;
     }
+    tunnelJoined = null;
     tunnelInviteJoined.hidden = true;
     var current = state.tunnel || {};
     if (current.running && current.room === room) {

@@ -82,7 +82,7 @@ $ mistl status                          # daemon, stream and AI at a glance
 $ mistl store put ./file.bin            # -> CID (also works with connections off)
 $ mistl store put-file ./secret.pdf <passphrase>  # encrypted local copy; sharing it needs connections on
 $ mistl stream relay --room <room>      # paste the rtspt:// URL into VRChat's AVPro player
-$ mistl tunnel serve 22                 # offer local port 22 to the tunnel room
+$ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
 $ mistl tunnel rule ls                  # list automatic proposal rules
 $ mistl ai serve start                  # OpenAI-compatible API on http://127.0.0.1:6478/v1
 $ mistl agent                           # terminal AI agent

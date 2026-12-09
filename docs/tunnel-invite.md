@@ -6,18 +6,34 @@ only MISTL and the application itself. No ports are opened on either router.
 
 ## Host
 
+Turn external connections on once, then make the link:
+
 ```console
-$ mistl network on                      # once; wait until `mistl network status` shows "on"
-$ mistl tunnel serve 8080               # the local service to share
-$ mistl tunnel invite --name "Demo"     # prints the link
+$ mistl network on                          # waits until connections are on
+$ mistl tunnel invite 8080 --name "Demo"    # shares local port 8080 and prints the link
 ```
 
-With several services, name the ones to include: `mistl tunnel invite 8080 udp://9000`.
-In the dashboard, use **Copy invite link** in the Tunnel panel.
+`invite` starts the tunnel and serves the port if that was not done yet, the
+same as `mistl tunnel serve 8080`. Use `udp://9000` for UDP, and name several
+services to put them in one link: `mistl tunnel invite 8080 udp://9000`.
+
+In the dashboard, turn on **External connections** at the top, then press
+**Copy invite link** in the Tunnel panel. If nothing is shared yet, it asks for
+the port (`8080`, or `udp:9000`). With several shared services, pick one first.
 
 Send the link privately. When the guest first connects, approve them in the
-dashboard, or with `mistl tunnel status` and `mistl tunnel approve <id> --remember`.
-With `--remember`, later connections from that guest to the service need no approval.
+**Waiting for your decision** list of the dashboard, or on the command line:
+
+```console
+$ mistl tunnel approve                      # lists the waiting requests
+ID      PEER            SERVICE   VERIFIED
+3       <guest node>    tcp:8080  yes
+$ mistl tunnel approve 3 --remember
+```
+
+Check the peer and the service before approving. With `--remember` (the
+**Remember** switch in the dashboard), later connections from that guest to the
+service need no approval. It is not kept for an unverified peer.
 
 ## Guest
 
@@ -29,6 +45,17 @@ With `--remember`, later connections from that guest to the service need no appr
    shell history.
 3. Open the address it shows, for example `127.0.0.1:8080`, in the application.
    The host may have to approve this first connection.
+
+The dashboard keeps the address on screen with the state of the connection,
+and `mistl tunnel ls` shows the same in its STATE column:
+
+| State | Meaning |
+| --- | --- |
+| `waiting for the host to approve` | Your application connected and the host has not decided yet. |
+| `denied by the host` | The host refused. Ask them before trying again. |
+| `connected` | An application connection is open. |
+| `listening` (ready) | The address is open; nothing is connected right now. |
+| `error: ...` | The local address could not be opened, for example because the port is in use. |
 
 **Next time**, open the same address. MISTL restores the tunnel when its daemon
 starts, so there is nothing to join again. If the tunnel was stopped or you
@@ -58,9 +85,9 @@ and its own user interface belong to the application. Call the `mistl` command:
 
 | Purpose | Command |
 | --- | --- |
-| Publish and make a link | `mistl tunnel serve <port>`, then `mistl tunnel invite <port> --name <label> --json` |
+| Publish and make a link | `mistl tunnel invite <port> --name <label> --json` (serves the port if needed) |
 | Join | `mistl tunnel join - --json`, with the link on stdin |
-| Requests waiting for the host | `pending_auth[]` in `mistl tunnel status` |
+| Requests waiting for the host | `pending_auth[]` in `mistl tunnel status` (`mistl tunnel approve` lists them for people) |
 | Approve or deny | `mistl tunnel approve <id> [--remember]`, `mistl tunnel deny <id>` |
 | State on the guest | `forwards[]` in `mistl tunnel status`: `state`, `active_conns`, `awaiting_approval`, `denied_at_ms` |
 | Stop sharing | `mistl tunnel rm tcp:<port>` |
@@ -89,7 +116,7 @@ becomes incompatible.
 ## Checking it
 
 `just test-tunnel-invite-e2e` runs the whole flow with two isolated daemons on
-one machine: approve once, then reconnect after the application, the guest and
+one machine: share with one `tunnel invite <port>`, list and approve once, then reconnect after the application, the guest and
 the host were each restarted. It needs network access. It does not cover two
 separate networks or a real application. For that, follow the steps above on
 two PCs with different internet connections, then restart each side in turn

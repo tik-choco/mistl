@@ -1693,11 +1693,12 @@ pub enum TunnelAction {
         /// Forward targets, e.g. `10022:22` or `udp://19000:9000@peer-id`
         forwards: Vec<String>,
     },
-    /// Print an invite link for services this node serves. Share it
-    /// privately. You still approve each connection.
+    /// Print an invite link for a service on this node. Share it privately.
+    /// You still approve each connection. A named service that is not served
+    /// yet is served first, the same as `tunnel serve`.
     Invite {
-        /// Served targets in the `tunnel serve` form, e.g. `8080` (default:
-        /// the only one served)
+        /// Services in the `tunnel serve` form, e.g. `8080` or `udp://9000`
+        /// (default: the only one served)
         targets: Vec<String>,
         /// Label shown to the person who opens the link
         #[arg(long)]
@@ -1726,20 +1727,21 @@ pub enum TunnelAction {
         /// Forward target, e.g. `tcp:127.0.0.1:22`
         target: String,
     },
-    /// Approve a pending connection authorization (see `tunnel status`'s
-    /// `pending_auth` list)
+    /// Approve a pending connection request. Without an id, list the
+    /// requests that are waiting.
     Approve {
-        /// Pending authorization id
-        id: u64,
+        /// Pending request id (omit to list them)
+        id: Option<u64>,
         /// Also remember this decision, so future connections from the
         /// same peer for the same forward are approved automatically
         #[arg(long)]
         remember: bool,
     },
-    /// Deny a pending connection authorization
+    /// Deny a pending connection request. Without an id, list the requests
+    /// that are waiting.
     Deny {
-        /// Pending authorization id
-        id: u64,
+        /// Pending request id (omit to list them)
+        id: Option<u64>,
         /// Also remember this decision (deny automatically from now on)
         #[arg(long)]
         remember: bool,
@@ -1903,7 +1905,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Network { action } => match action {
-            NetworkAction::On => client_call("network.set", json!({"enabled":true})),
+            NetworkAction::On => network_on_cli(),
             NetworkAction::Off => client_call("network.set", json!({"enabled":false})),
             NetworkAction::Status => client_call("network.status", json!({})),
         },
@@ -2519,6 +2521,10 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                     )?;
                     println!("serving {target}");
                 }
+                eprintln!(
+                    "To share it, run `mistl tunnel invite {}`.",
+                    forwards.join(" ")
+                );
                 Ok(())
             }
             TunnelAction::Connect { room, forwards } => {
@@ -2556,19 +2562,21 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 name,
                 json,
             } => {
-                let targets: Vec<String> = targets
-                    .iter()
-                    .map(|target| {
-                        let (proto, addr, _) = forward_args::parse_forward(target);
-                        // Also accept the form `tunnel ls` prints.
-                        if forward_args::is_valid_remote_target(addr) {
-                            addr.to_string()
-                        } else {
-                            forward_args::forward_key(proto, addr)
+                // The session must run for the link to name this node and room.
+                request("tunnel.start", json!({}))?;
+                let served = request("tunnel.status", json!({}))?;
+                let mut keys = Vec::new();
+                for target in &targets {
+                    let (key, serve) = invite_target(target, &served);
+                    if let Some(forward) = serve {
+                        request("tunnel.forward.add", forward)?;
+                        if !json {
+                            eprintln!("serving {key}");
                         }
-                    })
-                    .collect();
-                let args = json!({ "targets": targets, "name": name });
+                    }
+                    keys.push(key);
+                }
+                let args = json!({ "targets": keys, "name": name });
                 if json {
                     return client_call("tunnel.invite.create", args);
                 }
@@ -2576,8 +2584,8 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 let link = response["link"].as_str().context("missing invite link")?;
                 println!("{link}");
                 eprintln!(
-                    "Share this link privately. You still approve each connection \
-                     (`mistl tunnel status`, `mistl tunnel approve <id> --remember`)."
+                    "Share this link privately. You still approve each connection: \
+                     `mistl tunnel approve` lists the requests, or use the dashboard."
                 );
                 Ok(())
             }
@@ -2621,11 +2629,22 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                     }),
                 )
             }
-            TunnelAction::Approve { id, remember } => client_call(
+            TunnelAction::Approve { id: None, .. } | TunnelAction::Deny { id: None, .. } => {
+                let response = request("tunnel.status", json!({}))?;
+                println!("{}", render_tunnel_pending(&response));
+                Ok(())
+            }
+            TunnelAction::Approve {
+                id: Some(id),
+                remember,
+            } => client_call(
                 "tunnel.auth.approve",
                 json!({ "id": id, "remember": remember }),
             ),
-            TunnelAction::Deny { id, remember } => client_call(
+            TunnelAction::Deny {
+                id: Some(id),
+                remember,
+            } => client_call(
                 "tunnel.auth.deny",
                 json!({ "id": id, "remember": remember }),
             ),
@@ -2918,6 +2937,31 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             }
         },
     }
+}
+
+/// `mistl network on`: switch, then wait for the daemon to come back with
+/// connections on, so the next command can use them right away.
+fn network_on_cli() -> Result<()> {
+    let response = request("network.set", json!({"enabled": true}))?;
+    if response["restart_required"] != true {
+        println!("{}", serde_json::to_string_pretty(&response)?);
+        return Ok(());
+    }
+    eprintln!("mistl: turning external connections on...");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(300));
+        // Never start a second daemon while this one restarts.
+        if let Ok(status) = daemon::ipc::client_request("network.status", json!({}))
+            && status["state"] == "on"
+        {
+            println!("{}", serde_json::to_string_pretty(&status)?);
+            return Ok(());
+        }
+    }
+    println!("{}", serde_json::to_string_pretty(&response)?);
+    eprintln!("mistl: still switching; check `mistl network status` in a moment");
+    Ok(())
 }
 
 fn daemon_restart_cli(no_wait: bool) -> Result<()> {
@@ -7184,7 +7228,11 @@ fn render_tunnel_forwards(response: &Value) -> String {
         .cloned()
         .unwrap_or_default();
     if forwards.is_empty() {
-        return "no forwards configured".to_string();
+        return if response["running"] == false {
+            "the tunnel is stopped; `mistl tunnel start` restores saved forwards".to_string()
+        } else {
+            "no forwards configured".to_string()
+        };
     }
     let mut lines =
         vec!["DIRECTION\tPROTO\tADDR\tLISTEN\tTARGET\tSTATE\tCONNS\tTX\tRX".to_string()];
@@ -7200,23 +7248,120 @@ fn render_tunnel_forwards(response: &Value) -> String {
             .and_then(Value::as_i64)
             .unwrap_or_default();
         let target = f.get("target").and_then(Value::as_str).unwrap_or_default();
-        let state = f.get("state").and_then(Value::as_str).unwrap_or_default();
+        let state = tunnel_forward_state(f);
         let conns = f
             .get("active_conns")
             .and_then(Value::as_u64)
             .unwrap_or_default();
         let bytes_tx = f
-            .get("bytes_tx")
+            .get("bytes_out")
             .and_then(Value::as_u64)
             .unwrap_or_default();
         let bytes_rx = f
-            .get("bytes_rx")
+            .get("bytes_in")
             .and_then(Value::as_u64)
             .unwrap_or_default();
         format!(
             "{direction}\t{proto}\t{addr}\t{listen_port}\t{target}\t{state}\t{conns}\t{bytes_tx}\t{bytes_rx}"
         )
     }));
+    lines.join("\n")
+}
+
+/// The STATE column of `mistl tunnel ls`: the listener state, with the
+/// host's decision on a connect forward folded in.
+fn tunnel_forward_state(forward: &Value) -> String {
+    let state = forward["state"].as_str().unwrap_or_default();
+    if state == "error" {
+        return match forward["error"].as_str() {
+            Some(error) => format!("error: {error}"),
+            None => "error".to_string(),
+        };
+    }
+    if forward["awaiting_approval"] == true {
+        return "waiting for the host to approve".to_string();
+    }
+    if forward["denied_at_ms"].is_u64() {
+        return "denied by the host".to_string();
+    }
+    if forward["active_conns"].as_u64().is_some_and(|n| n > 0) {
+        return "connected".to_string();
+    }
+    state.to_string()
+}
+
+/// One `mistl tunnel invite` argument: the service key to put in the link
+/// and, when this node does not serve it yet, the `tunnel.forward.add` args
+/// that serve it the same way `mistl tunnel serve` does. Accepts the
+/// `tunnel serve` form (`8080`, `udp://9000`, `127.0.0.1:8080`) and the key
+/// form `tunnel ls` prints (`tcp:8080`).
+fn invite_target(target: &str, status: &Value) -> (String, Option<Value>) {
+    let (proto, addr, _) = forward_args::parse_forward(target);
+    let (key, addr) = if forward_args::is_valid_remote_target(addr) {
+        let key = forward_args::split_node_scope(addr).0.to_string();
+        let port = key.rsplit(':').next().unwrap_or_default().to_string();
+        (key, port)
+    } else {
+        (forward_args::forward_key(proto, addr), addr.to_string())
+    };
+    // Leave anything that is not a service to the daemon's own error.
+    if !forward_args::is_valid_remote_target(&key) {
+        return (key, None);
+    }
+    let served = status["forwards"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|f| {
+            f["direction"] == "serve"
+                && f["target"]
+                    .as_str()
+                    .is_some_and(|t| forward_args::split_node_scope(t).0 == key)
+        });
+    if served {
+        return (key, None);
+    }
+    let proto = key.split(':').next().unwrap_or("tcp").to_string();
+    let forward = json!({
+        "direction": "serve",
+        "proto": proto,
+        "addr": addr,
+        "listen_port": -1,
+        "target": key,
+    });
+    (key, Some(forward))
+}
+
+/// `mistl tunnel approve` / `deny` without an id: the connection requests
+/// waiting for this node's decision, with the commands that answer them.
+fn render_tunnel_pending(response: &Value) -> String {
+    let pending: Vec<&Value> = response["pending_auth"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .collect();
+    if pending.is_empty() {
+        return "no connection requests are waiting".to_string();
+    }
+    let mut lines = vec!["ID\tPEER\tSERVICE\tVERIFIED".to_string()];
+    for item in &pending {
+        lines.push(format!(
+            "{}\t{}\t{}\t{}",
+            item["id"],
+            item["peer_id"].as_str().unwrap_or("-"),
+            item["forward_key"].as_str().unwrap_or("-"),
+            if item["verified"] == false {
+                "no"
+            } else {
+                "yes"
+            },
+        ));
+    }
+    lines.push(
+        "Check the peer and the service, then: mistl tunnel approve <ID> [--remember] \
+         or mistl tunnel deny <ID>. --remember is not kept for unverified peers."
+            .to_string(),
+    );
     lines.join("\n")
 }
 
@@ -7235,7 +7380,10 @@ fn render_tunnel_join(response: &Value) -> String {
             service["port"],
         ));
     }
-    lines.push("The host may have to approve your first connection.".to_string());
+    lines.push(
+        "The host may have to approve your first connection. `mistl tunnel ls` shows its state."
+            .to_string(),
+    );
     if let Some(room) = response["previous_room"].as_str() {
         lines.push(format!(
             "This left the tunnel room {room}. To go back: mistl tunnel room {room}"
@@ -7380,6 +7528,97 @@ mod tunnel_invite_cli_tests {
         assert!(text.contains("mistl tunnel room dummy-room"));
         response["previous_room"] = Value::Null;
         assert!(!render_tunnel_join(&response).contains("go back"));
+    }
+
+    #[test]
+    fn invite_serves_a_named_service_that_is_not_served_yet() {
+        let status = json!({ "forwards": [
+            { "direction": "serve", "target": "tcp:8080" },
+            { "direction": "connect", "target": "udp:9000@dummy-node" },
+        ] });
+        // Already served, in either form: nothing to add.
+        assert_eq!(invite_target("8080", &status), ("tcp:8080".into(), None));
+        assert_eq!(
+            invite_target("tcp:8080", &status),
+            ("tcp:8080".into(), None)
+        );
+        // A connect forward is not a served service.
+        let (key, serve) = invite_target("udp://9000", &status);
+        assert_eq!(key, "udp:9000");
+        assert_eq!(
+            serve.unwrap(),
+            json!({ "direction": "serve", "proto": "udp", "addr": "9000",
+                    "listen_port": -1, "target": "udp:9000" })
+        );
+        let (key, serve) = invite_target("tcp:3000", &status);
+        assert_eq!(
+            (key.as_str(), serve.unwrap()["addr"].clone()),
+            ("tcp:3000", json!("3000"))
+        );
+        // Not a service: left to the daemon's error, never served.
+        assert_eq!(invite_target("vm:demo", &status).1, None);
+        assert_eq!(invite_target("0", &status).1, None);
+    }
+
+    #[test]
+    fn approve_without_an_id_lists_the_waiting_requests() {
+        let parsed = Cli::try_parse_from(["mistl", "tunnel", "approve"]).unwrap();
+        assert!(matches!(
+            parsed.command,
+            Some(Command::Tunnel {
+                action: TunnelAction::Approve {
+                    id: None,
+                    remember: false
+                }
+            })
+        ));
+        let parsed =
+            Cli::try_parse_from(["mistl", "tunnel", "approve", "3", "--remember"]).unwrap();
+        assert!(matches!(
+            parsed.command,
+            Some(Command::Tunnel {
+                action: TunnelAction::Approve {
+                    id: Some(3),
+                    remember: true
+                }
+            })
+        ));
+        assert_eq!(
+            render_tunnel_pending(&json!({ "pending_auth": [] })),
+            "no connection requests are waiting"
+        );
+        let text = render_tunnel_pending(&json!({ "pending_auth": [
+            { "id": 3, "peer_id": "dummy-peer", "forward_key": "tcp:8080", "verified": false },
+        ] }));
+        assert!(text.contains("3\tdummy-peer\ttcp:8080\tno"), "{text}");
+        assert!(text.contains("mistl tunnel approve <ID>"), "{text}");
+    }
+
+    #[test]
+    fn ls_shows_the_hosts_decision_and_traffic() {
+        let forward = |extra: Value| {
+            let mut f = json!({ "direction": "connect", "proto": "tcp", "addr": "127.0.0.1:8080",
+                "listen_port": 8080, "target": "tcp:8080@dummy-node", "state": "listening",
+                "active_conns": 0, "bytes_in": 7, "bytes_out": 5 });
+            f.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            f
+        };
+        let row = |extra| render_tunnel_forwards(&json!({ "forwards": [forward(extra)] }));
+        assert!(row(json!({})).ends_with("\tlistening\t0\t5\t7"));
+        assert!(
+            row(json!({ "awaiting_approval": true })).contains("waiting for the host to approve")
+        );
+        assert!(row(json!({ "denied_at_ms": 1 })).contains("denied by the host"));
+        assert!(row(json!({ "active_conns": 1 })).contains("\tconnected\t1"));
+        assert!(
+            row(json!({ "state": "error", "error": "port in use" })).contains("error: port in use")
+        );
+        assert!(
+            render_tunnel_forwards(&json!({ "running": false, "forwards": [] }))
+                .contains("stopped")
+        );
     }
 }
 

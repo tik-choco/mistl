@@ -172,7 +172,7 @@ pub fn select_services(served: &[String], targets: &[String]) -> Result<Vec<Serv
     if targets.is_empty() {
         ensure!(
             !available.is_empty(),
-            "nothing is served yet; run `mistl tunnel serve <port>` first"
+            "nothing is served yet; name the service to share, e.g. `mistl tunnel invite 8080`"
         );
         ensure!(
             available.len() == 1,

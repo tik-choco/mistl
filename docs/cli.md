@@ -98,9 +98,11 @@ $ mistl tunnel room --new     # issue a fresh room id and switch to it
 $ mistl tunnel room --list    # recently used rooms
 $ mistl tunnel serve 22       # offer local port 22 to peers in the room
 $ mistl tunnel connect <room> 10022:22   # from the other machine: local 10022 -> peer's 22
-$ mistl tunnel invite 22 --name "My PC"  # one link with the room, this node and the service
+$ mistl tunnel invite 22 --name "My PC"  # serve port 22 if needed and print a link to share
 $ mistl tunnel join <link>    # from the other machine: prints the local address to open
-$ mistl tunnel status         # peers, forwards, pending approvals, trust list
+$ mistl tunnel ls             # forwards and their state (waiting for approval, denied, connected)
+$ mistl tunnel status         # peers, forwards, pending approvals, trust list (JSON)
+$ mistl tunnel approve        # list connection requests waiting for you
 $ mistl tunnel approve <id> --remember   # allow a peer's connection, and remember it
 $ mistl tunnel tui            # interactive terminal UI (talks to the daemon)
 

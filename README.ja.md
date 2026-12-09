@@ -73,7 +73,7 @@ MISTL を使う上位のアプリケーションが担う（[責務の範囲](do
 $ mistl status                          # daemon, stream and AI at a glance
 $ mistl store put ./file.bin            # -> CID
 $ mistl stream relay --room <room>      # paste the rtspt:// URL into VRChat's AVPro player
-$ mistl tunnel serve 22                 # offer local port 22 to the tunnel room
+$ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
 $ mistl ai serve start                  # OpenAI-compatible API on http://127.0.0.1:6478/v1
 $ mistl agent                           # terminal AI agent
 ```
