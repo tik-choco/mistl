@@ -347,6 +347,8 @@ async fn daemon_main(host_override: Option<String>) -> Result<()> {
     server.close().await;
     // Guests get an ACPI shutdown; their QEMU processes die with the daemon.
     crate::vm::shutdown_all().await;
+    // Close peer connections before a relaunch rejoins under the same node ID.
+    crate::net::shutdown().await;
     crate::authz::flush();
 
     // Persist whether the dashboard was open at shutdown so the next start
@@ -792,6 +794,18 @@ pub async fn dispatch(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<V
 
 /// Route a request, enforcing the per-caller restrictions of [`authorize`].
 pub async fn dispatch_as(
+    caller: Caller,
+    cmd: &str,
+    args: Value,
+    state: &Arc<AppState>,
+) -> Result<Value> {
+    // The router's future holds every command's state. Keep it on the heap so
+    // callers that embed a dispatch (e.g. the dashboard upload handlers) do
+    // not overflow a tokio worker's stack in unoptimized builds.
+    Box::pin(dispatch_routed(caller, cmd, args, state)).await
+}
+
+async fn dispatch_routed(
     caller: Caller,
     cmd: &str,
     args: Value,

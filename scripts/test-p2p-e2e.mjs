@@ -18,8 +18,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const t0 = Date.now();
 const log = msg => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s] ${msg}`);
 
-const cli = (instance, args) => {
-  const r = spawnSync(bin, [...common(instance), ...args], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
+const cli = (instance, args, timeout = 15000) => {
+  const r = spawnSync(bin, [...common(instance), ...args], { encoding: 'utf8', windowsHide: true, timeout });
   if (r.status !== 0) throw new Error((r.stderr || String(r.error)).replace(/token=[^\s&"]+/g, 'token=***'));
   return JSON.parse(r.stdout);
 };
@@ -81,7 +81,9 @@ try {
   // 1. network on for both (restarts each daemon).
   for (const n of [one, two]) {
     const before = n.status.pid;
-    assert.equal(cli(n.name, ['network', 'on']).state, 'restarting');
+    // `network on` waits for the relaunched daemon (state "on"); it reports
+    // "restarting" only when that wait times out.
+    assert.ok(['on', 'restarting'].includes(cli(n.name, ['network', 'on'], 70000).state));
     await waitFor(`${n.name} restart`, async () => {
       const s = cli(n.name, ['daemon', 'status']);
       return s.pid !== before && s.network.state === 'on';

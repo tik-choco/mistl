@@ -8,7 +8,7 @@ const bin = path.resolve(process.argv[2] || `target/debug/mistl${process.platfor
 const root = mkdtempSync(path.join(tmpdir(), 'mistl-network-smoke-'));
 const common = instance => ['--state-dir', root, '--instance', instance, '--no-tray'];
 const call = (instance, args) => {
-  const result = spawnSync(bin, [...common(instance), ...args], { encoding:'utf8', windowsHide:true, timeout:12000 });
+  const result = spawnSync(bin, [...common(instance), ...args], { encoding:'utf8', windowsHide:true, timeout:70000 });
   if (result.status !== 0) throw new Error(result.stderr || String(result.error));
   return JSON.parse(result.stdout);
 };
@@ -72,7 +72,8 @@ try {
   const oneDid=call('one',['key','did']); const twoDid=call('two',['key','did']);
   assert.notDeepEqual(oneDid,twoDid,'instances must not share identity');
   const initial=a.pid;
-  assert.equal(call('one',['network','on']).state,'restarting');
+  // `network on` waits for the relaunch and reports "on"; "restarting" only on timeout.
+  assert.ok(['on','restarting'].includes(call('one',['network','on']).state));
   a=await wait('one',s=>s.pid!==initial && s.network.state==='on'); owned.add(a.pid);
   assert.equal(call('two',['daemon','status']).pid,b.pid);
   const active=a.pid;

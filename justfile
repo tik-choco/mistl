@@ -69,6 +69,11 @@ test-agentnet-e2e *args:
 test-tunnel-invite-e2e *args:
     node scripts/test-tunnel-invite-e2e.mjs {{args}}
 
+# Live node ID reuse check with two isolated daemons (needs network access):
+# restart one (stop, SIGKILL, network off/on) and time until DMs get through
+test-node-reuse-e2e *args:
+    node scripts/test-node-reuse-e2e.mjs {{args}}
+
 # Needs the mistsign CLI (--mistsign PATH, $MISTL_MISTSIGN or PATH).
 # Offline mistl <-> mistsign file signatures: link, sign, verify, revoke
 test-mistsign-e2e *args:

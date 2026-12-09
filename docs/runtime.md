@@ -70,6 +70,19 @@ Enabled AI provide/serve, relay, folder sync, scheduler, bot and tunnel settings
 remain saved; an interrupted one-shot request is not replayed. Screen-capture
 sessions are not automatically restarted by this switch.
 
+### Restarts and the node ID
+
+The P2P node ID is derived from the identity, so a restarted daemon (stop,
+`daemon restart`, an ON/OFF switch, an update) comes back under the same ID.
+On a clean stop the daemon leaves its rooms first, which closes its peer
+connections, so peers drop the old session at once and accept the new one.
+After a crash or `kill -9` peers keep the old session until their liveness
+checks give up (about 5–10 seconds). Direct messages are sent once and not
+retried: one sent into that stale session is lost even though the sender shows
+it as sent, not delivered. Traffic toward the restarted node can also lag up to
+about 8 seconds after it reconnects (the mistlib reorder buffer's gap timeout).
+`just test-node-reuse-e2e` measures both with two isolated daemons.
+
 New instances and legacy instances without a saved choice initially start OFF.
 Select ON once to permit external connections. A corrupt/unreadable state starts
 OFF with an error. Failed saves are not shown as saved; a failed OFF save stops
@@ -138,6 +151,7 @@ servers.
 cargo test --locked -- --test-threads=1
 cargo build --locked
 node scripts/test-network.mjs
+node scripts/test-node-reuse-e2e.mjs   # needs network access
 node scripts/test-runtime-ui.mjs
 node scripts/test-ui.mjs
 ```

@@ -265,6 +265,40 @@ pub async fn leave_room(use_: RoomUse, room: &str) -> Result<()> {
     Ok(())
 }
 
+/// Leave every joined room when the daemon stops, so peers see our
+/// connections close now instead of keeping a stale session to our node ID
+/// until their liveness checks give up. A restarted daemon reuses the same
+/// node ID (it is derived from the identity), and messages sent into that
+/// stale session in the meantime are lost. A no-op if the engine never
+/// started; bounded so a stuck teardown cannot hold up shutdown.
+pub async fn shutdown() {
+    if ENGINE.get().is_none() {
+        return;
+    }
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+    // Off the tokio runtime, mistlib runs the teardown to completion before
+    // returning (on a runtime thread it would only schedule it).
+    let spawned = std::thread::Builder::new()
+        .name("mistl-net-shutdown".into())
+        .spawn(move || {
+            mistlib::app::leave_all_rooms();
+            let _ = done_tx.send(());
+        });
+    if let Err(error) = spawned {
+        warn!(%error, "net: could not leave rooms on shutdown");
+        return;
+    }
+    if tokio::time::timeout(SHUTDOWN_TIMEOUT, done_rx)
+        .await
+        .is_err()
+    {
+        warn!("net: leaving rooms on shutdown timed out");
+    }
+}
+
+/// Upper bound for [`shutdown`]'s room teardown.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// Register a module's event handler. May be called before or after
 /// [`ensure_started`]; handlers receive every engine event -- from every
 /// joined room -- from registration onward, and never get unregistered.
@@ -912,6 +946,16 @@ mod room_tests {
             };
             assert_eq!(embedded_signaling_relay(&nostr).as_deref(), Some(expected));
         }
+    }
+
+    #[tokio::test]
+    async fn shutdown_without_an_engine_does_not_touch_mistlib() {
+        // Tests never start the engine; leaving must not initialize mistlib.
+        assert!(ENGINE.get().is_none());
+        tokio::time::timeout(Duration::from_millis(100), shutdown())
+            .await
+            .expect("no-op shutdown returns at once");
+        assert!(ENGINE.get().is_none());
     }
 
     #[test]

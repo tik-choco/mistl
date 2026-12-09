@@ -236,8 +236,9 @@ mistl key delegations                  # STATUS shows "revoked from <time>"
 - Only file signatures and agreements read revocation documents. Delegations
   in P2P messages end at their expiry only, so keep their `--ttl` short.
 
-Do not hand the root key to mistsign (`mistl key export | mistsign key revoke
---root-key -`): that puts the root key in one more place.
+`mistsign key revoke` signs with the mistsign key itself, for delegations
+that key issued. Delegations from this mistl identity are revoked only with
+`mistl key revoke`; do not export the root key (`mistl key export`) for it.
 
 `just test-mistsign-e2e [--mistsign PATH]` runs this whole flow (link, sign,
 verify, revoke, and the warning for a key linked to another DID) against an
