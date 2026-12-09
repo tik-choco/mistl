@@ -135,24 +135,37 @@ IPC/dashboard bridge:
 - `key.pair.start` `{ttl?, timeout?}` → `{code, formatted_code, room, expires_at}`
 - `key.pair.status` `{}` → `{status, code?, leaf?, app?, delegation?, expires_at?}`
 - `key.pair.cancel` `{}` → `{cancelled: bool}`
+- `key.sign_file` `{name, size, sha256, comment?}` → signed `.tcsig` v1 document (see below)
 
-### Signing files (tc-sign)
+### Signing files
 
-mistl has no `sign` command. File signatures use
-[tc-sign](https://github.com/tik-choco/tc-sign), a separate CLI that writes and
-verifies detached `.tcsig` files. Web apps use the
-[mistsign](https://github.com/tik-choco-lab/mistsign) library for the same
-format. tc-sign keeps its own key. To make its signatures belong to this mistl
-identity, delegate to that key with the manual transfer path:
+`mistl sign <file>` writes a detached signature, `<file>.tcsig`, signed by this
+identity. The format is tc-sign's `.tcsig` v1, so
+[tc-sign](https://github.com/tik-choco/tc-sign) and the
+[mistsign](https://github.com/tik-choco-lab/mistsign) library for web apps
+verify it too. Signing works with external connections OFF. The daemon signs
+only this document type, describing a file the CLI hashed.
 
 ```sh
-tc-sign key generate
-mistl key delegate --leaf "$(tc-sign key did)" > link.json
-tc-sign key link link.json
-tc-sign report.pdf                                    # writes report.pdf.tcsig
-tc-sign verify --expect <did from mistl key did> report.pdf
+mistl sign ./report.pdf                        # report.pdf.tcsig; never overwrites
+mistl sign --comment "v2 final" -o out.tcsig ./report.pdf
+mistl verify --expect <did from mistl key did> ./report.pdf
+mistl verify ./report.pdf.tcsig --json
 ```
 
-Signatures made after `key link` carry the delegation. A verifier that expects
-this identity's DID accepts them while the delegation is valid. Reissue the
-delegation before it expires (default 60 days).
+`mistl verify` runs offline and does not need the daemon. It checks the
+signature, the file's size and SHA-256, a `signedAt` no more than 5 minutes in
+the future, and an attached delegation, which attributes the signature to its
+root. `--expect <DID>` must match the attributed signer or the signing key;
+without it, a valid signature is reported with an unconfirmed signer. Exit
+codes are 0 (valid), 2 (invalid) and 1 (could not verify). `signedAt` is
+declared by the signer.
+
+RFC 3161 timestamps, revocation documents and allowed-signer lists are not
+implemented in mistl; use tc-sign for those. To sign with a tc-sign key that
+belongs to this identity, delegate to it:
+
+```sh
+mistl key delegate --leaf "$(tc-sign key did)" > link.json
+tc-sign key link link.json
+```

@@ -49,6 +49,7 @@ fn mistl(args: &[String]) -> Option<Verdict> {
         }
         ("identity", sub, _) if !matches!(sub, "show" | "list" | "status") => "identity mutation",
         ("profile", "set", _) => "profile mutation",
+        ("sign", _, _) => "signature with your identity",
         ("authz", _, _) => "authorization change",
         ("config", "set", key)
             if ["key", "token", "secret", "password", "passphrase", "api"]
@@ -928,6 +929,7 @@ pub(super) mod tests {
             vec!["key", "export"],
             vec!["key", "delegate"],
             vec!["key", "pair"],
+            vec!["sign", "file"],
             vec!["profile", "set", "bio", "text"],
             vec!["authz", "mode", "ai", "open"],
             vec!["config", "set", "ai.api_key", "placeholder"],

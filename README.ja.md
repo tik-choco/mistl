@@ -32,7 +32,7 @@ MISTL を使う上位のアプリケーションが担う（[責務の範囲](do
 
 |  |  |
 | --- | --- |
-| **アイデンティティ** | `did:key` Ed25519 鍵と tc-chat / tc-storage 共通のプロフィール。ブラウザアプリ向けのルート → リーフ委任と、[tc-sign](docs/identity.md#signing-files-tc-sign) によるファイル署名にも対応 |
+| **アイデンティティ** | `did:key` Ed25519 鍵と tc-chat / tc-storage 共通のプロフィール。ブラウザアプリ向けのルート → リーフ委任と、tc-sign 互換のファイル署名（`mistl sign`、[詳細](docs/identity.md#signing-files)）にも対応 |
 | **ストレージ** | コンテンツアドレス指定ストレージ（CIDv1、1 MiB チャンク）。[tc-storage](https://github.com/tik-choco/tc-storage) と互換 |
 | **画面共有** | 自分の画面や [tc-chat](https://github.com/tik-choco/tc-chat) の共有映像を、VRChat の動画プレイヤー向けに RTSP で配信 |
 | **チャットリレー** | tc-chat のルームに常駐し、後から参加したピアへ署名付きの履歴を再送 |
@@ -72,6 +72,7 @@ MISTL を使う上位のアプリケーションが担う（[責務の範囲](do
 ```console
 $ mistl status                          # daemon, stream and AI at a glance
 $ mistl store put ./file.bin            # -> CID
+$ mistl sign ./report.pdf               # -> report.pdf.tcsig（mistl verify ./report.pdf で検証）
 $ mistl stream relay --room <room>      # paste the rtspt:// URL into VRChat's AVPro player
 $ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
 $ mistl ai serve start                  # OpenAI-compatible API on http://127.0.0.1:6478/v1

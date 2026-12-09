@@ -14,6 +14,7 @@ mod devlog;
 mod diag;
 mod dm;
 mod escrow;
+mod filesig;
 mod identity;
 mod install;
 mod mcp;

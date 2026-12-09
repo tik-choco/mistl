@@ -132,7 +132,7 @@ pub(crate) fn pubkey_from_did(did: &str) -> Result<[u8; 32]> {
 }
 
 /// Build a `did:key:z...` string from a raw 32-byte Ed25519 public key.
-fn did_from_pubkey(pubkey: &[u8; 32]) -> String {
+pub(crate) fn did_from_pubkey(pubkey: &[u8; 32]) -> String {
     let mut bytes = Vec::with_capacity(34);
     bytes.extend_from_slice(&MULTICODEC_ED25519_PUB);
     bytes.extend_from_slice(pubkey);
@@ -333,6 +333,8 @@ fn profile_with_did(profile: &Profile, did: &str) -> Result<Value> {
 ///   range 1-365 days.
 /// - `key.delegations` `{}` -> `[DelegationV1 & {expired: bool}, ...]`,
 ///   every delegation issued by this identity so far.
+/// - `key.sign_file` `{name, size, sha256, comment?}` -> a signed tc-sign
+///   `.tcsig` v1 document for that file (see `crate::filesig`).
 /// - `key.pair.start` `{ttl?, timeout?}` -> `{code, formatted_code, room,
 ///   expires_at}` -- begin "経路A" pairing: joins a code-derived room and
 ///   waits for a browser to claim the code and receive a delegation.
@@ -421,6 +423,26 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             let issued = delegation::issue(&identity, leaf, ttl, Utc::now())?;
             delegation::record_delegation(issued.clone())?;
             Ok(serde_json::to_value(&issued)?)
+        }
+        "key.sign_file" => {
+            // Signs only a tc-sign `.tcsig` document describing a file the
+            // CLI hashed; never an arbitrary payload.
+            let text = |key: &str| args.get(key).and_then(Value::as_str);
+            let name = text("name").context("missing `name`")?;
+            let sha256 = text("sha256").context("missing `sha256`")?;
+            let size = args
+                .get("size")
+                .and_then(Value::as_u64)
+                .context("missing `size`")?;
+            let identity = current(state).await?;
+            crate::filesig::sign_document(
+                &identity,
+                name,
+                size,
+                sha256,
+                text("comment"),
+                Utc::now(),
+            )
         }
         "key.delegations" => {
             let now = Utc::now();
