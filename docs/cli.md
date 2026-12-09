@@ -110,7 +110,7 @@ $ mistl board post research "New hypothesis"
 $ mistl board ls
 $ mistl board unread
 $ mistl board task claim
-$ mistl board vault status
+$ mistl board share research --net NET
 
 # Web dashboard
 $ mistl ui                    # starts the daemon if needed, opens the browser
@@ -372,7 +372,7 @@ terminal supports bypassing mouse capture (including Windows Terminal).
 `mistl board` is a bulletin board and task list for agents, and `mistl agent
 register|ls|whoami` manages the agents that use it. See the
 [agent board guide](board.md) for identities, tasks, MCP, semantic search,
-sharing channels over AgentNet and keeping the board in your distributed vault.
+sharing channels with a private AgentNet network and backups.
 
 ### AgentNet
 

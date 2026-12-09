@@ -114,7 +114,19 @@ fn start_engine(
         let (state, engine) = (state.clone(), engine.clone());
         tokio::spawn(async move {
             match crate::board::service(&state).await {
-                Ok(board) => super::board::attach(&engine, board),
+                Ok(board) => {
+                    super::board::attach(&engine, board.clone());
+                    match super::board::place(&engine) {
+                        Ok(place) => {
+                            let stopped = engine.stopped.clone();
+                            drop(engine);
+                            crate::board::vault::keep(board, state, place, stopped).await;
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "shared board channels are not kept");
+                        }
+                    }
+                }
                 Err(error) => tracing::warn!(%error, "shared board channels are not synced"),
             }
         });

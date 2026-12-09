@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::config::AgentNetAccept;
-use crate::identity::{Identity, pubkey_from_did};
+use crate::identity::{Identity, node_id_for_did, pubkey_from_did};
 
 use super::card::CACHE_CAPACITY;
 use super::membership::{Member, OWNER_EXPIRY, Revocation, Role};
@@ -45,6 +45,15 @@ impl Network {
             .try_into()
             .ok()
             .context("invalid agentnet secret length")
+    }
+
+    /// Every holder of the secret can derive it, like a vault's code.
+    pub fn vault_code(&self) -> Result<String> {
+        let mut code = [0; 32];
+        hkdf::Hkdf::<Sha256>::new(None, &self.secret_bytes()?)
+            .expand(b"agentnet/1 vault", &mut code)
+            .expect("short HKDF output");
+        Ok(hex::encode(code))
     }
 
     pub fn body_cipher(&self) -> Result<BodyCipher> {
@@ -330,6 +339,13 @@ impl PrivateState {
         self.peers
             .get(did)
             .is_some_and(|peer| peer.active(&network.owner, self.revocation.as_ref(), now))
+    }
+
+    pub fn admits_node(&self, network: &Network, node: &str, now: u64) -> bool {
+        self.peers.iter().any(|(did, peer)| {
+            node_id_for_did(did) == node
+                && peer.active(&network.owner, self.revocation.as_ref(), now)
+        })
     }
 
     pub fn permits_reply(&self, network: &Network, did: &str, now: u64) -> bool {

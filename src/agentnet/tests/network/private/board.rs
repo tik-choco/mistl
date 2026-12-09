@@ -167,3 +167,41 @@ async fn unshared_channels_stay_local() {
         assert!(frame.op != Op::Board || frame.from != owner.engine.identity.node_id());
     }
 }
+
+#[tokio::test]
+async fn only_current_members_reach_the_kept_channels() {
+    let bus = Bus::new();
+    let store = TestStore::new();
+    let engine = create(&bus, &store, Arc::new(identity::for_test()), "team");
+    let owner = Node::new(engine, store, "owner").await;
+    let member = member(&bus, &owner.engine, "member").await;
+    let node = member.engine.identity.node_id();
+    let (place, theirs) = (
+        crate::agentnet::board::place(&owner.engine).unwrap(),
+        crate::agentnet::board::place(&member.engine).unwrap(),
+    );
+    assert_eq!((&place.code, &place.room), (&theirs.code, &theirs.room));
+    let access = place.access.unwrap();
+    know(&owner, &member).await;
+    know(&member, &owner).await;
+    assert!(access(&node) && !access("0123456789abcdef"));
+    assert!((theirs.active)());
+
+    let private = owner.engine.private.as_ref().unwrap();
+    let did = member.engine.identity.did();
+    let wire = private
+        .revocation_for(&owner.engine.identity, did, now_ms())
+        .unwrap();
+    owner
+        .engine
+        .apply_revocation(private, &wire, now_ms())
+        .unwrap();
+    assert!(!access(&node));
+    let private = member.engine.private.as_ref().unwrap();
+    member
+        .engine
+        .apply_revocation(private, &wire, now_ms())
+        .unwrap();
+    assert!(!(theirs.active)());
+    assert!(!(theirs.access.unwrap())(&owner.engine.identity.node_id()));
+}

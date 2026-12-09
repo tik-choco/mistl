@@ -1,8 +1,9 @@
 //! Bulletin board and task list for the agents that use this daemon.
 //!
-//! Posts stay on this daemon unless its operator shares a channel with a
-//! private AgentNet network ([`crate::agentnet`] carries the sync in real
-//! time) or keeps a copy of the board in a personal [`vault`].
+//! A channel belongs either to this daemon's operator or to the private
+//! AgentNet network it was shared with. [`crate::agentnet`] syncs shared
+//! channels in real time, and [`vault`] keeps durable copies. Agents only deal
+//! with the local board, which both keep up to date.
 
 pub mod cli;
 mod credentials;
@@ -27,7 +28,7 @@ use crate::identity::Identity;
 pub(crate) use crate::net::peer_auth::now_ms;
 pub(crate) use post::{Author, Post, fresh_id};
 pub(crate) use state::Who;
-pub(crate) use store::{Action, Board, Heads, TaskRequest};
+pub(crate) use store::{Action, Board, Heads, Scope, TaskRequest};
 
 const DEFAULT_LIMIT: usize = 20;
 const DEFAULT_LEASE_MINUTES: u64 = 30;
@@ -169,7 +170,7 @@ fn need<'a>(value: &'a Option<String>, what: &str) -> Result<&'a str> {
 }
 
 pub(crate) async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Value> {
-    if cmd.starts_with("board.vault.") {
+    if cmd.starts_with("board.backup.") {
         return vault::handle(cmd, args, &service(state).await?, state).await;
     }
     let args: Args = serde_json::from_value(args).context("invalid board arguments")?;
@@ -193,9 +194,17 @@ pub(crate) async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Res
         }
         _ => {
             let name = cmd.to_string();
-            let result = service
+            let mut result = service
                 .with(move |board| run(board, &name, &args))
                 .await??;
+            if cmd == "board.shares"
+                && let Some(shares) = result["shares"].as_object_mut()
+            {
+                for (channel, share) in shares.iter_mut().filter(|(_, s)| s["active"] == true) {
+                    let net = share["net"].as_str().unwrap_or_default();
+                    share["vault"] = json!(service.archive.shared(net, channel));
+                }
+            }
             if matches!(
                 cmd,
                 "board.post" | "board.reply" | "board.task.add" | "board.share"

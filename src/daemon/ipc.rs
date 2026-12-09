@@ -541,8 +541,6 @@ fn read_timeout_secs(cmd: &str) -> u64 {
         "board.task.claim" | "board.task.release" | "board.task.done" => 90,
         // The first semantic search embeds every post.
         "board.search" => 600,
-        // Reads or writes every part of the vault the first time.
-        "board.vault.sync" => 600,
         _ => 30,
     }
 }

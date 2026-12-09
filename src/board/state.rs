@@ -210,19 +210,6 @@ impl State {
         })
     }
 
-    /// Bind restored channels to their networks without sharing them.
-    pub fn bind(&mut self, channels: Vec<(String, String)>) -> Result<()> {
-        if channels.is_empty() {
-            return Ok(());
-        }
-        self.update(|saved| {
-            for (channel, net) in channels {
-                let share = Share { net, active: false };
-                saved.shares.entry(channel).or_insert(share);
-            }
-        })
-    }
-
     pub fn log(&self) -> Option<&str> {
         self.saved.log.as_deref()
     }

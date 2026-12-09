@@ -5,7 +5,6 @@ use crate::board::Who;
 use crate::identity;
 
 const NET: &str = "0123456789abcdef0123456789abcdef";
-const OTHER_NET: &str = "fedcba9876543210fedcba9876543210";
 const CODE: &str = "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 struct Scratch(PathBuf);
@@ -53,10 +52,21 @@ impl Daemon {
             .await
     }
 
-    async fn sync(&mut self, slots: &Vault) -> Report {
-        exchange(&self.service, slots, &mut self.session, &mut true, false)
+    async fn sync_in(&mut self, slots: &Vault, scope: &Scope) -> Reports {
+        exchange(&self.service, slots, &mut self.session, scope)
             .await
             .unwrap()
+    }
+
+    /// Sync the channels shared with the test network.
+    async fn sync(&mut self, slots: &Vault) -> Reports {
+        self.sync_in(slots, &Scope::Net(NET.into())).await
+    }
+
+    async fn shared(dir: &Path, name: &str) -> Self {
+        let daemon = Self::new(dir, name).await;
+        daemon.service.share_for_test("dev", NET).await;
+        daemon
     }
 
     async fn bodies(&self, channel: &'static str) -> Vec<String> {
@@ -76,79 +86,106 @@ impl Daemon {
             .await
             .unwrap()
     }
-
-    async fn net(&self, channel: &'static str) -> Option<(String, bool)> {
-        self.service
-            .with(move |board| {
-                let share = board.state.shares().get(channel)?;
-                Some((share.net.clone(), share.active))
-            })
-            .await
-            .unwrap()
-    }
 }
 
-fn counts(report: &Report) -> (u64, u64, u64, usize) {
+/// Saved and unsaved posts of a channel without problems.
+fn counts(reports: &Reports, channel: &str) -> (u64, u64) {
+    let report = &reports[channel];
     assert_eq!(report.problem, None);
-    (
-        report.saved,
-        report.unsaved,
-        report.unavailable,
-        report.restored,
-    )
+    (report.saved, report.unsaved)
+}
+
+async fn log_of(daemon: &Daemon) -> String {
+    daemon.service.with(|board| board.own_log()).await.unwrap()
 }
 
 #[tokio::test]
-async fn a_new_daemon_restores_the_board_and_both_keep_adding() {
+async fn members_find_shared_posts_whose_author_is_gone() {
+    let dir = Scratch::new();
+    let slots = Vault::for_test(dir.0.join("escrow")).await;
+    let mut a = Daemon::shared(&dir.0, "a").await;
+    let task = a.service.post_for_test(&a.who, "dev", "task", true).await;
+    a.post("dev", "two").await;
+    a.post("notes", "private").await;
+    let reports = a.sync(&slots).await;
+    assert_eq!(counts(&reports, "dev"), (2, 0));
+    assert!(!reports.contains_key("notes"));
+    drop(a);
+
+    let mut b = Daemon::shared(&dir.0, "b").await;
+    assert_eq!(counts(&b.sync(&slots).await, "dev"), (2, 0));
+    assert_eq!(b.bodies("dev").await, ["task", "two"]);
+    // Ids and signatures are those of the original.
+    assert!(
+        b.service
+            .with(move |board| board.task(&task).is_ok())
+            .await
+            .unwrap()
+    );
+    b.post("dev", "three").await;
+    assert_eq!(counts(&b.sync(&slots).await, "dev"), (3, 0));
+
+    let mut c = Daemon::shared(&dir.0, "c").await;
+    c.sync(&slots).await;
+    assert_eq!(c.bodies("dev").await, ["task", "two", "three"]);
+    // Nothing new: nothing is written.
+    let keys = c.session.index(&Scope::Net(NET.into()), "dev");
+    let version = slots.version(&keys);
+    c.sync(&slots).await;
+    assert_eq!(slots.version(&keys), version);
+
+    // A member that does not share the channel, and the keys of others.
+    let mut d = Daemon::new(&dir.0, "d").await;
+    assert!(d.sync(&slots).await.is_empty());
+    let mut e = Daemon::shared(&dir.0, "e").await;
+    e.session = Session::new("another dummy".into()).await.unwrap();
+    e.sync(&slots).await;
+    assert!(d.bodies("dev").await.is_empty() && e.bodies("dev").await.is_empty());
+}
+
+#[tokio::test]
+async fn backups_and_shared_channels_never_mix() {
     let dir = Scratch::new();
     let slots = Vault::for_test(dir.0.join("escrow")).await;
     let mut a = Daemon::new(&dir.0, "a").await;
-    let task = a.service.post_for_test(&a.who, "dev", "task", true).await;
-    a.post("notes", "one").await;
-    a.post("dev", "two").await;
-    assert_eq!(counts(&a.sync(&slots).await), (3, 0, 0, 0));
+    a.post("notes", "mine").await;
+    a.post("dev", "before sharing").await;
+    let reports = a.sync_in(&slots, &Scope::Own).await;
+    assert_eq!(counts(&reports, "notes"), (1, 0));
+    assert_eq!(counts(&reports, "dev"), (1, 0));
+
+    // Once shared, it belongs to the network, also after `unshare`.
+    a.service.share_for_test("dev", NET).await;
+    a.post("dev", "for the team").await;
+    a.sync_in(&slots, &Scope::Own).await;
+    let unshare = a.service.with(|board| board.state.unshare("dev")).await;
+    unshare.unwrap().unwrap();
+    a.sync_in(&slots, &Scope::Own).await;
+    assert!(a.sync(&slots).await.is_empty());
 
     let mut b = Daemon::new(&dir.0, "b").await;
-    b.post("dev", "three").await;
-    assert_eq!(counts(&b.sync(&slots).await), (4, 0, 0, 3));
-    assert_eq!(b.bodies("notes").await, ["one"]);
-    // Ids and signatures are those of the original.
-    let found = b.service.with(move |board| board.task(&task).is_ok()).await;
-    assert!(found.unwrap());
+    b.sync_in(&slots, &Scope::Own).await;
+    assert_eq!(b.bodies("notes").await, ["mine"]);
+    assert_eq!(b.bodies("dev").await, ["before sharing"]);
 
-    a.post("dev", "four").await;
-    assert_eq!(counts(&a.sync(&slots).await), (5, 0, 0, 1));
-    assert_eq!(counts(&b.sync(&slots).await), (5, 0, 0, 1));
-    let mut bodies = (a.bodies("dev").await, b.bodies("dev").await);
-    bodies.0.sort();
-    bodies.1.sort();
-    assert_eq!(bodies.0, ["four", "task", "three", "two"]);
-    assert_eq!(bodies.0, bodies.1);
-
-    // Nothing new: nothing is written.
-    let version = slots.version(&a.session.master.main());
-    assert_eq!(counts(&a.sync(&slots).await), (5, 0, 0, 0));
-    assert_eq!(slots.version(&a.session.master.main()), version);
-
-    // Another code sees nothing of it.
-    let mut other = Daemon::new(&dir.0, "other").await;
-    other.session = Session::new("tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba".into())
-        .await
-        .unwrap();
-    assert_eq!(counts(&other.sync(&slots).await), (0, 0, 0, 0));
+    // A backup cannot put posts into a channel that is shared here.
+    let mut c = Daemon::shared(&dir.0, "c").await;
+    c.sync_in(&slots, &Scope::Own).await;
+    assert_eq!(c.bodies("notes").await, ["mine"]);
+    assert!(c.bodies("dev").await.is_empty());
 }
 
 #[tokio::test]
 async fn long_logs_span_segments_and_only_the_last_is_rewritten() {
     let dir = Scratch::new();
     let slots = Vault::for_test(dir.0.join("escrow")).await;
-    let mut a = Daemon::new(&dir.0, "a").await;
+    let mut a = Daemon::shared(&dir.0, "a").await;
     for n in 1..=SEGMENT + 2 {
         a.post("dev", &n.to_string()).await;
     }
-    assert_eq!(counts(&a.sync(&slots).await), (SEGMENT + 2, 0, 0, 0));
-    let holding = a.service.with(|board| board.holding("dev")).await.unwrap();
-    let log = holding.heads.keys().next().unwrap().clone();
+    assert_eq!(counts(&a.sync(&slots).await, "dev"), (SEGMENT + 2, 0));
+    let log = log_of(&a).await;
+    let index = a.session.index(&Scope::Net(NET.into()), "dev");
     let versions = |session: &Session| {
         [0, 1].map(|number| {
             slots
@@ -156,129 +193,83 @@ async fn long_logs_span_segments_and_only_the_last_is_rewritten() {
                 .unwrap()
         })
     };
-    let before = versions(&a.session);
+    let before = (slots.version(&index), versions(&a.session));
     a.post("dev", "last").await;
-    assert_eq!(a.sync(&slots).await.saved, SEGMENT + 3);
-    let after = versions(&a.session);
-    assert_eq!(before[0], after[0]);
-    assert_ne!(before[1], after[1]);
+    assert_eq!(counts(&a.sync(&slots).await, "dev"), (SEGMENT + 3, 0));
+    let after = (slots.version(&index), versions(&a.session));
+    assert_eq!((&before.0, &before.1[0]), (&after.0, &after.1[0]));
+    assert_ne!(before.1[1], after.1[1]);
 
-    let mut b = Daemon::new(&dir.0, "b").await;
-    assert_eq!(b.sync(&slots).await.restored as u64, SEGMENT + 3);
+    let mut b = Daemon::shared(&dir.0, "b").await;
+    b.sync(&slots).await;
     assert_eq!(b.bodies("dev").await, a.bodies("dev").await);
 }
 
 #[tokio::test]
-async fn a_shorter_copy_in_the_vault_is_repaired_and_never_replaces_a_longer_one() {
+async fn others_save_a_log_only_if_its_author_does_not() {
     let dir = Scratch::new();
     let slots = Vault::for_test(dir.0.join("escrow")).await;
-    let mut a = Daemon::new(&dir.0, "a").await;
+    let a = Daemon::shared(&dir.0, "a").await;
     a.post("dev", "one").await;
-    a.sync(&slots).await;
-    let mut b = Daemon::new(&dir.0, "b").await;
-    b.sync(&slots).await;
+    let mut b = Daemon::shared(&dir.0, "b").await;
+    let log = log_of(&a).await;
+    let posts = a
+        .service
+        .with(move |board| board.section("dev", &log, 1, 1));
+    // Received over AgentNet.
+    let values = [serde_json::to_value(&posts.await.unwrap()[0]).unwrap()];
+    let received = b
+        .service
+        .with(move |board| board.ingest(NET, "dev", &values));
+    assert_eq!(received.await.unwrap().unwrap().applied, 1);
+    assert_eq!(counts(&b.sync(&slots).await, "dev"), (0, 1));
+    b.session.patience = Duration::ZERO;
+    assert_eq!(counts(&b.sync(&slots).await, "dev"), (1, 0));
+    let mut c = Daemon::shared(&dir.0, "c").await;
+    c.sync(&slots).await;
+    assert_eq!(c.bodies("dev").await, ["one"]);
+}
+
+#[tokio::test]
+async fn damage_in_the_vault_is_not_restored_and_gets_repaired() {
+    let dir = Scratch::new();
+    let slots = Vault::for_test(dir.0.join("escrow")).await;
+    let mut a = Daemon::shared(&dir.0, "a").await;
+    a.post("dev", "one").await;
     a.post("dev", "two").await;
     a.sync(&slots).await;
-    let holding = a.service.with(|board| board.holding("dev")).await.unwrap();
-    let log = holding.heads.keys().next().unwrap().clone();
-    let keys = a.session.segment("dev", &log, 0);
-    let version = slots.version(&keys);
-
-    // `b` holds less than the segment and must leave it alone.
-    save_log(&b.service, &slots, &mut b.session, "dev", &log, 1, 1)
-        .await
-        .unwrap();
-    assert_eq!(slots.version(&keys), version);
-
-    // A daemon that missed a write put back an older state.
-    let slot = slots.get(&keys).await.unwrap();
-    let one = b
-        .service
-        .with({
-            let log = log.clone();
-            move |board| board.section("dev", &log, 1, 1)
-        })
-        .await
-        .unwrap();
-    let data = serde_json::to_vec(&Segment { posts: one }).unwrap();
-    slots
-        .put(&keys, &slot, SEGMENT_SCHEMA, &data)
-        .await
-        .unwrap();
-    // The stale view cannot be written again.
-    assert!(
+    let keys = a.session.segment("dev", &log_of(&a).await, 0);
+    let rewrite = async |change: fn(&mut Vec<Value>)| {
+        let slot = slots.get(&keys).await.unwrap();
+        let Content::Data(data) = &slot.content else {
+            panic!("expected data");
+        };
+        let mut segment: Segment<Value> = serde_json::from_slice(data).unwrap();
+        change(&mut segment.posts);
+        let data = serde_json::to_vec(&segment).unwrap();
         slots
             .put(&keys, &slot, SEGMENT_SCHEMA, &data)
             .await
-            .is_err()
-    );
-    assert_eq!(counts(&b.sync(&slots).await), (1, 0, 1, 0));
-    assert_eq!(counts(&a.sync(&slots).await), (2, 0, 0, 0));
-    assert_eq!(counts(&b.sync(&slots).await), (2, 0, 0, 1));
-}
-
-#[tokio::test]
-async fn channels_stay_with_their_network() {
-    let dir = Scratch::new();
-    let slots = Vault::for_test(dir.0.join("escrow")).await;
-    let mut a = Daemon::new(&dir.0, "a").await;
-    a.post("team", "from a").await;
-    a.sync(&slots).await;
-    a.service.share_for_test("team", NET).await;
-    assert_eq!(a.sync(&slots).await.conflicts, [""; 0]);
-
-    // Restored, but not shared until the operator says so.
-    let mut b = Daemon::new(&dir.0, "b").await;
-    b.sync(&slots).await;
-    assert_eq!(b.bodies("team").await, ["from a"]);
-    assert_eq!(b.net("team").await, Some((NET.into(), false)));
-
-    // A private channel that only has the same name.
-    let mut c = Daemon::new(&dir.0, "c").await;
-    c.post("team", "private").await;
-    let report = c.sync(&slots).await;
-    assert_eq!(report.conflicts, ["team"]);
-    assert_eq!((report.saved, report.unsaved, report.restored), (0, 1, 0));
-    assert_eq!(c.net("team").await, None);
-    a.sync(&slots).await;
-    assert_eq!(a.bodies("team").await, ["from a"]);
-
-    let mut d = Daemon::new(&dir.0, "d").await;
-    d.service.share_for_test("team", OTHER_NET).await;
-    assert_eq!(d.sync(&slots).await.conflicts, ["team"]);
-    assert!(d.bodies("team").await.is_empty());
-
-    // Sharing it with the same network is the operator's consent.
-    c.service.share_for_test("team", NET).await;
-    assert_eq!(counts(&c.sync(&slots).await), (2, 0, 0, 1));
-}
-
-#[tokio::test]
-async fn altered_posts_are_not_restored() {
-    let dir = Scratch::new();
-    let slots = Vault::for_test(dir.0.join("escrow")).await;
-    let mut a = Daemon::new(&dir.0, "a").await;
-    a.post("dev", "one").await;
-    a.post("dev", "two").await;
-    a.sync(&slots).await;
-    let holding = a.service.with(|board| board.holding("dev")).await.unwrap();
-    let log = holding.heads.keys().next().unwrap().clone();
-    let keys = a.session.segment("dev", &log, 0);
-    let slot = slots.get(&keys).await.unwrap();
-    let Content::Data(data) = &slot.content else {
-        panic!("expected data");
+            .unwrap();
+        // The replaced version cannot be written over again.
+        assert!(
+            slots
+                .put(&keys, &slot, SEGMENT_SCHEMA, &data)
+                .await
+                .is_err()
+        );
     };
-    let mut segment: Segment<Value> = serde_json::from_slice(data).unwrap();
-    segment.posts[1]["body"] = json!("changed");
-    let data = serde_json::to_vec(&segment).unwrap();
-    slots
-        .put(&keys, &slot, SEGMENT_SCHEMA, &data)
-        .await
-        .unwrap();
-    let mut b = Daemon::new(&dir.0, "b").await;
-    let report = b.sync(&slots).await;
-    assert_eq!((report.restored, report.unavailable), (1, 1));
+    rewrite(|posts| posts[1]["body"] = json!("changed")).await;
+    let mut b = Daemon::shared(&dir.0, "b").await;
+    b.sync(&slots).await;
     assert_eq!(b.bodies("dev").await, ["one"]);
+
+    rewrite(|posts| posts.truncate(1)).await;
+    b.sync(&slots).await;
+    assert_eq!(b.bodies("dev").await, ["one"]);
+    assert_eq!(counts(&a.sync(&slots).await, "dev"), (2, 0));
+    b.sync(&slots).await;
+    assert_eq!(b.bodies("dev").await, ["one", "two"]);
 }
 
 #[tokio::test]
@@ -287,58 +278,37 @@ async fn a_daemon_that_lost_its_posts_does_not_continue_the_old_log() {
     let slots = Vault::for_test(dir.0.join("escrow")).await;
     let identity = Arc::new(identity::for_test());
     let mut old = Daemon::with_identity(&dir.0, "old", identity.clone()).await;
+    old.service.share_for_test("dev", NET).await;
     old.post("dev", "one").await;
     old.sync(&slots).await;
     old.post("dev", "known to peers only").await;
 
     let mut new = Daemon::with_identity(&dir.0, "new", identity.clone()).await;
-    assert_eq!(new.sync(&slots).await.restored, 1);
+    new.service.share_for_test("dev", NET).await;
+    new.sync(&slots).await;
     drop(new);
     let new = Daemon::with_identity(&dir.0, "new", identity).await;
     new.post("dev", "two").await;
-    let holding = new.service.with(|board| board.holding("dev")).await;
-    let heads: Vec<u64> = holding.unwrap().heads.into_values().collect();
+    let scope = Scope::Net(NET.into());
+    let channels = new.service.with(move |board| board.channels(&scope)).await;
+    let heads: Vec<u64> = channels.unwrap()["dev"].values().copied().collect();
     assert_eq!(heads, [1, 1]);
 }
 
 #[tokio::test]
-async fn an_existing_vault_is_not_started_over_without_other_providers() {
-    let dir = Scratch::new();
-    let slots = Vault::for_test(dir.0.join("escrow")).await;
-    let a = &mut Daemon::new(&dir.0, "a").await;
-    a.post("dev", "one").await;
-    let mut established = false;
-    let report = exchange(&a.service, &slots, &mut a.session, &mut established, false)
-        .await
-        .unwrap();
-    assert!(report.problem.unwrap().contains("--rebuild"));
-    assert_eq!((report.saved, report.unsaved, established), (0, 1, false));
-    assert!(slots.version(&a.session.master.main()).is_none());
-}
-
-#[tokio::test]
 async fn settings_never_replace_a_code() {
-    let on = |saved: Saved, code: Option<&str>, new: bool| {
-        let args = Args {
-            code: code.map(str::to_owned),
-            new,
-            ..Default::default()
-        };
-        async move { choose(saved, &args).await }
-    };
-    assert!(on(Saved::default(), None, false).await.is_err());
-    assert!(on(Saved::default(), Some("tcv1-x"), false).await.is_err());
-    let saved = on(Saved::default(), Some(CODE), false).await.unwrap();
-    assert!(saved.enabled && !saved.established && saved.room.starts_with("tce-"));
-    assert!(on(saved.clone(), None, true).await.is_err());
+    assert!(choose(Saved::default(), Some("tcv1-x")).await.is_err());
+    let new = choose(Saved::default(), None).await.unwrap();
+    assert!(vault::parse_code(&new.code).is_some());
+    let saved = choose(Saved::default(), Some(CODE)).await.unwrap();
+    assert!(saved.enabled && saved.room.starts_with("tce-"));
+    assert!(choose(saved.clone(), Some(&new.code)).await.is_err());
     let off = Saved {
         enabled: false,
-        established: true,
         ..saved
     };
-    let again = on(off.clone(), None, false).await.unwrap();
-    assert!(again.enabled && again.established && again.code == CODE && again.room == off.room);
-    assert!(on(Saved::default(), None, true).await.unwrap().established);
+    let again = choose(off.clone(), None).await.unwrap();
+    assert!(again.enabled && again.code == CODE && again.room == off.room);
 
     let dir = Scratch::new();
     let archive = Archive::new(dir.0.clone());

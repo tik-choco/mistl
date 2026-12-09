@@ -3,8 +3,9 @@
 //! Every daemon numbers its own posts per channel without gaps, so a map from
 //! log to last number (`have`) describes what it holds. Daemons push their new
 //! posts to the room and regularly compare maps with a few peers, which also
-//! passes on posts whose author is offline. Claims go to the daemon that
-//! created the task.
+//! passes on posts whose author is offline. The members also keep the channels
+//! in the distributed vault, for when nobody who has them is online. Claims go
+//! to the daemon that created the task.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -19,7 +20,8 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use super::Engine;
 use super::wire::{BROADCAST, Op};
-use crate::board::{Author, Heads, Service, TaskRequest, Who, fresh_id};
+use crate::board::vault::Place;
+use crate::board::{Author, Heads, Scope, Service, TaskRequest, Who, fresh_id, now_ms};
 
 // Receivers accept 30 envelopes a minute from one sender, for everything.
 const COMPARE_EVERY: Duration = Duration::from_secs(30);
@@ -127,6 +129,27 @@ pub(super) fn attach(engine: &Arc<Engine>, board: Arc<Service>) {
             }
         }
     });
+}
+
+/// Where the channels shared with a private network are kept: in the
+/// network's own room, by and for its current members.
+pub(super) fn place(engine: &Arc<Engine>) -> Result<Place> {
+    let private = engine.private.as_ref().context("not a private network")?;
+    let (gate, member) = (Arc::downgrade(engine), Arc::downgrade(engine));
+    Ok(Place {
+        scope: Scope::Net(engine.network.clone()),
+        room: private.network.room(),
+        code: private.network.vault_code()?,
+        access: Some(Arc::new(move |node| {
+            gate.upgrade()
+                .is_some_and(|engine| engine.admits_node(node))
+        })),
+        active: Box::new(move || {
+            member
+                .upgrade()
+                .is_some_and(|engine| engine.ensure_active().is_ok())
+        }),
+    })
 }
 
 struct Sync {
@@ -323,6 +346,15 @@ fn values(posts: &[crate::board::Post]) -> Result<Vec<Value>> {
 }
 
 impl Engine {
+    fn admits_node(&self, node: &str) -> bool {
+        self.ensure_active().is_ok()
+            && self.private.as_ref().is_some_and(|private| {
+                private
+                    .state()
+                    .admits_node(&private.network, node, now_ms())
+            })
+    }
+
     /// Ask the daemon that created a task to change it for a local agent.
     pub(super) async fn board_task(
         &self,

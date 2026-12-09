@@ -685,14 +685,14 @@ async fn vault_clients_read_through_other_providers_and_settle_conflicts() {
     let (db, b, mb) = node(&queue, config(), &sources);
     let keys = Master::derive("test", "dummy").main();
     let (va, vb) = (
-        Vault::new(a.clone(), ROOM).unwrap(),
-        Vault::new(b.clone(), ROOM).unwrap(),
+        Vault::register(a.clone(), ROOM, None).unwrap(),
+        Vault::register(b.clone(), ROOM, None).unwrap(),
     );
-    assert_eq!(vb.ready().unwrap(), 0);
+    assert!(vb.ready().is_err());
     let empty = va.get(&keys).await.unwrap();
     va.put(&keys, &empty, "t/1", b"one").await.unwrap();
     connect(&queue, &[&ma, &mb]).await;
-    assert_eq!(vb.ready().unwrap(), 1);
+    vb.ready().unwrap();
     let one = vb.get(&keys).await.unwrap();
     assert!(!b.repo.held(ROOM, &b.repo.head(ROOM, &keys.slot).unwrap()));
     assert_eq!(data(one.content), "one");
@@ -718,6 +718,74 @@ async fn vault_clients_read_through_other_providers_and_settle_conflicts() {
         peer.unwrap().entries.get_mut(&keys.slot).unwrap().seq += 1;
     }
     assert!(vb.put(&keys, &three, "t/1", b"four").await.is_err());
+    for dir in [da, db] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn opened_rooms_serve_only_admitted_nodes() {
+    use crate::escrow::vault::{Content, Master, Vault};
+    use mistlib::storage::BlockProvider;
+    use mistlib_core::types::NodeId;
+    const OPENED: &str = "opened-room";
+    let queue = Queue::default();
+    let sources = Sources::default();
+    let (da, a, ma) = node(&queue, EscrowConfig::default(), &sources);
+    let (db, b, mb) = node(&queue, EscrowConfig::default(), &sources);
+    let (allowed, member) = (Arc::new(Mutex::new(true)), mb.node());
+    let gate = allowed.clone();
+    let va = Vault::register(
+        a.clone(),
+        OPENED,
+        Some(Arc::new(move |node| {
+            node == member && *gate.lock().unwrap()
+        })),
+    )
+    .unwrap();
+    let vb = Vault::register(b.clone(), OPENED, None).unwrap();
+    let exchange = || async {
+        ma.hello(OPENED, Some(&mb.node())).await;
+        mb.hello(OPENED, Some(&ma.node())).await;
+        for _ in 0..1000 {
+            let Some((from, to, bytes)) = queue.lock().unwrap().pop_front() else {
+                return;
+            };
+            let (to, service) = if to == ma.node() {
+                (&ma, &a)
+            } else {
+                (&mb, &b)
+            };
+            if service.serves(OPENED, &from) {
+                let message = wire::Guard::default().open(&bytes, OPENED, &from, now_ms());
+                to.handle(OPENED, &from, message.unwrap()).await;
+            }
+        }
+    };
+    let keys = Master::derive("test", "dummy").main();
+    let empty = va.get(&keys).await.unwrap();
+    va.put(&keys, &empty, "t/1", b"one").await.unwrap();
+    exchange().await;
+    let one = vb.get(&keys).await.unwrap();
+    assert!(matches!(&one.content, Content::Data(data) if data == b"one"));
+
+    let blocks = crate::escrow::provider::EscrowBlockProvider(Arc::downgrade(&a));
+    let cid = a.repo.head(OPENED, &keys.slot).unwrap().cid;
+    let from = NodeId(mb.node());
+    assert!(blocks.get_block(OPENED, &from, &cid).await.is_some());
+    let stranger = NodeId("stranger".into());
+    assert!(blocks.get_block(OPENED, &stranger, &cid).await.is_none());
+
+    // Access ends: no blocks, and not even news of later versions.
+    *allowed.lock().unwrap() = false;
+    assert!(blocks.get_block(OPENED, &from, &cid).await.is_none());
+    let one_a = va.get(&keys).await.unwrap();
+    va.put(&keys, &one_a, "t/1", b"two").await.unwrap();
+    exchange().await;
+    assert_eq!(b.repo.head(OPENED, &keys.slot).unwrap().seq, 1);
+
+    va.close().await;
+    assert!(!a.serves(OPENED, &mb.node()) && a.mesh(OPENED).is_none());
     for dir in [da, db] {
         std::fs::remove_dir_all(dir).unwrap();
     }

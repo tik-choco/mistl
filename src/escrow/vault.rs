@@ -18,6 +18,7 @@ use zeroize::Zeroizing;
 use super::protocol::{self, Head, digest};
 use super::{SLOT_WAIT, Service, local, mesh, sha2_byte, transfer};
 use crate::daemon::AppState;
+use crate::net::RoomUse;
 
 const CODE_PREFIX: &str = "tcv1-";
 const CODE_CHARS: usize = 26;
@@ -215,59 +216,101 @@ impl Slot {
     }
 }
 
+/// Decides which nodes may use this daemon's copy of a room.
+pub(crate) type Access = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
+pub(super) struct Opened {
+    /// The opening that closes it.
+    id: u64,
+    pub access: Option<Access>,
+}
+
 /// Slots of a vault in one room.
 pub(crate) struct Vault {
     service: Arc<Service>,
     mesh: Arc<mesh::Mesh>,
     room: String,
-}
-
-/// Why `room` cannot hold a vault written by this daemon.
-pub(crate) fn check_room(cfg: &crate::config::EscrowConfig, room: &str) -> Result<()> {
-    ensure!(super::valid_room(room), "invalid vault room id");
-    ensure!(
-        cfg.auto_replicas >= 2,
-        "escrow.auto_replicas = 1 turns off copies on other machines; set it to 2 or more"
-    );
-    ensure!(
-        !cfg.replication.iter().any(|raft| raft.room == room),
-        "rooms with Raft replication are not supported here"
-    );
-    Ok(())
+    id: u64,
 }
 
 impl Vault {
-    pub async fn open(state: &Arc<AppState>, room: &str) -> Result<Self> {
-        let cfg = state.config().escrow;
-        check_room(&cfg, room)?;
-        ensure!(
-            cfg.enabled && cfg.rooms.iter().any(|known| known == room),
-            "this daemon does not provide the vault's room (run `mistl board vault on`)"
-        );
-        Self::new(local(state).await?, room)
+    /// Provide `room` until [`Self::close`], whether or not it is configured.
+    /// `access` limits which nodes are served.
+    pub async fn open(state: &Arc<AppState>, room: &str, access: Option<Access>) -> Result<Self> {
+        let service = local(state).await?;
+        let vault = Self::register(service, room, access)?;
+        vault.service.register();
+        vault.mesh.start();
+        let joined = crate::net::ensure_started(state, RoomUse::Escrow, room.into()).await;
+        if let Err(error) = joined {
+            vault.forget();
+            return Err(error);
+        }
+        vault.service.joined.lock().unwrap().insert(room.into());
+        vault.mesh.notify();
+        Ok(vault)
     }
 
-    pub(super) fn new(service: Arc<Service>, room: &str) -> Result<Self> {
-        let mesh = service
-            .mesh(room)
-            .context("the vault's room opens when the daemon has restarted")?;
+    pub(super) fn register(
+        service: Arc<Service>,
+        room: &str,
+        access: Option<Access>,
+    ) -> Result<Self> {
+        ensure!(super::valid_room(room), "invalid vault room id");
+        ensure!(
+            !service.cfg.replication.iter().any(|raft| raft.room == room),
+            "rooms with Raft replication are not supported here"
+        );
+        let mesh = service.mesh.lock().unwrap().clone();
+        let mesh = mesh.context("the distributed vault is not running")?;
+        let id = rand::random();
+        let opened = Opened { id, access };
+        service.opened.lock().unwrap().insert(room.into(), opened);
+        mesh.open(room);
         Ok(Self {
             service,
             mesh,
             room: room.into(),
+            id,
         })
     }
 
-    /// Whether writing is safe: until then a newer generation may exist that
-    /// this daemon has not heard of. Returns the number of other providers.
-    pub fn ready(&self) -> Result<usize> {
+    /// Stop providing the room. Copies stored here stay.
+    pub async fn close(self) {
+        self.forget();
+        let _ = crate::net::leave_room(RoomUse::Escrow, &self.room).await;
+    }
+
+    fn forget(&self) {
+        let mut opened = self.service.opened.lock().unwrap();
+        // It may have been opened again meanwhile.
+        if opened.get(&self.room).is_none_or(|now| now.id != self.id) {
+            return;
+        }
+        opened.remove(&self.room);
+        drop(opened);
+        if !self.service.configured(&self.room) {
+            self.service.joined.lock().unwrap().remove(&self.room);
+        }
+        if !self.service.mesh_room(&self.room) {
+            self.mesh.close(&self.room);
+        }
+    }
+
+    /// Whether to write. Alone, a copy would be worth nothing, and one that
+    /// another provider holds could be replaced unseen.
+    pub fn ready(&self) -> Result<()> {
+        let providers = self.mesh.settled(&self.room);
         ensure!(
-            self.service.joined.lock().unwrap().contains(&self.room),
-            "not connected to the vault's room yet"
+            providers.context("looking for other storage providers")? > 0,
+            "waiting for another storage provider to come online"
         );
-        self.mesh
-            .settled(&self.room)
-            .context("still looking for other providers of the vault")
+        Ok(())
+    }
+
+    /// How long a provider may be away before its copies count as lost.
+    pub fn dead_after(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.service.cfg.dead_after_secs)
     }
 
     /// The generation this daemon knows, and whether the slot is free again.
@@ -385,18 +428,15 @@ impl Vault {
     /// A connected room with this daemon as its only provider.
     pub async fn for_test(dir: std::path::PathBuf) -> Self {
         let room = "vault-test";
-        let cfg = crate::config::EscrowConfig {
-            enabled: true,
-            rooms: vec![room.into()],
-            ..Default::default()
-        };
-        let service = Arc::new(Service::open(dir, cfg).unwrap());
+        let service = Arc::new(Service::open(dir, Default::default()).unwrap());
         let identity = Arc::new(crate::identity::for_test());
         let mut mesh = mesh::Mesh::new(&service, identity);
         Arc::get_mut(&mut mesh).unwrap().settle_for_test();
         *service.mesh.lock().unwrap() = Some(mesh);
         service.joined.lock().unwrap().insert(room.into());
-        Self::new(service, room).unwrap()
+        let vault = Self::register(service, room, None).unwrap();
+        vault.mesh.join_for_test(room);
+        vault
     }
 }
 

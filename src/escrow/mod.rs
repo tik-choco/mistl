@@ -1,4 +1,5 @@
 //! Config-driven tc-escrow v1 service. Settings take effect on daemon restart.
+//! Other parts of the daemon can open further rooms at run time ([`vault`]).
 mod admission;
 mod client;
 mod mesh;
@@ -71,6 +72,11 @@ struct Service {
     replication_root: std::path::PathBuf,
     clusters: StdMutex<HashMap<String, Arc<replication::Cluster>>>,
     mesh: StdMutex<Option<Arc<mesh::Mesh>>>,
+    /// Serves only the rooms in `opened`.
+    configured_off: bool,
+    /// Rooms opened by other parts of the daemon.
+    opened: StdMutex<HashMap<String, vault::Opened>>,
+    registered: std::sync::atomic::AtomicBool,
 }
 
 impl Service {
@@ -120,6 +126,9 @@ impl Service {
             replication_root,
             clusters: StdMutex::new(HashMap::new()),
             mesh: StdMutex::new(None),
+            configured_off: false,
+            opened: StdMutex::default(),
+            registered: Default::default(),
         })
     }
 
@@ -127,10 +136,32 @@ impl Service {
         json!({"v":1,"type":"escrow_provider","maxBlob":self.cfg.max_blob_bytes,"version":1,"features":["delete"]})
     }
 
+    fn configured(&self, room: &str) -> bool {
+        self.cfg.rooms.iter().any(|r| r == room)
+    }
+
     fn mesh_room(&self, room: &str) -> bool {
-        self.cfg.auto_replicas >= 2
-            && self.cfg.rooms.iter().any(|r| r == room)
-            && !self.cfg.replication.iter().any(|r| r.room == room)
+        !self.cfg.replication.iter().any(|r| r.room == room)
+            && ((self.cfg.auto_replicas >= 2 && self.configured(room))
+                || self.opened.lock().unwrap().contains_key(room))
+    }
+
+    /// Copies to keep of each slot. One would make an opened room pointless.
+    fn replicas(&self, room: &str) -> usize {
+        if self.opened.lock().unwrap().contains_key(room) {
+            self.cfg.auto_replicas.max(2)
+        } else {
+            self.cfg.auto_replicas
+        }
+    }
+
+    /// Whether `node` may use this provider in `room`.
+    fn serves(&self, room: &str, node: &str) -> bool {
+        let access = match self.opened.lock().unwrap().get(room) {
+            Some(opened) => opened.access.clone(),
+            None => return !self.configured_off && self.configured(room),
+        };
+        access.is_none_or(|allowed| allowed(node))
     }
 
     fn mesh(&self, room: &str) -> Option<Arc<mesh::Mesh>> {
@@ -460,11 +491,17 @@ impl Service {
     }
 
     fn register(self: &Arc<Self>) {
+        if self
+            .registered
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
         self.register_block_provider();
         let service = self.clone();
         let rt = tokio::runtime::Handle::current();
         crate::net::register_room_handler(move |event, room, from, raw| {
-            if !service.cfg.rooms.iter().any(|r| r == room) {
+            if !service.serves(room, from) {
                 return;
             }
             if event == crate::net::EVENT_PEER_CONNECTED {
@@ -537,15 +574,14 @@ impl Drop for PullGuard<'_> {
 async fn local(state: &Arc<AppState>) -> Result<Arc<Service>> {
     Ok(SERVICE
         .get_or_try_init(|| async {
-            let service = Arc::new(Service::open(
-                crate::config::data_dir()?.join("escrow"),
-                state.config().escrow,
-            )?);
+            let cfg = state.config().escrow;
+            let off = !cfg.enabled;
+            let mut service = Service::open(crate::config::data_dir()?.join("escrow"), cfg)?;
+            service.configured_off = off;
+            let service = Arc::new(service);
             service.configure_replication(state).await?;
-            if service.cfg.rooms.iter().any(|room| service.mesh_room(room)) {
-                let identity = crate::identity::current(state).await?;
-                *service.mesh.lock().unwrap() = Some(mesh::Mesh::new(&service, identity));
-            }
+            let identity = crate::identity::current(state).await?;
+            *service.mesh.lock().unwrap() = Some(mesh::Mesh::new(&service, identity));
             Ok::<_, anyhow::Error>(service)
         })
         .await?
@@ -640,6 +676,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             let mut rooms = cfg.rooms.clone();
             rooms.extend(service.repo.rooms());
             rooms.extend(service.cfg.rooms.clone());
+            rooms.extend(service.opened.lock().unwrap().keys().cloned());
             rooms.sort();
             rooms.dedup();
             let joined = service.joined.lock().unwrap();

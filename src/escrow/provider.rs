@@ -11,7 +11,7 @@ pub(super) struct EscrowBlockProvider(pub Weak<Service>);
 impl BlockProvider for EscrowBlockProvider {
     async fn get_block(&self, room_id: &str, from: &NodeId, cid: &str) -> Option<Vec<u8>> {
         let service = self.0.upgrade()?;
-        if !service.cfg.rooms.iter().any(|room| room == room_id) {
+        if !service.serves(room_id, &from.0) {
             return None;
         }
         let local = service.repo.block(room_id, cid).or_else(|| {

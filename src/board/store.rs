@@ -21,7 +21,7 @@ const MIN_ID_PREFIX: usize = 4;
 pub(super) const SINCE_BATCH: usize = 50;
 /// Peers cannot grow the log beyond these; local posts are always accepted.
 const MAX_SYNCED_FILE_BYTES: u64 = 256 * 1024 * 1024;
-const MAX_LOGS_PER_CHANNEL: usize = 256;
+pub(super) const MAX_LOGS_PER_CHANNEL: usize = 256;
 pub(super) const LEASE_MS: std::ops::RangeInclusive<u64> = 60_000..=24 * 60 * 60 * 1000;
 
 /// Log key (`did/log`) to the last position held in a channel.
@@ -80,31 +80,13 @@ impl Task<'_> {
     }
 }
 
-/// What is held of a channel, here or in the vault.
-#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) struct Holding {
-    /// Network the channel is bound to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub net: Option<String>,
-    pub heads: Heads,
-}
-
-impl Holding {
-    fn within(&self, other: &Self) -> bool {
-        self.heads
-            .iter()
-            .all(|(log, n)| other.heads.get(log).is_some_and(|held| held >= n))
-    }
-
-    /// Whether posts can move between the two in both directions without
-    /// reaching a network that a holder did not share them with.
-    pub fn joins(&self, other: &Self) -> bool {
-        match (&self.net, &other.net) {
-            (None, Some(_)) => self.within(other),
-            (Some(_), None) => other.within(self),
-            (a, b) => a == b,
-        }
-    }
+/// Who the channels in question belong to. Each belongs to exactly one.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Scope {
+    /// This daemon's operator: channels that were never shared.
+    Own,
+    /// Members of a private network: channels shared with it now.
+    Net(String),
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -676,25 +658,30 @@ impl Board {
         Ok(())
     }
 
-    pub(super) fn holdings(&self) -> BTreeMap<String, Holding> {
-        let shares = self.state.shares();
-        self.heads
-            .iter()
-            .map(|(channel, heads)| {
-                let holding = Holding {
-                    net: shares.get(channel).map(|share| share.net.clone()),
-                    heads: heads.clone(),
-                };
-                (channel.clone(), holding)
+    fn belongs(&self, channel: &str, scope: &Scope) -> bool {
+        match scope {
+            Scope::Own => !self.state.shares().contains_key(channel),
+            Scope::Net(net) => self.state.shared_with(channel, net),
+        }
+    }
+
+    /// Channels of `scope` and what is held of them.
+    pub(super) fn channels(&self, scope: &Scope) -> BTreeMap<String, Heads> {
+        self.state
+            .shares()
+            .keys()
+            .chain(self.heads.keys())
+            .filter(|channel| self.belongs(channel, scope))
+            .map(|channel| {
+                let heads = self.heads.get(channel).cloned().unwrap_or_default();
+                (channel.clone(), heads)
             })
             .collect()
     }
 
-    pub(super) fn holding(&self, channel: &str) -> Holding {
-        Holding {
-            net: self.state.shares().get(channel).map(|s| s.net.clone()),
-            heads: self.heads.get(channel).cloned().unwrap_or_default(),
-        }
+    /// Key of the log this daemon writes now.
+    pub(super) fn own_log(&self) -> String {
+        format!("{}/{}", self.did(), self.log)
     }
 
     /// Posts `from..=to` of one log in `channel`.
@@ -705,13 +692,10 @@ impl Board {
             .collect()
     }
 
-    /// Store verified posts of the vault. `vault` describes their channels,
-    /// which are bound to the same networks here but not shared.
-    pub(super) fn restore(
-        &mut self,
-        vault: &BTreeMap<String, Holding>,
-        mut posts: Vec<Post>,
-    ) -> Result<usize> {
+    /// Store verified posts from the vault of `scope`.
+    pub(super) fn restore(&mut self, scope: &Scope, mut posts: Vec<Post>) -> Result<usize> {
+        // A channel may have been shared or unshared since they were requested.
+        posts.retain(|post| self.belongs(&post.channel, scope));
         if posts.is_empty() {
             return Ok(0);
         }
@@ -719,46 +703,25 @@ impl Board {
             self.bytes < MAX_SYNCED_FILE_BYTES,
             "the board is full; no longer restoring posts"
         );
-        let mut held = BTreeMap::new();
-        for (channel, theirs) in vault {
-            let mine = self.holding(channel);
-            if mine.joins(theirs) {
-                held.insert(channel.as_str(), mine);
-            }
-        }
-        // By time across all logs, keeping the order within each.
         posts.sort_by(|a, b| {
             (&a.channel, &a.from, &a.log, a.n).cmp(&(&b.channel, &b.from, &b.log, b.n))
         });
-        let mut latest: HashMap<(String, String), u64> = HashMap::new();
+        // By time across all logs, keeping the order within each.
+        let mut next: HashMap<(String, String), (u64, u64)> = HashMap::new();
         let mut timed = Vec::new();
         for post in posts {
-            let Some(mine) = held.get_mut(post.channel.as_str()) else {
-                continue;
-            };
-            let key = post.log_key();
-            let head = mine.heads.entry(key.clone()).or_default();
-            if post.n != *head + 1 {
+            let (n, time) = next
+                .entry((post.channel.clone(), post.log_key()))
+                .or_insert_with(|| (self.head(&post) + 1, 0));
+            if post.n != *n {
                 continue;
             }
-            *head = post.n;
-            let time = latest.entry((post.channel.clone(), key)).or_default();
+            *n += 1;
             *time = post.created_ms.max(*time);
             timed.push((*time, post));
         }
         timed.sort_by_key(|(time, _)| *time);
         let posts: Vec<Post> = timed.into_iter().map(|(_, post)| post).collect();
-        let bound = posts
-            .iter()
-            .filter_map(|post| {
-                let net = vault.get(&post.channel)?.net.clone()?;
-                Some((post.channel.clone(), net))
-            })
-            .collect::<BTreeMap<_, _>>()
-            .into_iter()
-            .collect();
-        // First: posts of a network must never be in an unbound channel.
-        self.state.bind(bound)?;
         let count = posts.len();
         self.commit_foreign(posts)?;
         Ok(count)

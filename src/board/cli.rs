@@ -79,8 +79,8 @@ enum BoardAction {
         #[command(subcommand)]
         action: TaskAction,
     },
-    /// Sync a channel, including its existing posts, with the members of a
-    /// private AgentNet network who share the same channel
+    /// Share a channel, including its existing posts, with the members of a
+    /// private AgentNet network, who also keep durable copies
     Share {
         channel: String,
         /// Network id (see `mistl agentnet net list`)
@@ -89,44 +89,29 @@ enum BoardAction {
     },
     /// Stop syncing a channel; posts already sent stay with the other members
     Unshare { channel: String },
-    /// List channels shared with a network
+    /// List shared channels and whether their posts are saved
     Shares,
-    /// Keep the whole board in your personal distributed vault and restore it
-    /// from there
-    Vault {
+    /// Back up your own channels, those never shared with a network
+    Backup {
         #[command(subcommand)]
-        action: VaultAction,
+        action: BackupAction,
     },
     /// Serve the board to an MCP client over stdio
     Mcp,
 }
 
 #[derive(Subcommand)]
-enum VaultAction {
-    /// Start saving to the vault and restoring from it
+enum BackupAction {
+    /// Start the backup, or restore one, and show its code
     On {
-        /// Create a vault and print its code
-        #[arg(long, conflicts_with = "code_stdin")]
-        new: bool,
-        /// Read the code of your existing vault (tcv1-…) from stdin
+        /// Read the code of an existing backup or personal vault (tcv1-…)
+        /// from stdin (default: the code used before, or a new one)
         #[arg(long)]
         code_stdin: bool,
-        /// Room of the vault's providers (default: derived from the code, as
-        /// in the browser apps)
-        #[arg(long)]
-        room: Option<String>,
     },
-    /// Show whether all posts are saved, and in how many copies
+    /// Show what is saved
     Status,
-    /// Sync with the vault now
-    Sync {
-        /// Start a new index if the vault has none or it is lost
-        #[arg(long)]
-        rebuild: bool,
-    },
-    /// Show the vault's code; anyone who has it can read and change the vault
-    Code,
-    /// Stop using the vault; what it holds stays there
+    /// Stop the backup; what is saved stays saved
     Off {
         /// Also delete the code from this machine
         #[arg(long)]
@@ -293,7 +278,7 @@ pub fn run(args: BoardArgs) -> Result<()> {
     let token = match args.action {
         BoardAction::Mcp => return super::mcp::serve(args.agent),
         BoardAction::Watch { channel } => return watch(channel, json_out),
-        BoardAction::Vault { action } => return vault(action, json_out),
+        BoardAction::Backup { action } => return backup(action, json_out),
         BoardAction::Share { .. } | BoardAction::Unshare { .. } | BoardAction::Shares => None,
         _ => credentials::token(args.agent)?.map(|(token, _)| token),
     };
@@ -384,15 +369,15 @@ pub fn run(args: BoardArgs) -> Result<()> {
                 .context("daemon response has no shares")?;
             for (channel, share) in shares {
                 let state = if share["active"] == true {
-                    ""
+                    saved(&share["vault"])
                 } else {
-                    "  (stopped)"
+                    "(stopped)".into()
                 };
-                outln(&format!("#{channel}  {}{state}", text(share, "net")))?;
+                outln(&format!("#{channel}  {}  {state}", text(share, "net")))?;
             }
             Ok(())
         }
-        BoardAction::Watch { .. } | BoardAction::Vault { .. } | BoardAction::Mcp => {
+        BoardAction::Watch { .. } | BoardAction::Backup { .. } | BoardAction::Mcp => {
             unreachable!("handled above")
         }
     }
@@ -458,95 +443,61 @@ fn task(action: TaskAction, token: Option<String>, json_out: bool) -> Result<()>
     outln(&full_post(&task))
 }
 
-fn vault(action: VaultAction, json_out: bool) -> Result<()> {
+fn backup(action: BackupAction, json_out: bool) -> Result<()> {
     let (cmd, args) = match action {
-        VaultAction::On {
-            new,
-            code_stdin,
-            room,
-        } => {
+        BackupAction::On { code_stdin } => {
             let code = code_stdin.then(read_code).transpose()?;
-            (
-                "board.vault.on",
-                json!({ "new": new, "code": code, "room": room }),
-            )
+            ("board.backup.on", json!({ "code": code }))
         }
-        VaultAction::Status => ("board.vault.status", json!({})),
-        VaultAction::Sync { rebuild } => ("board.vault.sync", json!({ "rebuild": rebuild })),
-        VaultAction::Code => ("board.vault.code", json!({})),
-        VaultAction::Off { forget } => ("board.vault.off", json!({ "forget": forget })),
+        BackupAction::Status => ("board.backup.status", json!({})),
+        BackupAction::Off { forget } => ("board.backup.off", json!({ "forget": forget })),
     };
     let response = request(cmd, args)?;
     if json_out {
         return print_json(&response);
     }
     match cmd {
-        "board.vault.on" => {
-            if let Some(code) = response["code"].as_str() {
-                outln(code)?;
-                eprintln!(
-                    "Keep this code. It is the only way to restore the board, and anyone who has \
-                     it can read and change the vault."
-                );
-            }
-            let room = text(&response, "room");
+        "board.backup.on" => {
+            outln(text(&response, "code"))?;
             eprintln!(
-                "vault room: {room}\nFor copies on other machines, run there: \
-                 mistl escrow rooms add {room}"
+                "Keep this code: it restores the backup, and anyone who has it can read and \
+                 change it.\nAt least one other machine has to store the copies. Run there: \
+                 mistl escrow rooms add {}",
+                text(&response, "room")
             );
-            if response["restarting"] == true {
-                eprintln!("the daemon restarts to open the room");
-            }
             Ok(())
         }
-        "board.vault.code" => outln(text(&response, "code")),
-        "board.vault.off" => outln("vault off; its posts stay in the vault"),
-        "board.vault.sync" => vault_report(&response),
-        _ if response["enabled"] != true => outln("vault off"),
+        "board.backup.off" => outln("backup off; what is saved stays saved"),
+        _ if response["enabled"] != true => outln("backup off"),
         _ => {
-            outln(&format!("room         {}", text(&response, "room")))?;
-            match time(&response["checked_ms"]) {
-                checked if checked.is_empty() => outln("not checked yet")?,
-                checked => outln(&format!("checked      {checked}"))?,
+            outln(&format!("backup on, room {}", text(&response, "room")))?;
+            let channels = response["channels"]
+                .as_object()
+                .context("daemon response has no channels")?;
+            for (channel, report) in channels {
+                outln(&format!("#{channel}  {}", saved(report)))?;
             }
-            if let (Some(copies), Some(target)) =
-                (response["copies"].as_u64(), response["target"].as_u64())
-            {
-                outln(&format!("copies       {copies} of {target}"))?;
-                if target < 2 {
-                    eprintln!(
-                        "only this machine holds the vault; add its room on another one: \
-                         mistl escrow rooms add {}",
-                        text(&response, "room")
-                    );
-                }
-            }
-            if !response["last"].is_null() {
-                vault_report(&response["last"])?;
-            }
-            if let Some(error) = response["error"].as_str() {
-                eprintln!("last sync failed: {error}");
+            if let Some(problem) = response["problem"].as_str() {
+                eprintln!("{problem}");
             }
             Ok(())
         }
     }
 }
 
-fn vault_report(report: &Value) -> Result<()> {
-    for name in ["saved", "unsaved", "restored", "unavailable"] {
-        outln(&format!("{name:12} {}", report[name]))?;
+/// State of a channel in the distributed vault.
+fn saved(report: &Value) -> String {
+    let mut line = format!("saved {}", report["saved"]);
+    if let Some(unsaved @ 1..) = report["unsaved"].as_u64() {
+        line.push_str(&format!(", unsaved {unsaved}"));
     }
-    for channel in array(report, "conflicts")? {
-        eprintln!(
-            "#{} is left out: the vault and this daemon have different posts and networks for it \
-             (see `mistl board shares`)",
-            channel.as_str().unwrap_or_default()
-        );
+    if let (Some(copies), Some(target)) = (report["copies"].as_u64(), report["target"].as_u64()) {
+        line.push_str(&format!(", copies {copies}/{target}"));
     }
     if let Some(problem) = report["problem"].as_str() {
-        eprintln!("{problem}");
+        line.push_str(&format!("  ({problem})"));
     }
-    Ok(())
+    line
 }
 
 /// Not an argument: those end up in the shell history and process list.
@@ -845,11 +796,9 @@ mod tests {
             vec!["share", "dev", "--net", "0123"],
             vec!["unshare", "dev"],
             vec!["shares"],
-            vec!["vault", "on", "--new"],
-            vec!["vault", "on", "--code-stdin", "--room", "my-room"],
-            vec!["vault", "status", "--json"],
-            vec!["vault", "sync", "--rebuild"],
-            vec!["vault", "off", "--forget"],
+            vec!["backup", "on", "--code-stdin"],
+            vec!["backup", "status", "--json"],
+            vec!["backup", "off", "--forget"],
             vec!["mcp", "--as", "dev"],
             vec!["search", "--semantic", "words"],
         ] {

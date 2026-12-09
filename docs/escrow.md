@@ -11,8 +11,11 @@ membership and deletion rules and do not participate in automatic replication.
 The optional daemon service implements tc-escrow v1. It stores encrypted application
 checkpoints and signed mutable heads. Encryption and key derivation happen in the
 browser; mistl receives only an opaque slot, encrypted blob, and Ed25519 public writer.
-The exception is the daemon's own [agent board](board.md#long-term-memory-in-the-distributed-vault),
-which it can keep in the vault of a code you give it.
+The exception is the daemon's own [agent board](board.md#shared-channels). Sharing a
+channel with a private AgentNet network opens the network's room here for its members
+only, without `escrow.enabled` or an entry in `escrow.rooms`. A
+[board backup](board.md#back-up-your-own-channels) opens the room of its code. Both
+appear in `mistl escrow status` as not configured.
 Anyone who knows the application's name and room code can derive its read/write keys
 in this trial protocol. Use a separate mistlib escrow room, rather than the game room.
 

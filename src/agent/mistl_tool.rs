@@ -231,13 +231,13 @@ const READ_ONLY: &[&[&str]] = &[
     &["status"],
     &["agent", "ls"],
     &["agent", "whoami"],
+    &["board", "backup", "status"],
     &["board", "ls"],
     &["board", "read"],
     &["board", "search"],
     &["board", "shares"],
     &["board", "task", "ls"],
     &["board", "unread"],
-    &["board", "vault", "status"],
     &["mcp", "status"],
     &["mcp", "pair-status"],
     &["build-info"],
@@ -371,9 +371,9 @@ pub fn classify(inv: &Invocation) -> Safety {
     if w(0) == Some("board") && w(1) == Some("mcp") {
         return Safety::Blocked("`board mcp` serves an MCP client on stdin".into());
     }
-    if w(0) == Some("board") && w(1) == Some("vault") && matches!(w(2), Some("code" | "on")) {
+    if w(0) == Some("board") && w(1) == Some("backup") && w(2) == Some("on") {
         return Safety::Blocked(
-            "this shows or sets a vault's secret code; run it in a terminal".into(),
+            "`board backup on` handles the backup's secret code; run it in a terminal".into(),
         );
     }
     if w(0) == Some("help") {
@@ -841,7 +841,7 @@ mod tests {
             Safety::Blocked(_)
         ));
         assert!(matches!(
-            classify(&run(&["board", "vault", "code"])),
+            classify(&run(&["board", "backup", "on"])),
             Safety::Blocked(_)
         ));
         assert!(matches!(
@@ -853,8 +853,8 @@ mod tests {
             (vec!["board", "read", "0123abcd"], Safety::ReadOnly),
             (vec!["board", "post", "ls", "text"], Safety::Mutating),
             (vec!["board", "task", "ls"], Safety::ReadOnly),
-            (vec!["board", "vault", "status"], Safety::ReadOnly),
-            (vec!["board", "vault", "sync"], Safety::Mutating),
+            (vec!["board", "backup", "status"], Safety::ReadOnly),
+            (vec!["board", "backup", "off"], Safety::Mutating),
             (vec!["board", "task", "claim", "ls"], Safety::Mutating),
             (
                 vec!["board", "share", "dev", "--net", "id"],

@@ -42,6 +42,8 @@ pub(super) struct Peer {
 
 #[derive(Default)]
 pub(super) struct Room {
+    /// When it was opened, unless with the daemon.
+    since: u64,
     pub peers: BTreeMap<String, Peer>,
     conflicts: HashSet<String>,
     release: HashMap<String, u64>,
@@ -108,6 +110,16 @@ impl Mesh {
     pub fn did(&self) -> &str {
         self.me.did()
     }
+    pub fn open(&self, room: &str) {
+        let mut rooms = self.rooms.lock().unwrap();
+        rooms.entry(room.into()).or_insert_with(|| Room {
+            since: now_ms(),
+            ..Default::default()
+        });
+    }
+    pub fn close(&self, room: &str) {
+        self.rooms.lock().unwrap().remove(room);
+    }
     /// This daemon's node id, as peers see it.
     pub fn node(&self) -> String {
         self.me.node_id()
@@ -120,13 +132,13 @@ impl Mesh {
     pub fn settled(&self, room: &str) -> Option<usize> {
         let now = now_ms();
         let rooms = self.rooms.lock().unwrap();
-        let online: Vec<_> = rooms
-            .get(room)?
+        let room = rooms.get(room)?;
+        let online: Vec<_> = room
             .peers
             .values()
             .filter(|p| now.saturating_sub(p.seen) <= ONLINE_MS)
             .collect();
-        (decision::informed(self.since, now, 0, 0)
+        (decision::informed(self.since.max(room.since), now, 0, 0)
             && online.iter().all(|p| !p.syncing && !p.digest.is_empty()))
         .then_some(online.len())
     }
@@ -161,6 +173,26 @@ impl Mesh {
     #[cfg(test)]
     pub fn settle_for_test(&mut self) {
         self.since = 0;
+    }
+    /// Make `room` look settled, with one other provider that holds nothing.
+    #[cfg(test)]
+    pub fn join_for_test(&self, room: &str) {
+        let peer = Peer {
+            did: crate::identity::for_test().did().into(),
+            seen: now_ms() + 3_600_000,
+            free: 0,
+            entries: BTreeMap::new(),
+            digest: "none".into(),
+            held_digest: String::new(),
+            syncing: false,
+            after: None,
+            requested: 0,
+            pending: BTreeSet::new(),
+        };
+        let mut rooms = self.rooms.lock().unwrap();
+        let state = rooms.get_mut(room).unwrap();
+        state.since = 0;
+        state.peers.insert("other".into(), peer);
     }
     pub fn start(self: &Arc<Self>) {
         if self.started.swap(true, Ordering::SeqCst) {
@@ -203,14 +235,14 @@ impl Mesh {
             } else if kind == "hello" {
                 crate::net::send_broadcast(room, bytes).await
             } else {
-                let peers: Vec<_> = self
+                let peers: Vec<String> = self
                     .rooms
                     .lock()
                     .unwrap()
                     .get(room)
                     .map(|r| r.peers.keys().cloned().collect())
                     .unwrap_or_default();
-                for peer in peers {
+                for peer in peers.into_iter().filter(|p| service.serves(room, p)) {
                     let _ = (service.send_reply)(room.into(), peer, bytes.clone()).await;
                 }
                 Ok(())
@@ -549,7 +581,7 @@ impl Mesh {
             now,
             dead,
             record.head.size,
-            service.cfg.auto_replicas,
+            service.replicas(room),
             record.home.as_deref(),
         );
         let desired = placement::place(
@@ -591,7 +623,7 @@ impl Mesh {
             json!({"did":self.me.did(),"node":self.me.node_id(),"self":true,"online":true,"free":service.repo.free_bytes(),"last_seen":now}),
         ];
         providers.extend(state.peers.iter().map(|(node,p)| json!({"did":p.did,"node":node,"self":false,"online":now.saturating_sub(p.seen)<=ONLINE_MS,"free":p.free,"last_seen":p.seen})));
-        let target = (service.cfg.auto_replicas as usize).min(
+        let target = service.replicas(room).min(
             1 + state
                 .peers
                 .values()
@@ -638,6 +670,10 @@ impl Mesh {
         for room in rooms {
             if !service.joined.lock().unwrap().contains(&room) {
                 continue;
+            }
+            // Access can end at any time; what those peers hold no longer counts.
+            if let Some(state) = self.rooms.lock().unwrap().get_mut(&room) {
+                state.peers.retain(|peer, _| service.serves(&room, peer));
             }
             self.hello(&room, None).await;
             let peers: Vec<_> = self
@@ -735,7 +771,7 @@ impl Mesh {
                     // Unlike a configured membership roster, room discovery cannot prove
                     // that the first hello represents the complete provider set. Take the
                     // conservative 60-second branch before starting any new holding.
-                    let informed = decision::informed(self.since, now, 0, 0);
+                    let informed = decision::informed(self.since.max(state.since), now, 0, 0);
                     let placed = desired.iter().any(|did| did == self.me.did());
                     let all = desired.len() == target
                         && desired.iter().all(|did| confirmed.contains(did));
