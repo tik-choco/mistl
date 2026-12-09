@@ -13,8 +13,16 @@
 mistl daemon start
 ```
 
-打开它显示的控制面板 URL。如果想与平时使用的实例分开试用，请在每条命令的 `mistl` 之后加上
+打开最后一行 `dashboard:` 之后的 URL。之后可用 `mistl ui` 重新打开控制面板。
+如果想与平时使用的实例分开试用，请在每条命令的 `mistl` 之后加上
 `--instance <名称> --state-dir <空目录> --no-tray`。
+
+外部连接一开始为 **OFF**。存储和控制面板只在本机即可使用。
+聊天、隧道、AI 网络以及与其他电脑共享需要将其打开。
+请使用控制面板顶部的 **外部连接** 开关，或运行 `mistl network on`。切换时实例会短暂重启。
+
+为了让他人识别你，请在 **概览 → 个人资料** 中设置显示名称，
+或运行 `mistl profile set display_name <名称>`。
 
 ## 2. 设置第一个模型
 
@@ -56,3 +64,5 @@ mistl network on
 - 保存和取回文件：[CLI 参考](cli.md)
 - 在其他应用中使用模型：`mistl ai serve start`（[本地 API](ai-config.md)）
 - 在终端中处理文件和使用工具：[`mistl agent`](cli.md#terminal-ai-agent)
+- 与其他电脑共享本机端口：`mistl tunnel invite <端口>`（[隧道邀请链接](tunnel-invite.md)）
+- 发布静态网站或游戏：`mistl upload ./dist`（[网站](web.md)）

@@ -14,9 +14,18 @@ do not use AI.
 mistl daemon start
 ```
 
-Open the dashboard URL it prints. To keep a trial apart from your usual
-instance, add `--instance <name> --state-dir <empty directory> --no-tray` after
-`mistl` in every command.
+Open the URL on the last line, after `dashboard:`. Later, `mistl ui` opens the
+dashboard again. To keep a trial apart from your usual instance, add
+`--instance <name> --state-dir <empty directory> --no-tray` after `mistl` in
+every command.
+
+External connections start **OFF**. Storage and the dashboard work on this PC
+alone. Chat, tunnels, the AI network and sharing with other PCs need them ON:
+use the **External connections** switch at the top of the dashboard, or
+`mistl network on`. The instance restarts briefly when you switch.
+
+To let others recognize you, set a display name under **Overview → Profile**,
+or run `mistl profile set display_name <name>`.
 
 ## 2. Set up your first model
 
@@ -68,3 +77,6 @@ debug logs.
 - Use the model from other apps: `mistl ai serve start`
   ([local API](ai-config.md))
 - Work with files and tools in a terminal: [`mistl agent`](cli.md#terminal-ai-agent)
+- Share a local port with another PC: `mistl tunnel invite <port>`
+  ([tunnel invite links](tunnel-invite.md))
+- Publish a static site or game: `mistl upload ./dist` ([web sites](web.md))

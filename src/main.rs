@@ -74,7 +74,24 @@ fn run() -> Result<()> {
 
     let mistlib_build: serde_json::Value =
         serde_json::from_str(&mistlib::build_info::get_build_info()).unwrap_or_default();
-    tracing::info!(
+    // The startup line belongs in the daemon's log; client commands such as
+    // `mistl status` would otherwise prefix every run with it on stderr.
+    let startup_level_info = matches!(
+        args.command,
+        Some(cli::Command::Daemon {
+            action: cli::DaemonAction::Run { .. }
+        })
+    );
+    macro_rules! startup_event {
+        ($($rest:tt)*) => {
+            if startup_level_info {
+                tracing::info!($($rest)*);
+            } else {
+                tracing::debug!($($rest)*);
+            }
+        };
+    }
+    startup_event!(
         version = env!("CARGO_PKG_VERSION"),
         channel = runtime::CHANNEL,
         build = runtime::BUILD_ID.get(..12).unwrap_or(runtime::BUILD_ID),

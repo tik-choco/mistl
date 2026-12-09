@@ -1271,6 +1271,15 @@ try {
   assert.equal(count('profile.show'), profileCalls + 1, 'Overview refresh reloads the profile');
   assert.equal(count('daemon.status'), daemonCalls + 1, 'Overview refresh reloads daemon status');
   assert.equal(document.getElementById('profile-hint-banner').hidden, false);
+  // A fresh instance starts with external connections OFF; say what that blocks.
+  const networkHint = document.getElementById('network-hint-banner');
+  assert.equal(networkHint.hidden, false, 'OFF connections show a hint');
+  document.getElementById('btn-network-hint-show').click();await flush();
+  assert.equal(document.activeElement, document.getElementById('network-toggle'));
+  document.getElementById('btn-network-hint-dismiss').click();await flush();
+  assert.equal(networkHint.hidden, true);
+  document.getElementById('btn-refresh-overview').click();await flush();
+  assert.equal(networkHint.hidden, true, 'a dismissed hint stays hidden');
   document.getElementById('btn-profile-hint-focus').click();await flush();
   assert.ok(q('#panel-overview').classList.contains('active'));
   assert.equal(window.location.hash, '#panel-overview');

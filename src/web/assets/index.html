@@ -1737,6 +1737,11 @@
   </nav>
 
 <main id="main">
+  <div class="hint-banner" id="network-hint-banner" role="note" hidden>
+    <span data-i18n="networkHint.text">External connections are OFF. This PC works on its own, but chat, tunnels, the AI network and sharing with other PCs need them ON.</span>
+    <button type="button" id="btn-network-hint-show" data-i18n="networkHint.button">Show the switch</button>
+    <button type="button" class="dismiss" id="btn-network-hint-dismiss" data-i18n-aria-label="common.dismiss" aria-label="Dismiss">&times;</button>
+  </div>
   <div class="hint-banner" id="profile-hint-banner" hidden>
     <span data-i18n="profileHint.text">Set a display name so others can recognize you.</span>
     <button type="button" id="btn-profile-hint-focus" data-i18n="profileHint.button">Set display name</button>
@@ -3399,6 +3404,8 @@
       "update.off": "Off",
       "update.yes": "Yes",
       "update.no": "No",
+      "networkHint.text": "External connections are OFF. This PC works on its own, but chat, tunnels, the AI network and sharing with other PCs need them ON.",
+      "networkHint.button": "Show the switch",
       "profileHint.text": "Set a display name so others can recognize you.",
       "profileHint.button": "Set display name",
       "common.dismiss": "Dismiss",
@@ -4690,6 +4697,8 @@
       "update.off": "オフ",
       "update.yes": "はい",
       "update.no": "いいえ",
+      "networkHint.text": "外部接続がオフです。このPCだけで使う機能は動きますが、チャット、トンネル、AIネットワーク、他のPCとの共有にはオンが必要です。",
+      "networkHint.button": "スイッチを表示",
       "profileHint.text": "表示名を設定すると、他の人があなたを識別しやすくなります。",
       "profileHint.button": "表示名を設定",
       "common.dismiss": "閉じる",
@@ -5953,6 +5962,8 @@
       "update.off": "关",
       "update.yes": "是",
       "update.no": "否",
+      "networkHint.text": "外部连接已关闭。仅在本机使用的功能可以正常工作，但聊天、隧道、AI 网络以及与其他电脑共享需要打开它。",
+      "networkHint.button": "显示开关",
       "profileHint.text": "设置显示名称，方便他人识别你。",
       "profileHint.button": "设置显示名称",
       "common.dismiss": "关闭",
@@ -6692,6 +6703,8 @@
 
   // Traditional Chinese navigation; other strings retain the shared Chinese catalog.
   T["zh-TW"] = Object.assign({}, T.zh, {
+    "networkHint.text": "外部連線已關閉。僅在本機使用的功能可以正常運作，但聊天、通道、AI 網路以及與其他電腦共享需要開啟它。",
+    "networkHint.button": "顯示開關",
     "diag.title": "診斷",
     "nav.mcp": "MCP Gateway",
     "mcp.intro": "讓 Claude Code 等 AI Agent 使用已配對瀏覽器應用程式的工具。mistl 不會持久保存應用程式資訊。",
@@ -7031,6 +7044,8 @@
       banner.hidden = true;
     }
     var network = state && state.daemon && state.daemon.network;
+    var networkHint = document.getElementById("network-hint-banner");
+    if (networkHint) networkHint.hidden = networkHintDismissed || !network || network.state !== "off";
     if (!network) { button.disabled = true; return; }
     var mode = network.state === "restarting" ? (ja ? "切替中…" : "Switching…") : network.state.toUpperCase();
     document.getElementById("network-toggle-label").textContent = (ja ? "外部接続: " : "External connections: ") + mode +
@@ -7041,6 +7056,18 @@
     button.title = network.error || (ja ? "外部の端末との接続を切り替えます。設定は自動保存されます。" :
       "Control connections to other devices. Your choice is saved automatically.");
   }
+
+  var networkHintDismissed = false;
+  document.getElementById("btn-network-hint-dismiss").addEventListener("click", function () {
+    networkHintDismissed = true;
+    document.getElementById("network-hint-banner").hidden = true;
+  });
+  document.getElementById("btn-network-hint-show").addEventListener("click", function () {
+    var toggle = document.getElementById("network-toggle");
+    toggle.focus();
+    toggle.classList.add("ai-setup-highlight");
+    setTimeout(function () { toggle.classList.remove("ai-setup-highlight"); }, 2400);
+  });
 
   document.getElementById("network-toggle").addEventListener("click", function () {
     var button = this;

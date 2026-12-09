@@ -14,7 +14,9 @@ use crate::tunnel::forward_args;
     long_version = concat!(env!("CARGO_PKG_VERSION"), " ", env!("MISTL_CHANNEL"), "\nbuild ", env!("MISTL_BUILD_ID")),
     about = "MISTL - unified P2P daemon: identity, storage, VRChat screen share, tc-chat relay, AI network",
     after_help = "Running `mistl` with no arguments opens the web dashboard \
-                  (starts the daemon if needed) -- double-clicking mistl.exe does the same."
+                  (starts the daemon if needed) -- double-clicking mistl.exe does the same.\n\
+                  External connections start OFF; turn them on with `mistl network on`.\n\
+                  New here? First-run guide: https://github.com/tik-choco/mistl/blob/main/docs/first-run.md"
 )]
 pub struct Cli {
     /// Isolated instance name (development builds default to this worktree).
@@ -349,7 +351,7 @@ pub enum Command {
         #[command(subcommand)]
         action: Option<UpdateAction>,
     },
-    /// Install mistl into a fixed per-user location (%LOCALAPPDATA%\Programs\mistl)
+    /// Install mistl into a fixed per-user location (%LOCALAPPDATA%\Programs\mistl on Windows, ~/.local/bin elsewhere)
     Install {
         /// Turn start-on-login off (it is on by default; the choice is remembered)
         #[arg(long)]
@@ -3150,7 +3152,19 @@ fn status_overview(brief: bool) -> Result<()> {
         "update": update,
     });
     println!("{}", serde_json::to_string_pretty(&overview)?);
+    if let Some(note) = network_off_note(&daemon) {
+        eprintln!("{note}");
+    }
     Ok(())
+}
+
+/// Next step for `mistl status` while external connections are OFF, which is
+/// how a fresh install starts.
+fn network_off_note(daemon: &Value) -> Option<&'static str> {
+    (daemon["network"]["state"] == "off").then_some(
+        "note: external connections are OFF; chat, tunnels, the AI network and sharing with \
+         other PCs need them. Turn them on with `mistl network on`",
+    )
 }
 
 /// Human-readable explanation for an `ai.status` response whose external
@@ -3353,6 +3367,14 @@ mod status_cli_tests {
         assert!(ai_external_note(&json!({"external": {"enabled": true, "state": "on"}})).is_none());
         // Older daemons without the field print nothing extra.
         assert!(ai_external_note(&json!({"models": []})).is_none());
+        assert!(
+            network_off_note(&json!({"network": {"state": "off"}}))
+                .unwrap()
+                .contains("mistl network on")
+        );
+        for state in ["on", "restarting"] {
+            assert!(network_off_note(&json!({"network": {"state": state}})).is_none());
+        }
     }
 
     #[test]
