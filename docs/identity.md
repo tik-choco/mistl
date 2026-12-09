@@ -107,8 +107,11 @@ like a different identity in every browser/tab/dev-port. mistl can hold a
 permanent **root** identity and sign short-lived delegations to an app's
 existing per-origin **leaf** key, so peers that understand the chain treat
 `leaf` messages as belonging to `root`. Chain depth is fixed at 1 (root → leaf,
-no sub-delegation) and there's no revocation list — delegations are short-lived
-(`exp`, recommended 60 days) and reissued rather than revoked. Full spec:
+no sub-delegation) and P2P messages have no revocation list — delegations are
+short-lived (`exp`, recommended 60 days) and reissued rather than revoked.
+Delegations to a mistsign key are the exception: verifiers of file signatures
+accept mistsign revocation documents (see
+[Revoking a mistsign key](#revoking-a-mistsign-key)). Full spec:
 `protocol/docs/data-contracts/docs/did-delegation.md` (shared byte-for-byte
 with the TypeScript implementation in mistai).
 
@@ -131,22 +134,31 @@ root, including expired ones.
 IPC/dashboard bridge:
 
 - `key.delegate` `{leaf, ttl?}` → `DelegationV1` JSON
-- `key.delegations` `{}` → `[DelegationV1 & {expired: bool}, ...]`
+- `key.delegations` `{}` → `[DelegationV1 & {expired: bool, revoked_at?: string}, ...]`
+- `key.revoke` `{leaf, at?, reason?, from?: [document, ...]}` → the signed
+  `tc-sign:revocation` document (see [Revoking a mistsign key](#revoking-a-mistsign-key))
 - `key.pair.start` `{ttl?, timeout?}` → `{code, formatted_code, room, expires_at}`
 - `key.pair.status` `{}` → `{status, code?, leaf?, app?, delegation?, expires_at?}`
 - `key.pair.cancel` `{}` → `{cancelled: bool}`
 
 ### Signing files (mistsign)
 
-File signatures are made by **mistsign**, a separate CLI (formerly tc-sign,
-source: [tik-choco/tc-sign](https://github.com/tik-choco/tc-sign)). mistl does
+File signatures are made by **mistsign**, a separate CLI (formerly tc-sign;
+its repository and Go module keep the old path,
+[tik-choco/tc-sign](https://github.com/tik-choco/tc-sign)). mistl does
 not sign files itself: `mistl sign` and `mistl verify` run `mistsign sign` and
 `mistsign verify` with the same arguments. mistsign keeps its own key, and this
 identity delegates to it with the root → leaf delegation above, so its
 signatures verify as this DID. The format is the detached `.tcsig` v1
 (`type: "tc-sign:signature"`), unchanged by the rename: tc-sign, mistsign and the
 [mistsign](https://github.com/tik-choco-lab/mistsign) library for web apps
-verify each other's signatures.
+verify each other's signatures. The library (TypeScript, npm
+`@tik-choco/mistsign`) is a separate implementation with the same name; mistl
+runs only the CLI.
+
+`mistl sign`, `mistl verify`, `mistl key link-mistsign` and `mistl key revoke`
+were added after v0.4.0-beta.1. With v0.4.0-beta.1, link by hand (the last
+line of this section) and run `mistsign` directly.
 
 Install (Go 1.26 or later, [go.dev/dl](https://go.dev/dl/)), then put
 `$(go env GOPATH)/bin` on PATH:
@@ -174,12 +186,59 @@ mistsign inspect ./report.pdf.tcsig    # show the signature without the file
 key (it appears in `mistl key delegations`) and installs it with `mistsign key
 link -`. `--ttl` sets its lifetime and `--keystore` selects another mistsign key
 store. Re-run it before the delegation expires; signatures made after that
-point carry the new one. `mistl sign` prints a hint when the mistsign key has
-no delegation yet. Signing and verifying work with external connections OFF.
-Only `key link-mistsign` needs the mistl daemon.
+point carry the new one. Before signing, `mistl sign` checks the mistsign key:
+it prints a hint when the key has no delegation yet, and a warning when the
+key's delegation comes from another DID than this machine's mistl identity
+(for example after `mistl key import`, or a key linked on another machine),
+because those signatures would verify as that other DID. mistsign itself
+refuses an expired delegation and warns 7 days before. Signing and verifying
+work with external connections OFF. Only `key link-mistsign` needs the mistl
+daemon.
 
-Everything else, such as RFC 3161 timestamps, revocation (`mistsign key
-revoke`), allowed-signer lists, and signature requests and agreements
+When verifying, `--expect <DID>` (or mistsign's `--signers` list) is what
+confirms who signed: without it, `mistl verify` only checks that the
+signature is intact and reports the signer it names.
+
+Everything else, such as RFC 3161 timestamps, applying revocation documents,
+allowed-signer lists, and signature requests and agreements
 (`mistsign request` / `accept`), is mistsign's. See `mistsign help` and its
 README. Delegating by hand is the same as
 `mistl key delegate --leaf "$(mistsign key did)" | mistsign key link -`.
+
+#### Revoking a mistsign key
+
+If a linked mistsign key may have leaked, revoke this identity's delegations
+to it with `mistl key revoke`. It writes a mistsign revocation document
+(`tc-sign:revocation` v1, the mistsign CLI's `docs/DESIGN.md` §7.2) signed by
+the daemon, so the root key never leaves mistl. The mistsign CLI, the
+mistsign library and the verification page read it as is.
+
+```sh
+mistl key revoke --leaf "$(mistsign key did)" --reason "key leak" -o revocations.json
+mistl verify --expect <your mistl DID> --revocations revocations.json ./report.pdf
+mistl key delegations                  # STATUS shows "revoked from <time>"
+```
+
+- `--at <RFC 3339>` sets when to stop trusting the key (default now). It may
+  be in the past, back to when the key may have leaked. Signatures from that
+  key made from then on are invalid, and so are older ones unless a verified
+  RFC 3161 timestamp proves their time. The time is the root's own claim.
+- Documents are cumulative: each one carries every leaf this identity revoked
+  before (a leaf keeps its earlier time), and the daemon keeps the latest one
+  to build on. Give verifiers only the newest document; an older one never
+  un-revokes anything. `--from FILE` (repeatable) carries over documents
+  issued on another machine with the same identity.
+- There is no central list or P2P distribution: put the newest document
+  where you hand out your signatures. Verifiers choose which documents to
+  apply and cannot detect revocations they do not have.
+- Then create a new mistsign key (`mistsign key generate --force`) and run
+  `mistl key link-mistsign` again.
+- Only file signatures and agreements read revocation documents. Delegations
+  in P2P messages end at their expiry only, so keep their `--ttl` short.
+
+Do not hand the root key to mistsign (`mistl key export | mistsign key revoke
+--root-key -`): that puts the root key in one more place.
+
+`just test-mistsign-e2e [--mistsign PATH]` runs this whole flow (link, sign,
+verify, revoke, and the warning for a key linked to another DID) against an
+installed mistsign with throwaway keys and isolated state, offline.

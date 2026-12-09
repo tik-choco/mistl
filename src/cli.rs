@@ -568,6 +568,35 @@ pub enum KeyAction {
         #[arg(long)]
         keystore: Option<std::path::PathBuf>,
     },
+    /// Revoke the delegations this identity issued to a leaf key (such as a
+    /// leaked mistsign key), as a signed mistsign revocation document
+    ///
+    /// Prints a `tc-sign:revocation` v1 document (or writes it with -o),
+    /// signed by the daemon so the root key stays in mistl. Give it to
+    /// verifiers: `mistl verify --revocations FILE` then rejects that key's
+    /// signatures from --at on, unless an RFC 3161 timestamp proves they are
+    /// older. Each document carries every earlier revocation by this
+    /// identity, so the newest one is all verifiers need. Delegations used
+    /// in P2P messages do not read these documents; they end at expiry.
+    Revoke {
+        /// The leaf DID whose delegations to revoke (e.g. `mistsign key did`)
+        #[arg(long)]
+        leaf: String,
+        /// Distrust signatures from this time on (RFC 3339, default now;
+        /// may be in the past, e.g. when the key may have leaked)
+        #[arg(long)]
+        at: Option<String>,
+        /// Reason stored in the document (at most 1000 characters)
+        #[arg(long)]
+        reason: Option<String>,
+        /// Earlier revocation document(s) by this identity to carry over
+        /// (for example ones issued on another machine); repeatable
+        #[arg(long)]
+        from: Vec<std::path::PathBuf>,
+        /// Output file; never overwritten (default: standard output)
+        #[arg(short, long)]
+        output: Option<std::path::PathBuf>,
+    },
     /// Pair with a browser app over a short-lived mistlib room ("経路A"
     /// from did-delegation.md): prints a one-time code to read aloud/type
     /// into the browser, then waits for it to be claimed and a delegation
@@ -1985,6 +2014,13 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             KeyAction::LinkMistsign { ttl, keystore } => {
                 crate::mistsign::link(&ttl, keystore.as_deref())
             }
+            KeyAction::Revoke {
+                leaf,
+                at,
+                reason,
+                from,
+                output,
+            } => key_revoke(leaf, at, reason, from, output),
             KeyAction::Pair { ttl, timeout } => key_pair(ttl, timeout),
         },
         Command::Store { json, action } => match action {
@@ -3595,6 +3631,57 @@ mod identity_transfer_cli_tests {
 
 /// `mistl key delegations`: one row per issued delegation (as returned by
 /// `key.delegations`, which already tags each entry with `expired`).
+/// `mistl key revoke`: the daemon signs (it holds the root key); this side
+/// only reads `--from` files and writes the result. The output file is
+/// checked first so a refused path does not leave a document only in the
+/// daemon's record.
+fn key_revoke(
+    leaf: String,
+    at: Option<String>,
+    reason: Option<String>,
+    from: Vec<std::path::PathBuf>,
+    output: Option<std::path::PathBuf>,
+) -> Result<()> {
+    if let Some(path) = output.as_ref().filter(|path| path.exists()) {
+        bail!("{} already exists; choose another -o", path.display());
+    }
+    let mut earlier = Vec::new();
+    for path in &from {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let doc: Value = serde_json::from_str(&text)
+            .with_context(|| format!("{} is not JSON", path.display()))?;
+        earlier.push(doc);
+    }
+    let mut args = json!({ "leaf": leaf, "from": earlier });
+    if let Some(at) = at {
+        args["at"] = json!(at);
+    }
+    if let Some(reason) = reason {
+        args["reason"] = json!(reason);
+    }
+    let doc = request("key.revoke", args)?;
+    let text = crate::identity::revocation::to_pretty(&doc);
+    match output {
+        Some(path) => {
+            use std::io::Write as _;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .and_then(|mut file| file.write_all(text.as_bytes()))
+                .with_context(|| format!("writing {}", path.display()))?;
+            eprintln!(
+                "wrote {}\n  verifiers apply it with: mistl verify --revocations {} <file>",
+                path.display(),
+                path.display()
+            );
+        }
+        None => print!("{text}"),
+    }
+    Ok(())
+}
+
 fn render_delegations(response: &Value) -> String {
     let entries = response.as_array().cloned().unwrap_or_default();
     if entries.is_empty() {
@@ -3605,10 +3692,12 @@ fn render_delegations(response: &Value) -> String {
         let leaf = d.get("leaf").and_then(Value::as_str).unwrap_or_default();
         let iat = d.get("iat").and_then(Value::as_str).unwrap_or_default();
         let exp = d.get("exp").and_then(Value::as_str).unwrap_or_default();
-        let status = if d.get("expired").and_then(Value::as_bool).unwrap_or(false) {
-            "expired"
+        let status = if let Some(at) = d.get("revoked_at").and_then(Value::as_str) {
+            format!("revoked from {at}")
+        } else if d.get("expired").and_then(Value::as_bool).unwrap_or(false) {
+            "expired".to_string()
         } else {
-            "active"
+            "active".to_string()
         };
         format!("{leaf}\t{iat}\t{exp}\t{status}")
     }));

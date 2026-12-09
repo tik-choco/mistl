@@ -44,6 +44,8 @@ $ mistsign key generate                       # once: mistsign's own key
 $ mistl key link-mistsign                     # once (and before it expires): delegate this identity to it
 $ mistl sign ./report.pdf                     # = mistsign sign; writes report.pdf.tcsig
 $ mistl verify --expect did:key:z6Mk... ./report.pdf  # = mistsign verify; exit 0 valid, 2 invalid, 1 error
+$ mistl verify --expect did:key:z6Mk... --revocations revocations.json ./report.pdf  # apply revocations
+$ mistl key revoke --leaf did:key:z6Mk... -o revocations.json  # revoke a leaked mistsign key (identity.md#revoking-a-mistsign-key)
 $ mistl key pair                              # no-copy-paste: prints a pairing code, waits for the app to claim it
 
 $ mistl profile set display_name "yourname"

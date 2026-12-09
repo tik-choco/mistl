@@ -191,6 +191,7 @@ pub fn offline_command_allowed(cmd: &str) -> bool {
             | "key.generate"
             | "key.delegations"
             | "key.delegate"
+            | "key.revoke"
             | "key.export"
             | "key.import"
             | "ai.status"

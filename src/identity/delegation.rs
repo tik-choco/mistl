@@ -12,8 +12,9 @@
 //! spec independently and must agree byte-for-byte.
 //!
 //! Chain depth is fixed at 1 (root -> leaf only, no sub-delegation), and
-//! there is no revocation list: delegations are short-lived (`exp`) and
-//! reissued rather than revoked.
+//! P2P receivers have no revocation list: delegations are short-lived
+//! (`exp`) and reissued rather than revoked. Only file signatures read
+//! revocation documents (`mistl key revoke`, see [`super::revocation`]).
 
 use std::path::PathBuf;
 

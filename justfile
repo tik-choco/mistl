@@ -69,6 +69,11 @@ test-agentnet-e2e *args:
 test-tunnel-invite-e2e *args:
     node scripts/test-tunnel-invite-e2e.mjs {{args}}
 
+# Needs the mistsign CLI (--mistsign PATH, $MISTL_MISTSIGN or PATH).
+# Offline mistl <-> mistsign file signatures: link, sign, verify, revoke
+test-mistsign-e2e *args:
+    node scripts/test-mistsign-e2e.mjs {{args}}
+
 # --- mistlib-consensus dependency -------------------------------------------
 
 # Fetch/update mistlib-consensus into .mistlib-consensus-src

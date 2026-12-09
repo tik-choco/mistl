@@ -77,7 +77,7 @@ pub fn sign(args: &[OsString]) -> Result<()> {
     run("sign", args)
 }
 
-fn link_hint(bin: &Path) -> Option<&'static str> {
+fn link_hint(bin: &Path) -> Option<String> {
     let out = Command::new(bin)
         .args(["key", "show", "--json"])
         .stdin(Stdio::null())
@@ -87,18 +87,38 @@ fn link_hint(bin: &Path) -> Option<&'static str> {
     if !out.status.success() {
         return Some(
             "hint: mistsign has no key yet. Create one with `mistsign key generate`, \
-             then run `mistl key link-mistsign` to sign as your mistl identity.",
+             then run `mistl key link-mistsign` to sign as your mistl identity."
+                .to_string(),
         );
     }
     let shown: Value = serde_json::from_slice(&out.stdout).ok()?;
-    let linked = shown
+    hint_for(&shown, crate::identity::stored_did().as_deref())
+}
+
+/// What `mistl sign` should warn about, given `mistsign key show --json` and
+/// this machine's mistl DID: no delegation, or a delegation from another
+/// root, so that signatures would verify as someone else (for example after
+/// `mistl key import` replaced the identity, or a mistsign key linked on
+/// another machine). Only mistl knows its own DID; expiry and other checks
+/// of the delegation are mistsign's.
+fn hint_for(shown: &Value, own_did: Option<&str>) -> Option<String> {
+    let root = shown
         .pointer("/delegation/root")
         .and_then(Value::as_str)
-        .is_some_and(|root| !root.is_empty());
-    (!linked).then_some(
-        "hint: this mistsign key is not linked to your mistl identity; signatures \
-         will name only the mistsign key. Run `mistl key link-mistsign` to link it.",
-    )
+        .filter(|root| !root.is_empty());
+    let Some(root) = root else {
+        return Some(
+            "hint: this mistsign key is not linked to your mistl identity; signatures \
+             will name only the mistsign key. Run `mistl key link-mistsign` to link it."
+                .to_string(),
+        );
+    };
+    let own = own_did.filter(|own| *own != root)?;
+    Some(format!(
+        "warning: this mistsign key signs for {root}, not for this mistl identity \
+         ({own}). Run `mistl key link-mistsign` to sign as {own}, or pass --keystore \
+         to use another mistsign key."
+    ))
 }
 
 /// `mistl key link-mistsign`: delegate this identity to the local mistsign
@@ -161,6 +181,17 @@ pub fn link(ttl: &str, keystore: Option<&Path>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sign_hint_checks_the_linked_root() {
+        let shown = |root: &str| json!({"did":"did:key:zLeaf","delegation":{"root":root,"exp":"2027-01-01T00:00:00.000Z"}});
+        assert!(hint_for(&json!({"did":"did:key:zLeaf"}), Some("did:key:zMe")).is_some());
+        assert_eq!(hint_for(&shown("did:key:zMe"), Some("did:key:zMe")), None);
+        // No local identity to compare with: nothing to warn about.
+        assert_eq!(hint_for(&shown("did:key:zOther"), None), None);
+        let other = hint_for(&shown("did:key:zOther"), Some("did:key:zMe")).unwrap();
+        assert!(other.contains("did:key:zOther") && other.contains("did:key:zMe"));
+    }
 
     fn touch(dir: &Path, name: &str) {
         let file = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));

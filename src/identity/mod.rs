@@ -10,6 +10,7 @@
 mod backup;
 pub(crate) mod delegation;
 mod pairing;
+pub(crate) mod revocation;
 mod store;
 
 pub use delegation::resolve_verified_sender;
@@ -157,6 +158,17 @@ fn load_identity() -> Result<Option<Identity>> {
         crate::statefile::restrict_existing(&dir.join(name));
     }
     store::load_identity_in(&dir)
+}
+
+/// The DID stored on this machine, read without the daemon and without
+/// creating or repairing any file. `None` when there is none yet or it
+/// cannot be read. For offline commands (`mistl sign`) that only compare it.
+pub(crate) fn stored_did() -> Option<String> {
+    let dir = config::data_dir().ok()?.join("identity");
+    match store::inspect(&dir).ok()? {
+        store::State::Found(stored, _) => Some(stored.identity.did().to_string()),
+        _ => None,
+    }
 }
 
 /// Generate a brand-new identity and persist it, seeding the profile with the
@@ -422,9 +434,42 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             delegation::record_delegation(issued.clone())?;
             Ok(serde_json::to_value(&issued)?)
         }
+        "key.revoke" => {
+            let leaf = args
+                .get("leaf")
+                .and_then(Value::as_str)
+                .context("missing `leaf`")?;
+            let now = Utc::now();
+            let at = match args.get("at").and_then(Value::as_str) {
+                Some(at) => revocation::parse_at(at)?,
+                None => now,
+            };
+            let reason = args.get("reason").and_then(Value::as_str);
+            let identity = current(state).await?;
+            // The latest document this daemon issued, then any the caller
+            // brings (`--from`, e.g. issued on another machine).
+            let mut previous: Vec<revocation::Document> = revocation::load_latest(identity.did())
+                .into_iter()
+                .collect();
+            for doc in args
+                .get("from")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                previous.push(revocation::parse(doc).context("--from")?);
+            }
+            let doc = revocation::issue(&identity, leaf, at, reason, &previous, now)?;
+            revocation::save_latest(&doc)?;
+            Ok(doc)
+        }
         "key.delegations" => {
             let now = Utc::now();
             let issued = delegation::load_delegations()?;
+            let revoked = stored_did()
+                .and_then(|did| revocation::load_latest(&did))
+                .map(|doc| doc.entries)
+                .unwrap_or_default();
             let out: Vec<Value> = issued
                 .into_iter()
                 .map(|d| {
@@ -434,6 +479,12 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
                     let mut value = serde_json::to_value(&d).unwrap_or(Value::Null);
                     if let Value::Object(map) = &mut value {
                         map.insert("expired".to_string(), json!(expired));
+                        if let Some(entry) = revoked.iter().find(|e| e.leaf == d.leaf) {
+                            map.insert(
+                                "revoked_at".to_string(),
+                                json!(revocation::format_time(entry.revoked_at)),
+                            );
+                        }
                     }
                     value
                 })
@@ -471,6 +522,18 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
 #[cfg(test)]
 pub(crate) fn for_test() -> Identity {
     let signing_key = SigningKey::generate(&mut OsRng);
+    let did = did_from_pubkey(&signing_key.verifying_key().to_bytes());
+    Identity {
+        did,
+        signing_key,
+        created_at: Utc::now().to_rfc3339(),
+    }
+}
+
+/// An in-memory identity from a fixed Ed25519 seed, for shared test vectors.
+#[cfg(test)]
+pub(crate) fn identity_from_seed(seed: [u8; 32]) -> Identity {
+    let signing_key = SigningKey::from_bytes(&seed);
     let did = did_from_pubkey(&signing_key.verifying_key().to_bytes());
     Identity {
         did,
