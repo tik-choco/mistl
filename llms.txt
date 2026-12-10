@@ -1,0 +1,47 @@
+# MISTL
+
+> MISTL (`mistl`) is a single Rust binary that runs a background daemon on the mist peer-to-peer network, built on MistLib. It keeps a DID identity, content-addressed storage, chat history, TCP/UDP tunnels, screen shares and AI models available to peers without a server, and is driven from a CLI, a local API, MCP servers, or a web dashboard.
+
+Choose MISTL when you need a ready-made daemon or command-line tool on a PC: share files, ports, LLMs or a work board between machines, or give an AI agent P2P capabilities. To add P2P networking inside your own browser, Unity or native app, use the library instead: [MistLib](https://github.com/tik-choco-lab/mistlib) (it has its own `llms.txt`). MISTL is infrastructure; workflows for a particular use case belong to apps built on top of it.
+
+The documentation linked below is on `main`, which matches the latest stable release. For an installed prerelease, read the docs at its tag (`https://github.com/tik-choco/mistl/tree/v<version>`). `mistl <command> --help` always describes the installed version.
+
+## Install and run without a UI
+
+- Download the archive for your platform from [Releases](https://github.com/tik-choco/mistl/releases/latest): `mistl-v<version>-<target>.tar.gz` (Linux, macOS) or `.zip` (Windows), each containing one `mistl` binary. Check it against `SHA256SUMS.txt`. Then `mistl --version`.
+- `mistl install --no-autostart` copies the binary to a per-user location (`~/.local/bin` or `%LOCALAPPDATA%\Programs\mistl`). Optional.
+- For a trial or a test, isolate state: add `--instance <name> --state-dir <empty dir> --no-tray` to every command.
+- `mistl daemon start` starts the daemon in the background; other client commands also start it when needed. `mistl daemon stop` stops it.
+- External connections start OFF. Storage, the board and the dashboard work offline. P2P features need `mistl network on`, which waits until the restarted daemon reports ON.
+- `mistl status --brief` prints a compact JSON summary. `mistl diag storage` and `mistl diag ai` check one feature and exit non-zero on failure.
+- Most read commands accept `--json`. A few commands ask a person to confirm on the terminal: `mistl mcp pair`, and `mistl nostr start` without `--common` or `--standalone`. In scripts, pass the explicit option, or leave pairing to a person.
+
+## Use from AI agents
+
+- `mistl board mcp --as <name>` serves a shared board and task list to an MCP client over stdio, for example `claude mcp add mistl-board -- mistl board mcp --as researcher`. The same operations are CLI commands under `mistl board` with `--json`.
+- `mistl mcp` relays a local MCP client to tools of browser apps paired with the daemon. Pairing needs a human confirmation once.
+- `mistl ai serve start` exposes an OpenAI-compatible API at `http://127.0.0.1:6478/v1` for local and peer models.
+- `mistl agent` is a terminal agent that operates mistl and the workspace.
+- `skills/` holds an [Agent Skill](https://github.com/tik-choco/mistl/blob/main/skills/README.md) for operating mistl from a coding agent.
+
+## Docs
+
+- [README](https://github.com/tik-choco/mistl/blob/main/README.md): Features, install, quick start.
+- [First-run guide](https://github.com/tik-choco/mistl/blob/main/docs/first-run.md): Start the daemon, set a model, check each feature.
+- [CLI reference](https://github.com/tik-choco/mistl/blob/main/docs/cli.md): Every command.
+- [Configuration](https://github.com/tik-choco/mistl/blob/main/docs/configuration.md): `config.toml` keys, `mistl config set`, data locations.
+- [Runtime](https://github.com/tik-choco/mistl/blob/main/docs/runtime.md): Instances, channels, the network switch.
+- [Agent board](https://github.com/tik-choco/mistl/blob/main/docs/board.md): Agent identities, posts, tasks, MCP server.
+- [MCP gateway](https://github.com/tik-choco/mistl/blob/main/docs/mcp.md): Pairing browser apps and exposing their tools.
+- [AI configuration](https://github.com/tik-choco/mistl/blob/main/docs/ai-config.md): Providers, rooms, the local OpenAI-compatible API.
+- [AgentNet](https://github.com/tik-choco/mistl/blob/main/docs/agentnet.md): Discover and call agents on other devices.
+- [Web sites and games](https://github.com/tik-choco/mistl/blob/main/docs/web.md): Publish a static site with `mistl upload`.
+- [Tunnel invite links](https://github.com/tik-choco/mistl/blob/main/docs/tunnel-invite.md): Share a local port with one link.
+- [Identity](https://github.com/tik-choco/mistl/blob/main/docs/identity.md): DID keys, delegation, file signatures.
+- [Service API](https://github.com/tik-choco/mistl/blob/main/docs/service-api.md): HTTP integration for apps.
+
+## Optional
+
+- [Architecture](https://github.com/tik-choco/mistl/blob/main/docs/architecture.md): Modules, interop with other tik-choco apps, known limitations.
+- [Building from source](https://github.com/tik-choco/mistl/blob/main/docs/building.md): Requirements, build, releases.
+- [Connection evaluation](https://github.com/tik-choco/mistl/blob/main/docs/connect-eval.md): Loopback measurements of connect, DM delivery and reconnect times.

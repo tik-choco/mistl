@@ -117,6 +117,7 @@ retry, or discard them. Saved requests wait for your choice.
 | [Architecture](docs/architecture.md) | Modules, interop, bot delivery, known limitations |
 | [Runtime](docs/runtime.md) | Dev and stable instances, connection controls |
 | [Building from source](docs/building.md) | Requirements, build, releases |
+| [For AI agents](llms.txt) | `llms.txt` summary and the [Agent Skill](skills/README.md) for running mistl without the dashboard |
 
 ## Building from source
 

@@ -97,6 +97,7 @@ $ mistl agent                           # terminal AI agent
 | [アーキテクチャ](docs/architecture.md) | モジュール、相互運用、ボットの配信、既知の制約 |
 | [ランタイム](docs/runtime.md) | dev と stable のインスタンス、接続制御 |
 | [ソースからのビルド](docs/building.md) | 必要なもの、ビルド、リリース |
+| [AI エージェント向け](llms.txt) | `llms.txt` の要約と、ダッシュボードなしで mistl を操作する [Agent Skill](skills/README.md)（英語） |
 
 ## ソースからのビルド
 

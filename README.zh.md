@@ -90,6 +90,7 @@ $ mistl agent                           # terminal AI agent
 | [架构](docs/architecture.md) | 模块、互操作、机器人投递、已知限制 |
 | [运行环境](docs/runtime.md) | dev 和稳定版实例、连接控制 |
 | [从源码构建](docs/building.md) | 环境要求、构建、发布 |
+| [面向 AI 智能体](llms.txt) | `llms.txt` 摘要，以及无需仪表板即可操作 mistl 的 [Agent Skill](skills/README.md)（英文） |
 
 ## 从源码构建
 

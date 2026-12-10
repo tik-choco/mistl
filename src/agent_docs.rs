@@ -1,0 +1,237 @@
+//! Keeps the agent-facing summaries (`llms.txt`, `skills/`) in step with the
+//! CLI and the docs of the same commit: every `mistl ...` command they name must
+//! parse as a subcommand path with known flags, and every link into this
+//! repository must resolve. Run with `cargo test agent_docs`.
+
+use clap::CommandFactory;
+use std::path::{Path, PathBuf};
+
+const REPO_URL: &str = "https://github.com/tik-choco/mistl/";
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// `llms.txt`, `skills/README.md` and every `skills/*/SKILL.md`.
+fn agent_files() -> Vec<PathBuf> {
+    let root = root();
+    let mut files = vec![root.join("llms.txt"), root.join("skills/README.md")];
+    let mut skills: Vec<PathBuf> = std::fs::read_dir(root.join("skills"))
+        .expect("skills/ exists")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path().join("SKILL.md"))
+        .filter(|p| p.is_file())
+        .collect();
+    skills.sort();
+    assert!(!skills.is_empty(), "skills/ has no SKILL.md");
+    files.extend(skills);
+    files
+}
+
+/// Text that is code: inline backtick spans and lines of fenced blocks.
+fn code_snippets(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            out.push(line.split(" #").next().unwrap_or("").to_string());
+            continue;
+        }
+        let mut parts = line.split('`');
+        parts.next();
+        while let Some(code) = parts.next() {
+            out.push(code.to_string());
+            parts.next();
+        }
+    }
+    out
+}
+
+/// Each `mistl ...` invocation inside a snippet, as tokens after `mistl`.
+fn invocations(snippet: &str) -> Vec<Vec<String>> {
+    let tokens: Vec<&str> = snippet.split_whitespace().collect();
+    let mut out = Vec::new();
+    for (i, t) in tokens.iter().enumerate() {
+        if *t == "mistl" {
+            let rest = tokens[i + 1..]
+                .iter()
+                .take_while(|t| !matches!(**t, "|" | "&&" | ";" | "--"))
+                .map(|t| t.to_string())
+                .collect();
+            out.push(rest);
+        }
+    }
+    out
+}
+
+fn has_flag(cmd: &clap::Command, flag: &str) -> bool {
+    let name = flag.trim_start_matches('-');
+    let name = name.split('=').next().unwrap_or(name);
+    cmd.get_arguments().any(|a| {
+        if flag.starts_with("--") {
+            a.get_long() == Some(name) || a.get_all_aliases().is_some_and(|al| al.contains(&name))
+        } else {
+            name.chars().count() == 1 && a.get_short() == name.chars().next()
+        }
+    })
+}
+
+/// Checks one invocation against the CLI; returns a reason on failure.
+fn check_invocation(root: &clap::Command, args: &[String]) -> Result<(), String> {
+    let mut cmd = root;
+    let mut descending = true;
+    for arg in args {
+        if arg.starts_with('$') || arg == "..." {
+            descending = false;
+            continue;
+        }
+        if arg.starts_with('-') {
+            if !has_flag(cmd, arg) {
+                return Err(format!("`mistl {}` has no flag {arg}", cmd.get_name()));
+            }
+            continue;
+        }
+        if !descending {
+            continue;
+        }
+        if let Some(sub) = cmd.find_subcommand(arg) {
+            cmd = sub;
+            continue;
+        }
+        descending = false;
+        // A placeholder (`CID`, `<command>`) or a value is fine where the
+        // command takes positionals; a lowercase word where only
+        // subcommands fit is a misspelt or removed command.
+        let placeholder = arg.starts_with('<') || arg.chars().any(|c| c.is_ascii_uppercase());
+        let takes_values = cmd.get_positionals().next().is_some();
+        if cmd.has_subcommands() && !takes_values && !placeholder {
+            return Err(format!("`{}` has no subcommand `{arg}`", cmd.get_name()));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn agent_docs_name_existing_commands() {
+    let mut cli = crate::cli::Cli::command();
+    cli.build();
+    let mut errors = Vec::new();
+    let mut checked = 0;
+    for file in agent_files() {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for snippet in code_snippets(&text) {
+            for args in invocations(&snippet) {
+                checked += 1;
+                if let Err(e) = check_invocation(&cli, &args) {
+                    errors.push(format!("{}: `{}`: {e}", file.display(), snippet.trim()));
+                }
+            }
+        }
+    }
+    assert!(checked > 10, "found only {checked} mistl commands");
+    assert!(errors.is_empty(), "stale commands:\n{}", errors.join("\n"));
+}
+
+/// Markdown link targets: `](target)`.
+fn link_targets(text: &str) -> Vec<String> {
+    text.split("](")
+        .skip(1)
+        .filter_map(|s| s.split(')').next())
+        .map(|s| s.split_whitespace().next().unwrap_or("").to_string())
+        .collect()
+}
+
+/// The repository path a link points to, if it points into this repository.
+fn repo_path(file: &Path, target: &str) -> Option<PathBuf> {
+    let target = target.split('#').next().unwrap_or("");
+    if target.is_empty() {
+        return None;
+    }
+    if let Some(rest) = target.strip_prefix(REPO_URL) {
+        // blob/<ref>/<path> or tree/<ref>/<path>; `main` is the stable docs.
+        let mut parts = rest.splitn(3, '/');
+        let kind = parts.next()?;
+        let reference = parts.next()?;
+        if !matches!(kind, "blob" | "tree") || reference != "main" {
+            return None;
+        }
+        return Some(root().join(parts.next().unwrap_or("")));
+    }
+    if target.contains("://") || target.starts_with("mailto:") {
+        return None;
+    }
+    Some(file.parent().unwrap().join(target))
+}
+
+#[test]
+fn agent_docs_links_resolve() {
+    let mut errors = Vec::new();
+    for file in agent_files() {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for target in link_targets(&text) {
+            if let Some(path) = repo_path(&file, &target)
+                && !path.exists()
+            {
+                errors.push(format!("{}: {target}", file.display()));
+            }
+        }
+    }
+    assert!(errors.is_empty(), "broken links:\n{}", errors.join("\n"));
+}
+
+#[test]
+fn agent_skills_have_front_matter() {
+    for file in agent_files()
+        .into_iter()
+        .filter(|f| f.ends_with("SKILL.md"))
+    {
+        let text = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("\r\n", "\n");
+        let dir = file
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        let front = text
+            .strip_prefix("---\n")
+            .and_then(|t| t.split("\n---\n").next())
+            .unwrap_or_else(|| panic!("{}: no front matter", file.display()));
+        let field = |key: &str| {
+            front
+                .lines()
+                .find_map(|l| l.strip_prefix(key).map(|v| v.trim().to_string()))
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            field("name:"),
+            dir,
+            "{}: name must match the directory",
+            file.display()
+        );
+        let description = field("description:");
+        assert!(
+            !description.is_empty() && description.len() <= 1024,
+            "{}: description must be 1..=1024 characters",
+            file.display()
+        );
+    }
+}
+
+#[test]
+fn invocation_check_rejects_stale_commands() {
+    let mut cli = crate::cli::Cli::command();
+    cli.build();
+    let ok = |s: &str| check_invocation(&cli, &invocations(s)[0]).is_ok();
+    assert!(ok("mistl board mcp --as NAME"));
+    assert!(ok("mistl store get CID --output FILE"));
+    assert!(ok("mistl <command> --help"));
+    assert!(!ok("mistl board mcpp"));
+    assert!(!ok("mistl status --no-such-flag"));
+}

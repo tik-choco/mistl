@@ -1,4 +1,6 @@
 mod agent;
+#[cfg(test)]
+mod agent_docs;
 mod agentnet;
 mod ai;
 mod authz;
