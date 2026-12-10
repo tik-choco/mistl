@@ -787,6 +787,11 @@ impl Process {
 mod tests {
     use super::*;
 
+    /// Upper bound for waits that return as soon as the condition holds.
+    /// PowerShell cold starts on loaded Windows CI runners have exceeded 4s,
+    /// so keep this generous; it stays below the 30s sleeps used by tests.
+    const WAIT: Duration = Duration::from_secs(20);
+
     fn spec(windows: &str, unix: &str) -> CommandSpec {
         shell_command(
             if cfg!(windows) { windows } else { unix },
@@ -799,7 +804,7 @@ mod tests {
     }
 
     async fn wait_for_output(manager: &ProcessManager, id: u32, expected: &str) {
-        tokio::time::timeout(Duration::from_secs(4), async {
+        tokio::time::timeout(WAIT, async {
             loop {
                 if manager.output(id, None).unwrap().contains(expected) {
                     break;
@@ -808,7 +813,12 @@ mod tests {
             }
         })
         .await
-        .expect("process did not emit expected output");
+        .unwrap_or_else(|_| {
+            panic!(
+                "process {id} did not emit {expected:?} within {WAIT:?}; output so far: {:?}",
+                manager.output(id, None).unwrap_or_default()
+            )
+        });
     }
 
     async fn assert_process_dead(pid: u32) {
@@ -820,13 +830,7 @@ mod tests {
                 "state=$(ps -o stat= -p {pid}); case \"$state\" in ''|Z*) exit 0;; *) exit 1;; esac"
             ),
         );
-        let result = run(
-            &command,
-            Some(Duration::from_secs(4)),
-            &CancellationToken::new(),
-            &mut |_| {},
-        )
-        .await;
+        let result = run(&command, Some(WAIT), &CancellationToken::new(), &mut |_| {}).await;
         assert!(result.ok, "process {pid} survived: {}", result.text);
     }
 
@@ -1018,13 +1022,7 @@ mod tests {
                 ),
                 &format!("kill -0 {pid} && kill -9 {pid}"),
             );
-            let alive = run(
-                &probe,
-                Some(Duration::from_secs(4)),
-                &CancellationToken::new(),
-                &mut |_| {},
-            )
-            .await;
+            let alive = run(&probe, Some(WAIT), &CancellationToken::new(), &mut |_| {}).await;
             assert!(
                 alive.ok,
                 "daemon descendant died during {mode}: {}",
@@ -1056,7 +1054,7 @@ mod tests {
             )
             .await
         });
-        let pids = tokio::time::timeout(Duration::from_secs(4), async {
+        let pids = tokio::time::timeout(WAIT, async {
             let mut text = String::new();
             while text.lines().count() < 2 || !text.ends_with('\n') {
                 text.push_str(&rx.recv().await.expect("client exited before printing pids"));
@@ -1077,13 +1075,7 @@ mod tests {
             ),
             &format!("kill -0 {pid} && kill -9 {pid}"),
         );
-        let alive = run(
-            &probe,
-            Some(Duration::from_secs(4)),
-            &CancellationToken::new(),
-            &mut |_| {},
-        )
-        .await;
+        let alive = run(&probe, Some(WAIT), &CancellationToken::new(), &mut |_| {}).await;
         assert!(
             alive.ok,
             "daemon died when client future was dropped: {}",
@@ -1100,7 +1092,7 @@ mod tests {
         let mut live = String::new();
         let result = run(
             &command,
-            Some(Duration::from_secs(4)),
+            Some(WAIT),
             &CancellationToken::new(),
             &mut |text| live.push_str(text),
         )
@@ -1173,17 +1165,12 @@ mod tests {
         );
         let cancel = CancellationToken::new();
         let mut output = String::new();
-        let result = run(
-            &command,
-            Some(Duration::from_secs(4)),
-            &cancel,
-            &mut |chunk| {
-                output.push_str(chunk);
-                if output.contains('\n') {
-                    cancel.cancel();
-                }
-            },
-        )
+        let result = run(&command, Some(WAIT), &cancel, &mut |chunk| {
+            output.push_str(chunk);
+            if output.contains('\n') {
+                cancel.cancel();
+            }
+        })
         .await;
         assert!(result.text.contains("cancelled by user; process killed"));
         let pid = output.trim().parse().expect("descendant pid");
@@ -1199,7 +1186,7 @@ mod tests {
         let mut live = String::new();
         let result = run(
             &command,
-            Some(Duration::from_secs(4)),
+            Some(WAIT),
             &CancellationToken::new(),
             &mut |chunk| live.push_str(chunk),
         )
@@ -1280,7 +1267,7 @@ mod tests {
         wait_for_output(&manager, id, "exited (0)").await;
         // The pid is flushed before the status callback, but the pipe reader
         // can still be draining the final output when that callback runs.
-        tokio::time::timeout(Duration::from_secs(4), async {
+        tokio::time::timeout(WAIT, async {
             loop {
                 if !lock(&manager.inner).get(id).unwrap().log.trim().is_empty() {
                     break;
@@ -1315,7 +1302,7 @@ mod tests {
             })
             .await
         });
-        let pids = tokio::time::timeout(Duration::from_secs(4), async {
+        let pids = tokio::time::timeout(WAIT, async {
             let mut output = String::new();
             while output.lines().count() < 2 || !output.ends_with('\n') {
                 output.push_str(&rx.recv().await.expect("run ended before printing pids"));
@@ -1349,7 +1336,7 @@ mod tests {
                 .unwrap();
             wait_for_output(&manager, id, "exited (0)").await;
             // Wait for the complete background task, including its pipe drain.
-            tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::time::timeout(WAIT, async {
                 loop {
                     if lock(&manager.inner)
                         .get(id)
