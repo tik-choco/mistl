@@ -986,7 +986,7 @@ impl AiService {
             &target.base_url,
             &target.api_key,
             payload,
-            Duration::from_secs(120),
+            Duration::from_secs(config.ai.request_timeout_secs.max(1)),
         )
         .await
         .map(Some)
