@@ -63,7 +63,18 @@ const MAX_NONCES: usize = 4096;
 /// Largest proof message worth parsing; real ones are ~400 bytes.
 pub const MAX_PROOF_BYTES: usize = 2048;
 /// Minimum spacing between direct hello replies to the same (room, peer).
-const REPLY_THROTTLE: Duration = Duration::from_secs(10);
+/// A new transport session (peer connected or disconnected) clears it.
+const REPLY_THROTTLE: Duration = Duration::from_secs(2);
+/// After a peer connects, the direct hello is repeated at these delays
+/// (from the connect event) while that peer is still unverified in the room.
+/// The first hello or its reply can be lost while both ends of a restarted
+/// session settle; without a retry the peer stays unverified (DMs report
+/// "offline") until the next [`HELLO_INTERVAL`] broadcast.
+const CONNECT_HELLO_RETRIES: [Duration; 3] = [
+    Duration::from_millis(1500),
+    Duration::from_secs(4),
+    Duration::from_secs(10),
+];
 /// Cap on the reply-throttle table (entries older than the throttle window
 /// are pruned first).
 const MAX_REPLY_ENTRIES: usize = 1024;
@@ -485,6 +496,15 @@ fn reply_allowed(room: &str, node: &str, now: Instant) -> bool {
     true
 }
 
+/// Lets the next hello from `node` in `room` be answered right away: a new
+/// transport session must not inherit the previous session's throttle.
+fn reset_reply_throttle(room: &str, node: &str) {
+    LAST_REPLY
+        .lock()
+        .expect("peer auth reply table poisoned")
+        .remove(&(room.to_string(), node.to_string()));
+}
+
 fn hello_bytes(room: &str, identity: &Identity, reply: bool) -> Vec<u8> {
     build_proof(HELLO_TAG, room, identity, now_ms(), &fresh_nonce(), reply)
 }
@@ -544,15 +564,32 @@ pub(super) fn start(identity: Arc<Identity>, runtime: tokio::runtime::Handle) {
         }
         super::EVENT_PEER_CONNECTED => {
             // Answer every join directly, so a newcomer learns our DID
-            // without waiting for the next periodic broadcast.
-            let bytes = hello_bytes(room, &handler_identity, false);
+            // without waiting for the next periodic broadcast, and repeat
+            // it while the peer is still unverified (its hello is answered
+            // with a reply, so both sides converge).
+            reset_reply_throttle(room, from);
+            let identity = handler_identity.clone();
             let room = room.to_string();
             let to = from.to_string();
             handler_runtime.spawn(async move {
+                let bytes = hello_bytes(&room, &identity, false);
                 let _ = super::send_direct(&room, &to, bytes).await;
+                let start = tokio::time::Instant::now();
+                for delay in CONNECT_HELLO_RETRIES {
+                    tokio::time::sleep_until(start + delay).await;
+                    if verified_did(&room, &to).is_some() {
+                        break;
+                    }
+                    debug!(%room, node = %to, "peer auth: peer still unverified, repeating hello");
+                    let bytes = hello_bytes(&room, &identity, false);
+                    let _ = super::send_direct(&room, &to, bytes).await;
+                }
             });
         }
-        super::EVENT_PEER_DISCONNECTED => forget_peer(room, from),
+        super::EVENT_PEER_DISCONNECTED => {
+            forget_peer(room, from);
+            reset_reply_throttle(room, from);
+        }
         _ => {}
     });
 
@@ -753,6 +790,24 @@ mod tests {
         assert_eq!(reg.did_for("room-b", "n1", later), None);
         reg.remove_room("room-b");
         assert_eq!(reg.len(), 0);
+    }
+
+    #[test]
+    fn reply_throttle_is_reset_by_a_new_session() {
+        let (room, node) = ("throttle-room", "throttle-node");
+        let t0 = Instant::now();
+        assert!(reply_allowed(room, node, t0));
+        assert!(!reply_allowed(room, node, t0 + Duration::from_millis(500)));
+        // A reconnect (peer connected/disconnected) answers the new
+        // session's first hello immediately.
+        reset_reply_throttle(room, node);
+        assert!(reply_allowed(room, node, t0 + Duration::from_millis(600)));
+        assert!(reply_allowed(
+            room,
+            node,
+            t0 + REPLY_THROTTLE + Duration::from_millis(700)
+        ));
+        reset_reply_throttle(room, node);
     }
 
     #[test]

@@ -16,9 +16,12 @@ pub const DEDUPE_TTL: Duration = Duration::from_secs(25 * 60);
 pub const DEDUPE_MAX: usize = 16_384;
 /// Rate-limit window.
 pub const WINDOW: Duration = Duration::from_secs(60);
-/// Messages (and acks) accepted per sender node per window.
+/// Messages accepted per sender node per window. Acks have their own budget
+/// of the same size: an ack only confirms a message we sent, so charging it
+/// to the peer's message budget would turn a normal two-way conversation
+/// into dropped acks (messages that arrived but stay "sent").
 pub const PER_SENDER_PER_WINDOW: u32 = 30;
-/// Messages (and acks) accepted from all senders per window.
+/// Messages and acks accepted from all senders per window.
 pub const GLOBAL_PER_WINDOW: u32 = 300;
 /// Cap on per-sender counters (expired ones are pruned first).
 pub const MAX_SENDERS: usize = 2048;
@@ -85,11 +88,12 @@ impl Window {
     }
 }
 
-/// Fixed-window limiter: [`PER_SENDER_PER_WINDOW`] per transport sender and
-/// [`GLOBAL_PER_WINDOW`] overall.
+/// Fixed-window limiter: [`PER_SENDER_PER_WINDOW`] messages and as many acks
+/// per transport sender, and [`GLOBAL_PER_WINDOW`] of both overall.
 #[derive(Debug)]
 pub struct RateLimiter {
-    senders: HashMap<String, Window>,
+    /// Keyed by (transport sender, is_ack).
+    senders: HashMap<(String, bool), Window>,
     global: Window,
 }
 
@@ -103,13 +107,23 @@ impl RateLimiter {
 
     /// Charges one message from transport sender `from`; `false` = over limit.
     pub fn allow(&mut self, from: &str, now: Instant) -> bool {
+        self.charge(from, false, now)
+    }
+
+    /// Charges one ack from transport sender `from` to its ack budget.
+    pub fn allow_ack(&mut self, from: &str, now: Instant) -> bool {
+        self.charge(from, true, now)
+    }
+
+    fn charge(&mut self, from: &str, ack: bool, now: Instant) -> bool {
         if self.global.expired(now) {
             self.global = Window::fresh(now);
         }
         if self.global.count >= GLOBAL_PER_WINDOW {
             return false;
         }
-        if !self.senders.contains_key(from) && self.senders.len() >= MAX_SENDERS {
+        let key = (from.to_string(), ack);
+        if !self.senders.contains_key(&key) && self.senders.len() >= MAX_SENDERS {
             self.senders.retain(|_, w| !w.expired(now));
             if self.senders.len() >= MAX_SENDERS {
                 return false;
@@ -117,7 +131,7 @@ impl RateLimiter {
         }
         let window = self
             .senders
-            .entry(from.to_string())
+            .entry(key)
             .or_insert_with(|| Window::fresh(now));
         if window.expired(now) {
             *window = Window::fresh(now);
@@ -179,6 +193,23 @@ mod tests {
         assert!(l.allow("node-b", t0));
         // The window rolls over.
         assert!(l.allow("node-a", t0 + WINDOW + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn acks_have_their_own_per_sender_budget() {
+        let t0 = Instant::now();
+        let mut l = RateLimiter::new(t0);
+        for _ in 0..PER_SENDER_PER_WINDOW {
+            assert!(l.allow("node-a", t0));
+        }
+        assert!(!l.allow("node-a", t0));
+        // Acks for our own messages still get through...
+        for _ in 0..PER_SENDER_PER_WINDOW {
+            assert!(l.allow_ack("node-a", t0));
+        }
+        // ...up to their own cap.
+        assert!(!l.allow_ack("node-a", t0));
+        assert!(l.allow_ack("node-a", t0 + WINDOW + Duration::from_secs(1)));
     }
 
     #[test]

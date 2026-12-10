@@ -139,7 +139,12 @@ impl Service {
         }
         // Charged per transport sender, before the signature, so a flood of
         // forged messages burns the attacker's own budget and bounded CPU.
-        if !self.inbox().limiter.allow(from, now) {
+        let allowed = if pre.is_ack() {
+            self.inbox().limiter.allow_ack(from, now)
+        } else {
+            self.inbox().limiter.allow(from, now)
+        };
+        if !allowed {
             return Outcome::RateLimited;
         }
         let incoming = match pre.verify() {

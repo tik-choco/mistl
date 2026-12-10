@@ -74,6 +74,15 @@ test-tunnel-invite-e2e *args:
 test-node-reuse-e2e *args:
     node scripts/test-node-reuse-e2e.mjs {{args}}
 
+# Loopback-only connection evaluation with isolated daemons (no external
+# network): first connect, DM delivery and reconnect times
+test-connect-eval *args:
+    node scripts/test-connect-eval.mjs {{args}}
+
+# Offline check of the connection evaluation report logic (no daemon, no network)
+test-connect-eval-report:
+    node scripts/test-connect-eval-report.mjs
+
 # Needs the mistsign CLI (--mistsign PATH, $MISTL_MISTSIGN or PATH).
 # Offline mistl <-> mistsign file signatures: link, sign, verify, revoke
 test-mistsign-e2e *args:

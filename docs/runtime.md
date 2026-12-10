@@ -81,10 +81,20 @@ checks give up (about 5–10 seconds). Direct messages are sent once and not
 retried: one sent into that stale session is lost even though the sender shows
 it as sent, not delivered. With mistlib `17cdb6a` a peer restarts its
 numbering toward the restarted node, so traffic toward it no longer waits for
-the reorder buffer's gap timeout (about 8 seconds before). After a clean stop,
-traffic from the restarted node to a peer that stayed up can instead take
-several seconds, in some runs up to about 30, before it gets through.
-`just test-node-reuse-e2e` measures these with two isolated daemons.
+the reorder buffer's gap timeout (about 8 seconds before).
+
+A restarted node can send direct messages only after it has verified the
+peer's DID hello again. Both sides send a hello when the connection comes up,
+repeat it 1.5, 4 and 10 seconds later while the peer is still unverified, and
+answer the peer's hello again on every new connection. Before this, a hello
+lost while the restart settled left the restarted node waiting for the next
+30-second broadcast, so after a clean stop or `network off`/`on` its messages
+took about 24–29 seconds to get through. In the loopback evaluation
+([connect-eval.md](connect-eval.md)) this now takes 0.1–0.6 seconds. After
+`kill -9` it is still about 11 seconds in most runs, because the peer keeps the
+old connection until its liveness check fails.
+`just test-node-reuse-e2e` (public relays) and `just test-connect-eval`
+(loopback only) measure these with isolated daemons.
 
 The daemon handles a restarted app the same way: requests from a peer that
 comes back under the same node ID are answered again. Block transfers to such
@@ -162,6 +172,7 @@ cargo test --locked -- --test-threads=1
 cargo build --locked
 node scripts/test-network.mjs
 node scripts/test-node-reuse-e2e.mjs   # needs network access
+node scripts/test-connect-eval.mjs     # loopback only, no external services
 node scripts/test-runtime-ui.mjs
 node scripts/test-ui.mjs
 ```
