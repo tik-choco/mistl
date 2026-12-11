@@ -42,13 +42,74 @@ interface addresses. ICE/QUIC uses unconnected UDP sockets, which show no peer
 in `ss`; without STUN/TURN and with a loopback-only signaling relay, ICE can
 pair only this machine's host candidates (for example a LAN or bridge address).
 
-## Results (2026-12-10)
+## Current results: mistlib v0.8.0-beta.7 (2026-12-12)
+
+Environment: Linux x86_64 (kernel 7.0), Node 22.22, debug build of mistl
+`1ea8dbf` (clean), `MISTLIB_REF` = the `v0.8.0-beta.7` release (`8ec9705`).
+10 trials, 10 messages per direction, 60 s timeout. Every step passed (10/10),
+200/200 DMs delivered, isolation check passed. An earlier run on `98756df` plus
+the same pin gave the same figures within 0.2 s.
+
+Times in seconds, successes out of 10:
+
+| Metric (beta.7) | Success | median | p95 (max) |
+| --- | --- | --- | --- |
+| first connect | 10/10 | 0.88 | 1.08 |
+| first message, both directions | 10/10 | 1.28 | 1.29 |
+| message exchange (200 DMs) | 200/200 | latency 0.12 | max 0.17 |
+| reconnect graceful, from `network on` | 10/10 | 0.11 | 0.61 |
+| reconnect graceful, from old process exit | 10/10 | 0.34 | 0.84 |
+| reconnect SIGKILL, from `network on` | 10/10 | 0.11 | 0.61 |
+| reconnect SIGKILL, from old process exit | 10/10 | 0.34 | 0.84 |
+| reconnect network off/on, from `network on` | 10/10 | 0.11 | 0.11 |
+| reconnect network off/on, from old process exit | 10/10 | 0.74 | 0.74 |
+
+A 0.61 s value is a run where the first DM was not delivered and the resend
+went through.
+
+### What the surviving peer shows (beta.7)
+
+Same setup, observed with `peers.ls` on the surviving daemon every 0.25 s
+(3 runs with a restart 3 s after `kill -9`, 1 run without a restart):
+
+| Case | `peers.ls` on the surviving peer |
+| --- | --- |
+| peer killed, restarted 3 s later | stays `online: true` throughout; the restarted daemon reached `network on` 0.23 s after start and was verified again 0.01 s after that; a DM was delivered 0.12 s after `network on` |
+| peer killed, not restarted | `online: true` for 8.1 s, then `online: false` with `rooms: []` (`last_seen_ms` kept) |
+
+No field says "reconnecting": a peer is `online` while its DID hello is
+verified, and the old link is dropped about 8 seconds after `kill -9`. The
+dashboard's peer list polls `peers.ls` every 10 seconds
+(`src/web/assets/features/peers.js`), so it can show a killed peer as online
+for up to about 18 seconds. A DM sent to it in that time stays `sent`; mistl
+does not resend it. The dashboard's Diagnostics page has no network check.
+
+### Resolved with beta.7
+
+- **Reconnect after SIGKILL** took about 11 seconds in most runs with the
+  `17cdb6a` pin (p95 12.14 s, see below): the surviving peer kept the old link
+  until it reported `Failed`. With beta.7 the restarted peer is connected again
+  in 0.1 s (p95 0.6 s).
+
+### Still open
+
+- **Reorder buffer:** seen with the `17cdb6a` pin: after a restart the
+  restarted node sometimes logged `[Reorder] dropping late/duplicate message
+  ... seq=N already past next_expected=M` for messages from the surviving
+  peer. No DM was lost. Not checked again on beta.7; if present it is in
+  mistlib's outgoing-sequence reset.
+- **Killed peer that does not come back** is shown online for about 8 seconds
+  on the daemon (above).
+
+## Earlier results: `17cdb6a` pin (2026-12-10, superseded)
+
+These results are kept for comparison. They are not the current figures.
 
 Environment: Linux x86_64 (kernel 7.0), Node 22.22, debug build of mistl
 `6048f39` plus the changes below. 10 trials, 10 messages per direction, 60 s
 timeout. Isolation check passed in both runs (no external connections).
 
-SDK versions:
+SDK versions at that time:
 
 | SDK | Version | Evaluated here |
 | --- | --- | --- |
@@ -57,30 +118,12 @@ SDK versions:
 | Unity (`com.tik-choco.mistlib`) | `0.7.1` (mistlib-unity), or the mistlib-examples wrapper on `0.8.0-beta.6` | no |
 
 The released `v0.8.0-beta.6` native library is not the same build as the pin:
-mistl builds a `develop` commit 41 commits later.
+mistl built a `develop` commit 41 commits later.
 
-### Re-run on mistlib v0.8.0-beta.7 (2026-12-12)
+Times in seconds from `network on`, median / p95 (max), successes out of 10,
+all on the `17cdb6a` pin:
 
-`MISTLIB_REF` now points at the `v0.8.0-beta.7` release (`8ec9705`), which
-contains `17cdb6a`. Same machine, mistl `98756df` plus the pin change, 10
-trials, 10 messages per direction. Every step passed (10/10), 200/200 DMs
-delivered, isolation check passed.
-
-| Metric | median / p95 (max) |
-| --- | --- |
-| first connect | 0.78 / 1.28 |
-| first message, both directions | 1.03 / 1.78 |
-| message exchange (200 DMs) | latency 0.12 (max 0.17) |
-| reconnect graceful | 0.11 / 0.11 |
-| reconnect SIGKILL | 0.11 / 0.61 |
-| reconnect network off/on | 0.11 / 0.11 |
-
-Reconnect after SIGKILL no longer takes about 11 seconds in most runs. Times
-are from `network on` of the restarted daemon.
-
-Times in seconds, median / p95 (max), successes out of 10:
-
-| Metric | Before (`6048f39`) | After |
+| Metric (`17cdb6a` pin) | Before (mistl `6048f39`) | After (mistl changes below) |
 | --- | --- | --- |
 | first connect | 10/10, 1.09 / 1.29 | 10/10, 0.99 / 1.28 |
 | first message, both directions | 10/10, 1.29 / 1.79 | 10/10, 1.29 / 1.78 |
@@ -90,10 +133,10 @@ Times in seconds, median / p95 (max), successes out of 10:
 | reconnect network off/on | 10/10, 24.17 / 25.67 | 10/10, 0.11 / 0.11 |
 
 "Before" counts a SIGKILL case where no DM got through within 60 s as a
-failure. With the changes, SIGKILL recovery is 0.1 s in 2 runs out of 10 and
+failure. With the changes, SIGKILL recovery was 0.1 s in 2 runs out of 10 and
 about 11 s in the others.
 
-### Changes made from these results
+### Changes made from these results (still in effect)
 
 - **DID hello after a reconnect** (`src/net/peer_auth.rs`): `dm.send` needs the
   peer's DID hello to be verified again after a restart. The peer answered a
@@ -111,18 +154,7 @@ about 11 s in the others.
   minute; the overall limit of 300 per minute is unchanged. Messages above
   30 per peer per minute are still dropped without notice to the sender.
 
-### Remaining issues
-
-- **SIGKILL:** after `kill -9`, the surviving peer keeps the old ICE+QUIC
-  link until it reports `Failed`, about 8 seconds later. The new link comes up
-  only after that, even though mistlib has already logged that the node
-  rebound to a new signaling key (`peer restarted (rejoin)`). This is in mistlib, not mistl.
-- **Reorder buffer:** after a restart the restarted node sometimes logs
-  `[Reorder] dropping late/duplicate message ... seq=N already past
-  next_expected=M` for messages from the surviving peer. No DM was lost in
-  these runs, but this is in mistlib's outgoing-sequence reset.
-
-## Not executed
+## Not executed (applies to all results above)
 
 - Two machines on a LAN, real NAT traversal, TURN
 - Public Nostr relays (see `just test-node-reuse-e2e`)
