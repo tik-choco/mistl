@@ -79,6 +79,11 @@ test-node-reuse-e2e *args:
 test-connect-eval *args:
     node scripts/test-connect-eval.mjs {{args}}
 
+# Same isolated loopback setup: kill -9 a peer (never restarted / restarted 3 s
+# later) and record peers.ls, DM statuses and what the messenger UI shows
+test-peer-gone *args:
+    node scripts/test-connect-eval.mjs --scenario peer-gone {{args}}
+
 # Offline check of the connection evaluation report logic (no daemon, no network)
 test-connect-eval-report:
     node scripts/test-connect-eval-report.mjs

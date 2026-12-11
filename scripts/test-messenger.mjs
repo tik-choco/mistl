@@ -118,5 +118,101 @@ assert.equal(uploaded, null);
 assert.ok(host.querySelector('.msgr-notice.is-error'));
 
 view2.destroy();
+
+// Delivery confirmation: sent / unconfirmed / delivered / failed wording and "Send again".
+let refreshes = 0;
+peers.refresh = () => { refreshes++; return Promise.resolve(); };
+const peerList = peers.list();
+peerList[0].verified_ms = Date.now() - 12000;
+peers.list = () => peerList;
+const now = Date.now();
+msgs[ALICE] = [
+  {id: 'a'.repeat(32), mine: true, ts_ms: now - 60000, text: 'old unacked', status: 'sent'},
+  {id: 'b'.repeat(32), mine: true, ts_ms: now - 2000, text: 'fresh', status: 'sent'},
+  {id: 'c'.repeat(32), mine: true, ts_ms: now - 50000, text: 'confirmed ok', status: 'delivered'},
+  {id: 'd'.repeat(32), mine: true, ts_ms: now - 40000, text: 'nolink', status: 'failed'},
+  {id: 'e'.repeat(32), mine: true, ts_ms: now - 30000, file: {cid: 'bafy', name: 'f.txt', size: 1, mime: 'text/plain'}, status: 'sent'},
+];
+sent = [];
+const view3 = window.MistlMessenger.mount(host, {call, peers, lang: () => 'en'});
+await flush();
+assert.ok(refreshes >= 1, 'peers.refresh runs on the messenger tick');
+host.querySelector('.msgr-person').click();
+await flush();
+const bubbleOf = (text) => [...host.querySelectorAll('.msgr-bubble')].find((b) => b.textContent.includes(text));
+assert.ok(bubbleOf('old unacked').querySelector('.msgr-status.is-unconfirmed'));
+assert.equal(bubbleOf('old unacked').querySelector('.msgr-status').textContent, '?');
+assert.equal(bubbleOf('old unacked').querySelector('.msgr-unconfirmed').textContent, 'Not confirmed');
+assert.equal(bubbleOf('fresh').querySelector('.msgr-status').textContent, '✓');
+assert.equal(bubbleOf('fresh').querySelector('.msgr-status').title, 'Sent — waiting for confirmation');
+assert.equal(bubbleOf('fresh').querySelector('.msgr-again'), null);
+assert.equal(bubbleOf('confirmed ok').querySelector('.msgr-status').title, 'Delivered to the recipient');
+assert.equal(bubbleOf('nolink').querySelector('.msgr-status').title, 'Not sent: no connection to the recipient');
+assert.ok(bubbleOf('nolink').querySelector('.msgr-again'), 'failed text can be sent again');
+assert.ok(bubbleOf('f.txt').querySelector('.msgr-status.is-unconfirmed'));
+assert.equal(bubbleOf('f.txt').querySelector('.msgr-again'), null, 'files get no Send again');
+assert.equal(host.querySelector('.msgr-warn').hidden, false);
+assert.ok(host.querySelector('.msgr-warn').textContent.includes('not resent automatically'));
+assert.equal(host.querySelector('.msgr-who-state').textContent, 'Online · confirmed 12 s ago');
+
+// Send again is an explicit click: same text, one dm.send.
+assert.equal(sent.length, 0, 'nothing is resent automatically');
+const again = bubbleOf('old unacked').querySelector('.msgr-again');
+assert.ok(again.title.includes('recipient will see it twice'));
+const refreshesBefore = refreshes;
+again.click();
+await flush();
+same(sent, [{did: ALICE, text: 'old unacked'}]);
+assert.ok(refreshes > refreshesBefore, 'peers.refresh runs right after dm.send');
+
+// A 'sent' message turns unconfirmed with time, without any status change.
+msgs[ALICE] = [{id: 'f'.repeat(32), mine: true, ts_ms: Date.now() - 9000, text: 'soon', status: 'sent'}];
+await view3.refresh(); await flush();
+assert.equal(host.querySelector('.msgr-status.is-unconfirmed'), null);
+assert.equal(host.querySelector('.msgr-warn').hidden, true);
+msgs[ALICE][0].ts_ms = Date.now() - 10500;
+await view3.refresh(); await flush();
+assert.ok(host.querySelector('.msgr-status.is-unconfirmed'), 'time alone triggers a re-render');
+assert.equal(host.querySelector('.msgr-warn').hidden, false);
+// A later delivered message does not clear the banner (the earlier one may be lost).
+msgs[ALICE].push({id: '9'.repeat(32), mine: true, ts_ms: Date.now(), text: 'later', status: 'delivered'});
+await view3.refresh(); await flush();
+assert.equal(host.querySelector('.msgr-warn').hidden, false);
+// An unconfirmed message older than a day keeps its label but not the banner.
+msgs[ALICE] = [{id: '8'.repeat(32), mine: true, ts_ms: Date.now() - 25 * 3600 * 1000, text: 'ancient', status: 'sent'}];
+await view3.refresh(); await flush();
+assert.ok(host.querySelector('.msgr-status.is-unconfirmed'));
+assert.equal(host.querySelector('.msgr-warn').hidden, true);
+
+// Offline error is translated (en and zh).
+const realCall = call;
+const offlineCall = async (cmd, args) => {
+  if (cmd === 'dm.send') throw new Error('peer did:key:zX is offline: no shared room');
+  return realCall(cmd, args);
+};
+view3.destroy();
+const view4 = window.MistlMessenger.mount(host, {call: offlineCall, peers, lang: () => 'en'});
+await flush();
+host.querySelector('.msgr-person').click();
+await flush();
+const in4 = host.querySelector('.msgr-input');
+in4.value = 'hi';
+in4.dispatchEvent(new window.KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+await flush();
+assert.equal(host.querySelector('.msgr-notice.is-error').textContent,
+  'The recipient is offline, so the message was not sent. Send it again when they are online.');
+view4.destroy();
+const view5 = window.MistlMessenger.mount(host, {call: offlineCall, peers, lang: () => 'ja'});
+await flush();
+host.querySelector('.msgr-person').click();
+await flush();
+const in5 = host.querySelector('.msgr-input');
+in5.value = 'hi';
+in5.dispatchEvent(new window.KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+await flush();
+assert.equal(host.querySelector('.msgr-notice.is-error').textContent,
+  '相手がオフラインのため送信できませんでした。相手がオンラインに戻ってから送ってください。');
+assert.match(host.querySelector('.msgr-who-state').textContent, /^オンライン · 1[23]秒前に確認$/);
+view5.destroy();
 await window.happyDOM.close();
 console.log('messenger ui ok');

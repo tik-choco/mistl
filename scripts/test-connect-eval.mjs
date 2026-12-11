@@ -3,7 +3,11 @@
 // embedded Nostr relay of a third daemon ("relay") on 127.0.0.1; no STUN/TURN,
 // no public relays, no update checks. Usage:
 //   node scripts/test-connect-eval.mjs [--bin PATH] [--trials N] [--messages M]
-//     [--timeout SECS] [--json PATH] [--keep]
+//     [--timeout SECS] [--json PATH] [--keep] [--scenario connect|peer-gone]
+// `--scenario peer-gone` (default 3 trials) kills "two" with SIGKILL, once never
+// restarted (A) and once restarted 3 s later (B), and records on "one" every
+// 0.25 s for 25 s: peers.ls online/verified_ms, DM statuses, and what the
+// messenger UI (messenger.js + peers.js in happy-dom, wired to one's real IPC) shows.
 // Exit status is nonzero on any failed measurement or isolation violation.
 import assert from 'node:assert/strict';
 import { spawn, execFile, execFileSync } from 'node:child_process';
@@ -16,9 +20,14 @@ import path from 'node:path';
 import { NOT_EXECUTED, summarize, messageSummary, parseSs, externalOf, formatMarkdown } from './connect-eval-report.mjs';
 
 const { values: opt } = parseArgs({ options: {
-  bin: { type: 'string' }, trials: { type: 'string', default: '5' }, messages: { type: 'string', default: '10' },
+  bin: { type: 'string' }, trials: { type: 'string' }, messages: { type: 'string', default: '10' },
   timeout: { type: 'string', default: '60' }, json: { type: 'string' }, keep: { type: 'boolean', default: false },
+  scenario: { type: 'string', default: 'connect' },
 } });
+// `--scenario peer-gone`: kill -9 "two" and watch what "one" and its UI show (3 trials by default).
+if (!['connect', 'peer-gone'].includes(opt.scenario)) throw new Error('--scenario must be connect or peer-gone');
+const SCENARIO = opt.scenario;
+opt.trials ??= SCENARIO === 'peer-gone' ? '3' : '5';
 const positive = name => {
   const n = Number(opt[name]);
   if (!Number.isInteger(n) || n < 1) throw new Error(`--${name} must be a positive integer`);
@@ -386,6 +395,181 @@ async function runTrial(trial, relayPort) {
   }
 }
 
+// --- peer-gone scenario -------------------------------------------------------
+const WATCH_SECS = 25, POLL_MS = 250, RESTART_AFTER_MS = 3000, DM1_AT_MS = 1000;
+const pgRuns = [];
+
+/** Two isolated nodes in one tunnel room, connected and with a confirmed DM each way. */
+async function setupPair(relayPort) {
+  const root = newRoot();
+  const one = new Node(root, 'one'), two = new Node(root, 'two');
+  const room = 'eval' + randomBytes(6).toString('hex');
+  const pair = { root, one, two, room };
+  try {
+    for (const n of [one, two]) {
+      await prepare(n, { relayPort, nostrEnabled: false, tunnelRoom: room });
+      n.did = (await n.call('key.did')).did;
+    }
+    const deadline = within();
+    await Promise.all([networkOn(one, deadline), networkOn(two, deadline)]);
+    await sample();
+    await Promise.all([deliver(one, two, 'warm', deadline, Date.now()), deliver(two, one, 'warm', deadline, Date.now())]);
+    await waitFor('both peers online', async () => {
+      const p = (await one.call('peers.ls')).peers.find(x => x.did === two.did);
+      return p?.online && p.verified_ms > 0;
+    }, deadline);
+  } catch (e) { pair.error = e; }
+  return pair;
+}
+
+/** messenger.js + peers.js in happy-dom, with `call` going to the real daemon of `node`. */
+async function mountUi(node, did) {
+  const { Window } = await import('happy-dom');
+  const win = new Window({ url: 'http://localhost/' });
+  win.document.body.innerHTML = '<div id="dm-app"></div>';
+  for (const f of ['peers.js', 'messenger.js']) win.eval(readFileSync(path.join(repo, 'src/web/assets/features', f), 'utf8'));
+  const call = (cmd, args) => node.call(cmd, args);
+  await win.MistlPeers.init({ call });
+  const host = win.document.getElementById('dm-app');
+  const view = win.MistlMessenger.mount(host, { call, peers: win.MistlPeers, lang: () => 'en' });
+  view.open(did);
+  return { win, host, view, close: async () => { view.destroy(); await win.happyDOM.close(); } };
+}
+function uiState(ui) {
+  const state = ui.host.querySelector('.msgr-who-state');
+  const warn = ui.host.querySelector('.msgr-warn');
+  return {
+    header: state?.textContent ?? null,
+    online: state?.classList.contains('is-online') ?? false,
+    banner: !!warn && !warn.hidden,
+    notice: ui.host.querySelector('.msgr-notice:not([hidden])')?.textContent ?? null,
+    messages: [...ui.host.querySelectorAll('.msgr-bubble')].map(b => ({
+      text: b.querySelector('.msgr-text')?.textContent ?? '',
+      tick: b.querySelector('.msgr-status')?.textContent ?? '',
+      unconfirmed: !!b.querySelector('.msgr-status.is-unconfirmed'),
+      label: b.querySelector('.msgr-unconfirmed')?.textContent ?? null,
+      sendAgain: !!b.querySelector('.msgr-again'),
+    })),
+  };
+}
+
+async function peerGoneRun(trial, kase, relayPort) {
+  const restart = kase === 'B_returns';
+  const pair = await setupPair(relayPort);
+  const { one, two, root } = pair;
+  const run = { trial, case: kase, timeline: [], dms: {}, events: {} };
+  pgRuns.push(run);
+  let ui;
+  try {
+    if (pair.error) throw pair.error;
+    ui = await mountUi(one, two.did);
+    const pid = (await two.daemonStatus()).pid;
+    assert.ok(ownedPids().has(pid), `refusing to signal unowned pid ${pid}`);
+    process.kill(pid, 'SIGKILL');
+    const tKill = Date.now();
+    const rel = () => (Date.now() - tKill) / 1000;
+    let restarted = null, restartWall = 0, offlineSeen = false, dm2Sent = false;
+    const sendDm = async label => {
+      const text = `${label} ${randomBytes(3).toString('hex')}`;
+      const d = run.dms[label] = { text, sent_at: rel() };
+      try { d.id = (await one.call('dm.send', { did: two.did, text })).message.id; d.accepted = true; }
+      catch (e) { d.accepted = false; d.error = e.message; }
+    };
+    for (let k = 0; rel() < WATCH_SECS; k++) {
+      const due = tKill + k * POLL_MS;
+      await sleep(Math.max(0, due - Date.now()));
+      const t = rel();
+      if (restart && !restarted && t * 1000 >= RESTART_AFTER_MS) {
+        restartWall = Date.now();
+        two.start();
+        restarted = two.await_('on', pid, Date.now() + 60000).then(() => { run.events.two_network_on = rel(); }, e => { run.events.restart_error = e.message; });
+        run.events.restarted = t;
+      }
+      let peer = null, hist = null;
+      try { peer = (await one.call('peers.ls')).peers.find(x => x.did === two.did) ?? null; } catch (e) { run.events.peers_error = e.message; }
+      try { hist = (await one.call('dm.history', { did: two.did })).messages; } catch (e) { run.events.history_error = e.message; }
+      const online = !!peer?.online;
+      if (!online && !offlineSeen && t > 0.5) { offlineSeen = true; run.events.offline_seen = t; }
+      if (!run.dms.DM1 && t * 1000 >= DM1_AT_MS) await sendDm('DM1');
+      // DM2: A: right after "two" shows offline. B: once a hello newer than the restart shows it back.
+      const back = restart && restarted && online && peer.verified_ms > restartWall;
+      if (back && !run.events.back_online) run.events.back_online = t;
+      if (!dm2Sent && (restart ? back : offlineSeen)) { dm2Sent = true; await sendDm('DM2'); }
+      const statuses = {};
+      for (const [label, d] of Object.entries(run.dms)) statuses[label] = hist?.find(m => m.id === d.id)?.status ?? (d.accepted === false ? 'rejected' : null);
+      run.timeline.push({
+        t, online, verified_ms: peer?.verified_ms ?? null,
+        verified_age_secs: peer?.verified_ms ? (Date.now() - peer.verified_ms) / 1000 : null,
+        dm: statuses, ui: uiState(ui),
+      });
+    }
+    if (restarted) await restarted;
+    if (restart) {
+      try {
+        await waitFor('two history', async () => { await two.refresh(); return true; }, Date.now() + 20000);
+        const got = (await history(two, one.did)).map(m => m.text);
+        for (const [label, d] of Object.entries(run.dms)) d.arrived_on_two = got.includes(d.text);
+      } catch (e) { run.events.two_history_error = e.message; }
+    }
+    analyze(run);
+  } catch (e) {
+    run.error = e.message;
+    failures.push({ trial, phase: `peer-gone ${kase}`, reason: e.message });
+    log(`trial ${trial} ${kase} FAIL: ${e.message}`);
+  } finally {
+    await sample();
+    await ui?.close().catch(() => {});
+    await teardown(root, [one, two]);
+    removeRoot(root);
+  }
+}
+
+/** Derived numbers: how long "one" showed "two" online, when each DM status changed, UI vs daemon agreement. */
+function analyze(run) {
+  const tl = run.timeline;
+  const firstOffline = tl.find(s => !s.online && s.t > 0.5);
+  run.online_after_kill_secs = firstOffline ? firstOffline.t : null;
+  run.max_verified_age_secs = Math.max(0, ...tl.map(s => s.verified_age_secs ?? 0));
+  const longest = (pred) => { let best = 0, from = null; for (const s of tl) { if (pred(s)) { from ??= s.t; best = Math.max(best, s.t - from); } else from = null; } return best; };
+  run.ui_online_disagree_max_secs = longest(s => s.ui.online !== s.online);
+  run.ui_unconfirmed = {};
+  for (const [label, d] of Object.entries(run.dms)) {
+    const text = d.text;
+    const first = (pred) => tl.find(pred)?.t ?? null;
+    const statusAt = s => s.dm[label];
+    d.status_final = tl.at(-1)?.dm[label] ?? null;
+    d.first_sent_at = first(s => statusAt(s) === 'sent');
+    d.first_delivered_at = first(s => statusAt(s) === 'delivered');
+    d.first_failed_at = first(s => statusAt(s) === 'failed');
+    const uiMsg = s => s.ui.messages.find(m => m.text === text);
+    d.ui_first_unconfirmed_at = first(s => uiMsg(s)?.unconfirmed);
+    d.expected_unconfirmed_at = d.first_sent_at === null ? null : d.sent_at + 10; // UNCONFIRMED_MS = 10 s from send
+    d.ui_status_disagree_max_secs = longest(s => {
+      const m = uiMsg(s); if (!m) return false;
+      const want = statusAt(s) === 'delivered' ? '✓✓' : statusAt(s) === 'failed' ? '!' : null;
+      return want ? m.tick !== want : false;
+    });
+    // 'sent' for >10 s plus one 3 s UI tick must show as unconfirmed with a banner.
+    d.ui_late_unconfirmed_samples = tl.filter(s => statusAt(s) === 'sent' && s.t - d.sent_at > 13.5 && !(uiMsg(s)?.unconfirmed && s.ui.banner)).length;
+  }
+}
+
+function pgTimeline(run) {
+  const lines = [`trial ${run.trial} ${run.case}: ${run.error ? 'ERROR ' + run.error : ''}`];
+  let prev = '';
+  for (const s of run.timeline) {
+    const key = JSON.stringify([s.online, s.dm, s.ui.online, s.ui.banner, s.ui.messages.map(m => m.tick + (m.unconfirmed ? '?' : ''))]);
+    if (key === prev) continue;
+    prev = key;
+    const ticks = s.ui.messages.map(m => `${m.text.split(' ')[0]}:${m.tick}${m.unconfirmed ? '(not confirmed)' : ''}`).join(' ');
+    lines.push(`  t=${s.t.toFixed(2)}s daemon online=${s.online} dm=${JSON.stringify(s.dm)} | ui header="${s.ui.header}" ${ticks} banner=${s.ui.banner}`);
+  }
+  for (const [k, v] of Object.entries(run.events)) lines.push(`  event ${k}: ${typeof v === 'number' ? v.toFixed(2) + 's' : v}`);
+  for (const [label, d] of Object.entries(run.dms)) lines.push(`  ${label}: sent at ${d.sent_at.toFixed(2)}s accepted=${d.accepted}${d.error ? ` error="${d.error}"` : ''} final=${d.status_final} delivered_at=${d.first_delivered_at} ui_unconfirmed_at=${d.ui_first_unconfirmed_at} arrived_on_two=${d.arrived_on_two ?? 'n/a'}`);
+  lines.push(`  online after kill: ${run.online_after_kill_secs ?? 'never offline in window'} s; max ui/daemon online disagreement: ${run.ui_online_disagree_max_secs?.toFixed(2)} s`);
+  return lines.join('\n');
+}
+
 function gitText(args, cwd = repo) {
   try { return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim(); } catch { return 'unknown'; }
 }
@@ -424,7 +608,10 @@ try {
   await waitFor(`embedded relay on port ${relayPort}`, () => tcpOpen(relayPort), within());
   log(`embedded relay up on ws://127.0.0.1:${relayPort}`);
   await sample();
-  for (let trial = 1; trial <= TRIALS; trial++) await runTrial(trial, relayPort);
+  for (let trial = 1; trial <= TRIALS; trial++) {
+    if (SCENARIO === 'peer-gone') for (const kase of ['A_gone', 'B_returns']) await peerGoneRun(trial, kase, relayPort);
+    else await runTrial(trial, relayPort);
+  }
 } catch (e) {
   fatal = e;
   log(`FATAL: ${e.stack || e}`);
@@ -437,6 +624,24 @@ try {
 isolation.external_connections = [...external.values()];
 isolation.sockets_seen = socketsSeen.size;
 isolation.passed = isolation.performed ? isolation.samples > 0 && socketsSeen.size > 0 && !external.size : null;
+if (SCENARIO === 'peer-gone') {
+  const pg = {
+    environment, scenario: 'peer-gone', topology: 'loopback, embedded nostr relay, no STUN/TURN',
+    options: { trials: TRIALS, watch_secs: WATCH_SECS, poll_ms: POLL_MS, restart_after_ms: RESTART_AFTER_MS, dm1_at_ms: DM1_AT_MS },
+    isolation, failures, fatal: fatal?.message ?? null, runs: pgRuns,
+  };
+  for (const run of pgRuns) console.log(pgTimeline(run));
+  if (fatal) console.log(`\nFATAL: ${fatal.message}`);
+  console.log(`\nisolation: performed=${isolation.performed} samples=${isolation.samples} sockets=${isolation.sockets_seen} external=${isolation.external_connections.length} passed=${isolation.passed}`);
+  if (opt.json) {
+    mkdirSync(path.dirname(path.resolve(opt.json)), { recursive: true });
+    writeFileSync(opt.json, JSON.stringify(pg, null, 2) + '\n');
+    log(`JSON report: ${path.resolve(opt.json)}`);
+  }
+  const left = [...ownedPids()].filter(alive);
+  if (left.length) log(`WARNING: owned processes still running: ${left.join(', ')}`);
+  process.exit(fatal || failures.length || isolation.passed === false || left.length ? 1 : 0);
+}
 const report = {
   environment,
   topology: 'loopback, embedded nostr relay, no STUN/TURN',

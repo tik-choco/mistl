@@ -73,6 +73,13 @@
 .msgr-notice { flex: none; padding: 6px 16px; font-size: 12px; border-top: 1px solid var(--panel-border); background: var(--panel); color: var(--text-dim); }
 .msgr-notice[hidden] { display: none; }
 .msgr-notice.is-error { color: var(--err); background: var(--err-dim); }
+/* Delivery confirmation: a 'sent' message with no ack for a while */
+.msgr-warn { flex: none; padding: 6px 16px; font-size: 12px; border-bottom: 1px solid var(--panel-border); background: var(--err-dim); color: var(--text-dim); }
+.msgr-warn[hidden] { display: none; }
+.msgr-status.is-unconfirmed { color: var(--err); font-weight: 700; letter-spacing: 0; }
+.msgr-unconfirmed { color: var(--err); }
+.msgr-again { margin-top: 4px; padding: 2px 8px; font-size: 11px; border: 1px solid var(--panel-border); border-radius: 10px; background: transparent; color: var(--text-dim); cursor: pointer; }
+.msgr-again:hover { color: var(--text); }
 .msgr-composer { display: flex; align-items: flex-end; gap: 8px; flex: none; padding: 10px 12px; border-top: 1px solid var(--panel-border); background: var(--panel); }
 .msgr-composer[hidden] { display: none; }
 .msgr-icon { flex: none; width: 34px; height: 34px; border: 1px solid var(--panel-border); border-radius: 50%; background: var(--bg); font-size: 18px; line-height: 1; color: var(--text-dim); }

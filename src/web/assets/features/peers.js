@@ -5,6 +5,7 @@
   var call = null;
   var timer = null;
   var pending = null;
+  var fetchedAtMs = 0;
   var subscribers = new Set();
   var strings = {
     en: { avatar: "Avatar" },
@@ -75,6 +76,7 @@
     if (pending) return pending;
     pending = Promise.resolve().then(function () { return call("peers.ls", {}); }).then(function (result) {
       if (!result || !Array.isArray(result.peers)) return;
+      fetchedAtMs = Date.now();
       var next = result.peers.filter(function (p) { return p && typeof p.did === "string" && typeof p.node_id === "string"; }).map(function (p) {
         var copy = Object.assign({}, p);
         copy.rooms = Object.freeze(Array.isArray(p.rooms) ? p.rooms.slice() : []);
@@ -99,7 +101,7 @@
     return function () { subscribers.delete(fn); };
   }
   root.MistlPeers = Object.freeze({
-    init: init, refresh: refresh, list: function () { return peers.slice(); },
+    init: init, refresh: refresh, fetchedAt: function () { return fetchedAtMs; }, list: function () { return peers.slice(); },
     byNode: byNode, byDid: byDid, label: label, avatarEl: avatarEl, subscribe: subscribe
   });
 })(window);

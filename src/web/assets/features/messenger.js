@@ -13,6 +13,10 @@
   'use strict';
 
   const POLL_MS = 3000;
+  // A DM ack normally arrives in ~0.12 s; after this long a 'sent' message is unconfirmed.
+  const UNCONFIRMED_MS = 10000;
+  // Unconfirmed messages older than this keep their label but not the banner.
+  const BANNER_MS = 24 * 60 * 60 * 1000;
   const MAX_TEXT = 4000;
   const MAX_FILE_BYTES = 256 * 1024 * 1024;
 
@@ -28,6 +32,13 @@
       sent: 'Sent', delivered: 'Delivered', failed: 'Not delivered', today: 'Today', yesterday: 'Yesterday',
       error: 'Error', you: 'You', unread: 'unread',
       loadFailed: 'Could not load messages',
+      sentTitle: 'Sent — waiting for confirmation', deliveredTitle: 'Delivered to the recipient',
+      failedTitle: 'Not sent: no connection to the recipient',
+      unconfirmed: 'Not confirmed', sendAgain: 'Send again',
+      sendAgainHelp: 'Sends it as a new message. If the first one did arrive, the recipient will see it twice.',
+      unconfirmedBanner: 'No delivery confirmation from the recipient. They may have disconnected. Messages are not resent automatically; when they are online again, use Send again if needed.',
+      offlineSend: 'The recipient is offline, so the message was not sent. Send it again when they are online.',
+      onlineAgo: 'Online · confirmed {ago} ago', secs: '{n} s', mins: '{n} min',
     },
     ja: {
       title: 'メッセージ', search: '人を検索', people: 'ユーザー', online: 'オンライン', offline: 'オフライン',
@@ -40,6 +51,13 @@
       sent: '送信済み', delivered: '配信済み', failed: '届きませんでした', today: '今日', yesterday: '昨日',
       error: 'エラー', you: 'あなた', unread: '未読',
       loadFailed: 'メッセージを読み込めませんでした',
+      sentTitle: '送信しました（受信確認待ち）', deliveredTitle: '相手に届きました',
+      failedTitle: '送れませんでした（相手に接続していません）',
+      unconfirmed: '未確認', sendAgain: 'もう一度送る',
+      sendAgainHelp: '新しいメッセージとして送ります。最初のものが届いていた場合、相手には2通表示されます。',
+      unconfirmedBanner: '相手から受信確認がありません。相手が接続を切った可能性があります。自動では再送しません。相手がオンラインに戻ったら、必要に応じて「もう一度送る」を使ってください。',
+      offlineSend: '相手がオフラインのため送信できませんでした。相手がオンラインに戻ってから送ってください。',
+      onlineAgo: 'オンライン · {ago}前に確認', secs: '{n}秒', mins: '{n}分',
     },
     zh: {
       title: '消息', search: '搜索联系人', people: '联系人', online: '在线', offline: '离线',
@@ -52,6 +70,13 @@
       sent: '已发送', delivered: '已送达', failed: '未送达', today: '今天', yesterday: '昨天',
       error: '错误', you: '你', unread: '未读',
       loadFailed: '无法加载消息',
+      sentTitle: '已发送（等待送达确认）', deliveredTitle: '对方已收到',
+      failedTitle: '未发送：与对方没有连接',
+      unconfirmed: '未确认', sendAgain: '再发一次',
+      sendAgainHelp: '将作为新消息发送。如果第一条已经送达，对方会看到两条。',
+      unconfirmedBanner: '没有收到对方的送达确认。对方可能已断开连接。消息不会自动重发；对方重新上线后，如有需要请使用“再发一次”。',
+      offlineSend: '对方已离线，消息未发送。请在对方上线后再发送。',
+      onlineAgo: '在线 · {ago}前确认', secs: '{n}秒', mins: '{n}分钟',
     },
   };
 
@@ -141,6 +166,7 @@
     const backBtn = el('button', 'msgr-back'); backBtn.type = 'button'; backBtn.textContent = '‹';
     const headWho = el('div', 'msgr-who');
     head.append(backBtn, headWho);
+    const warnEl = el('div', 'msgr-warn'); warnEl.hidden = true; warnEl.setAttribute('role', 'status');
     const body = el('div', 'msgr-body');
     const noticeEl = el('div', 'msgr-notice'); noticeEl.hidden = true;
     const composer = el('form', 'msgr-composer');
@@ -149,7 +175,7 @@
     const input = el('textarea', 'msgr-input'); input.rows = 1; input.maxLength = MAX_TEXT;
     const sendBtn = el('button', 'msgr-send'); sendBtn.type = 'submit';
     composer.append(attachBtn, fileInput, input, sendBtn);
-    main.append(head, body, noticeEl, composer);
+    main.append(head, warnEl, body, noticeEl, composer);
     root.append(side, main);
     host.append(root);
 
@@ -227,11 +253,14 @@
     }
 
     /* ---------- conversation ---------- */
-    function ticks(m) {
+    function isUnconfirmed(m) {
+      return !!(m.mine && m.status === 'sent' && Date.now() - (Number(m.ts_ms) || 0) > UNCONFIRMED_MS);
+    }
+    function ticks(m, unconfirmed) {
       if (!m.mine) return null;
-      const s = el('span', 'msgr-status is-' + m.status);
-      s.textContent = m.status === 'delivered' ? '✓✓' : m.status === 'failed' ? '!' : '✓';
-      s.title = t(m.status === 'failed' ? 'failed' : m.status === 'delivered' ? 'delivered' : 'sent');
+      const s = el('span', 'msgr-status is-' + m.status + (unconfirmed ? ' is-unconfirmed' : ''));
+      s.textContent = unconfirmed ? '?' : m.status === 'delivered' ? '✓✓' : m.status === 'failed' ? '!' : '✓';
+      s.title = t(m.status === 'failed' ? 'failedTitle' : m.status === 'delivered' ? 'deliveredTitle' : 'sentTitle');
       return s;
     }
     function fileBubble(m) {
@@ -251,7 +280,7 @@
     }
     function fileName(file) { return String(file && file.name || 'file'); }
     function renderMessages(force) {
-      const sig = JSON.stringify([lang(), selected, Array.from(downloading), Array.from(savedMsgs), messages.map(function (m) { return [m.id, m.status]; })]);
+      const sig = JSON.stringify([lang(), selected, Array.from(downloading), Array.from(savedMsgs), messages.map(function (m) { return [m.id, m.status, isUnconfirmed(m)]; })]);
       if (!force && sig === msgSig) return;
       msgSig = sig;
       const stick = body.scrollHeight - body.scrollTop - body.clientHeight < 80 || !body.firstChild;
@@ -262,17 +291,44 @@
       messages.forEach(function (m) {
         const k = dayKey(m.ts_ms);
         if (k !== day) { day = k; body.append(el('div', 'msgr-day', dayLabel(m.ts_ms))); }
-        const row = el('div', 'msgr-row' + (m.mine ? ' is-mine' : ''));
+        const unc = isUnconfirmed(m);
+        const row = el('div', 'msgr-row' + (m.mine ? ' is-mine' : '') + (unc ? ' is-unconfirmed' : ''));
         const bubble = el('div', 'msgr-bubble');
         if (m.file) bubble.append(fileBubble(m));
         if (m.text) bubble.append(el('div', 'msgr-text', m.text));
         const meta = el('div', 'msgr-meta', timeLabel(m.ts_ms));
-        const tk = ticks(m); if (tk) meta.append(tk);
+        const tk = ticks(m, unc); if (tk) meta.append(tk);
+        if (unc) meta.append(el('span', 'msgr-unconfirmed', t('unconfirmed')));
         bubble.append(meta);
+        if (m.mine && m.text && (unc || m.status === 'failed')) {
+          const again = el('button', 'msgr-again', t('sendAgain')); again.type = 'button';
+          again.title = t('sendAgainHelp');
+          again.addEventListener('click', function () { if (selected) send(m.text); });
+          bubble.append(again);
+        }
         row.append(bubble);
         body.append(row);
       });
       if (stick) body.scrollTop = body.scrollHeight;
+    }
+    function renderWarn() {
+      // A later delivered message does not prove an earlier one arrived (a DM
+      // sent into a dead link is lost even if the peer comes back), so any
+      // recent unconfirmed message keeps the banner; old ones keep their label.
+      const any = !!selected && messages.some(function (m) {
+        return isUnconfirmed(m) && Date.now() - Number(m.ts_ms) < BANNER_MS;
+      });
+      warnEl.hidden = !any;
+      warnEl.textContent = any ? t('unconfirmedBanner') : '';
+    }
+    function agoText(ms) {
+      const sec = Math.max(0, Math.round(ms / 1000));
+      return sec < 90 ? t('secs', { n: sec }) : t('mins', { n: Math.round(sec / 60) });
+    }
+    function stateText() {
+      const p = peerOf(selected);
+      const v = p ? Number(p.verified_ms) : 0;
+      return v > 0 ? t('onlineAgo', { ago: agoText(Date.now() - v) }) : t('online');
     }
     function renderHead() {
       headWho.textContent = '';
@@ -281,14 +337,14 @@
       const av = el('span', 'msgr-av'); av.append(avatar(selected, 32));
       const nm = el('div', 'msgr-who-text');
       const on = isOnline(selected);
-      nm.append(el('div', 'msgr-who-name', nameOf(selected)), el('div', 'msgr-who-state' + (on ? ' is-online' : ''), on ? t('online') : t('offline')));
+      nm.append(el('div', 'msgr-who-name', nameOf(selected)), el('div', 'msgr-who-state' + (on ? ' is-online' : ''), on ? stateText() : t('offline')));
       headWho.append(av, nm);
     }
     function renderAll() {
       if (lang() !== lastLang) { lastLang = lang(); applyStatic(); listSig = ''; msgSig = ''; }
       root.classList.toggle('is-open', !!selected);
       composer.hidden = !selected;
-      renderList(); renderHead(); renderMessages(false);
+      renderList(); renderHead(); renderMessages(false); renderWarn();
     }
 
     /* ---------- data ---------- */
@@ -311,7 +367,11 @@
     function tick() {
       if (destroyed) return;
       if (!host.isConnected || doc.visibilityState === 'hidden') return;
+      pollPeers();
       Promise.all([refreshList(), refreshMessages()]).then(function () { if (!destroyed) renderAll(); });
+    }
+    function pollPeers() {
+      try { if (peers && peers.refresh) { const r = peers.refresh(); if (r && r.catch) r.catch(function () {}); } } catch (e) { /* ignore */ }
     }
     function open(did) {
       selected = did; messages = []; msgSig = ''; savedMsgs.clear();
@@ -323,11 +383,15 @@
     }
 
     /* ---------- actions ---------- */
+    function sendErrText(e) {
+      const m = errText(e);
+      return m.indexOf('is offline: no shared room') >= 0 ? t('offlineSend') : m;
+    }
     function send(text) {
       busy++; setNotice('info', t('sending'));
       return call('dm.send', { did: selected, text: text }).then(function () { setNotice('', ''); }, function (e) {
-        setNotice('error', errText(e));
-      }).then(function () { busy--; return Promise.all([refreshList(), refreshMessages()]); }).then(renderAll);
+        setNotice('error', sendErrText(e));
+      }).then(function () { busy--; pollPeers(); return Promise.all([refreshList(), refreshMessages()]); }).then(renderAll);
     }
     composer.addEventListener('submit', function (e) {
       e.preventDefault();
@@ -380,8 +444,8 @@
         if (!sandbox) throw new Error('upload returned no path');
         setNotice('info', t('sending'));
         return call('dm.send', { did: did, sandbox: sandbox });
-      }).then(function () { setNotice('', ''); }, function (e) { setNotice('error', errText(e)); })
-        .then(function () { busy--; return Promise.all([refreshList(), refreshMessages()]); }).then(renderAll);
+      }).then(function () { setNotice('', ''); }, function (e) { setNotice('error', sendErrText(e)); })
+        .then(function () { busy--; pollPeers(); return Promise.all([refreshList(), refreshMessages()]); }).then(renderAll);
     });
 
     function download(m) {

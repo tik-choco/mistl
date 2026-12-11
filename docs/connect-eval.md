@@ -80,9 +80,71 @@ Same setup, observed with `peers.ls` on the surviving daemon every 0.25 s
 No field says "reconnecting": a peer is `online` while its DID hello is
 verified, and the old link is dropped about 8 seconds after `kill -9`. The
 dashboard's peer list polls `peers.ls` every 10 seconds
-(`src/web/assets/features/peers.js`), so it can show a killed peer as online
-for up to about 18 seconds. A DM sent to it in that time stays `sent`; mistl
-does not resend it. The dashboard's Diagnostics page has no network check.
+(`src/web/assets/features/peers.js`). Before the UI change below, that could
+show a killed peer as online for up to about 18 seconds (estimated from the
+code, not measured). A DM sent to it in
+that time stays `sent`; mistl does not resend it, and the old UI showed a
+single ✓ "Sent". The dashboard's Diagnostics page has no network check.
+
+#### What the messenger shows now
+
+- `peers.ls` and `peers.get` add `verified_ms` to online peers: the wall-clock
+  time (ms) of the newest verified DID hello across rooms. Offline peers have
+  no `verified_ms`.
+- The open conversation refreshes `peers.ls` on every messenger tick (3 s) and
+  right after a send. The state can lag by about 3 s plus the 8 s link drop,
+  not 10 s plus 8 s. The global 10 s poll is unchanged.
+- The header shows "Online · confirmed 12 s ago" (also in Japanese and
+  Chinese).
+- A message has three wordings: "Sent — waiting for confirmation" (the
+  daemon accepted it), "Delivered to the recipient" (the ack came back), and
+  "Not sent: no connection to the recipient".
+- A message still `sent` after 10 s (an ack normally takes about 0.12 s) shows
+  `?`, the label "Not confirmed" and a "Send again" button. Text messages that
+  `failed` get the button too. While any message from the last 24 hours is
+  unconfirmed, a banner says that the recipient may have disconnected and
+  that nothing is resent automatically.
+- "Send again" is an explicit click. It sends a new message, so a recipient
+  that did get the first one sees it twice. There is no automatic resend; that
+  policy is still undecided.
+- A `dm.send` error "is offline: no shared room" is shown as "The recipient is
+  offline, so the message was not sent. Send it again when they are online."
+
+#### Live check of the UI change
+
+Run with `just test-peer-gone` (`--scenario peer-gone`, 3 trials by default).
+Per trial it runs two isolated loopback cases: (A) `kill -9` of "two", not
+restarted; (B) `kill -9`, restart 3 s later. "one" sends a DM about 1 s after
+the kill, and another once "two" is seen offline (A) or verified again (B).
+Every 0.25 s for 25 s it records `peers.ls`, the DM statuses, and what
+`messenger.js` and `peers.js` show in happy-dom, wired to the real IPC of
+"one".
+
+Measured on 2026-12-12: Linux x86_64 (kernel 7.0), Node 22.22, debug build of
+mistl `126c402` plus this change, mistlib `v0.8.0-beta.7`. 3 trials per case.
+Isolation check passed (no external connections). Times are seconds after
+`kill -9`; the UI is sampled every 0.25 s.
+
+| | (A) not restarted | (B) restarted 3 s later |
+| --- | --- | --- |
+| `peers.ls` on "one" | `online: true` until 8.0 / 8.75 / 8.75 s | stays `online: true`; "two" verified again 0.25 s after restart |
+| UI header | "Online · confirmed 6–7 s ago", then "Offline" at 9.0 s (at most 1.0 s behind the daemon) | "Online · confirmed N s ago" throughout |
+| DM1 (sent 1.0 s after the kill) | accepted, stays `sent` | accepted, stays `sent`, **never arrives** on the restarted "two" |
+| DM1 in the UI | ✓ until 12 s, then `?` "Not confirmed", "Send again" and the banner | same; the banner stays even after DM2 is delivered |
+| DM2 | sent once "one" shows "two" offline: rejected with "is offline: no shared room", shown as the offline message | sent 0.25 s after "two" is back: `delivered` 0.25 s later, ✓✓ in the UI |
+
+What this shows:
+
+- While the daemon still says online, the UI cannot tell a dead peer from a
+  live one. "Confirmed N s ago" only grows; healthy peers also reach up to 30 s
+  (the hello interval). The ack is the reliable signal, and the UI now shows
+  its absence after 10 s (12 s here, because the UI refreshes every 3 s).
+- A DM sent into the dead link is lost even when the peer comes back
+  quickly (B). A later delivered message does not mean the earlier one
+  arrived, so the banner stays while any message from the last 24 hours is
+  unconfirmed.
+- Once the daemon shows the peer offline, sending fails immediately and the
+  UI says so. Nothing is queued.
 
 ### Resolved with beta.7
 
@@ -99,7 +161,12 @@ does not resend it. The dashboard's Diagnostics page has no network check.
   peer. No DM was lost. Not checked again on beta.7; if present it is in
   mistlib's outgoing-sequence reset.
 - **Killed peer that does not come back** is shown online for about 8 seconds
-  on the daemon (above).
+  on the daemon (above). The UI now marks unacknowledged DMs as "Not
+  confirmed" after 10 seconds, but the daemon still takes about 8 seconds to
+  drop the link, and a DM sent in that time is lost (also when the peer
+  restarts within 3 s).
+- **Resend policy:** DMs are never resent automatically. Whether to resend
+  (and how to avoid duplicates) is undecided; the UI only offers "Send again".
 
 ## Earlier results: `17cdb6a` pin (2026-12-10, superseded)
 

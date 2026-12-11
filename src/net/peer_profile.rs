@@ -298,7 +298,7 @@ pub fn display_name(did: &str) -> Option<String> {
 
 fn peers_view(
     profiles: Vec<PeerProfile>,
-    verified: Vec<(String, String, String)>,
+    verified: Vec<(String, String, String, u64)>,
     own_did: &str,
 ) -> Vec<Value> {
     let mut entries = BTreeMap::new();
@@ -312,7 +312,7 @@ fn peers_view(
         value["rooms"] = json!([]);
         entries.insert(value["did"].as_str().unwrap().to_string(), value);
     }
-    for (room, node, did) in verified {
+    for (room, node, did, verified_ms) in verified {
         if did == own_did {
             continue;
         }
@@ -320,6 +320,9 @@ fn peers_view(
             .entry(did.clone())
             .or_insert_with(|| json!({"did": did, "node_id": node, "rooms": [], "online": true}));
         value["online"] = json!(true);
+        // Most recent verified DID hello across rooms.
+        let newest = value["verified_ms"].as_u64().unwrap_or(0).max(verified_ms);
+        value["verified_ms"] = json!(newest);
         let rooms = value["rooms"].as_array_mut().unwrap();
         if !rooms.contains(&json!(room)) {
             rooms.push(json!(room));
@@ -361,7 +364,11 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
         .values()
         .cloned()
         .collect();
-    let peers = peers_view(profiles, super::peer_auth::verified_peers(), identity.did());
+    let peers = peers_view(
+        profiles,
+        super::peer_auth::verified_peers_with_ms(),
+        identity.did(),
+    );
     match cmd {
         "peers.ls" => Ok(json!({"peers": peers})),
         _ => {
@@ -791,11 +798,11 @@ mod tests {
         let mut offline_profile = sample(&offline, 1);
         offline_profile.name = Some("Aaron".into());
         let bindings = vec![
-            ("b".into(), online.node_id(), online.did().into()),
-            ("a".into(), online.node_id(), online.did().into()),
-            ("a".into(), online.node_id(), online.did().into()),
-            ("a".into(), unknown.node_id(), unknown.did().into()),
-            ("a".into(), own.node_id(), own.did().into()),
+            ("b".into(), online.node_id(), online.did().into(), 5_000),
+            ("a".into(), online.node_id(), online.did().into(), 9_000),
+            ("a".into(), online.node_id(), online.did().into(), 7_000),
+            ("a".into(), unknown.node_id(), unknown.did().into(), 1_000),
+            ("a".into(), own.node_id(), own.did().into(), 2_000),
         ];
         let result = json!({"peers": peers_view(vec![sample(&own, 1), online_profile, offline_profile], bindings, own.did())});
         let peers = result["peers"].as_array().unwrap();
@@ -805,6 +812,9 @@ mod tests {
         assert_eq!(peers[1]["name"], "Zed");
         assert_eq!(peers[1]["rooms"], json!(["a", "b"]));
         assert_eq!(peers[1]["online"], true);
+        assert_eq!(peers[1]["verified_ms"], 9_000);
+        assert_eq!(peers[0]["verified_ms"], 1_000);
+        assert!(peers[2].get("verified_ms").is_none());
         assert!(peers[1].get("ts_ms").is_none());
         assert_eq!(peers[2]["online"], false);
         assert_eq!(peers[2]["rooms"], json!([]));

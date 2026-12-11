@@ -342,6 +342,32 @@ impl Registry {
         out
     }
 
+    /// Like [`Self::live_entries`], plus the wall-clock ms of each entry's
+    /// last verified hello (`now_wall_ms` minus the time since `last_seen`).
+    pub fn live_entries_with_ms(
+        &self,
+        now: Instant,
+        now_wall_ms: u64,
+    ) -> Vec<(String, String, String, u64)> {
+        let mut out: Vec<_> = self
+            .entries
+            .iter()
+            .filter_map(|((room, node), entry)| {
+                let age = now.saturating_duration_since(entry.last_seen);
+                (age <= VERIFIED_TTL).then(|| {
+                    (
+                        room.clone(),
+                        node.clone(),
+                        entry.did.clone(),
+                        now_wall_ms.saturating_sub(age.as_millis() as u64),
+                    )
+                })
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
     pub fn remove(&mut self, room: &str, node: &str) -> bool {
         self.entries
             .remove(&(room.to_string(), node.to_string()))
@@ -401,6 +427,14 @@ pub fn verified_peers() -> Vec<(String, String, String)> {
         .lock()
         .expect("peer auth registry poisoned")
         .live_entries(Instant::now())
+}
+
+/// Like [`verified_peers`], with the wall-clock ms of the last verified hello.
+pub fn verified_peers_with_ms() -> Vec<(String, String, String, u64)> {
+    REGISTRY
+        .lock()
+        .expect("peer auth registry poisoned")
+        .live_entries_with_ms(Instant::now(), now_ms())
 }
 
 /// The `(room, node)` pairs where `did` is currently verified, so a caller
@@ -790,6 +824,22 @@ mod tests {
         assert_eq!(reg.did_for("room-b", "n1", later), None);
         reg.remove_room("room-b");
         assert_eq!(reg.len(), 0);
+    }
+
+    #[test]
+    fn live_entries_with_ms_converts_last_seen_to_wall_time() {
+        let mut reg = Registry::default();
+        let t0 = Instant::now();
+        reg.accept("room-a", &fake_proof("n1", "did-1", "a"), t0)
+            .unwrap();
+        let now = t0 + Duration::from_secs(12);
+        let rows = reg.live_entries_with_ms(now, 100_000);
+        assert_eq!(
+            rows,
+            vec![("room-a".into(), "n1".into(), "did-1".into(), 88_000)]
+        );
+        let later = t0 + VERIFIED_TTL + Duration::from_secs(1);
+        assert!(reg.live_entries_with_ms(later, 500_000).is_empty());
     }
 
     #[test]
