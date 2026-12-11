@@ -79,7 +79,8 @@ connections, so peers drop the old session at once and accept the new one.
 After a crash or `kill -9` peers keep the old session until their liveness
 checks give up (about 5–10 seconds). Direct messages are sent once and not
 retried: one sent into that stale session is lost even though the sender shows
-it as sent, not delivered. With mistlib `17cdb6a` a peer restarts its
+it as sent, not delivered. With mistlib 0.8.0-beta.7 (and the earlier
+`17cdb6a` pin) a peer restarts its
 numbering toward the restarted node, so traffic toward it no longer waits for
 the reorder buffer's gap timeout (about 8 seconds before).
 
@@ -91,8 +92,10 @@ lost while the restart settled left the restarted node waiting for the next
 30-second broadcast, so after a clean stop or `network off`/`on` its messages
 took about 24–29 seconds to get through. In the loopback evaluation
 ([connect-eval.md](connect-eval.md)) this now takes 0.1–0.6 seconds. After
-`kill -9` it is still about 11 seconds in most runs, because the peer keeps the
-old connection until its liveness check fails.
+`kill -9` it took about 11 seconds in most runs with the `17cdb6a` pin, because
+the peer kept the old connection until its liveness check failed. With mistlib
+0.8.0-beta.7 the same evaluation measured about 0.1 seconds (p95 0.6) after
+`kill -9` too.
 `just test-node-reuse-e2e` (public relays) and `just test-connect-eval`
 (loopback only) measure these with isolated daemons.
 

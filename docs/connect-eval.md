@@ -59,6 +59,25 @@ SDK versions:
 The released `v0.8.0-beta.6` native library is not the same build as the pin:
 mistl builds a `develop` commit 41 commits later.
 
+### Re-run on mistlib v0.8.0-beta.7 (2026-12-12)
+
+`MISTLIB_REF` now points at the `v0.8.0-beta.7` release (`8ec9705`), which
+contains `17cdb6a`. Same machine, mistl `98756df` plus the pin change, 10
+trials, 10 messages per direction. Every step passed (10/10), 200/200 DMs
+delivered, isolation check passed.
+
+| Metric | median / p95 (max) |
+| --- | --- |
+| first connect | 0.78 / 1.28 |
+| first message, both directions | 1.03 / 1.78 |
+| message exchange (200 DMs) | latency 0.12 (max 0.17) |
+| reconnect graceful | 0.11 / 0.11 |
+| reconnect SIGKILL | 0.11 / 0.61 |
+| reconnect network off/on | 0.11 / 0.11 |
+
+Reconnect after SIGKILL no longer takes about 11 seconds in most runs. Times
+are from `network on` of the restarted daemon.
+
 Times in seconds, median / p95 (max), successes out of 10:
 
 | Metric | Before (`6048f39`) | After |

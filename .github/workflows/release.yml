@@ -49,7 +49,7 @@ env:
   # Public mistlib. Switch to tik-choco-lab/mistlib-dev + develop (and set the
   # MISTLIB_DEV_TOKEN secret) to build against unreleased mistlib commits.
   MISTLIB_REPO: tik-choco-lab/mistlib
-  MISTLIB_REF: 17cdb6a4035cd756f57e5059be1c454301bc5cb7
+  MISTLIB_REF: 8ec9705a54f309ed1b288baccd35bb502f7029bd
   MISTLIB_CONSENSUS_REPO: tik-choco-lab/mistlib-consensus
   MISTLIB_CONSENSUS_REF: a80f80b22de5466387fd9f93e63a3e793ff2f456
   # Runner cmake is 4.x; vendored libopus still declares an ancient minimum.
