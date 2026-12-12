@@ -1,0 +1,58 @@
+{
+  "gateway": {
+    "mode": "local",
+    "bind": "loopback",
+    "port": 18789,
+    "auth": { "mode": "token", "token": "${OPENCLAW_GATEWAY_TOKEN}" },
+    "controlUi": { "enabled": false },
+    "terminal": { "enabled": false },
+    "cliAgents": { "enabled": false },
+    "tailscale": { "mode": "off" }
+  },
+  "discovery": { "mdns": { "mode": "off" } },
+  "update": { "checkOnStart": false },
+  "plugins": { "enabled": false },
+  "browser": { "enabled": false },
+  "skills": { "allowBundled": [] },
+  "channels": {},
+  "tools": {
+    "profile": "minimal",
+    "deny": ["*"],
+    "exec": { "mode": "deny" },
+    "elevated": { "enabled": false }
+  },
+  "cron": { "enabled": true, "skipMissedJobs": true, "triggers": { "enabled": false } },
+  "agents": {
+    "defaults": {
+      "workspace": "/var/lib/openclaw/workspace",
+      "skipBootstrap": true,
+      "contextInjection": "never",
+      "heartbeat": { "every": "0m" },
+      "model": { "primary": "mistl/@MODEL@", "fallbacks": [] },
+      "models": { "mistl/@MODEL@": {} }
+    }
+  },
+  "models": {
+    "mode": "replace",
+    "providers": {
+      "mistl": {
+        "baseUrl": "http://127.0.0.1:16478/v1",
+        "apiKey": "${MISTL_API_TOKEN}",
+        "api": "openai-completions",
+        "timeoutSeconds": 300,
+        "models": [
+          {
+            "id": "@MODEL@",
+            "name": "Approved trial model via MISTL",
+            "reasoning": false,
+            "input": ["text"],
+            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
+            "contextWindow": 32768,
+            "maxTokens": 1024,
+            "compat": { "supportsTools": false }
+          }
+        ]
+      }
+    }
+  }
+}

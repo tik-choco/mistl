@@ -379,5 +379,9 @@ Restore and transfer times above are from debug builds and are dominated by unop
 AES-GCM and by 15 KiB frames on reliable direct sends. Release builds and larger frames
 are expected to be much faster but have not been measured yet.
 
+On Linux, an `isolated` guest was created, stopped and restarted through mistl with TCG
+(2026-12-12). [examples/openclaw-vm](../examples/openclaw-vm/README.ja.md) (Japanese) runs an
+isolated service in such a guest and gives it only the host's MISTL API over SSH.
+
 Not verified yet: the Linux/KVM/passt path through mistl (QEMU + passt were only tested by
 hand in WSL2), macOS/HVF, and two physical machines.

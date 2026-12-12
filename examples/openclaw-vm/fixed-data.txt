@@ -1,0 +1,4 @@
+This is fixed test data for a scheduled run. It contains no real measurements.
+temperature_c: 20, 22, 24
+humidity_pct: 40, 50, 60
+Reply with one line in this form and nothing else: temperature_avg=<number> humidity_avg=<number>
