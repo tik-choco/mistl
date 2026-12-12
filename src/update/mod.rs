@@ -1143,6 +1143,51 @@ y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+b
         );
     }
 
+    /// Dummy release signer: every byte of the seed and key id is `fill`, so
+    /// nothing here is a real key. Returns the public key line and the minisig
+    /// text (prehashed "ED" layout) for `sums`.
+    fn dummy_sign(fill: u8, sums: &str) -> (String, String) {
+        use base64::Engine;
+        use blake2::Blake2b512;
+        use ed25519_dalek::{Signer, SigningKey};
+        let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+        let signer = SigningKey::from_bytes(&[fill; 32]);
+        let key_id = [fill; 8];
+        let comment = "dummy";
+
+        let public = [&b"Ed"[..], &key_id, signer.verifying_key().as_bytes()].concat();
+        let signature = signer.sign(&Blake2b512::digest(sums)).to_bytes();
+        let global = signer.sign(&[&signature[..], comment.as_bytes()].concat());
+        let minisig = format!(
+            "untrusted comment: dummy\n{}\ntrusted comment: {comment}\n{}\n",
+            encode(&[&b"ED"[..], &key_id, &signature].concat()),
+            encode(&global.to_bytes()),
+        );
+        (encode(&public), minisig)
+    }
+
+    /// See "Rotation" in docs/release-signing.md.
+    #[test]
+    fn key_rotation_needs_the_transitional_release() {
+        let transitional = format!("{}  mistl-transitional\n", sha256_hex(b"transitional"));
+        let later = format!("{}  mistl-later\n", sha256_hex(b"later"));
+        // Signed with the old key, then with the new one.
+        let (old_public, transitional_sig) = dummy_sign(1, &transitional);
+        let (new_public, later_sig) = dummy_sign(2, &later);
+        let verify = |public: &str, sums: &str, sig: &str| {
+            verify_sums_signature(Some(public), sums.as_bytes(), Some(sig.as_bytes()))
+        };
+        // Old install -> transitional release -> later release.
+        verify(&old_public, &transitional, &transitional_sig).unwrap();
+        verify(&new_public, &later, &later_sig).unwrap();
+        // Old install -> later release directly: refused.
+        let err = verify(&old_public, &later, &later_sig).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("signature check failed"),
+            "{err:#}"
+        );
+    }
+
     #[test]
     fn missing_signature_with_pinned_key_is_an_error() {
         let err = verify_sums_signature(Some(TEST_KEY), b"test", None).unwrap_err();

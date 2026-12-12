@@ -1724,6 +1724,7 @@ dependencies = [
  "async-trait",
  "base64",
  "bincode",
+ "blake2",
  "bs58",
  "bytes",
  "chrono",

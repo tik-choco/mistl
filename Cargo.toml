@@ -131,6 +131,8 @@ self_replace = { package = "self-replace", version = "1" }
 minisign-verify = "0.3.0"
 
 [dev-dependencies]
+# Signs dummy release checksums the way minisign does (update tests).
+blake2 = "0.10"
 # tunnel tests scope env vars (config/data dir overrides) per test, the same
 # way the upstream `p2p` crate's tests did.
 temp-env = "0.3"

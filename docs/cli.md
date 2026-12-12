@@ -160,6 +160,10 @@ $ mistl ai external get --owner my-app
 $ mistl ai external remove --owner my-app
 ```
 
+If an update stops with `SHA256SUMS.txt signature check failed`, the release
+signing key may have changed since your version. See
+[Installs that missed the transitional release](release-signing.md#installs-that-missed-the-transitional-release).
+
 With `ai serve` running, OpenAI clients use the configured `ai.default_ref` or
 resolve an explicit raw model id through the enabled providers' model caches.
 HTTP providers call their endpoint directly; Room providers use the p2p network.
