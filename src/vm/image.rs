@@ -468,10 +468,10 @@ fn overlay_args(base: &Path, output: &Path, size_gb: u32) -> Result<Vec<OsString
     Ok(args)
 }
 
-struct TempFile(PathBuf);
+pub(super) struct TempFile(pub(super) PathBuf);
 
 impl TempFile {
-    fn beside(target: &Path) -> Result<(Self, File)> {
+    pub(super) fn beside(target: &Path) -> Result<(Self, File)> {
         let path = target.with_extension(format!("{:016x}.tmp", rand::random::<u64>()));
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);

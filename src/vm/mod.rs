@@ -22,6 +22,7 @@ mod qemu;
 mod seed;
 pub(crate) mod sshkey;
 mod store;
+mod template;
 mod wire;
 
 use std::collections::{HashMap, HashSet};
@@ -94,6 +95,7 @@ struct Running {
 
 #[derive(Clone)]
 struct ProcessStatus {
+    link: Option<template::Link>,
     state: &'static str,
     pid: Option<u32>,
     since: Option<Instant>,
@@ -105,6 +107,7 @@ impl ProcessStatus {
     fn new(state: &'static str, host: &HostInfo) -> Self {
         Self {
             state,
+            link: None,
             pid: None,
             since: None,
             accel: host.accel.clone(),
@@ -191,9 +194,10 @@ impl Running {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateArgs {
+    template: Option<template::TemplateArgs>,
     name: Option<String>,
     memory_mb: Option<u32>,
     cpus: Option<u32>,
@@ -225,24 +229,33 @@ impl From<&VmRecord> for VmSize {
 }
 
 impl CreateArgs {
-    fn size(&self, cfg: &VmConfig, host_limits: bool) -> Result<VmSize> {
+    fn resources(&self, cfg: &VmConfig, host_limits: bool) -> [Result<u32>; 3] {
         let max = |limit| if host_limits { limit } else { u32::MAX };
-        Ok(VmSize {
-            memory_mb: resource(
+        [
+            resource(
                 self.memory_mb,
                 cfg.default_memory_mb,
                 MIN_MEMORY_MB,
                 max(cfg.max_memory_mb),
                 "memory_mb",
-            )?,
-            cpus: resource(self.cpus, cfg.default_cpus, 1, max(cfg.max_cpus), "cpus")?,
-            disk_gb: resource(
+            ),
+            resource(self.cpus, cfg.default_cpus, 1, max(cfg.max_cpus), "cpus"),
+            resource(
                 self.disk_gb,
                 cfg.default_disk_gb,
                 MIN_DISK_GB,
                 max(cfg.max_disk_gb),
                 "disk_gb",
-            )?,
+            ),
+        ]
+    }
+
+    fn size(&self, cfg: &VmConfig, host_limits: bool) -> Result<VmSize> {
+        let [memory_mb, cpus, disk_gb] = self.resources(cfg, host_limits);
+        Ok(VmSize {
+            memory_mb: memory_mb?,
+            cpus: cpus?,
+            disk_gb: disk_gb?,
         })
     }
 }
@@ -264,7 +277,11 @@ struct VmStatus<'a> {
 
 /// IPC entry point for `vm.*`. Contract: see `.agents/vmhost/stage1-spec.md`.
 pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Value> {
+    if matches!(cmd, "vm.ha.enable" | "vm.protect") {
+        template::require_portable(&store::load(&store::vm_root()?, server_id(&args)?)?)?;
+    }
     match cmd {
+        "vm.templates" => template::list(state).await,
         "vm.ha.enable" | "vm.ha.join" | "vm.ha.status" | "vm.ha.disable" | "vm.move" => {
             ha::handle(cmd, args, state).await
         }
@@ -302,11 +319,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
         "vm.list" => {
             let root = store::vm_root()?;
             let records = store::load_all(&root)?;
-            let mut vms = statuses(&records, &root, state)
-                .await
-                .into_iter()
-                .map(serde_json::to_value)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let mut vms = statuses(&records, &root, state).await?;
             ha::list(&mut vms);
             Ok(json!({"vms": vms}))
         }
@@ -372,16 +385,23 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
                         "VM {id} must be stopped before removal"
                     );
                     let group = ha::group(&root, id)?;
-                    if let Some(g) = &group {
+                    let token = if let Some(g) = &group {
                         ensure!(g.removable(), "disable the VM group before removal");
+                        None
                     } else {
-                        store::load(&root, id)?;
-                    }
+                        store::load(&root, id)?
+                            .template
+                            .and_then(|_| template::State::token_id(&store::vm_dir(&root, id)))
+                    };
                     store::remove(&root, id)?;
                     if let Some(g) = group {
                         g.forget();
                     }
                     registry.last_errors.remove(id);
+                    drop(registry);
+                    if let Some(token) = token {
+                        template::revoke(&token, state).await;
+                    }
                     Ok(json!({"removed": true}))
                 }
                 "vm.logs" => {
@@ -395,9 +415,15 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
                         .transpose()?
                         .unwrap_or(100)
                         .min(2000) as usize;
-                    store::load(&root, id)?;
-                    let lines =
-                        tail_log(&store::vm_dir(&root, id).join("serial.log"), count).await?;
+                    let record = store::load(&root, id)?;
+                    let dir = store::vm_dir(&root, id);
+                    let mut lines = tail_log(&dir.join("serial.log"), count).await?;
+                    if record.template.is_some() {
+                        let settings = template::State::load(&dir)?;
+                        for line in &mut lines {
+                            *line = settings.redact(line);
+                        }
+                    }
                     Ok(json!({"lines": lines}))
                 }
                 "vm.connect" => {
@@ -521,7 +547,14 @@ async fn create(
     expected_pool: Option<&pool::PoolState>,
     state: &Arc<AppState>,
 ) -> Result<Value> {
-    let cfg = state.config().vm;
+    let mut cfg = state.config().vm;
+    if args.template.is_some() {
+        template::configure(&mut cfg);
+    }
+    let host = host::detect(&cfg).await;
+    if args.template.is_some() {
+        template::preflight(state, &cfg, &host, &args).await?;
+    }
     let VmSize {
         memory_mb,
         cpus,
@@ -535,7 +568,6 @@ async fn create(
         validate_ssh_key(key)?;
     }
     let root = store::vm_root()?;
-    let host = host::detect(&cfg).await;
     usable_host(&host)?;
     if let Some(expected) = expected_pool {
         pool::require_current(expected, state)?;
@@ -545,6 +577,13 @@ async fn create(
         "daemon is shutting down"
     );
     check_create_slots(&root, cfg.max_vms)?;
+    if args.template.is_some() {
+        state.network.require_online()?;
+        crate::ai::ensure_local_api(state)
+            .await
+            .context("could not start the local AI API; check mistl ai serve start")?;
+    }
+    let mut issued = None;
     let record = {
         let owner_did = match owner_did {
             Some(did) => did,
@@ -573,10 +612,26 @@ async fn create(
             base_bytes.div_ceil(1 << 30)
         );
         let (server_id, dir) = create_directory(&root)?;
-        let name = args.name.unwrap_or_else(|| format!("vm-{server_id}"));
+        let name = args.name.unwrap_or_else(|| match &args.template {
+            Some(t) => format!("{}-{}", t.name, &server_id[..6]),
+            None => format!("vm-{server_id}"),
+        });
         let persist = async {
             image::create_overlay(qemu_img, &base.path, &dir.join("disk.qcow2"), disk_gb).await?;
-            seed::write_seed(&dir.join("seed"), &server_id, &name, &ssh_authorized_keys)?;
+            let seed = if let Some(args) = &args.template {
+                let settings =
+                    template::State::create(args, &dir, &server_id, state, &mut issued).await?;
+                Some(template::Seed::new(&dir, settings).await?)
+            } else {
+                None
+            };
+            seed::write_seed(
+                &dir.join("seed"),
+                &server_id,
+                &name,
+                &ssh_authorized_keys,
+                seed.as_ref(),
+            )?;
             let _create = CREATE_LOCK.lock().await;
             if let Some(expected) = expected_pool {
                 pool::require_current(expected, state)?;
@@ -598,7 +653,8 @@ async fn create(
                 base_sha256: base.sha256,
                 base_url: base.url,
                 ssh_port,
-                autostart: args.autostart,
+                autostart: args.autostart || args.template.is_some(),
+                template: args.template.map(|t| t.name),
                 ssh_authorized_keys,
                 created_at: chrono::Utc::now().to_rfc3339(),
             };
@@ -608,6 +664,9 @@ async fn create(
         match persist.await {
             Ok(record) => record,
             Err(error) => {
+                if let Some(token) = issued {
+                    template::revoke(&token, state).await;
+                }
                 if let Err(cleanup) = store::remove(&root, &server_id) {
                     tracing::warn!(id = %server_id, "VM creation cleanup failed: {cleanup:#}");
                 }
@@ -627,7 +686,7 @@ async fn create(
         None
     };
     let vm = if args.start.unwrap_or(true) {
-        async {
+        let result = async {
             let start = lock_vm_start(id).await?;
             if let Some(group) = ha::group(&root, id)? {
                 drop(start);
@@ -637,16 +696,28 @@ async fn create(
                 start_with_host(&root, id, &state.config().vm, host, state, start).await
             }
         }
-        .await
-        .with_context(|| format!("VM {id} was created but could not be started"))?
+        .await;
+        if result.is_err()
+            && let Some(token) = issued
+        {
+            let _vm = lock_vm(id).await?;
+            if !REGISTRY.lock().await.running.contains_key(id) {
+                template::revoke(&token, state).await;
+                if let Err(cleanup) = store::remove(&root, id) {
+                    tracing::warn!(%id, "VM creation cleanup failed: {cleanup:#}");
+                }
+                return result.context("starting template VM");
+            }
+        }
+        result.with_context(|| format!("VM {id} was created but could not be started"))?
     } else {
-        serde_json::to_value(status_object(
+        status_object(
             &root,
             &record,
             ProcessStatus::new("stopped", &host),
             false,
             None,
-        ))?
+        )?
     };
     Ok(json!({"vm": vm}))
 }
@@ -659,7 +730,7 @@ fn check_create_slots(root: &Path, max_vms: u32) -> Result<()> {
     Ok(())
 }
 
-fn check_running_budget(registry: &Registry, record: &VmRecord, cfg: &VmConfig) -> Result<()> {
+fn check_running_budget(registry: &Registry, record: VmSize, cfg: &VmConfig) -> Result<()> {
     let memory_mb = registry
         .running
         .values()
@@ -695,7 +766,10 @@ async fn start_with_lock(
     state: &Arc<AppState>,
     start: OwnedMutexGuard<()>,
 ) -> Result<Value> {
-    let cfg = state.config().vm;
+    let mut cfg = state.config().vm;
+    if store::load(root, id)?.template.is_some() {
+        template::configure(&mut cfg);
+    }
     let host = host::detect(&cfg).await;
     start_with_host(root, id, &cfg, host, state, start).await
 }
@@ -704,7 +778,7 @@ async fn start_with_host(
     root: &Path,
     id: &str,
     cfg: &VmConfig,
-    host: HostInfo,
+    mut host: HostInfo,
     state: &Arc<AppState>,
     start: OwnedMutexGuard<()>,
 ) -> Result<Value> {
@@ -717,6 +791,10 @@ async fn start_with_host(
     );
     ensure!(!registry.shutting_down, "daemon is shutting down");
     let mut record = store::load(root, id)?;
+    if record.template.is_some() {
+        host.network = "isolated".into();
+        host.passt = None;
+    }
     if let Some(running) = registry.running.get(id) {
         ensure!(
             running.process.state == "running",
@@ -743,7 +821,7 @@ async fn start_with_host(
         })
         .transpose()?;
     usable_host(&host)?;
-    check_running_budget(&registry, &record, cfg)?;
+    check_running_budget(&registry, VmSize::from(&record), cfg)?;
     if record.ssh_port == 0 || TcpListener::bind((Ipv4Addr::LOCALHOST, record.ssh_port)).is_err() {
         record.ssh_port = available_ssh_port(cfg.ssh_port_base, &store::load_all(root)?)?;
         store::save(root, &record)?;
@@ -841,6 +919,7 @@ async fn supervise(
     let mut started = Some(started);
     let mut process = None;
     let mut registered = false;
+    let mut forward = tokio::task::JoinSet::new();
     let result = async {
         let root = dir.parent().context("missing VM data directory")?;
         let can_continue = || {
@@ -858,7 +937,12 @@ async fn supervise(
         keys.push(key.public);
         let mut seen = HashSet::new();
         keys.retain(|key| seen.insert(key.clone()));
-        seed::write_seed(&dir.join("seed"), id, &record.name, &keys)?;
+        let seed = if record.template.is_some() {
+            Some(template::Seed::new(&dir, template::State::load(&dir)?.booting(&dir)?).await?)
+        } else {
+            None
+        };
+        seed::write_seed(&dir.join("seed"), id, &record.name, &keys, seed.as_ref())?;
         process = Some(tokio::select! {
             biased;
             _ = control.kill.cancelled() => bail!("VM start was fenced"),
@@ -919,6 +1003,13 @@ async fn supervise(
             status.state = if lease_paused { "paused" } else { "running" };
             status.pid = child.pid();
             status.since = Some(Instant::now());
+            if let Some(seed) = seed {
+                let link = template::Link::default();
+                status.link = Some(link.clone());
+                forward.spawn(template::run(
+                    dir.clone(), record.ssh_port, seed, link, state.clone(),
+                ));
+            }
         }
         if let Some(group) = group { group.schedule_fence(true); }
         let _ = started.take().unwrap().send(Ok(()));
@@ -1006,6 +1097,7 @@ async fn supervise(
     }
     .await;
     drop(requests);
+    forward.shutdown().await;
 
     REGISTRY
         .lock()
@@ -1400,16 +1492,17 @@ async fn restore_stopped(
     status(&record, root, state).await
 }
 
-fn status_object<'a>(
+fn status_object(
     root: &Path,
-    record: &'a VmRecord,
+    record: &VmRecord,
     process: ProcessStatus,
     published: bool,
     last_error: Option<String>,
-) -> VmStatus<'a> {
+) -> Result<Value> {
     let id = &record.server_id;
-    let serial = store::vm_dir(root, id).join("serial.log");
-    VmStatus {
+    let dir = store::vm_dir(root, id);
+    let serial = dir.join("serial.log");
+    let mut row = serde_json::to_value(VmStatus {
         record,
         state: process.state,
         pid: process.pid,
@@ -1422,14 +1515,25 @@ fn status_object<'a>(
         }),
         uptime_secs: process.since.map_or(0, |since| since.elapsed().as_secs()),
         last_error,
+    })?;
+    if let Some(name) = &record.template {
+        row["template"] = template::status(&dir, name, process.link.as_ref());
+        if process.state == "stopped" {
+            // The saved phase is what the guest last reported while it ran.
+            for (key, value) in [
+                ("phase", "stopped"),
+                ("message", ""),
+                ("forward", "stopped"),
+            ] {
+                row["template"][key] = json!(value);
+            }
+        }
+        row["network"] = json!("isolated");
     }
+    Ok(row)
 }
 
-async fn statuses<'a>(
-    records: &'a [VmRecord],
-    root: &Path,
-    state: &Arc<AppState>,
-) -> Vec<VmStatus<'a>> {
+async fn statuses(records: &[VmRecord], root: &Path, state: &Arc<AppState>) -> Result<Vec<Value>> {
     let entries: Vec<_> = {
         let registry = REGISTRY.lock().await;
         records
@@ -1494,8 +1598,9 @@ async fn statuses<'a>(
 }
 
 async fn status(record: &VmRecord, root: &Path, state: &Arc<AppState>) -> Result<Value> {
-    let statuses = statuses(std::slice::from_ref(record), root, state).await;
-    Ok(serde_json::to_value(&statuses[0])?)
+    Ok(statuses(std::slice::from_ref(record), root, state)
+        .await?
+        .remove(0))
 }
 
 async fn tail_log(path: &Path, lines: usize) -> Result<Vec<String>> {
@@ -1784,20 +1889,21 @@ mod tests {
             base_url: String::new(),
             ssh_port: 22200,
             autostart: false,
+            template: None,
             ssh_authorized_keys: vec![],
             created_at: String::new(),
         };
         assert!(
-            check_running_budget(&registry, &record, &cfg)
+            check_running_budget(&registry, VmSize::from(&record), &cfg)
                 .unwrap_err()
                 .to_string()
                 .contains("CPU")
         );
         registry.running.remove("second");
-        assert!(check_running_budget(&registry, &record, &cfg).is_ok());
+        assert!(check_running_budget(&registry, VmSize::from(&record), &cfg).is_ok());
         record.memory_mb = 4096;
         assert!(
-            check_running_budget(&registry, &record, &cfg)
+            check_running_budget(&registry, VmSize::from(&record), &cfg)
                 .unwrap_err()
                 .to_string()
                 .contains("memory")

@@ -1421,7 +1421,7 @@ fn room_route(path: &str) -> Option<(String, String)> {
     Some((room, endpoint.into()))
 }
 
-pub(super) fn percent_decode(encoded: &str) -> Option<String> {
+pub(crate) fn percent_decode(encoded: &str) -> Option<String> {
     let mut decoded = Vec::new();
     let mut bytes = encoded.bytes();
     while let Some(b) = bytes.next() {

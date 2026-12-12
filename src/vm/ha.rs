@@ -1868,6 +1868,7 @@ pub(super) async fn enable(
     let _vm = super::lock_vm(id).await?;
     ensure!(group(&root, id)?.is_none(), "VM group already exists");
     let record = store::load(&root, id)?;
+    super::template::require_portable(&record)?;
     let config = Config {
         v: 1,
         server_id: id.to_owned(),
@@ -2369,6 +2370,7 @@ mod tests {
             base_url: "https://example.test/base.img".into(),
             ssh_port: 22200,
             autostart: false,
+            template: None,
             ssh_authorized_keys: Vec::new(),
             created_at: "2026-11-21T00:00:00Z".into(),
         };

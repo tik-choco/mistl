@@ -760,6 +760,9 @@ fn validate_create_payload(
 }
 
 pub(super) async fn place_create(mut args: CreateArgs, state: &Arc<AppState>) -> Result<Value> {
+    if args.template.is_some() {
+        return super::create(args, None, None, state).await;
+    }
     let Some((pool, _)) = joined_pool(state) else {
         return super::create(args, None, None, state).await;
     };
@@ -881,6 +884,7 @@ async fn inbound(state: Arc<AppState>, mut rx: mpsc::Receiver<(PoolState, Packet
                 tokio::spawn(async move {
                     let _active = active;
                     let args = CreateArgs {
+                        template: None,
                         name,
                         memory_mb: Some(size.memory_mb),
                         cpus: Some(size.cpus),
@@ -1292,6 +1296,9 @@ async fn protect_periodically(state: Arc<AppState>) {
             }
         };
         for record in records {
+            if record.template.is_some() {
+                continue;
+            }
             let id = &record.server_id;
             if record.owner_did != local.did()
                 && !peers.iter().any(|peer| peer.did == record.owner_did)

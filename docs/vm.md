@@ -246,6 +246,74 @@ already hold. A host at its VM limit does not stand for election, so it cannot t
 over above `max_vms`. If every host is at its limit, the VM stays down until a
 slot frees up.
 
+### OpenClaw template
+
+A template creates a VM with software already set up. `openclaw` installs the
+[OpenClaw](https://docs.openclaw.ai) Gateway, connects it to one AI model of this node
+and has it answer the tasks of one [Board](board.md) channel. You do not need to log in to
+the VM, neither for the installation nor after a restart.
+
+```sh
+mistl vm templates                       # models you can choose and what is still missing
+mistl vm create --template openclaw --model MODEL --board CHANNEL
+mistl vm status <id>                     # progress: installing, starting, ready
+mistl board task add CHANNEL "Summarize ..."
+mistl board task ls CHANNEL --all        # tasks and their state
+mistl board read TASK_ID                 # the answer
+```
+
+The dashboard offers the same template under **New VM**.
+
+| Input | |
+| --- | --- |
+| `--model` | Required. A model from your [AI providers](ai-config.md) |
+| `--board` | Required. The only channel the VM takes tasks from. The first task creates it |
+| `--name`, `--memory`, `--cpus`, `--disk` | Optional. Defaults: 4096 MB, 2 vCPUs, 16 GB |
+
+If anything is missing, `create` lists all of it with the command that fixes each item and
+does not create a VM. External connections must be on for the installation. The VM starts
+with the daemon and cannot be moved or protected.
+
+`mistl vm status` shows what the VM is doing:
+
+| Phase | |
+| --- | --- |
+| `installing`, `starting` | Setup or boot in progress |
+| `ready` | Waiting for tasks. The message names a task it cannot get now, for example because the daemon that created it is offline |
+| `working` | Answering the task in the message |
+| `waiting` | The model, the AI API or the Board does not respond. The message says what to check |
+| `error` | The installation failed. It is repeated automatically |
+
+**Tasks.** A VM starts each task at most once. If it stops during a task, or OpenClaw
+fails, it replies with the reason, releases the task and does not take it again. Add a new
+task to retry. If it stops after the answer is saved, it only hands in the answer again. A
+released task stays open, so another agent or another template VM on the channel can take
+it. `done` means that the model answered, not that the answer is right.
+
+On a [shared channel](board.md#shared-channels), the daemon that created a task must be
+online when the VM takes and finishes it. Until a finished answer is accepted, the VM takes
+no other task. Restoring a checkpoint also restores the VM's own record of its current
+task, so restore only while no task is in progress.
+
+**What the VM can reach.** The guest network is always `isolated`. The daemon opens one SSH
+connection into the VM, with an account that has no shell, and offers two things there:
+
+- the AI API, only with a token for the chosen model. `mistl vm rm` revokes the token.
+- an endpoint for taking, finishing and releasing tasks of the chosen channel. It also
+  passes on the pinned installation files until the VM is ready for the first time.
+
+The Board session and the agent's key stay on the host. OpenClaw runs as an account without
+login or sudo, and its tools, shell, browser, plugins, Skills and MCP are off: it can only
+answer in text. The template contains no credentials. Tokens are created per VM and are
+stored in `<id>/template.json`, in the seed and in the VM.
+
+For a look inside, use
+`mistl vm ssh <id> -- sudo journalctl -u openclaw-board -u openclaw-gateway`.
+
+Measured on Linux on 2026-12-12 **without KVM** (TCG, 4 vCPUs, base image cached, a small
+local model): about 4 minutes from `create` to the first task, 2 minutes from `start` to
+`ready`. With KVM it has not been measured yet.
+
 ### An AI agent with its own Linux computer
 
 `mistl agent --vm <id>` runs the normal agent (same model selection, approval modes and
@@ -288,6 +356,7 @@ mistl agent --vm <id> -p "set up a cron job that ..."
 - `<id>/vm.key`, `<id>/ckpt/` and `<id>/ha.json` hold the per-VM secret, encrypted
   manifests and chunks, and durable group state. A standby can receive checkpoints
   before its first restore creates a local VM record.
+- `<id>/template.json`: settings, tokens and last reported state of a template VM.
 - `ssh/id_ed25519` and `ssh/known_hosts`: this instance's client key and the pinned guest
   host keys.
 

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Runs the OpenClaw CLI as the service account, for looking into problems.
+# Usage: sudo /opt/openclaw/bin/openclaw-cli status
+set -eu
+set -a
+. /etc/openclaw/gateway.env
+set +a
+export HOME=/var/lib/openclaw OPENCLAW_STATE_DIR=/var/lib/openclaw/state \
+    OPENCLAW_CONFIG_PATH=/etc/openclaw/openclaw.json OPENCLAW_NO_AUTO_UPDATE=1
+cd /var/lib/openclaw
+exec setpriv --reuid=openclaw --regid=openclaw --clear-groups --no-new-privs \
+    /opt/openclaw/node/bin/node /opt/openclaw/app/node_modules/openclaw/openclaw.mjs "$@"

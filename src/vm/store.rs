@@ -12,6 +12,8 @@ const RECORD_FILE: &str = "vm.json";
 pub struct VmRecord {
     pub server_id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
     /// DID of the identity that requested the VM.
     pub owner_did: String,
     /// Extra DIDs allowed to reach the guest's SSH through the tunnel.
@@ -65,7 +67,9 @@ pub(super) fn load_all_except(root: &Path, excluded_id: Option<&str>) -> Result<
         let record = (|| -> Result<Option<VmRecord>> {
             let entry = entry?;
             let name = entry.file_name();
-            if matches!(name.to_str(), Some("images" | "ssh")) || !entry.file_type()?.is_dir() {
+            if matches!(name.to_str(), Some("images" | "ssh" | "templates"))
+                || !entry.file_type()?.is_dir()
+            {
                 return Ok(None);
             }
             let id = name.to_str().context("VM directory name is not UTF-8")?;
@@ -155,16 +159,18 @@ mod tests {
             base_url: "https://example.test/base.img".into(),
             ssh_port: 22200,
             autostart: false,
+            template: None,
             ssh_authorized_keys: vec![],
             created_at: "2026-01-01T00:00:00Z".into(),
         };
         save(&root, &record).unwrap();
         let mut legacy = serde_json::to_value(&record).unwrap();
         legacy.as_object_mut().unwrap().remove("base_url");
-        assert_eq!(
-            serde_json::from_value::<VmRecord>(legacy).unwrap().base_url,
-            ""
-        );
+        assert!(legacy.get("template").is_none());
+        let legacy = serde_json::from_value::<VmRecord>(legacy).unwrap();
+        assert_eq!(legacy.base_url, "");
+        assert!(legacy.template.is_none());
+        record.template = Some("openclaw".into());
         record.autostart = true;
         save(&root, &record).unwrap();
         assert_eq!(load(&root, &record.server_id).unwrap(), record);
@@ -175,6 +181,7 @@ mod tests {
             &mismatched,
             &corrupt,
             &root.join("images"),
+            &root.join("templates"),
             &root.join("ssh"),
         ] {
             fs::create_dir(dir).unwrap();

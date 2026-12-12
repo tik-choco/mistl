@@ -477,6 +477,7 @@ mod tests {
             base_url: String::new(),
             ssh_port: 22200,
             autostart: false,
+            template: None,
             ssh_authorized_keys: vec![],
             created_at: String::new(),
         }

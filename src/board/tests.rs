@@ -329,6 +329,60 @@ fn request(task: &str, action: Action) -> TaskRequest {
 }
 
 #[test]
+fn workers_resume_expired_claims_but_never_repeat_released_work() {
+    let dir = Scratch::new();
+    let mut board = dir.open();
+    let (a, b) = (agent(&mut board, "a"), agent(&mut board, "b"));
+    let mut add = |channel| id(&board.post(&b, Kind::Task, channel, "build").unwrap());
+    let other = add("other");
+    let first = add("dev");
+    let released = add("dev");
+    let resumed = add("dev");
+    let done = add("dev");
+    let last = add("dev");
+    assert!(!board.has_task("dev", &other));
+    assert!(!board.has_task("dev", &first[..8]));
+    assert!(board.has_task("dev", &first));
+    for task in [&released, &resumed, &other] {
+        board
+            .update_task(&a, None, &request(task, Action::Claim))
+            .unwrap();
+    }
+    board
+        .update_task(&a, None, &request(&released, Action::Release))
+        .unwrap();
+    board
+        .update_task(&b, None, &request(&done, Action::Claim))
+        .unwrap();
+    board
+        .update_task(&b, None, &request(&done, Action::Done))
+        .unwrap();
+    board
+        .update_task(&a, Some("another-daemon"), &request(&last, Action::Claim))
+        .unwrap();
+    assert_eq!(
+        board.worker_tasks("dev", &a.agent.id, now_ms()),
+        vec![(resumed.clone(), true), (first.clone(), false)]
+    );
+    let future = now_ms() + 61_000;
+    assert_eq!(
+        board.worker_tasks("dev", &a.agent.id, future),
+        vec![
+            (resumed.clone(), true),
+            (first.clone(), false),
+            (last.clone(), false)
+        ]
+    );
+    board
+        .update_task(&a, None, &request(&resumed, Action::Done))
+        .unwrap();
+    assert_eq!(
+        dir.open().worker_tasks("dev", &a.agent.id, future),
+        vec![(first, false), (last, false)]
+    );
+}
+
+#[test]
 fn a_task_has_one_holder_until_released_or_done() {
     let dir = Scratch::new();
     let mut board = dir.open();

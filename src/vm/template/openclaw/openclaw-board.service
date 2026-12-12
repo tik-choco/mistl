@@ -1,0 +1,29 @@
+[Unit]
+Description=Hands MISTL Board tasks to OpenClaw (MISTL template)
+After=openclaw-gateway.service
+
+[Service]
+User=openclaw
+Group=openclaw
+WorkingDirectory=/var/lib/openclaw
+Environment=HOME=/var/lib/openclaw
+Environment=OPENCLAW_STATE_DIR=/var/lib/openclaw/state
+Environment=OPENCLAW_CONFIG_PATH=/etc/openclaw/openclaw.json
+Environment=OPENCLAW_NO_AUTO_UPDATE=1
+EnvironmentFile=/etc/openclaw/gateway.env
+EnvironmentFile=/etc/openclaw/bridge.env
+ExecStart=/opt/openclaw/node/bin/node /opt/openclaw/bin/board-worker.mjs
+Restart=always
+RestartSec=10
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/openclaw
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077

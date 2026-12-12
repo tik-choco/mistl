@@ -1607,10 +1607,21 @@ pub enum VmAction {
     Doctor,
     /// Print this instance's public SSH key
     Key,
+    /// List VM templates, their inputs, and host readiness
+    Templates,
     /// Create a VM from the configured cloud image
     Create {
         #[arg(long)]
         name: Option<String>,
+        /// Install a VM template (see mistl vm templates)
+        #[arg(long)]
+        template: Option<String>,
+        /// The only AI model the template may use
+        #[arg(long, requires = "template")]
+        model: Option<String>,
+        /// The only Board channel the template may process
+        #[arg(long, requires = "template", value_name = "CHANNEL")]
+        board: Option<String>,
         /// Guest memory in MB (at least 1024)
         #[arg(long, value_name = "MB")]
         memory: Option<u32>,
@@ -4316,8 +4327,12 @@ fn vm_call(action: VmAction, json_output: bool) -> Result<()> {
         VmAction::Move { id, to } => ("vm.move", json!({"id": id, "to": to})),
         VmAction::Doctor => ("vm.doctor", json!({})),
         VmAction::Key => ("vm.key", json!({})),
+        VmAction::Templates => ("vm.templates", json!({})),
         VmAction::Create {
             name,
+            template,
+            model,
+            board,
             memory,
             cpus,
             disk,
@@ -4334,6 +4349,7 @@ fn vm_call(action: VmAction, json_output: bool) -> Result<()> {
                 "vm.create",
                 json!({
                     "name": name, "memory_mb": memory, "cpus": cpus, "disk_gb": disk,
+                    "template": template.map(|name| json!({"name":name, "model":model, "board":board})),
                     "ssh_keys": ssh_keys, "allow": allow, "autostart": autostart, "start": !no_start,
                 }),
             )
@@ -4431,8 +4447,65 @@ fn vm_call(action: VmAction, json_output: bool) -> Result<()> {
                 .context("missing public key")?;
             println!("{key}");
         }
+        "vm.templates" => {
+            for template in response["templates"]
+                .as_array()
+                .context("missing VM templates")?
+            {
+                let text = |key: &str| template[key].as_str().unwrap_or("?");
+                println!("{}  {}", text("name"), text("description"));
+                let size = &template["defaults"];
+                println!(
+                    "  Defaults  {} MB, {} CPUs, {} GB disk",
+                    size["memory_mb"], size["cpus"], size["disk_gb"]
+                );
+                for input in template["inputs"].as_array().into_iter().flatten() {
+                    let required = if input["required"] == true {
+                        " (required)"
+                    } else {
+                        ""
+                    };
+                    println!(
+                        "  {}{required}  {}",
+                        input["flag"].as_str().unwrap_or("?"),
+                        input["description"].as_str().unwrap_or("?")
+                    );
+                }
+                let models = template["models"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>();
+                println!(
+                    "  Models  {}",
+                    if models.is_empty() {
+                        "none".into()
+                    } else {
+                        models.join(", ")
+                    }
+                );
+                for issue in template["problems"].as_array().into_iter().flatten() {
+                    println!(
+                        "  {}. Run `{}`",
+                        issue["message"].as_str().unwrap_or("?"),
+                        issue["fix"].as_str().unwrap_or("?")
+                    );
+                }
+            }
+        }
         "vm.create" => {
-            println!("{}", vm_status_row(&response["vm"]));
+            let vm = &response["vm"];
+            println!("{}", vm_status_row(vm));
+            if let Some(channel) = vm["template"]["board"].as_str() {
+                let id = vm["server_id"].as_str().unwrap_or("?");
+                if vm["state"] == "stopped" {
+                    println!("Start installation with `mistl vm start {id}`");
+                }
+                println!("Follow installation with `mistl vm status {id}`");
+                println!("Give it work with `mistl board task add {channel} \"...\"`");
+                println!("Check results with `mistl board task ls {channel} --all`");
+            }
             if let Some(node) = response["node"].as_str() {
                 println!("Host node {node}");
             }
@@ -4455,6 +4528,25 @@ fn vm_call(action: VmAction, json_output: bool) -> Result<()> {
         },
         "vm.status" => {
             println!("{}", vm_status_row(&response));
+            if response["template"].is_object() {
+                let field = |key: &str| response["template"][key].as_str().unwrap_or("?");
+                println!(
+                    "Template {} | Model {} | Board {} | Agent {}",
+                    field("name"),
+                    field("model"),
+                    field("board"),
+                    field("agent")
+                );
+                println!(
+                    "Phase {} | Forward {} | Updated {}",
+                    field("phase"),
+                    field("forward"),
+                    field("updated_at")
+                );
+                if !field("message").is_empty() {
+                    println!("{}", field("message"));
+                }
+            }
             if let Some(holder) = response["holder"].as_str() {
                 println!("Holder {holder}");
             }
@@ -4611,6 +4703,35 @@ mod vm_cli_tests {
     }
 
     #[test]
+    fn parses_vm_templates_and_inputs() {
+        let cli = Cli::try_parse_from(["mistl", "vm", "templates", "--json"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Vm {
+                json: true,
+                action: VmAction::Templates
+            })
+        ));
+        let cli = Cli::try_parse_from([
+            "mistl",
+            "vm",
+            "create",
+            "--template",
+            "openclaw",
+            "--model",
+            "a/b",
+            "--board",
+            "work",
+        ])
+        .unwrap();
+        assert!(
+            matches!(cli.command, Some(Command::Vm { action: VmAction::Create {
+            template: Some(t), model: Some(m), board: Some(b), .. }, .. }) if t=="openclaw" && m=="a/b" && b=="work")
+        );
+        assert!(Cli::try_parse_from(["mistl", "vm", "create", "--model", "a"]).is_err());
+    }
+
+    #[test]
     fn parses_vm_create_flags() {
         let cli = Cli::try_parse_from([
             "mistl",
@@ -4649,6 +4770,7 @@ mod vm_cli_tests {
                     allow,
                     autostart,
                     no_start,
+                    ..
                 },
         }) = cli.command
         else {

@@ -193,7 +193,7 @@ fn valid_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-pub(super) fn check_name(what: &str, name: &str) -> Result<()> {
+pub(crate) fn check_name(what: &str, name: &str) -> Result<()> {
     ensure!(
         name.chars().count() <= MAX_NAME_CHARS
             && name.starts_with(char::is_alphanumeric)

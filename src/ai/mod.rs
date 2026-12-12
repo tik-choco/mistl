@@ -50,6 +50,7 @@ use crate::daemon::AppState;
 use crate::net::RoomUse;
 
 use api_server::ApiServer;
+pub(crate) use api_server::percent_decode;
 use consumer::Consumer;
 use openai::{ChatOutput, ToolOptions, UpstreamConfig};
 use protocol::{ChatMessage, ProtocolMessage};
@@ -832,13 +833,17 @@ impl AiService {
     }
 
     fn model_list(&self) -> Vec<String> {
-        let config = self.state.effective_config();
-        let rooms = self.rooms.read().expect("ai rooms lock");
+        Self::models_for(&self.state, Some(self))
+    }
+
+    fn models_for(state: &AppState, service: Option<&Self>) -> Vec<String> {
+        let config = state.effective_config();
+        let rooms = service.map(|s| s.rooms.read().expect("ai rooms lock"));
         let mut models = Vec::new();
         for provider in config.ai.providers.iter().filter(|p| p.enabled) {
             let available = provider
                 .room()
-                .and_then(|room| rooms.get(room))
+                .and_then(|room| rooms.as_ref()?.get(room))
                 .map(|session| session.consumer.models())
                 .unwrap_or_else(|| provider.models.clone());
             for model in available {
@@ -1396,6 +1401,38 @@ pub(crate) async fn synthesize_model(
     }
 }
 
+/// Inspect the live catalog without starting the service or joining rooms.
+pub(crate) fn available_models(state: &AppState) -> Vec<String> {
+    AiService::models_for(state, SERVICE.get().map(Arc::as_ref))
+}
+
+pub(crate) async fn api_addr() -> Option<std::net::SocketAddr> {
+    SERVICE
+        .get()?
+        .api_server
+        .lock()
+        .await
+        .as_ref()
+        .map(|server| server.addr())
+}
+
+pub(crate) fn loopback_api_listen(listen: &str) -> Option<std::net::SocketAddr> {
+    let addr = if let Some(port) = listen.strip_prefix("localhost:") {
+        std::net::SocketAddr::from(([127, 0, 0, 1], port.parse().ok()?))
+    } else {
+        listen.parse().ok()?
+    };
+    addr.ip().to_canonical().is_loopback().then_some(addr)
+}
+
+pub(crate) async fn ensure_local_api(state: &Arc<AppState>) -> Result<()> {
+    if api_addr().await.is_none() {
+        let service = ensure_started(state).await?;
+        serve_start(&service, state, true).await?;
+    }
+    Ok(())
+}
+
 pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Value> {
     if cmd.starts_with("ai.media.") {
         return media::handle(cmd, args, state).await;
@@ -1453,7 +1490,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             Ok(json!({ "content": output.content, "via": via, "provider": provider }))
         }
         "ai.models" => Ok(json!({ "via": "configured", "models": service.model_list() })),
-        "ai.serve.start" => serve_start(&service, state).await,
+        "ai.serve.start" => serve_start(&service, state, false).await,
         "ai.serve.stop" => {
             let stopped = service
                 .api_server
@@ -1915,7 +1952,7 @@ pub fn spawn_serve_autoresume(state: Arc<AppState>) {
                 return;
             }
         };
-        match serve_start(&service, &state).await {
+        match serve_start(&service, &state, false).await {
             Ok(result) => info!(%result, "ai: API server auto-resumed from persisted state"),
             Err(err) => warn!(%err, "ai: API server was left enabled, but auto-resume failed"),
         }
@@ -2139,7 +2176,11 @@ fn resolve_voice_call_model(
     }
 }
 
-async fn serve_start(service: &Arc<AiService>, state: &Arc<AppState>) -> Result<Value> {
+async fn serve_start(
+    service: &Arc<AiService>,
+    state: &Arc<AppState>,
+    loopback_only: bool,
+) -> Result<Value> {
     let mut guard = service.api_server.lock().await;
     if let Some(server) = guard.as_ref() {
         return Ok(json!({
@@ -2195,7 +2236,12 @@ async fn serve_start(service: &Arc<AiService>, state: &Arc<AppState>) -> Result<
         Arc::new(move |request| Box::pin(service.clone().relay(request)))
     };
 
-    let api_listen = state.effective_config().ai.api_listen;
+    let mut api_listen = state.effective_config().ai.api_listen;
+    if loopback_only {
+        api_listen = loopback_api_listen(&api_listen)
+            .context("set ai.api_listen to a loopback address before starting the API")?
+            .to_string();
+    }
     let rooms: api_server::RoomsFn = {
         let service = service.clone();
         Arc::new(move |room| Box::pin(service.clone().api_room(room)))

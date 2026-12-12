@@ -1,6 +1,6 @@
 //! The append-only post log and everything derived from it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -470,6 +470,63 @@ impl Board {
             }
         }
         tasks
+    }
+
+    /// Resume outstanding work first, then try only tasks this worker has never taken.
+    pub fn worker_tasks(&self, channel: &str, agent: &str, now: u64) -> Vec<(String, bool)> {
+        let mine =
+            |entry: &Entry| entry.post.agent.id == agent && entry.post.daemon() == self.did();
+        let tried: HashSet<_> = self
+            .in_channel(Some(channel))
+            .filter(|entry| entry.post.kind == Kind::Claim && mine(entry))
+            .filter_map(|entry| Some((entry.post.from.as_str(), entry.post.reply_to.as_deref()?)))
+            .collect();
+        let mut resume = Vec::new();
+        let mut fresh = Vec::new();
+        for task in self.tasks(Some(channel)) {
+            if task.done.is_some() {
+                continue;
+            }
+            let entry = task.entry;
+            if task.claim.is_some_and(mine) {
+                resume.push((entry.id.clone(), true));
+            } else if task.status(now) == "open"
+                && !tried.contains(&(entry.post.from.as_str(), entry.id.as_str()))
+            {
+                fresh.push((entry.id.clone(), false));
+            }
+        }
+        resume.extend(fresh);
+        resume
+    }
+
+    pub fn has_task(&self, channel: &str, id: &str) -> bool {
+        id.len() == 32
+            && id.bytes().all(|b| b.is_ascii_hexdigit())
+            && self
+                .find(id)
+                .is_ok_and(|entry| entry.post.kind == Kind::Task && entry.post.channel == channel)
+    }
+
+    /// A retried release can arrive after its reply was saved but before the
+    /// task owner acknowledged it. Remote claim events may still be in transit.
+    pub fn needs_release_reply(&self, id: &str, agent: &str, body: &str) -> Result<bool> {
+        let task = self.task(id)?;
+        let mine = |e: &Entry| e.post.agent.id == agent && e.post.daemon() == self.did();
+        if task.done.is_some()
+            || (task.entry.post.from == self.did() && !task.claim.is_some_and(mine))
+        {
+            return Ok(false);
+        }
+        Ok(!self
+            .in_channel(Some(&task.entry.post.channel))
+            .rev()
+            .any(|e| {
+                e.post.kind == Kind::Post
+                    && e.post.reply_to.as_ref() == Some(&task.entry.id)
+                    && mine(e)
+                    && e.post.body == body
+            }))
     }
 
     pub(super) fn task(&self, id: &str) -> Result<Task<'_>> {

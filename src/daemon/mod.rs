@@ -682,8 +682,8 @@ fn authorize(caller: Caller, cmd: &str, args: &Value) -> Result<()> {
     }
     if cmd.starts_with("vm.") && caller != Caller::Ipc {
         match cmd {
-            "vm.list" | "vm.status" | "vm.doctor" | "vm.logs" | "vm.checkpoints"
-            | "vm.ha.status" | "vm.pool.status" => {}
+            "vm.list" | "vm.status" | "vm.doctor" | "vm.templates" | "vm.logs"
+            | "vm.checkpoints" | "vm.ha.status" | "vm.pool.status" => {}
             "vm.create" | "vm.start" | "vm.stop" | "vm.rm" | "vm.checkpoint" | "vm.restore"
             | "vm.move" | "vm.protect" | "vm.ha.enable" | "vm.ha.join" | "vm.ha.disable"
             | "vm.disconnect" | "vm.pool.create" | "vm.pool.join" | "vm.pool.leave"
@@ -843,7 +843,7 @@ async fn dispatch_routed(
         // Stored locally; the parts that need peers or a model check again.
         && !cmd.starts_with("board.")
         // Local VMs run offline; creating one may download its base image.
-        && !(cmd.starts_with("vm.") && cmd != "vm.create")
+        && !(cmd.starts_with("vm.") && (cmd != "vm.create" || args["template"].is_object()))
         && !matches!(
             cmd,
             "escrow.status"
@@ -1445,6 +1445,7 @@ mod tests {
             "vm.list",
             "vm.status",
             "vm.doctor",
+            "vm.templates",
             "vm.logs",
             "vm.checkpoints",
             "vm.ha.status",

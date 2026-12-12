@@ -10,13 +10,17 @@ pub fn write_seed(
     server_id: &str,
     hostname: &str,
     ssh_authorized_keys: &[String],
+    template: Option<&super::template::Seed>,
 ) -> Result<()> {
     let meta_data = format!(
         "instance-id: {}\nlocal-hostname: {}\n",
         yaml_string(server_id)?,
         yaml_string(&sanitize_hostname(hostname))?,
     );
-    let user_data = user_data(ssh_authorized_keys)?;
+    let user_data = user_data(ssh_authorized_keys, template.is_some())?;
+    if let Some(template) = template {
+        template.write(&seed_dir.join("template"))?;
+    }
     crate::statefile::write_bytes(&seed_dir.join("meta-data"), meta_data.as_bytes())?;
     crate::statefile::write_bytes(&seed_dir.join("user-data"), user_data.as_bytes())?;
     let mut keys = ssh_authorized_keys.join("\n");
@@ -46,12 +50,34 @@ fn sanitize_hostname(hostname: &str) -> String {
     }
 }
 
-fn user_data(keys: &[String]) -> Result<String> {
+fn user_data(keys: &[String], template: bool) -> Result<String> {
     let mut data = String::from(concat!(
         "#cloud-config\n",
         "ssh_pwauth: false\n",
         "disable_root: true\n",
         "bootcmd:\n",
+    ));
+    if template {
+        data.push_str(
+            r#"  - |
+    (
+      set -e
+      umask 077
+      seed=/run/mistl-template-seed
+      mkdir -p "$seed"
+      mount -o ro LABEL=cidata "$seed" || mount -o ro LABEL=CIDATA "$seed"
+      trap 'umount "$seed"' EXIT
+      rm -rf /var/lib/mistl-template
+      cp -r "$seed/template" /var/lib/mistl-template
+      chmod 0700 /var/lib/mistl-template
+      umount "$seed"
+      trap - EXIT
+      sh /var/lib/mistl-template/boot.sh
+    )
+"#,
+        );
+    }
+    data.push_str(concat!(
         "  - |\n",
         "    set -e\n",
         "    id mistl >/dev/null 2>&1 || exit 0\n",
@@ -106,6 +132,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plain_cloud_config_is_byte_identical() {
+        use sha2::{Digest, Sha256};
+        assert_eq!(
+            hex::encode(Sha256::digest(user_data(&[], false).unwrap())),
+            "63a4807beaccff29cdd213998859a4be7d86f19614263941a0ce7d23b7fd5c97"
+        );
+    }
+
+    #[test]
     fn hostnames_are_valid_dns_labels() {
         assert_eq!(sanitize_hostname(" --Demo__Host.日本語 "), "demo-host");
         assert_eq!(sanitize_hostname("日本語"), "mistl");
@@ -121,7 +156,14 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("mistl-vm-seed-{:016x}", rand::random::<u64>()));
         let key = r#"ssh-ed25519 example name: "quoted" \ # comment"#.to_owned();
-        write_seed(&dir, "0123456789abcdef", "A VM", std::slice::from_ref(&key)).unwrap();
+        write_seed(
+            &dir,
+            "0123456789abcdef",
+            "A VM",
+            std::slice::from_ref(&key),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.join("meta-data")).unwrap(),
             "instance-id: \"0123456789abcdef\"\nlocal-hostname: \"a-vm\"\n"
@@ -153,19 +195,28 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
         assert_eq!(yaml_string("a\u{85}b").unwrap(), r#""a\u0085b""#);
         assert!(
-            user_data(&[])
+            user_data(&[], false)
                 .unwrap()
                 .ends_with("ssh_authorized_keys: []\n")
         );
 
         for invalid in ["first\nsecond", "first\rsecond", "first\u{2028}second"] {
-            assert!(write_seed(&dir, "0123456789abcdef", "other", &[invalid.into()]).is_err());
+            assert!(
+                write_seed(&dir, "0123456789abcdef", "other", &[invalid.into()], None).is_err()
+            );
         }
         assert_eq!(
             std::fs::read_to_string(dir.join("user-data")).unwrap(),
             user
         );
-        write_seed(&dir, "0123456789abcdef", "A VM", &["updated key".into()]).unwrap();
+        write_seed(
+            &dir,
+            "0123456789abcdef",
+            "A VM",
+            &["updated key".into()],
+            None,
+        )
+        .unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.join("mistl-authorized_keys")).unwrap(),
             "updated key\n",

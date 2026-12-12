@@ -1,0 +1,16 @@
+[Unit]
+Description=Install and start the MISTL OpenClaw template
+After=ssh.service cloud-init.service
+StartLimitIntervalSec=0
+
+[Service]
+# Not oneshot: multi-user.target must not wait for this. cloud-init prints the SSH
+# host key after that target, and the host needs the key to open the forward.
+Type=exec
+RemainAfterExit=yes
+ExecStart=/bin/sh /var/lib/mistl-template/setup.sh
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=multi-user.target

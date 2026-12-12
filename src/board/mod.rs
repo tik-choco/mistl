@@ -26,7 +26,7 @@ use crate::daemon::AppState;
 use crate::identity::Identity;
 
 pub(crate) use crate::net::peer_auth::now_ms;
-pub(crate) use post::{Author, Post, fresh_id};
+pub(crate) use post::{Author, Post, check_name, fresh_id};
 pub(crate) use state::Who;
 pub(crate) use store::{Action, Board, Heads, Scope, TaskRequest};
 

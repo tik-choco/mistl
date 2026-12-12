@@ -10,6 +10,8 @@
   ];
   const phases = new Set(["creating", "starting", "stopping", "restoring"]);
   const states = new Set([...phases, "running", "stopped", "paused", "standby", "stale", "error"]);
+  const templatePhases = new Set(["installing", "starting", "ready", "waiting", "working", "error", "stopped"]);
+  const openClaw = "openclaw";
 
   function create({ root, t, formatBytes, formatUptime, copy, config, logs, checkpoints, mutate }) {
     const document = root.ownerDocument;
@@ -204,8 +206,9 @@
       }
       const error = node("p", "vm-error");
       const protection = node("p", "vm-muted vm-protection");
+      const templateStatus = node("p", "vm-muted vm-template-status");
       const actions = node("div", "vm-actions");
-      const card = { element, name, state, ha, factValues, error, protection, actions };
+      const card = { element, name, state, ha, factValues, error, protection, templateStatus, actions };
       card.power = button("", () => {
         if (isRunning(card.row)) confirmAction(card.row, "stop");
         else mutate("start", { id: card.row.server_id });
@@ -217,7 +220,7 @@
       card.remove = button("", () => confirmAction(card.row, "rm"));
       card.command = commandLine(() => card.command.code.textContent);
       actions.append(card.power, card.checkpoints, card.logs, card.protect, card.move, card.remove);
-      element.append(header, facts, protection, error, actions, card.command.line);
+      element.append(header, facts, templateStatus, protection, error, actions, card.command.line);
       return card;
     }
 
@@ -243,11 +246,11 @@
     }
 
     function canProtect(row) {
-      return hasBackupHost && !Object.hasOwn(row, "holder");
+      return !row.template && hasBackupHost && !Object.hasOwn(row, "holder");
     }
 
     function moveLocked(row, ha) {
-      return mutationLocked(row) || ha?.state !== "holder" || ha.moving || ha.disabling || ha.stale || ha.lease_valid === false;
+      return row.template || mutationLocked(row) || ha?.state !== "holder" || ha.moving || ha.disabling || ha.stale || ha.lease_valid === false;
     }
 
     function removalBlocked(row, ha) {
@@ -287,7 +290,11 @@
         write(value, values[key] || "—");
         term.parentElement.hidden = !values[key];
       }
-      message(card.protection, !pending && (hosts.length >= 2 ? t("vm.protected", { count: hosts.length }) :
+      const template = !pending && row.template;
+      const templatePhase = templatePhases.has(template?.phase) ? t("vm." + template.phase) : template?.phase;
+      message(card.templateStatus, template && [template.model, template.board, templatePhase, template.message]
+        .filter(Boolean).join(" · "));
+      message(card.protection, !pending && !template && (hosts.length >= 2 ? t("vm.protected", { count: hosts.length }) :
         grouped && !ha ? t("vm.protectionUnknown") : t("vm.unprotected")));
       message(card.error, row.last_error || ha?.last_error);
       card.actions.hidden = pending;
@@ -300,7 +307,7 @@
       card.protect.hidden = !canProtect(row);
       card.protect.disabled = Boolean(locked);
       write(card.move, t("vm.move"));
-      card.move.hidden = !local || hosts.length < 2 || !hosts.some((node) => node !== row.holder);
+      card.move.hidden = Boolean(row.template) || !local || hosts.length < 2 || !hosts.some((node) => node !== row.holder);
       card.move.disabled = Boolean(moveLocked(row, ha));
       write(card.remove, t("vm.remove"));
       const removeReason = removalBlocked(row, ha);
@@ -518,22 +525,53 @@
       show(t("vm.askMove"), choices, controls.find(({ select }) => !select.disabled)?.select);
     }
 
+    async function fetchTemplate() {
+      const build = global.mistlRuntime || {};
+      const response = await global.fetch("/api/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-mistl-ui": "1", "x-mistl-instance": [build.instance_id, build.build_id].join("/") },
+        body: JSON.stringify({ cmd: "vm.templates", args: {} }),
+      });
+      const json = await response.json();
+      const entry = json?.ok === true && json.data?.templates?.find((entry) => entry.name === openClaw);
+      if (!response.ok || !entry) throw new Error(t("vm.templateUnavailable"));
+      return entry;
+    }
+
+    function option(value, label = value) {
+      const item = node("option", "", label);
+      item.value = value;
+      return item;
+    }
+
     function openWizard() {
       const args = { name: "" };
+      const templateArgs = { name: openClaw, model: "", board: "" };
       const session = {};
       activeDialog = session;
       const configured = config().catch(() => null);
+      let template, selected = "";
+      const available = fetchTemplate().then((entry) => { template = entry; }, () => {});
       nameStep();
 
       function nameStep() {
+        session.sync = null;
         const input = node("input");
         input.required = true;
         input.autocomplete = "off";
         input.value = args.name;
+        const choice = node("select");
+        choice.append(option("", t("vm.plainLinux")), option(openClaw, "OpenClaw"));
+        choice.value = selected;
         const { form, actions, submit } = formStep(null, t("vm.next"), async () => {
           const name = input.value.trim();
           if (!name) { message(error, t("vm.nameRequired")); input.focus(); return; }
           args.name = name;
+          if (choice.value !== selected) {
+            selected = choice.value;
+            for (const { key } of sizes) delete args[key];
+          }
+          if (selected) { templateStep(); return; }
           submit.disabled = true;
           const defaults = await configured;
           if (activeDialog === session) sizeStep(defaults);
@@ -541,6 +579,81 @@
         const error = errorLine();
         form.append(inputField(t("vm.name"), input), error, actions);
         show(t("vm.askName"), form, input);
+        function showChoice() {
+          if (template && dialogBody.contains(form) && !submit.disabled) {
+            form.insertBefore(inputField(t("vm.template"), choice), error);
+          }
+        }
+        if (template) showChoice();
+        else available.then(showChoice);
+      }
+
+      function templateStep() {
+        const models = template.models || [];
+        const modelInput = node(models.length ? "select" : "input");
+        modelInput.required = true;
+        if (models.length) {
+          modelInput.append(option("", t("vm.chooseModel")), ...models.map((model) => option(model)));
+        }
+        modelInput.value = !models.length || models.includes(templateArgs.model) ? templateArgs.model : "";
+        const boardInput = node("input");
+        boardInput.required = true;
+        boardInput.value = templateArgs.board;
+
+        const problems = node("ul", "vm-host-notes");
+        for (const { message, fix } of template.problems || []) {
+          const problem = node("li", "", message);
+          if (fix) problem.append(" ", node("code", "", fix));
+          problems.append(problem);
+        }
+        const blocked = problems.childElementCount > 0;
+        const error = errorLine();
+        let checking = false, advancing = false;
+        const remember = () => {
+          templateArgs.model = modelInput.value.trim();
+          templateArgs.board = boardInput.value.trim();
+        };
+        const { form, actions, submit } = formStep(() => { remember(); nameStep(); }, t("vm.next"), async () => {
+          if (submit.disabled) return;
+          remember();
+          advancing = true;
+          sync();
+          const defaults = await configured;
+          if (dialogBody.contains(form)) sizeStep(defaults);
+        });
+        const recheck = button(t("vm.checkAgain"), async () => {
+          checking = true;
+          sync();
+          message(error, "");
+          try {
+            const entry = await fetchTemplate();
+            if (!dialogBody.contains(form)) return;
+            remember();
+            template = entry;
+            templateStep();
+          } catch {
+            if (!dialogBody.contains(form)) return;
+            message(error, t("vm.templateUnavailable"));
+          } finally {
+            checking = false;
+            sync();
+          }
+        });
+        function sync() {
+          recheck.disabled = checking;
+          submit.disabled = checking || advancing || blocked || !modelInput.value.trim() || !boardInput.value.trim();
+        }
+        const modelField = inputField(t("vm.model"), modelInput);
+        modelField.append(node("span", "", t("vm.modelHelp")));
+        const boardField = inputField(t("vm.board"), boardInput);
+        boardField.append(node("span", "", t("vm.boardHelp")));
+        if (blocked) actions.insertBefore(recheck, submit);
+        form.append(modelField, boardField, problems, error, actions);
+        problems.hidden = !blocked;
+        form.addEventListener("input", sync);
+        form.addEventListener("change", sync);
+        sync();
+        show("OpenClaw", form, modelInput);
       }
 
       function sizeStep(defaults) {
@@ -551,10 +664,11 @@
           input.required = true;
           input.min = min;
           input.max = defaults?.["max_" + key] ?? 4294967295;
-          input.value = args[key] ?? defaults?.["default_" + key] ?? fallback;
+          input.value = args[key] ?? (selected ? template.defaults?.[key] : undefined) ??
+            defaults?.["default_" + key] ?? fallback;
           return input;
         });
-        const { form, actions } = formStep(nameStep, t("vm.next"), () => {
+        const { form, actions } = formStep(selected ? templateStep : nameStep, t("vm.next"), () => {
           sizes.forEach(({ key }, index) => { args[key] = inputs[index].valueAsNumber; });
           confirmStep(defaults);
         });
@@ -567,18 +681,22 @@
       function confirmStep(defaults) {
         const { form, actions, submit } = formStep(() => sizeStep(defaults), t("vm.create"), () => {
           close();
-          mutate("create", args);
+          mutate("create", selected ? { ...args, template: templateArgs } : args);
         });
         const summary = node("dl", "vm-facts");
         const placement = node("dl", "vm-facts");
-        fields(summary, [["vm.name", args.name], ["vm.resources", resourceText(args)]]);
+        const facts = [["vm.name", args.name], ["vm.resources", resourceText(args)]];
+        if (selected) facts.push(["vm.template", "OpenClaw"], ["vm.model", templateArgs.model], ["vm.board", templateArgs.board]);
+        fields(summary, facts);
         fields(placement, [["vm.placement", t("vm.automatic")]]);
         session.sync = () => {
           submit.disabled = newButton.disabled;
           placement.hidden = !model.pool?.joined;
         };
         session.sync();
-        form.append(summary, placement, actions);
+        form.append(summary);
+        if (!selected) form.append(placement);
+        form.append(actions);
         show(t("vm.askCreate"), form);
       }
     }
