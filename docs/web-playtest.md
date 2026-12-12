@@ -31,9 +31,9 @@ Play URL from A to B and C, such as a chat message.
 
 - Opening a site sends its id to the `mistl-web-v1` room, so peers in that room
   can see which sites you open.
-- While mistl is in that room (the default), peers there can also request any
-  block stored on your machine by its content address, as in any room mistl
-  joins.
+- While mistl is in that room (the default), it serves the blocks of sites you
+  published or installed. Other rooms mistl joins are not limited this way; see
+  [Public sites and personal data](web.md#public-sites-and-personal-data).
 - To stay out of the room, set `[web] enabled = false`. You cannot take part in
   this test with that setting.
 

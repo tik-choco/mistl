@@ -13,7 +13,7 @@ restart):
 [storage]
 # blocks_dir = 'D:\mistl-blocks'
 capacity_bytes = 10737418240
-# room_ids = ["my-storage-room"]             # tc-chat room(s) for peer block exchange; default: local-only, no room joined
+# room_ids = ["my-storage-room"]             # tc-chat room(s) for peer block exchange; default: the store joins no room itself
 
 [escrow]
 enabled = false
@@ -139,8 +139,10 @@ the p2p transport supports multiple simultaneous rooms per process. AI rooms are
 providers with a mist-network://<room> URL. Each enabled room can share its own
 HTTP model references, and joins/leaves apply live. See [AI configuration](ai-config.md)
 for model resolution, IPC shapes and automatic migration of legacy presets.
-`[storage] room_ids` has no such fallback -- leave it unset (or empty) to keep
-the store purely local (no network join at all). Unlike the other room
+`[storage] room_ids` has no such fallback -- leave it unset (or empty) and the
+store joins no room of its own. That does not make stored blocks private: peers in
+rooms joined by other features can still fetch them by CID (see
+[Public sites and personal data](web.md#public-sites-and-personal-data)). Unlike the other room
 settings, `room_ids` is a list: the store joins **all** listed rooms
 simultaneously, and the list can be changed at any time without a daemon
 restart. The legacy single-room form (`room_id =

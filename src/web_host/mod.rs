@@ -10,6 +10,7 @@
 //! - [`state`]: `<data_dir>/web/state.json` (known sites, trust).
 //! - [`wire`]: the `mistl-web-v1` room protocol (`want` / `record`).
 //! - [`host`]: the host core (installs, resolve, trust) the gateway uses.
+//! - [`serving`]: which stored blocks peers in the web room may fetch.
 //! - [`publish`]: `web.publish` (folder -> pinned files + signed record).
 
 // TODO(web): drop once the gateway uses the whole host surface.
@@ -18,6 +19,7 @@
 pub mod gateway;
 pub mod host;
 pub mod publish;
+mod serving;
 pub mod site;
 pub mod state;
 pub mod wire;
@@ -63,6 +65,16 @@ pub fn spawn_background(state: Arc<AppState>) {
             delay = (delay * 2).min(Duration::from_secs(60));
         }
     });
+}
+
+/// Whether peers in the web room may fetch the locally stored block `cid`:
+/// only blocks of sites published or installed here. Nothing before the host
+/// has started.
+pub(crate) async fn may_serve(cid: &str) -> bool {
+    match host::get() {
+        Some(host) => host.serves(cid).await,
+        None => false,
+    }
 }
 
 fn site_arg(args: &Value) -> Result<String> {

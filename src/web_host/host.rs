@@ -19,6 +19,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{Mutex, MutexGuard, OnceCell, Semaphore};
 
+use super::serving::Serving;
 use super::site::{self, Manifest, SiteRecord};
 use super::state::{PinLedger, Upsert, WebState, desired_cids, may_install, release_plan};
 use super::wire::{self, Msg, Pending, RateLimiter};
@@ -91,6 +92,7 @@ pub struct WebHost {
     state_written: Arc<StdMutex<u64>>,
     last_open_flush: StdMutex<Option<Instant>>,
     ready: RwLock<HashMap<String, Ready>>,
+    serving: Serving,
     progress: StdMutex<HashMap<String, Progress>>,
     installing: StdMutex<HashSet<String>>,
     install_slots: Arc<Semaphore>,
@@ -127,7 +129,11 @@ fn lock<T>(m: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Read a site manifest stored locally (≤ [`site::MAX_MANIFEST_BYTES`]).
-async fn load_local_manifest(store: &Store, cid: &str, max_total: u64) -> Result<Manifest> {
+pub(super) async fn load_local_manifest(
+    store: &Store,
+    cid: &str,
+    max_total: u64,
+) -> Result<Manifest> {
     let file = store
         .local_file(cid)
         .await?
@@ -221,6 +227,11 @@ impl WebHost {
             sites.save(&path)?;
         }
 
+        let serving = Serving::default();
+        for (id, entry) in &sites.sites {
+            serving.set(id, entry.served_manifests());
+        }
+
         let host = Arc::new(Self {
             app: app.clone(),
             store,
@@ -231,6 +242,7 @@ impl WebHost {
             state_written: Arc::new(StdMutex::new(0)),
             last_open_flush: StdMutex::new(None),
             ready: RwLock::new(ready),
+            serving,
             progress: StdMutex::new(HashMap::new()),
             installing: StdMutex::new(HashSet::new()),
             install_slots: Arc::new(Semaphore::new(MAX_INSTALLS)),
@@ -248,6 +260,8 @@ impl WebHost {
         // an interrupted publish/install.
         host.reconcile().await;
         register_handler(host.clone(), tokio::runtime::Handle::current());
+        let warming = host.clone();
+        tokio::spawn(async move { warming.serving.warm(&warming.store).await });
         Ok(host)
     }
 
@@ -300,6 +314,11 @@ impl WebHost {
 
     pub fn store(&self) -> Arc<Store> {
         self.store.clone()
+    }
+
+    /// See [`super::may_serve`].
+    pub(super) async fn serves(&self, cid: &str) -> bool {
+        self.serving.allows(&self.store, cid).await
     }
 
     /// `http://<site>.localhost:<port>/`.
@@ -495,6 +514,7 @@ impl WebHost {
                 .write()
                 .expect("web ready lock poisoned")
                 .remove(site);
+            self.serving.remove(site);
         }
         lock(&self.progress).remove(site);
         self.reconcile().await;
@@ -632,8 +652,8 @@ impl WebHost {
             entry.own = true;
             entry.trusted = true;
         }
-        entry.installed = Some(cid.to_string());
-        entry.installed_seq = Some(seq);
+        entry.set_installed(cid, seq);
+        let served: Vec<String> = entry.served_manifests().collect();
         if let Err(error) = self.persist_transition(&st).await {
             st.sites.insert(site.to_string(), previous);
             return Err(error);
@@ -645,6 +665,7 @@ impl WebHost {
                 manifest,
             },
         );
+        self.serving.set(site, served);
         lock(&self.progress).remove(site);
         Ok(true)
     }

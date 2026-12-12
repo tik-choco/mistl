@@ -134,12 +134,55 @@ to record, and covers the automated single-machine check
   payment and screen capture are disabled by `Permissions-Policy`. Pages served by mistl
   itself cannot be framed.
 - **Privacy.** Asking for a site broadcasts its id in the `mistl-web-v1` room, so peers
-  there can see which sites you open. Joining `mistl-web-v1` (enabled by default)
-  also lets peers in the room request any locally stored block by CID, as in any room
-  the node joins. Set `[web] enabled = false` to stay out of this room.
+  there can see which sites you open. Set `[web] enabled = false` to stay out of this
+  room (it is joined by default).
+- **What peers can fetch.** In `mistl-web-v1`, mistl serves blocks from its store only if
+  they belong to a site you published or installed, including up to 8 earlier versions.
+  This limit applies to that room only. See
+  [Public sites and personal data](#public-sites-and-personal-data).
 
 A trusted site is ordinary web content running in your browser, with the same powers as
 any web page you visit. Trust only publishers you know.
+
+## Public sites and personal data
+
+Publishing a site makes its files public. Web Hosting still shares one block store with
+the other features of the same mistl instance, so keep these limits in mind:
+
+| Asked in | Blocks a peer can fetch if it knows their CID |
+| --- | --- |
+| `mistl-web-v1` | Blocks of sites you published or installed |
+| Any other room mistl joins (storage, bots, chat relay, AI and so on) | Any block in mistl's store, sites and `mistl store put` files alike |
+| Any room, including `mistl-web-v1` | Blocks in mistlib's separate cache, which folder sharing and the chat relay use |
+
+- A CID is an address, not a permission. Peers have to know it to ask for a block, and
+  mistl does not list your CIDs to them, but anyone who learns one can use it.
+- `mistl store put` stores the file unencrypted. `mistl store put-file` encrypts it with a
+  passphrase first. Being able to fetch an encrypted block does not decrypt it.
+- `mistl web rm` stops serving a site from your machine in `mistl-web-v1`. Copies that
+  others installed stay with them.
+
+If a machine handles personal data, separate the two uses:
+
+1. Publish from another instance, which has its own identity, configuration and block
+   store. Do not point `storage.blocks_dir` of both at the same folder.
+
+   ```sh
+   mistl --instance public-web daemon start
+   mistl --instance public-web network on
+   mistl --instance public-web config show    # check that [web] listen differs
+   mistl --instance public-web upload ./dist
+   ```
+
+   The site id comes from the identity, so a site published from a new instance gets a new
+   URL. Use a separate OS account or machine for stronger separation: instances of one
+   account can read each other's files.
+2. On the personal instance, run `mistl config set web.enabled false`. This also stops
+   playing sites there.
+3. Encrypt personal files before storing them (`mistl store put-file`), and join only the
+   rooms you need.
+4. Upload a folder that holds nothing but the build output. Run `mistl upload --dry-run`
+   first to see the file list.
 
 ## Configuration
 

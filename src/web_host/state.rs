@@ -23,6 +23,9 @@ use super::site::{self, Manifest, SiteRecord};
 /// (not trusted, installed or own) are evicted oldest-first past this.
 pub const MAX_SITES: usize = 1024;
 
+/// Superseded versions remembered per site (see [`Entry::superseded`]).
+pub const MAX_SUPERSEDED: usize = 8;
+
 /// On-disk shape of one site.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredSite {
@@ -32,6 +35,8 @@ struct StoredSite {
     /// Record seq of the installed version (absent in older files).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     installed_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    superseded: Vec<String>,
     #[serde(default)]
     trusted: bool,
     #[serde(default)]
@@ -59,10 +64,33 @@ pub struct Entry {
     pub installed: Option<String>,
     /// Record seq of the installed version (`None` = unknown, treated as 0).
     pub installed_seq: Option<u64>,
+    /// Manifest CIDs installed here before `installed`, newest first. Peers
+    /// holding an older record may still be fetching them, so they stay
+    /// servable in the web room while their (unpinned) blocks last.
+    pub superseded: Vec<String>,
     pub trusted: bool,
     pub own: bool,
     pub added_at: u64,
     pub last_open: Option<u64>,
+}
+
+impl Entry {
+    /// Make `cid` (record seq `seq`) the installed version, remembering the
+    /// one it replaces.
+    pub fn set_installed(&mut self, cid: &str, seq: u64) {
+        if let Some(old) = self.installed.replace(cid.to_string()) {
+            self.superseded.insert(0, old);
+        }
+        let mut seen = HashSet::from([cid.to_string()]);
+        self.superseded.retain(|c| seen.insert(c.clone()));
+        self.superseded.truncate(MAX_SUPERSEDED);
+        self.installed_seq = Some(seq);
+    }
+
+    /// Manifest CIDs of every version peers may fetch from this node.
+    pub fn served_manifests(&self) -> impl Iterator<Item = String> {
+        self.installed.iter().chain(&self.superseded).cloned()
+    }
 }
 
 /// Outcome of [`WebState::upsert_record`].
@@ -135,6 +163,12 @@ impl WebState {
                     record,
                     installed,
                     installed_seq,
+                    superseded: s
+                        .superseded
+                        .into_iter()
+                        .filter(|cid| site::sane_cid(cid))
+                        .take(MAX_SUPERSEDED)
+                        .collect(),
                     trusted: s.trusted,
                     own: s.own,
                     added_at: s.added_at,
@@ -164,6 +198,7 @@ impl WebState {
                             record: e.record.raw.clone(),
                             installed: e.installed.clone(),
                             installed_seq: e.installed_seq,
+                            superseded: e.superseded.clone(),
                             trusted: e.trusted,
                             own: e.own,
                             added_at: e.added_at,
@@ -217,6 +252,7 @@ impl WebState {
                 record,
                 installed: None,
                 installed_seq: None,
+                superseded: Vec::new(),
                 trusted: false,
                 own: false,
                 added_at: now_ms,
@@ -439,6 +475,34 @@ mod tests {
         std::fs::write(&path, b"garbage").unwrap();
         assert!(WebState::load(&path).is_err());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn superseded_versions_are_kept_bounded_and_persisted() {
+        let id = crate::identity::for_test();
+        let mut st = WebState::default();
+        let r = rec(&id, "g", 1);
+        let site = r.site.clone();
+        st.upsert_record(r, NOW);
+        let e = st.sites.get_mut(&site).unwrap();
+        e.set_installed("v1", 1);
+        assert!(e.superseded.is_empty());
+        e.set_installed("v2", 2);
+        // Publishing unchanged or earlier content again lists nothing twice.
+        e.set_installed("v2", 3);
+        assert_eq!(e.superseded, ["v1"]);
+        e.set_installed("v1", 4);
+        assert_eq!(e.served_manifests().collect::<Vec<_>>(), ["v1", "v2"]);
+        assert_eq!(e.installed_seq, Some(4));
+        for i in 0..20 {
+            e.set_installed(&format!("w{i}"), 5 + i);
+        }
+        assert_eq!(e.superseded.len(), MAX_SUPERSEDED);
+        assert_eq!(e.superseded[0], "w18");
+        let kept = e.superseded.clone();
+
+        let stored = serde_json::from_slice(&st.to_bytes().unwrap()).unwrap();
+        assert_eq!(WebState::from_stored(stored).sites[&site].superseded, kept);
     }
 
     #[test]

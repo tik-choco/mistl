@@ -36,6 +36,13 @@ async fn provider_serves_local_manifests_and_chunks_in_other_features_rooms() {
         Some(data)
     );
 
+    // The public web room gets hosted sites only, not whatever is stored.
+    let web = crate::web_host::wire::ROOM;
+    for cid in [&root, chunk] {
+        assert!(!provider.has_block(web, &peer, cid).await);
+        assert_eq!(provider.get_block(web, &peer, cid).await, None);
+    }
+
     let missing = compute_cid(b"not stored", MULTICODEC_RAW);
     assert!(!provider.has_block("bot-room", &peer, &missing).await);
     assert_eq!(provider.get_block("bot-room", &peer, &missing).await, None);

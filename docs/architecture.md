@@ -75,8 +75,11 @@ mistl <subcommand>  --(JSON over loopback TCP)-->  mistl daemon run
 mistl keeps its blocks in `NativeBlockStore` and file metadata in
 `store-index.json`. A process-wide `mistlib::storage::BlockProvider` registration
 serves local blocks to peers in every joined room, including rooms joined by
-bots, folder shares or other features outside `storage.room_ids`. Serving a
-missing block never triggers another remote fetch.
+bots, folder shares or other features outside `storage.room_ids`. The exception
+is the public web room `mistl-web-v1`: there the provider answers only for
+blocks of sites published or installed here (`src/web_host/serving.rs`). When
+the provider declines, mistlib still looks in its own storage cache, which mistl
+cannot scope by room. Serving a missing block never triggers another remote fetch.
 
 `RoomPeerResolver` uses `mistlib::storage::fetch_block` for missing manifests and
 chunks. `Store::get` uses the configured storage rooms; `Store::get_remote` uses

@@ -1,7 +1,9 @@
 //! Room-scoped block exchange through mistlib's host storage API.
 //!
 //! `StoreBlockProvider` exposes mistl's local blocks to peers in every joined
-//! room, including rooms joined by other features. `RoomPeerResolver` fetches
+//! room, including rooms joined by other features. The one exception is the
+//! public web room, where only blocks of hosted sites are served (see
+//! `web_host::may_serve`). `RoomPeerResolver` fetches
 //! missing blocks only from the caller's `ResolveScope`, concurrently across
 //! its rooms under one timeout budget. Browser peers (tc-news/tc-chat/tc-storage)
 //! continue to interoperate through mistlib's native/wasm storage protocol.
@@ -57,8 +59,9 @@ pub(super) async fn with_scope<F: std::future::Future>(scope: ResolveScope, fut:
 }
 
 /// Reads blocks without resolving misses remotely or consulting the file index.
-/// mistlib invokes providers for inbound requests in a room session only. As
-/// with the former room handler, every joined room may read local blocks;
+/// mistlib invokes providers for inbound requests in a room session only.
+/// Every joined room may read local blocks, except that the web room, which
+/// every node joins by default, only gets blocks of hosted sites.
 /// `Store::rooms` restricts default outbound fetching, not inbound publication.
 struct StoreBlockProvider {
     store: Arc<super::Store>,
@@ -66,7 +69,10 @@ struct StoreBlockProvider {
 
 #[async_trait]
 impl BlockProvider for StoreBlockProvider {
-    async fn get_block(&self, _room_id: &str, _from: &NodeId, cid: &str) -> Option<Vec<u8>> {
+    async fn get_block(&self, room_id: &str, _from: &NodeId, cid: &str) -> Option<Vec<u8>> {
+        if room_id == crate::web_host::wire::ROOM && !crate::web_host::may_serve(cid).await {
+            return None;
+        }
         self.store.get_local(cid).await.ok().flatten()
     }
 }
