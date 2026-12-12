@@ -15,6 +15,7 @@
 
 - VM の `127.0.0.1` はホストの `127.0.0.1` とは別物です。`api-forward.sh` が VM への SSH 接続の中に転送路を作り、ホストの API を VM の `127.0.0.1:16478` に出します。ホスト側に新しい待ち受けは増えません。
 - MISTL API はトークン必須にし、トークンには許可するモデルを1つだけ割り当てます。
+- 転送には VM 内の別アカウント `mistl-fwd` を使います。16478 の待ち受けだけができ、シェル、sudo、VM 内のほかのポートへの接続はできません。人が使う `mistl` と分けたので、ログインの有無を VM の記録で見分けられます。
 - Gateway は VM 内の専用アカウント `openclaw` で動きます。sudo、パスワード、ログインシェルはありません。設定ファイルは読めますが、書き換えられません。
 - ツールは全拒否です。シェル、端末、ブラウザ、プラグイン、Skills、MCP、チャネル、Heartbeat も使えません。
 
@@ -59,6 +60,7 @@ m config set ai.default_ref "{\"provider_id\":\"local\",\"model\":\"$MODEL\"}"
 m config set ai.api_listen 127.0.0.1:26478
 m authz api require-token on
 m ai serve start
+ssh-keygen -q -t ed25519 -N '' -C api-forward -f "$WORK/api-forward"
 (umask 077; m authz token create openclaw-vm --model "$MODEL" \
     --period day --max-requests 300 --ttl 2d > "$WORK/mistl-api-token")
 ```
@@ -89,7 +91,7 @@ NODE=v24.24.0 OPENCLAW=2026.10.35
 ### 4. VM を作り、OpenClaw を起動する
 
 ```sh
-m vm create --name openclaw-trial --memory 4096 --cpus 4 --disk 16 --json > "$WORK/vm.json"
+m vm create --name openclaw-trial --memory 4096 --cpus 4 --disk 16 --autostart --json > "$WORK/vm.json"
 ID=$(sed -n 's/.*"server_id": "\(.*\)".*/\1/p' "$WORK/vm.json")
 PORT=$(sed -n 's/.*"ssh_port": \([0-9]*\).*/\1/p' "$WORK/vm.json")
 DATA=$WORK/state/dev/openclaw-trial/data   # リリース版の mistl では dev を stable に替える
@@ -101,11 +103,11 @@ scp -P "$PORT" -i "$DATA/vm/ssh/id_ed25519" -o IdentitiesOnly=yes \
     -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$DATA/vm/ssh/known_hosts" \
     -o HostKeyAlias="mistl-vm-$ID" \
     "$WORK/node.tar.xz" "$WORK/openclaw-bundle.tgz" "$WORK/mistl-api-token" \
-    openclaw.json openclaw-gateway.service guest-setup.sh openclaw-trial \
+    "$WORK/api-forward.pub" openclaw.json openclaw-gateway.service guest-setup.sh openclaw-trial \
     record-runs.mjs fixed-data.txt mistl@127.0.0.1:stage/
 
-sh api-forward.sh "$DATA" "$ID" "$PORT" 26478 & FORWARD=$!   # 試作中は動かし続ける
 g "cd stage && sudo sh guest-setup.sh $MODEL"
+sh api-forward.sh "$DATA" "$ID" "$PORT" 26478 "$WORK/api-forward" & FORWARD=$!   # 試作中は動かし続ける
 g 'until sudo ss -ltn | grep -q 127.0.0.1:18789; do sleep 3; done; sudo ss -ltnp'
 ```
 
@@ -133,6 +135,21 @@ JOB=$(sed -n 's/^    "id": "\(.*\)",/\1/p' "$WORK/job.json")
 2. `m vm stop $ID`、`m vm start $ID` のあと、`g "$oc cron get $JOB"` と `g "$oc cron runs $JOB"` が再起動前と同じことを確認します。
 3. 次の定刻のあと、もう一度 `--record` を実行します。新しい回だけが1行増えます。
 4. 実行中に `m vm stop $ID --force` で電源断を起こします。検証用モデルを `kill -STOP` で一時停止しておくと、応答待ちの間に確実に止められます。`cron get` に `runningAtMs` があれば実行中です。
+
+### 7. ログインなしで動くかの確認
+
+ジョブが1回終わった直後に再起動し、次の定刻が過ぎるまで `g`、`m vm ssh`、`scp` を使いません。待つ間の様子は、ホスト側の `m authz usage` の回数で分かります。定刻は、起動から3分以上あとになるように選びます。
+
+```sh
+g 'sudo systemctl reboot'      # ゲストだけを再起動。MISTL と転送は動かしたまま
+# 次の定刻 + 1分まで待つ
+g 'sudo journalctl -b -o short-iso-precise --no-pager -t sshd | grep Accepted'
+g "$oc cron runs $JOB --json"  # 組み込みの実行履歴
+```
+
+合格の条件は、その起動中に `mistl` が最初に `Accepted` になった時刻より前に、履歴の `tsIso`（終了時刻）が `succeeded` で1件だけあることです。`mistl-fwd` の `Accepted` は API の転送で、人のログインではありません。
+
+MISTL と転送の再起動は別に確かめます。転送を `kill` し、`m daemon stop` のあと QEMU の終了を待ち、`m daemon start` と `api-forward.sh` を実行します。VM は `--autostart` により MISTL と一緒に起動します。
 
 ### 後片付け
 
@@ -180,11 +197,28 @@ m vm stop "$ID"; m vm rm "$ID"; m daemon stop
 
 このあと別の状態ディレクトリと新しい VM で、`vm.accel` を `tcg` に替えた以外はこの手順のとおりに実行し、応答、定期ジョブ、再起動後の次回実行、重複なしを再確認しました。
 
+### ログインなしの確認（2026-12-12、TCG）
+
+1回目の VM は後片付けで削除済みだったため、同じ版と手順で作り直しました。時刻は UTC です。
+
+| 再起動したもの | 結果 | 転送の接続 | 定期ジョブ | 最初の `mistl` ログイン |
+| --- | --- | --- | --- | --- |
+| ゲストだけ | 成功 | 08:13:32 | 08:16:00〜08:16:27 に1回成功 | 08:17:14 |
+| MISTL と転送（VM も自動起動で再起動） | 成功 | 08:41:10 | 08:44:00〜08:44:26 に1回成功 | 08:45:15 |
+| 転送だけを止めて再開 | 再開後の回は成功 | 08:25:49 に再開 | 08:28:00〜08:28:25 に1回成功 | 08:29:14 |
+
+どの場合も Gateway は転送より先に systemd が起動しており、ログインを必要としませんでした。モデルの応答には転送が必要です。確認で分かった注意点は次のとおりです。
+
+- 転送が切れている間の回（08:20）は、接続拒否の失敗として履歴に残りました。
+- Gateway の準備完了から7秒後に定刻が来た回（08:24）は実行されず、**履歴にも残りませんでした**。このとき転送も止まっていました。`skipMissedJobs: true` によるとみられますが、原因は特定していません。
+- 履歴の `succeeded` は実行が終わったことだけを示します。08:36 の回は `temperature_avg=23` と誤答しました（正しくは 22）が、`succeeded` でした。
+
 ### 残り
 
+- 共有ホスト自体の再起動。MISTL、`api-forward.sh`、モデルのサーバーを OS の起動時に自動で始める設定は用意していません。今回は手動のコマンドで起動しました。
 - KVM での起動と所要時間。`/dev/kvm` を許可したホストで手順1から実行すれば確認できます。
 - ホスト側の専用非特権アカウント。今回は作成権限を使わず、普段の開発用アカウントで MISTL を動かしました。
 - 利用者が許可したモデルでの確認。今回のモデルは、外部の資格情報を使わないために試作側で選んだものです。
 - 開始直後の電源断は履歴に残らないことがあります。実運用では、予定時刻と台帳を照らして欠けた回を見つける仕組みが必要です。
-- 長時間の連続運転、OpenClaw の更新、ホスト自体の再起動。ホスト再起動後は MISTL と `api-forward.sh` の起動も必要です。
+- 長時間の連続運転と OpenClaw の更新。
 - `npm audit` は OpenClaw の依存関係に20件（high 7、moderate 13）を報告しました。VM 内での影響は調べていません。
