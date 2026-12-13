@@ -95,6 +95,14 @@ async function say(token, text) {
   return turn;
 }
 
+/** A small model may miss the question, so it gets three tries. The word is in none of them. */
+async function recall(token, question) {
+  const replies = [];
+  do replies.push((await say(token, question)).reply);
+  while (!/marzipan/i.test(replies.at(-1)) && replies.length < 3);
+  return replies;
+}
+
 let vm;
 try {
   await cli('daemon', 'start');
@@ -103,7 +111,7 @@ try {
   await set('ai.providers', JSON.stringify([{ id: 'local', label: 'e2e', base_url: opt['base-url'], api_key: '', enabled: true }]));
   await set('ai.default_ref', JSON.stringify({ provider_id: 'local', model: opt.model }));
   await set('ai.api_listen', `127.0.0.1:${port}`);
-  await set('ai.api_allowed_origins', JSON.stringify([ORIGIN]));
+  await set('companion.allowed_origins', JSON.stringify([ORIGIN]));
   await set('vm.accel', opt.accel);
 
   const { vm: guest } = await json('vm', 'create', '--template', 'openclaw', '--model', opt.model, '--board', CHANNEL);
@@ -134,6 +142,14 @@ try {
   assert.equal((await tasks()).length, 1, 'three confirmations, one task');
   step('memo handed over');
 
+  state = await ok(desk, 'control', { action: 'take' });
+  assert.equal(state.spot, 'seat');
+  assert.equal((await request(phone, 'spot', { version: state.version, spot: 'lamp' })).error.code, 'control_required');
+  const waiting = ok(phone, `state?after=${state.version}&wait=25`);
+  await ok(desk, 'spot', { version: state.version, spot: 'lamp' });
+  assert.equal((await waiting).spot, 'lamp');
+  step('spot moved on one device, seen by the other');
+
   // Both screens are closed from here: no Companion API request until it is done.
   const [task] = await until('finished task', async () => {
     const list = await tasks();
@@ -157,25 +173,26 @@ try {
   step('opened once');
 
   const first = await say(desk, 'Remember this code word: marzipan. Reply with OK.');
-  const second = await say(phone, 'What is the code word I told you? Reply with the word only.');
-  step('conversation from both devices', { replies: [first.reply, second.reply] });
-  assert.match(second.reply, /marzipan/i, 'the second device continues the same Gateway session');
+  const second = await recall(phone, 'What is the code word I told you? Reply with the word only.');
+  step('conversation from both devices', { replies: [first.reply, ...second] });
+  assert.match(second.at(-1), /marzipan/i, 'the second device continues the same Gateway session');
 
   await cli('daemon', 'restart');
   const restarted = await until('API after restart', async () => ok(phone, 'state'), 5);
   assert.deepEqual(restarted.envelope, again.envelope);
+  assert.equal(restarted.spot, 'lamp');
   step('daemon and VM restarted', { link: restarted.link.mode });
   await live(phone);
-  const third = await say(phone, 'Once more: what is the code word? Reply with the word only.');
-  step('conversation after the restart', { reply: third.reply });
-  assert.match(third.reply, /marzipan/i);
+  const third = await recall(phone, 'Once more: what is the code word? Reply with the word only.');
+  step('conversation after the restart', { replies: third });
+  assert.match(third.at(-1), /marzipan/i);
 
   const board = await json('board', 'ls', CHANNEL);
   assert.equal(board.threads.length, 1);
   assert.equal((await tasks()).length, 1);
-  assert.ok(!JSON.stringify([board, await tasks()]).toLowerCase().includes('marzipan'));
+  assert.ok(!JSON.stringify([board, await tasks()]).toLowerCase().match(/marzipan|lamp/));
   state = await ok(desk, 'state');
-  assert.deepEqual([state.envelope, state.conversation.length], [again.envelope, 3]);
+  assert.deepEqual([state.envelope, state.conversation.length], [again.envelope, 1 + second.length + third.length]);
   await assert.rejects(cli('board', 'share', CHANNEL, '--net', 'none'));
   step('one task, one envelope, no conversation on the Board');
 

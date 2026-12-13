@@ -474,6 +474,7 @@ pub(crate) fn companion_vm_exists(data_dir: &Path, id: &str) -> bool {
     store::valid_server_id(id) && data_dir.join("vm").join(id).join("vm.json").is_file()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CompanionLink {
     Live,
     RequestOnly(&'static str),

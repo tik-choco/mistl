@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, watch};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::board::{self, Board, TaskOutcome, Who, fresh_id, now_ms};
 use crate::daemon::AppState;
@@ -44,6 +44,8 @@ struct Companion {
     devices: BTreeMap<String, Device>,
     version: u64,
     control: Option<Control>,
+    #[serde(default)]
+    spot: Spot,
     errand: Option<Errand>,
     last_task_id: Option<String>,
     envelope: Option<Envelope>,
@@ -69,6 +71,15 @@ impl Device {
 struct Control {
     device: String,
     until_ms: u64,
+}
+
+/// Where the companion is or is heading. Screens know where that is.
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Spot {
+    #[default]
+    Seat,
+    Lamp,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -171,7 +182,7 @@ impl Companion {
                 "yours":holder.is_some_and(|(d, _)| d.id == device.id),
                 "until_ms":holder.map(|(_, until)| until)
             },
-            "link":link.view(), "errand":self.errand.as_ref().map(Errand::view),
+            "spot":self.spot, "link":link.view(), "errand":self.errand.as_ref().map(Errand::view),
             "envelope":self.envelope, "conversation":self.conversation,
         })
     }
@@ -400,6 +411,7 @@ impl Service {
                     devices: BTreeMap::new(),
                     version: 1,
                     control: None,
+                    spot: Spot::default(),
                     errand: None,
                     last_task_id: None,
                     envelope: None,

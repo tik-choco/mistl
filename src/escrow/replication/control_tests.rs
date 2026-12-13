@@ -100,6 +100,48 @@ impl ControlHarness {
             .position(|node| node.status()["role"] == "leader")
             .unwrap()
     }
+    /// A write may cross an election, which answers "busy", or lose its reply
+    /// to one after it was committed.
+    async fn put_acked(&self, head: &Head) -> Value {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let reply = self.put(self.leader().await, head).await;
+                if reply["code"] == "busy" {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                } else if reply["code"] == "conflict" && reply["head"] == json!(head) {
+                    return head.ack("put");
+                } else {
+                    return reply;
+                }
+            }
+        })
+        .await
+        .expect("the write stayed busy")
+    }
+    /// Request one membership until it is committed. An election can reject
+    /// the change, or lose the reply to one that was committed.
+    async fn change(&self, voters: &[String], learners: &[String]) {
+        let desired = membership::configuration(voters, learners).unwrap();
+        let mut last = Value::Null;
+        tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let node = &self.nodes[self.leader().await];
+                if node.inner.lock().unwrap().engine.committed_membership() == desired {
+                    return;
+                }
+                last = node
+                    .change_membership(voters.to_vec(), learners.to_vec())
+                    .await
+                    .unwrap();
+                if last["accepted"] == true {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the membership change stayed rejected: {last}"));
+    }
     async fn put(&self, index: usize, head: &Head) -> Value {
         tokio::time::timeout(
             Duration::from_secs(12),
@@ -129,29 +171,27 @@ async fn learner_catches_up_then_joint_change_removes_leader_without_losing_data
         h.nodes.push(h.open(index));
         h.start(index);
     }
-    let leader = h.leader().await;
     let head = h
         .network
         .fixture(b"encrypted membership checkpoint", 1, None);
-    assert_eq!(h.put(leader, &head).await, head.ack("put"));
+    assert_eq!(h.put_acked(&head).await, head.ack("put"));
     let learner = h.identities[3].node_id();
-    assert_eq!(
-        h.nodes[leader]
-            .change_membership(h.genesis.clone(), vec![learner.clone()])
-            .await
-            .unwrap()["accepted"],
-        true
-    );
+    h.change(&h.genesis, std::slice::from_ref(&learner)).await;
     h.nodes.push(h.open(3));
     h.start(3);
     wait_for(|| h.nodes[3].inner.lock().unwrap().state.head(&head.slot) == Some(head.clone()))
         .await;
     wait_for(|| {
-        let inner = h.nodes[leader].inner.lock().unwrap();
-        inner.engine.matched_index(&NodeId(learner.clone())) >= inner.engine.commit_index()
+        h.nodes.iter().any(|node| {
+            let inner = node.inner.lock().unwrap();
+            inner.engine.role() == Role::Leader
+                && inner.engine.matched_index(&NodeId(learner.clone()))
+                    >= inner.engine.commit_index()
+        })
     })
     .await;
     assert_eq!(h.nodes[3].status()["role"], "follower");
+    let leader = h.leader().await;
     let voters: Vec<_> = h
         .identities
         .iter()
@@ -159,11 +199,7 @@ async fn learner_catches_up_then_joint_change_removes_leader_without_losing_data
         .filter(|(i, _)| *i != leader)
         .map(|(_, id)| id.node_id())
         .collect();
-    let reply = h.nodes[leader]
-        .change_membership(voters.clone(), vec![])
-        .await
-        .unwrap();
-    assert_eq!(reply["accepted"], true, "{reply}");
+    h.change(&voters, &[]).await;
     let desired = membership::configuration(&voters, &[]).unwrap();
     wait_for(|| {
         h.nodes
@@ -178,7 +214,7 @@ async fn learner_catches_up_then_joint_change_removes_leader_without_losing_data
     let next = h
         .network
         .fixture(b"checkpoint after replacement", 2, Some(head.hash()));
-    assert_eq!(h.put(new_leader, &next).await, next.ack("put"));
+    assert_eq!(h.put_acked(&next).await, next.ack("put"));
     wait_for(|| h.nodes[3].inner.lock().unwrap().state.head(&next.slot) == Some(next.clone()))
         .await;
     h.nodes[3].stop();

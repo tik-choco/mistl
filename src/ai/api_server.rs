@@ -74,6 +74,9 @@
 //! echoing it. No wildcard: any page in the user's browser could otherwise
 //! spend their providers.
 //!
+//! `companion.allowed_origins` adds origins for `/companion/` only. They gain
+//! nothing here.
+//!
 //! Audio endpoints resolve ai.tts/ai.stt directly. HTTP references call their
 //! endpoint; Room references use the room's advertised voice service.
 //!
@@ -1159,7 +1162,12 @@ async fn begin_request(
             }
         };
 
-    let allowed_origins = origins.map(|f| f()).unwrap_or_default();
+    let mut allowed_origins = origins.map(|f| f()).unwrap_or_default();
+    if head.companion()
+        && let Some(app) = app
+    {
+        allowed_origins.extend(app.config().companion.allowed_origins);
+    }
     let cors = match check_request_guards(&head, local_addr, &allowed_origins) {
         Ok(Some(origin)) => {
             format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n")
@@ -1251,8 +1259,9 @@ async fn companion_request(
             {
                 return Some(Err(Error::invalid()));
             }
+            let waits = poll.as_ref().is_some_and(|p| !p.wait.is_zero());
             let state = service.http_state(session, poll, app);
-            if poll.is_some_and(|(_, wait)| !wait.is_zero()) {
+            if waits {
                 let mut probe = [0];
                 tokio::select! {
                     biased;
@@ -6307,7 +6316,11 @@ mod tests {
     async fn companion_routing_authenticates_and_keeps_origin_and_body_guards() {
         let f = crate::companion::tests::Fixture::new().await;
         let origin = "https://proxy.example.test";
+        let ai_origin = "https://ai.example.test";
         let app = &f.app;
+        let mut config = app.config();
+        config.companion.allowed_origins = vec![origin.into()];
+        app.set_config(config);
         let send = |request: String| async move {
             let (mut client, mut server) = tokio::io::duplex(32 * 1024);
             let (handled, raw) = tokio::join!(
@@ -6315,7 +6328,7 @@ mod tests {
                     begin_request(
                         &mut server,
                         &"127.0.0.1:6478".parse().unwrap(),
-                        Some(Arc::new(move || vec![origin.into()])),
+                        Some(Arc::new(move || vec![ai_origin.into()])),
                         Some(app),
                     )
                     .await
@@ -6381,6 +6394,18 @@ mod tests {
                 .to_ascii_lowercase()
                 .contains("access-control-allow-origin")
         );
+        let ai_header = format!("Origin: {ai_origin}\r\n");
+        let (head, _) = send(request(get, &ai_header, &auth, "", "")).await;
+        assert_eq!(status_code(&head), 200);
+        // An origin for companions does not open the AI API.
+        for method in ["GET", "OPTIONS"] {
+            let (head, _) = send(format!(
+                "{method} /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\n{cors_origin}\r\n"
+            ))
+            .await;
+            assert_eq!(status_code(&head), 403);
+            assert!(!head.to_ascii_lowercase().contains("access-control"));
+        }
         let (head, _) = send(request(
             get,
             "Origin: http://localhost:6478\r\n",

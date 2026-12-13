@@ -89,6 +89,11 @@ test-peer-gone *args:
 test-companion-e2e *args:
     node scripts/test-companion-e2e.mjs {{args}}
 
+# The same through TC Space's real-space page in two browser profiles, with VM
+# stop, crash and return: --tc-space DIR (built) --base-url URL --model MODEL
+test-companion-tcspace *args:
+    node scripts/test-companion-tcspace.mjs {{args}}
+
 # Offline check of the connection evaluation report logic (no daemon, no network)
 test-connect-eval-report:
     node scripts/test-connect-eval-report.mjs

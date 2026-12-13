@@ -51,6 +51,29 @@ pub struct Config {
     pub agentnet: AgentNetConfig,
     #[serde(default)]
     pub board: BoardConfig,
+    #[serde(default)]
+    pub companion: CompanionConfig,
+}
+
+/// Companion API, served on the AI API's listener.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CompanionConfig {
+    /// Web origins whose pages may call `/companion/` and not the AI API.
+    /// Origins of `ai.api_allowed_origins` may call both.
+    pub allowed_origins: Vec<String>,
+}
+
+impl CompanionConfig {
+    fn validate(&self) -> Result<()> {
+        for origin in &self.allowed_origins {
+            anyhow::ensure!(
+                normalize_origin(origin).is_some(),
+                "companion.allowed_origins: {origin:?} is not an origin; use http(s)://host[:port] (no path, no wildcard)"
+            );
+        }
+        Ok(())
+    }
 }
 
 /// Agent bulletin board.
@@ -1903,6 +1926,7 @@ pub fn set_by_path(config: &Config, path: &str, value: serde_json::Value) -> Res
     updated.escrow.validate()?;
     updated.web.validate()?;
     updated.agentnet.validate()?;
+    updated.companion.validate()?;
     Ok(updated)
 }
 
@@ -1943,7 +1967,7 @@ pub fn applies_when(path: &str) -> &'static str {
         // is nothing left for the user to do at all.
         "network.membership_allowlist" | "ai.trusted_providers" => "applied immediately",
         // The API server reads it on every request.
-        "ai.api_allowed_origins" => "applied immediately",
+        "ai.api_allowed_origins" | "companion.allowed_origins" => "applied immediately",
         "ai.providers"
         | "ai.default_ref"
         | "ai.default_reasoning_effort"
@@ -4182,6 +4206,19 @@ mod tests {
             applies_when("ai.api_allowed_origins"),
             "applied immediately"
         );
+
+        let updated = set_by_path(
+            &config,
+            "companion.allowed_origins",
+            json!(["http://a.test"]),
+        )
+        .unwrap();
+        assert_eq!(updated.companion.allowed_origins, ["http://a.test"]);
+        assert_eq!(
+            updated.ai.api_allowed_origins,
+            config.ai.api_allowed_origins
+        );
+        assert!(set_by_path(&config, "companion.allowed_origins", json!(["*"])).is_err());
 
         let mut ai = AiConfig {
             api_allowed_origins: vec!["*".into(), "https://example.com".into()],

@@ -114,6 +114,9 @@ enabled = true                               # host static sites (gateway + room
 listen = "127.0.0.1:6490"                    # loopback only; keep the port stable (part of each site's origin)
 max_site_bytes = 2147483648                  # largest site published or installed here
 
+[companion]
+allowed_origins = []                         # web apps allowed to call the Companion API only, e.g. ["http://localhost:4173"]
+
 [agentnet]
 enabled = false                              # start agentnet with the daemon
 global = true                                # join mistl-agentnet-global-v1 when enabled

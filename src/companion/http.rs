@@ -10,6 +10,7 @@ use super::*;
 pub(crate) const PREFIX: &str = "/companion/v1/";
 pub(crate) const BODY_LIMIT: usize = 16 * 1024;
 const MAX_CHARS: usize = 4000;
+const LINK_CHECK: Duration = Duration::from_secs(1);
 
 pub(crate) struct Error {
     pub status: StatusCode,
@@ -81,6 +82,7 @@ impl From<anyhow::Error> for Error {
 
 type Reply = Result<Value, Error>;
 
+#[derive(Clone)]
 pub(crate) struct Session {
     companion: String,
     device: String,
@@ -107,6 +109,13 @@ enum ControlAction {
         force: bool,
     },
     Release {},
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Move {
+    version: u64,
+    spot: Spot,
 }
 
 #[derive(Deserialize)]
@@ -141,6 +150,7 @@ struct Conversation {
 
 enum Operation {
     Control(ControlAction),
+    Move(Move),
     Prepare(Prepare),
     Confirm(Confirm),
     Cancel(ById),
@@ -152,6 +162,7 @@ impl Operation {
     fn version(&self) -> Option<u64> {
         match self {
             Self::Control(_) => None,
+            Self::Move(body) => Some(body.version),
             Self::Prepare(body) => Some(body.version),
             Self::Confirm(body) => Some(body.version),
             Self::Cancel(body) | Self::Open(body) => Some(body.version),
@@ -164,8 +175,15 @@ fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
     serde_json::from_slice(bytes).map_err(|_| Error::invalid())
 }
 
+/// Waits for a version other than `after`, or for a link other than `live` if given.
+pub(crate) struct Poll {
+    pub after: u64,
+    pub wait: Duration,
+    pub live: Option<bool>,
+}
+
 pub(crate) enum Request<'a> {
-    State(Option<(u64, Duration)>),
+    State(Option<Poll>),
     Post(&'a str),
 }
 
@@ -178,20 +196,30 @@ impl<'a> Request<'a> {
         if method == "GET" && route == "state" {
             let mut after = None;
             let mut wait = None;
+            let mut live = None;
             for (key, value) in url::form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
-                let value = value.parse::<u64>().map_err(|_| Error::invalid())?;
-                match key.as_ref() {
-                    "after" if after.is_none() => after = Some(value),
-                    "wait" if wait.is_none() => wait = Some(Duration::from_secs(value.min(25))),
+                let number = || value.parse::<u64>().map_err(|_| Error::invalid());
+                match (key.as_ref(), value.as_ref()) {
+                    ("after", _) if after.is_none() => after = Some(number()?),
+                    ("wait", _) if wait.is_none() => {
+                        wait = Some(Duration::from_secs(number()?.min(25)));
+                    }
+                    ("link", "live") if live.is_none() => live = Some(true),
+                    ("link", "request_only") if live.is_none() => live = Some(false),
                     _ => return Err(Error::invalid()),
                 }
             }
-            return Ok(Self::State(after.zip(wait)));
+            return Ok(Self::State(after.zip(wait).map(|(after, wait)| Poll {
+                after,
+                wait,
+                live,
+            })));
         }
         if method == "POST"
             && matches!(
                 route,
                 "control"
+                    | "spot"
                     | "errand"
                     | "errand/confirm"
                     | "errand/cancel"
@@ -252,6 +280,7 @@ impl Service {
     ) -> Reply {
         let operation = match route {
             "control" => Operation::Control(decode(bytes)?),
+            "spot" => Operation::Move(decode(bytes)?),
             "errand" => Operation::Prepare(decode(bytes)?),
             "errand/confirm" => Operation::Confirm(decode(bytes)?),
             "errand/cancel" => Operation::Cancel(decode(bytes)?),
@@ -265,16 +294,26 @@ impl Service {
     pub(crate) async fn http_state(
         self: &Arc<Self>,
         session: Session,
-        poll: Option<(u64, Duration)>,
+        poll: Option<Poll>,
         app: &AppState,
+    ) -> Reply {
+        let link = || vm::companion_link(&self.dir, &session.vm_id, app.network.permitted());
+        self.state_with_link(&session, poll, link).await
+    }
+
+    pub(super) async fn state_with_link<F: Future<Output = CompanionLink>>(
+        self: &Arc<Self>,
+        session: &Session,
+        poll: Option<Poll>,
+        link: impl Fn() -> F,
     ) -> Reply {
         let mut changes = self.changed.subscribe();
         let mut board_changes = self.board.changes();
-        let end = Instant::now() + poll.map_or(Duration::ZERO, |(_, wait)| wait);
-        let session = Arc::new(session);
+        let end = Instant::now() + poll.as_ref().map_or(Duration::ZERO, |p| p.wait);
+        let mut first = None;
         loop {
-            let guest =
-                vm::companion_link(&self.dir, &session.vm_id, app.network.permitted()).await;
+            let guest = link().await;
+            let first = *first.get_or_insert(guest);
             let caller = session.clone();
             let (state, version, next_timeout) = self
                 .with(move |s, saved, board| {
@@ -296,12 +335,25 @@ impl Service {
                     Ok::<_, Error>((c.view(device, now, &guest), c.version, turn_timeout))
                 })
                 .await??;
-            if poll.is_none_or(|(after, _)| version != after) || Instant::now() >= end {
+            let unchanged = poll.as_ref().is_some_and(|p| {
+                p.after == version
+                    && guest == first
+                    && p.live
+                        .is_none_or(|live| live == (guest == CompanionLink::Live))
+            });
+            if !unchanged || Instant::now() >= end {
                 return Ok(state);
             }
+            // The link is computed, so nothing announces its changes.
+            let link_change = async {
+                while link().await == guest {
+                    sleep(LINK_CHECK).await;
+                }
+            };
             tokio::select! {
                 _ = changes.changed() => {}
                 _ = board_changes.changed() => {}
+                _ = link_change => {}
                 _ = sleep_until(next_timeout.map_or(end, |timeout| timeout.min(end))) => {}
             }
         }
@@ -331,6 +383,7 @@ impl Service {
             let yours = held == Some(device.id.as_str());
 
             let repeat = match &operation {
+                Operation::Move(body) => current.spot == body.spot,
                 Operation::Confirm(body) => current.errand.as_ref().is_some_and(|e| {
                     e.id == body.id && e.preview.digest == body.digest && e.confirmed_ms.is_some()
                 }),
@@ -382,6 +435,7 @@ impl Service {
                     }
                     next.control = None;
                 }
+                Operation::Move(body) => next.spot = body.spot,
                 Operation::Prepare(body) => {
                     let memo = trimmed(&body.memo)?;
                     if board.was_shared(&next.vm.board) {

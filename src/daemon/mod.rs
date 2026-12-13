@@ -627,7 +627,8 @@ fn remote_config_denied(path: &str) -> bool {
     // Whole sections: update source/cadence, dashboard bind address, the
     // scheduler (its jobs are shell commands), and AgentNet (joining rooms,
     // which peers may run agent tasks here, and where webhooks may post), and
-    // the board (which provider receives post text).
+    // the board (which provider receives post text), and companions (which
+    // pages may call their API).
     const DENIED_SECTIONS: &[&str] = &[
         "update.",
         "ui.",
@@ -636,6 +637,7 @@ fn remote_config_denied(path: &str) -> bool {
         "web.",
         "agentnet.",
         "board.",
+        "companion.",
     ];
     // Catch-all for future path / listen-address fields.
     let field = path.rsplit('.').next().unwrap_or(path);
@@ -1228,6 +1230,7 @@ mod tests {
             "ai.providers",
             "ai.upstream_url",
             "ai.api_allowed_origins",
+            "companion.allowed_origins",
             "stream.rtsp_url",
             "foo.some_dir",
             "foo.bind_listen",

@@ -205,6 +205,14 @@ fn version(value: &Value) -> u64 {
     value["version"].as_u64().unwrap()
 }
 
+fn poll_after(shown: &Value, live: Option<bool>) -> http::Poll {
+    http::Poll {
+        after: version(shown),
+        wait: Duration::from_secs(25),
+        live,
+    }
+}
+
 fn confirmation(draft: &Value) -> Value {
     json!({
         "version":draft["version"], "id":draft["errand"]["id"],
@@ -628,7 +636,7 @@ async fn state_long_poll_wakes_for_board_and_control_changes() {
     let task = f.last_task().await;
     let agent = f.service.board.agent_for_test(VM_AGENT).await;
     let caller = f.service.authenticate(&f.phone).await.ok().unwrap();
-    let poll = Some((version(&initial), Duration::from_secs(25)));
+    let poll = Some(poll_after(&initial, None));
     let (observed, ()) = tokio::time::timeout(Duration::from_secs(5), async {
         tokio::join!(f.service.http_state(caller, poll, &f.app), async {
             while f.service.changed.receiver_count() == 0 {
@@ -643,7 +651,7 @@ async fn state_long_poll_wakes_for_board_and_control_changes() {
     assert_eq!(observed["errand"]["state"], "working");
 
     let session = f.service.authenticate(&f.phone).await.ok().unwrap();
-    let poll = Some((version(&observed), Duration::from_secs(25)));
+    let poll = Some(poll_after(&observed, None));
     let (observed, forced) = tokio::time::timeout(Duration::from_secs(5), async {
         tokio::join!(
             f.service.http_state(session, poll, &f.app),
@@ -653,6 +661,133 @@ async fn state_long_poll_wakes_for_board_and_control_changes() {
     .await
     .unwrap();
     assert_eq!(observed.ok().unwrap()["version"], forced["version"]);
+}
+
+#[tokio::test]
+async fn both_devices_share_one_of_two_spots_that_stays_on_this_host() {
+    let f = Fixture::new().await;
+    assert_eq!(f.state(&f.phone).await["spot"], "seat");
+    let refused = f
+        .post(&f.desk, "spot", json!({"version":1,"spot":"lamp"}))
+        .await;
+    assert_eq!(refused["error"]["code"], "control_required");
+    let taken = f.take().await;
+    for body in [
+        json!({"version":taken,"spot":"door"}),
+        json!({"version":taken,"spot":{"x":1,"z":2}}),
+        json!({"version":taken,"spot":"lamp","x":1}),
+    ] {
+        let refused = f.post(&f.desk, "spot", body).await;
+        assert_eq!(refused["error"]["code"], "invalid_request");
+    }
+    let stale = f
+        .post(&f.desk, "spot", json!({"version":taken - 1,"spot":"lamp"}))
+        .await;
+    assert_eq!(stale["error"]["code"], "version_conflict");
+    assert_eq!(stale["state"]["spot"], "seat");
+
+    // The other screen only waits.
+    let caller = f.service.authenticate(&f.phone).await.ok().unwrap();
+    let shown = Some(poll_after(&f.state(&f.phone).await, None));
+    let go = json!({"version":taken,"spot":"lamp"});
+    let (seen, moved) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(
+            f.service.http_state(caller, shown, &f.app),
+            f.post(&f.desk, "spot", go.clone())
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(version(&moved), taken + 1);
+    assert_eq!(seen.ok().unwrap()["spot"], "lamp");
+    // A repeated request changes nothing.
+    assert_eq!(f.post(&f.desk, "spot", go).await["version"], taken + 1);
+    let refused = f
+        .post(&f.phone, "spot", json!({"version":taken + 1,"spot":"seat"}))
+        .await;
+    assert_eq!(refused["error"]["code"], "control_required");
+    assert_eq!(f.read_from(&f.reopen(), &f.phone).await["spot"], "lamp");
+
+    // Neither the Board nor the message for the VM mentions it.
+    assert_eq!(f.board_len().await, 0);
+    f.confirmed().await;
+    let task = f.last_task().await;
+    let posted = f
+        .service
+        .board
+        .with(move |board| board.read(None, &task).unwrap())
+        .await
+        .unwrap();
+    assert!(!json!(posted).to_string().contains("lamp"));
+    f.say(TURN, "Hello!").await;
+    let turn = f.service.talk_next(VM).await.unwrap().unwrap();
+    assert_eq!(
+        turn,
+        json!({"id":TURN,"text":"Hello!","session":format!("companion-{}", f.id)})
+    );
+    assert_eq!(f.state(&f.desk).await["spot"], "lamp");
+}
+
+#[tokio::test]
+async fn a_companion_saved_before_spots_is_at_its_seat() {
+    let f = Fixture::new().await;
+    f.take().await;
+    let path = f.dir.join(FILE);
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let companion = saved["companions"][&f.id].as_object_mut().unwrap();
+    assert!(companion.remove("spot").is_some());
+    std::fs::write(&path, saved.to_string()).unwrap();
+    assert_eq!(f.read_from(&f.reopen(), &f.desk).await["spot"], "seat");
+}
+
+#[tokio::test]
+async fn state_long_poll_reports_link_changes_at_the_same_version() {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let fixture = Fixture::new().await;
+    let f = &fixture;
+    let initial = f.state(&f.desk).await;
+    let caller = f.service.authenticate(&f.desk).await.ok().unwrap();
+    let up = AtomicBool::new(true);
+    let link = || async {
+        if up.load(Relaxed) {
+            CompanionLink::Live
+        } else {
+            CompanionLink::RequestOnly("The VM is stopped")
+        }
+    };
+    let wait = |live| {
+        let request = f
+            .service
+            .state_with_link(&caller, Some(poll_after(&initial, live)), link);
+        async {
+            let state = tokio::time::timeout(Duration::from_secs(5), request)
+                .await
+                .expect("woken before the poll ends")
+                .ok()
+                .unwrap();
+            assert_eq!(state["version"], initial["version"]);
+            state["link"].clone()
+        }
+    };
+    let up = &up;
+    let change = |live| async move {
+        while f.service.changed.receiver_count() == 0 {
+            tokio::task::yield_now().await;
+        }
+        up.store(live, Relaxed);
+    };
+    let (stopped, ()) = tokio::join!(wait(Some(true)), change(false));
+    assert_eq!(
+        stopped,
+        json!({"mode":"request_only","reason":"The VM is stopped"})
+    );
+    let (ready, ()) = tokio::join!(wait(Some(false)), change(true));
+    assert_eq!(ready["mode"], "live");
+    // Without `link`, only a change during the request is noticed.
+    let (stopped, ()) = tokio::join!(wait(None), change(false));
+    assert_eq!(stopped["mode"], "request_only");
+    // The VM stopped between two requests: nothing changes while waiting.
+    assert_eq!(wait(Some(true)).await["mode"], "request_only");
 }
 
 #[tokio::test]

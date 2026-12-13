@@ -17,15 +17,16 @@ mistl companion pair ID --device phone
 mistl companion ls                          # state, devices, live or request only
 mistl companion unpair ID --device phone    # its token stops working
 mistl companion rm ID                       # tasks already on the Board stay there
-mistl config set ai.api_allowed_origins '["https://app.example"]'
+mistl config set companion.allowed_origins '["https://app.example"]'
 ```
 
 - A VM serves one companion. `CHANNEL` must never have been
   [shared](board.md#shared-channels), and cannot be shared while the companion exists.
 - The API is part of the local AI API (`ai.api_listen`, by default
-  `http://127.0.0.1:6478`), which a template VM starts. The browser app's origin must be
-  listed in `ai.api_allowed_origins`. Listing it also lets its pages use the AI API, so
-  consider `mistl authz api require-token on`.
+  `http://127.0.0.1:6478`), which a template VM starts. List the browser app's
+  origin in `companion.allowed_origins`. Its pages can then call this API and nothing else.
+  Origins in `ai.api_allowed_origins`, by default those of the project's public web apps,
+  can call it as well, but do not add one there for a companion: that opens the AI API.
 - A phone cannot reach this machine's loopback address by itself. For an Android phone on a
   USB cable, add port 6478 to the port forwarding of `chrome://inspect`, and the phone uses
   `http://localhost:6478` too. Otherwise the page needs HTTPS: let a reverse proxy on this
@@ -42,8 +43,9 @@ says which companion and device it is. Bodies are JSON, at most 16 KiB.
 
 | Request | Body | |
 | --- | --- | --- |
-| `GET /state?after=VERSION&wait=SECONDS` | | The state. With both parameters, waits up to 25 seconds until the version differs from `after` |
+| `GET /state?after=VERSION&wait=SECONDS&link=MODE` | | The state. With `after` and `wait`, waits up to 25 seconds until the version differs from `after` or the link changes. `link` is the `link.mode` you show. With it, a change between two requests is reported at once too |
 | `POST /control` | `{"action":"take","force":false}` or `{"action":"release"}` | Take, renew or give up control |
+| `POST /spot` | `{"version":N,"spot":"lamp"}` | Send the companion to one of its two places |
 | `POST /errand` | `{"version":N,"memo":"…"}` | Prepare an errand. Nothing is sent yet |
 | `POST /errand/confirm` | `{"version":N,"id":"…","digest":"…"}` | Hand over the prepared errand, after the user agreed |
 | `POST /errand/cancel` | `{"version":N,"id":"…"}` | Discard an errand that is not confirmed |
@@ -59,6 +61,7 @@ Every success returns the whole state, so there is one thing to render:
   "companion": {"id": "5f0c…", "name": "Mochi"},
   "you": {"id": "a91e…", "name": "desk"},
   "control": {"holder": {"id": "a91e…", "name": "desk"}, "yours": true, "until_ms": 1797135030000},
+  "spot": "seat",
   "link": {"mode": "live", "reason": ""},
   "errand": {
     "id": "77ab…", "state": "done", "memo": "…",
@@ -82,8 +85,9 @@ messages, oldest first.
 ### Version and control
 
 `version` goes up with every change below `companion`, except that renewing control or
-letting it run out, and changes to `link`, do not count. Replace what you show whenever the
-version is higher than yours. Ignore a lower one, which is an answer that was overtaken.
+letting it run out, and changes to `link`, do not count. Replace what you show unless the
+version is lower than yours, which is an answer that was overtaken. An answer with the same
+version can still have a new `link` or `control`.
 
 One device controls the companion at a time. `take` gives control for 60 seconds, every
 accepted change renews it, and `take` again renews it too. While another device has it,
@@ -91,8 +95,26 @@ accepted change renews it, and `take` again renews it too. While another device 
 `"force": true`. Reading needs no control.
 
 A change is accepted only from the device in control and only with the current `version`.
-It is safe to repeat a request after a lost response: confirming, opening and saying the
-same `id` again changes nothing and returns the state, whatever the version.
+It is safe to repeat a request after a lost response: confirming, opening, saying the
+same `id` again, or choosing the `spot` it already has, changes nothing and returns the
+state, whatever the version.
+
+### Spot
+
+`spot` is where the companion is or is heading: `seat`, its usual seat, or `lamp`, beside
+the lamp. These are the only values, anything else is `invalid_request`, and a new
+companion starts at `seat`. Only the name is shared. Where that place is in the room, the
+way there and a stop on the way are up to each screen.
+
+- The user picks a place: take control, then `POST /spot`. Move the character when the
+  answer arrives, not before. If it is refused, show the returned `state`.
+- A state with another `spot` arrives: walk there. On the first state after opening, put
+  the character there at once.
+- Never send `spot` because of a state you received, or because your own saved place
+  differs. Once connected, `spot` replaces that saved place.
+
+A daemon from before this field leaves `spot` out, and refuses `link` in `GET /state`. Keep
+the place per browser then.
 
 ### Errand and envelope
 
@@ -113,6 +135,11 @@ one. An errand has at most one envelope, with the same ID, and the first `open` 
 `link.mode` is `live` while the VM is connected and its OpenClaw is ready. Otherwise it is
 `request_only`: an errand can still be handed over and waits on the Board, but nobody is
 answering, and `conversation` is refused. Show that as "request only" with `link.reason`.
+
+Keep one `GET /state` waiting while the app is visible, with `link` set to the mode shown.
+It returns within about a second when the VM stops, crashes or is ready again. A VM that
+hangs without exiting is noticed after about a minute. If the request itself fails, this
+daemon cannot be reached: show neither mode as current, and try again.
 
 mistl never makes up an answer. Anything in `envelope` or `reply` came from the VM. An app
 that has its own simulation for trying things out must label it and must not mix it with
@@ -144,8 +171,9 @@ browser reports as a network error.
 | --- | --- | --- | --- | --- |
 | Confirmed memo and its result | yes | yes | yes | yes |
 | Conversation | never | in the companion's own Gateway session | yes | yes |
+| `spot` | never | never | yes | yes |
 | Device tokens | never | never | hash only | its own |
-| Rooms, people, placement, images, voice | never | never | never | keep it there |
+| Rooms, people, coordinates, images, voice | never | never | never | keep it there |
 
 The API has no fields for the last row and refuses unknown ones. The app must not copy such
 data into a memo or message by itself.
@@ -160,17 +188,19 @@ it can only answer in text.
 
 | This daemon | App, for example TC Space |
 | --- | --- |
-| Identity, control, version, errand, envelope, conversation | Address and device token, and which of its characters stands for `companion.id` |
-| Board task, Gateway session, VM | Placement, animation, camera, voice, the room |
+| Identity, control, version, `spot`, errand, envelope, conversation | Address and device token, and which of its characters stands for `companion.id` |
+| Board task, Gateway session, VM | Coordinates, animation, camera, voice, the room |
 | Says whether the VM is live | Shows "request only", the preview and the question before `confirm` |
 
-The app maps the state to what it shows, for example a resident that leaves its seat while
-`errand.state` is `waiting` or `working` and is back with a letter while `envelope.opened`
-is `false`. It keeps no second copy of the state, so a reload or a second screen shows the
-same thing. Positions in the room are the app's own and differ between screens.
+The app maps the state to what it shows, for example a resident that looks busy while
+`errand.state` is `waiting` or `working` and holds a letter while `envelope.opened` is
+`false`. It keeps no second copy of the state, so a reload or a second screen shows the
+same thing.
 
 [`scripts/test-companion-e2e.mjs`](../scripts/test-companion-e2e.mjs) is a complete client
 and checks the whole flow with a real VM (`just test-companion-e2e --base-url URL --model MODEL`).
+`just test-companion-tcspace --tc-space DIR --base-url URL --model MODEL` does it through TC
+Space's page in two browser profiles, and stops and crashes the VM while the pages only wait.
 
 ### Measured on 2026-12-13
 
