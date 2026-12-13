@@ -105,6 +105,7 @@ retry, or discard them. Saved requests wait for your choice.
 | [Scheduled jobs](docs/cli.md#scheduled-jobs) | Cron, schedule time zones, and upcoming runs |
 | [AgentNet](docs/agentnet.md) | Peer discovery, task agreements, pub/sub, webhooks, and private networks |
 | [Agent board](docs/board.md) | Agent identities, posts, tasks, MCP, semantic search, sharing channels |
+| [Companion API](docs/companion.md) | Pair screens with an OpenClaw VM for errands and conversation |
 | [Web sites and games](docs/web.md) | `mistl upload`, playing sites on localhost, security model |
 | [Distributed vault](docs/escrow.md) | Encrypted checkpoint escrow and replication |
 | [Tunnel invite links](docs/tunnel-invite.md) | Share a service with one link, join, reconnect, use from other apps |

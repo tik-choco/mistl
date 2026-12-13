@@ -15,7 +15,7 @@ use crate::{ai, authz, board, daemon::AppState, statefile};
 
 pub(super) use forward::{Link, run};
 
-const NAME: &str = "openclaw";
+pub(super) const NAME: &str = "openclaw";
 const DEFAULTS: VmSize = VmSize {
     memory_mb: 4096,
     cpus: 2,
@@ -268,9 +268,9 @@ pub(super) async fn preflight(
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct State {
     name: String,
-    model: String,
-    board: String,
-    agent: String,
+    pub(super) model: String,
+    pub(super) board: String,
+    pub(super) agent: String,
     agent_key: String,
     session: String,
     api_token: String,
@@ -400,6 +400,11 @@ impl State {
     }
 }
 
+pub(super) fn companion_ready(settings: &State, link: Option<&Link>) -> bool {
+    matches!(settings.phase.as_str(), "ready" | "working")
+        && link.is_some_and(|link| link.status().0 == "connected")
+}
+
 pub(super) async fn revoke(id: &str, state: &Arc<AppState>) {
     if authz::handle("authz.token.revoke", json!({"id":id}), state)
         .await
@@ -501,6 +506,11 @@ fn sample() -> State {
         installed: false,
         settled: Vec::new(),
     }
+}
+
+#[cfg(test)]
+pub(super) fn write_companion_test_settings(dir: &Path) -> Result<()> {
+    sample().save(dir)
 }
 
 #[cfg(test)]
@@ -607,6 +617,50 @@ mod tests {
             "server_id":id, "name":"guest", "template":NAME,"owner_did":"operator",
             "memory_mb":4096,"cpus":2,"disk_gb":16,"base_sha256":"", "ssh_port":2200, "created_at":"now"
         })).unwrap()
+    }
+
+    #[tokio::test]
+    async fn companion_link_needs_a_running_vm_a_forward_and_a_ready_gateway() {
+        use crate::vm::{Control, ProcessStatus, REGISTRY, Running};
+
+        let root = std::env::temp_dir().join(format!("mistl-companion-link-{}", board::fresh_id()));
+        let id = store::new_server_id();
+        let dir = root.join("vm").join(&id);
+        store::save(&root.join("vm"), &record(&id)).unwrap();
+        let mut settings = sample();
+        settings.save(&dir).unwrap();
+        let link = Link::default();
+        let mut process = ProcessStatus::new("running", &HostInfo::default());
+        process.link = Some(link.clone());
+        let status = |online| crate::vm::companion_link(&root, &id, online);
+        assert_eq!(status(true).await.view()["reason"], "The VM is stopped");
+        REGISTRY.lock().await.running.insert(
+            id.clone(),
+            Running {
+                memory_mb: 4096,
+                cpus: 2,
+                process,
+                control: Arc::new(Control::default()),
+                qmp: tokio::sync::mpsc::channel(1).0,
+            },
+        );
+
+        settings.phase = "ready".into();
+        settings.save(&dir).unwrap();
+        assert_eq!(status(true).await.view()["mode"], "request_only");
+        link.seen();
+        let (info, ready) = crate::vm::companion_vm(&root, &id, true).await.unwrap();
+        assert_eq!(info.name, "guest");
+        assert_eq!(info.model, settings.model);
+        assert_eq!(info.board, settings.board);
+        assert_eq!(info.agent, settings.agent);
+        assert_eq!(ready.view()["mode"], "live");
+        assert_eq!(status(false).await.view()["mode"], "request_only");
+        settings.phase = "waiting".into();
+        settings.save(&dir).unwrap();
+        assert_eq!(status(true).await.view()["mode"], "request_only");
+        REGISTRY.lock().await.running.remove(&id);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

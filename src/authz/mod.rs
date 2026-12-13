@@ -27,6 +27,7 @@ pub use policy::{
     ServicePolicy,
 };
 use tokens::TokenBook;
+pub(crate) use tokens::bearer;
 pub use tokens::{ApiToken, Scope};
 use usage::UsageBook;
 

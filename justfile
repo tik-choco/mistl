@@ -84,6 +84,11 @@ test-connect-eval *args:
 test-peer-gone *args:
     node scripts/test-connect-eval.mjs --scenario peer-gone {{args}}
 
+# Live companion flow with a real OpenClaw VM in an isolated daemon. Needs QEMU,
+# network access and a model: --base-url URL --model MODEL [--accel kvm|tcg]
+test-companion-e2e *args:
+    node scripts/test-companion-e2e.mjs {{args}}
+
 # Offline check of the connection evaluation report logic (no daemon, no network)
 test-connect-eval-report:
     node scripts/test-connect-eval-report.mjs

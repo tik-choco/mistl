@@ -462,6 +462,106 @@ fn server_id(args: &Value) -> Result<&str> {
     Ok(id)
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct CompanionVm {
+    pub name: String,
+    pub model: String,
+    pub board: String,
+    pub agent: String,
+}
+
+pub(crate) fn companion_vm_exists(data_dir: &Path, id: &str) -> bool {
+    store::valid_server_id(id) && data_dir.join("vm").join(id).join("vm.json").is_file()
+}
+
+pub(crate) enum CompanionLink {
+    Live,
+    RequestOnly(&'static str),
+}
+
+impl CompanionLink {
+    pub(crate) fn view(&self) -> Value {
+        match self {
+            Self::Live => json!({"mode":"live", "reason":""}),
+            Self::RequestOnly(reason) => json!({"mode":"request_only", "reason":reason}),
+        }
+    }
+}
+
+pub(crate) async fn companion_vm(
+    data_dir: &Path,
+    id: &str,
+    online: bool,
+) -> Result<(CompanionVm, CompanionLink)> {
+    use CompanionLink::{Live, RequestOnly};
+    let root = data_dir.join("vm");
+    let record = store::load(&root, id)?;
+    ensure!(
+        record.template.as_deref() == Some(template::NAME),
+        "companion needs an OpenClaw template VM"
+    );
+    let settings = template::State::load(&store::vm_dir(&root, id))?;
+    let link = if online {
+        let registry = REGISTRY.lock().await;
+        match registry.running.get(id).map(|vm| &vm.process) {
+            Some(process) if process.state == "running" => {
+                if template::companion_ready(&settings, process.link.as_ref()) {
+                    Live
+                } else {
+                    RequestOnly("Waiting for the VM connection and OpenClaw")
+                }
+            }
+            _ => RequestOnly("The VM is stopped"),
+        }
+    } else {
+        RequestOnly("External connections are off")
+    };
+    Ok((
+        CompanionVm {
+            name: record.name,
+            model: settings.model,
+            board: settings.board,
+            agent: settings.agent,
+        },
+        link,
+    ))
+}
+
+pub(crate) async fn companion_link(data_dir: &Path, id: &str, online: bool) -> CompanionLink {
+    use CompanionLink::RequestOnly;
+    match companion_vm(data_dir, id, online).await {
+        Ok((_, link)) => link,
+        Err(_) if !companion_vm_exists(data_dir, id) => RequestOnly("The VM was removed"),
+        Err(_) => RequestOnly("Cannot read the VM template state"),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn write_companion_test_vm(data_dir: &Path, id: &str, template: bool) -> Result<()> {
+    let root = data_dir.join("vm");
+    let record = VmRecord {
+        server_id: id.into(),
+        name: "openclaw-1".into(),
+        template: template.then(|| "openclaw".into()),
+        owner_did: "did:key:dummy".into(),
+        allowed_dids: vec![],
+        memory_mb: 4096,
+        cpus: 2,
+        disk_gb: 16,
+        base_sha256: "a".repeat(64),
+        base_url: String::new(),
+        ssh_port: 22200,
+        autostart: false,
+        ssh_authorized_keys: vec![],
+        created_at: "2026-01-01T00:00:00Z".into(),
+    };
+    store::save(&root, &record)?;
+    if template {
+        template::write_companion_test_settings(&store::vm_dir(&root, id))?;
+    }
+    Ok(())
+}
+
 fn usable_host(host: &HostInfo) -> Result<()> {
     ensure!(
         host.ready(),

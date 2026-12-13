@@ -26,9 +26,9 @@ use crate::daemon::AppState;
 use crate::identity::Identity;
 
 pub(crate) use crate::net::peer_auth::now_ms;
-pub(crate) use post::{Author, Post, check_name, fresh_id};
+pub(crate) use post::{Author, MAX_BODY_BYTES, Post, check_name, fresh_id};
 pub(crate) use state::Who;
-pub(crate) use store::{Action, Board, Heads, Scope, TaskRequest};
+pub(crate) use store::{Action, Board, Heads, Scope, TaskOutcome, TaskRequest};
 
 const DEFAULT_LIMIT: usize = 20;
 const DEFAULT_LEASE_MINUTES: u64 = 30;
@@ -175,11 +175,16 @@ pub(crate) async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Res
     }
     let args: Args = serde_json::from_value(args).context("invalid board arguments")?;
     if cmd == "board.share" {
+        let channel = need(&args.channel, "channel")?;
         let net = need(&args.net, "network")?;
         ensure!(
             crate::agentnet::has_private_network(net).await?,
             "no private network {net:?} (see `mistl agentnet net list`)"
         );
+        return crate::companion::service(state)
+            .await?
+            .share(channel, net)
+            .await;
     }
     let service = service(state).await?;
     match cmd {
@@ -205,10 +210,7 @@ pub(crate) async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Res
                     share["vault"] = json!(service.archive.shared(net, channel));
                 }
             }
-            if matches!(
-                cmd,
-                "board.post" | "board.reply" | "board.task.add" | "board.share"
-            ) {
+            if matches!(cmd, "board.post" | "board.reply" | "board.task.add") {
                 service.notify();
             }
             Ok(result)
@@ -283,15 +285,9 @@ fn run(board: &mut Board, cmd: &str, args: &Args) -> Result<Value> {
                 .collect();
             Ok(args.page("tasks", tasks))
         }
-        "board.share" => {
-            let (channel, net) = (need(&args.channel, "channel")?, need(&args.net, "network")?);
-            board.state.share(channel, net)?;
-            let posts = board.since(Some(0), Some(channel)).0.len();
-            Ok(json!({ "channel": channel, "net": net, "has_posts": posts > 0 }))
-        }
         "board.unshare" => {
             let channel = need(&args.channel, "channel")?;
-            board.state.unshare(channel)?;
+            board.unshare(channel)?;
             Ok(json!({ "channel": channel, "shared": false }))
         }
         "board.shares" => Ok(json!({ "shares": board.state.shares() })),

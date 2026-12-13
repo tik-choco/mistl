@@ -20,6 +20,7 @@ pub struct AppState {
     pub mcp_transport: tokio::sync::OnceCell<Arc<crate::mcp::secure::Service>>,
     pub(crate) ai_external: Mutex<crate::ai::external::Store>,
     pub(crate) ai_model_discovery: crate::ai::ModelDiscovery,
+    pub(crate) companion: tokio::sync::OnceCell<Arc<crate::companion::Service>>,
     pub network: crate::network::NetworkControl,
     /// Live configuration. Behind a lock so `config.set` can hot-reload it:
     /// services read it when they (re)start, so most changes apply on the
@@ -205,6 +206,7 @@ impl AppState {
             mcp_transport: tokio::sync::OnceCell::new(),
             ai_external: Mutex::new(crate::ai::external::Store::default()),
             ai_model_discovery: crate::ai::ModelDiscovery::default(),
+            companion: tokio::sync::OnceCell::new(),
             network: crate::network::NetworkControl::for_test(),
             config: std::sync::RwLock::new(Config::default()),
             started_at: Instant::now(),
@@ -250,6 +252,7 @@ async fn daemon_main(host_override: Option<String>) -> Result<()> {
         mcp_transport: tokio::sync::OnceCell::new(),
         ai_external: Mutex::new(crate::ai::external::Store::load(&config::data_dir()?)?),
         ai_model_discovery: crate::ai::ModelDiscovery::default(),
+        companion: tokio::sync::OnceCell::new(),
         network: crate::network::NetworkControl::load(&config::data_dir()?),
         config: std::sync::RwLock::new(config),
         started_at: Instant::now(),
@@ -266,7 +269,7 @@ async fn daemon_main(host_override: Option<String>) -> Result<()> {
     state.config().validate_network()?;
     state.config().network.apply();
 
-    let _ = NETWORK_STATE.set(state.clone());
+    let _ = RUNNING_STATE.set(state.clone());
     let server = ipc::serve(state.clone()).await?;
     info!(port = server.port(), "mistl daemon ready");
 
@@ -541,16 +544,17 @@ fn has_dashboard_url(status: &Value) -> bool {
     status.get("dashboard").is_some_and(|url| !url.is_null())
 }
 
-/// The running daemon's state, for services (the local AI API server) that
-/// have no `AppState` handle but must honour the network switch.
-static NETWORK_STATE: std::sync::OnceLock<Arc<AppState>> = std::sync::OnceLock::new();
+/// The running daemon's state, used by the local AI API listener.
+static RUNNING_STATE: std::sync::OnceLock<Arc<AppState>> = std::sync::OnceLock::new();
+
+pub(crate) fn running_state() -> Option<&'static Arc<AppState>> {
+    RUNNING_STATE.get()
+}
 
 /// True while external connections are OFF/switching. False when no daemon
 /// state is registered (unit tests), so nothing is gated there.
 pub fn external_connections_blocked() -> bool {
-    NETWORK_STATE
-        .get()
-        .is_some_and(|state| !state.network.permitted())
+    running_state().is_some_and(|state| !state.network.permitted())
 }
 
 /// Who is issuing a command. Remote dashboard sessions have restricted access
@@ -651,7 +655,7 @@ fn authorize(caller: Caller, cmd: &str, args: &Value) -> Result<()> {
             _ => bail!("AgentNet overview requires a local dashboard session or local IPC"),
         };
     }
-    if cmd.starts_with("board.") && caller != Caller::Ipc {
+    if (cmd.starts_with("board.") || cmd.starts_with("companion.")) && caller != Caller::Ipc {
         bail!("`{cmd}` is available only through the local mistl CLI");
     }
     if cmd.starts_with("mcp.") && caller == (Caller::Http { remote: true }) {
@@ -842,6 +846,7 @@ async fn dispatch_routed(
         && !cmd.starts_with("authz.")
         // Stored locally; the parts that need peers or a model check again.
         && !cmd.starts_with("board.")
+        && !cmd.starts_with("companion.")
         // Local VMs run offline; creating one may download its base image.
         && !(cmd.starts_with("vm.") && (cmd != "vm.create" || args["template"].is_object()))
         && !matches!(
@@ -1046,6 +1051,7 @@ async fn dispatch_routed(
             Some("escrow") => crate::escrow::handle(cmd, args, state).await,
             Some("authz") => crate::authz::handle(cmd, args, state).await,
             Some("board") => crate::board::handle(cmd, args, state).await,
+            Some("companion") => crate::companion::handle(cmd, args, state).await,
             Some("dm") => crate::dm::handle(cmd, args, state).await,
             Some("agentnet") => {
                 let mut args = args;
@@ -1343,6 +1349,28 @@ mod tests {
             .unwrap_err();
         assert!(error.to_string().contains("board arguments"), "{error:#}");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn companion_commands_are_ipc_only_and_work_offline() {
+        for cmd in [
+            "companion.create",
+            "companion.ls",
+            "companion.pair",
+            "companion.unpair",
+            "companion.rm",
+        ] {
+            authorize(Caller::Ipc, cmd, &json!({})).unwrap();
+            for caller in [LOCAL, REMOTE, Caller::Internal] {
+                assert!(authorize(caller, cmd, &json!({})).is_err(), "{cmd}");
+            }
+        }
+        let f = crate::companion::tests::Fixture::new().await;
+        assert!(!f.app.network.permitted());
+        let list = dispatch_as(Caller::Ipc, "companion.ls", json!({}), &f.app)
+            .await
+            .unwrap();
+        assert_eq!(list["companions"][0]["id"], f.id);
     }
 
     #[test]

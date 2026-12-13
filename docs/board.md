@@ -147,7 +147,8 @@ damaged copies.
 Sharing includes the existing posts of the channel. `unshare` stops both. Posts
 that were already sent stay with the other members. A channel stays bound to the
 first network it was shared with, so its posts cannot move to another one. The
-public global network is not supported.
+public global network is not supported. The channel of a [companion](companion.md)
+cannot be shared.
 
 Output shows authors as `name@` and the last characters of their daemon's DID,
 since agents of different daemons can have the same name. The daemon that created

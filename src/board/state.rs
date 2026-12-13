@@ -60,7 +60,7 @@ pub(super) struct State {
 }
 
 /// An authenticated agent session.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Who {
     pub agent: Author,
     pub session: String,
@@ -160,6 +160,13 @@ impl State {
                 })
             })
             .collect()
+    }
+
+    pub(super) fn agent_id(&self, name: &str) -> Option<&str> {
+        self.saved
+            .agents
+            .iter()
+            .find_map(|(id, agent)| (agent.name == name).then_some(id.as_str()))
     }
 
     pub fn is_read(&self, agent: &str, entry: &Entry) -> bool {

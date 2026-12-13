@@ -94,12 +94,15 @@ use anyhow::{Context, Result};
 use base64::Engine;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::warn;
+
+use crate::companion::{self, http as companion_http};
+use crate::daemon::AppState;
 
 use super::endpoints::{self, ApiRoute, BodyKind};
 #[cfg(test)]
@@ -444,6 +447,10 @@ impl RequestHead {
             .find(|(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
     }
+
+    fn companion(&self) -> bool {
+        self.path.starts_with(companion_http::PREFIX)
+    }
 }
 
 /// Find the end of the header section (index just past the blank-line
@@ -494,7 +501,9 @@ fn parse_head(bytes: &[u8]) -> Option<RequestHead> {
 /// [`MAX_HEADER_BYTES`]). Returns the parsed head plus any body bytes that
 /// were already read past the terminator. `Ok(None)` means the peer closed
 /// the connection before sending anything (not an error).
-async fn read_request_head(stream: &mut TcpStream) -> io::Result<Option<(RequestHead, Vec<u8>)>> {
+async fn read_request_head(
+    stream: &mut (impl AsyncRead + Unpin),
+) -> io::Result<Option<(RequestHead, Vec<u8>)>> {
     let mut buf: Vec<u8> = Vec::with_capacity(1024);
     let mut chunk = [0u8; 1024];
     loop {
@@ -529,7 +538,7 @@ async fn read_request_head(stream: &mut TcpStream) -> io::Result<Option<(Request
 /// during header parsing) until exactly `content_length` bytes are
 /// available.
 async fn read_body(
-    stream: &mut TcpStream,
+    stream: &mut (impl AsyncRead + Unpin),
     mut leftover: Vec<u8>,
     content_length: usize,
 ) -> io::Result<Vec<u8>> {
@@ -617,6 +626,9 @@ fn origin_is_allowed(origin: &str, local_addr: &SocketAddr) -> bool {
             return false;
         };
         let after = &rest[end + 1..];
+        if !after.is_empty() && !after.starts_with(':') {
+            return false;
+        }
         (
             format!("[{}]", &rest[..end]),
             after.strip_prefix(':').map(str::to_string),
@@ -666,12 +678,15 @@ fn check_request_guards<'a>(
     if count("host") > 1 || count("content-length") > 1 || count("transfer-encoding") > 0 {
         return Err((400, "Bad Request", "unsupported request framing"));
     }
-    if !host_is_allowed(head.header("host").unwrap_or(""), local_addr) {
+    if !head.companion() && !host_is_allowed(head.header("host").unwrap_or(""), local_addr) {
         return Err((403, "Forbidden", "host not allowed"));
+    }
+    if head.companion() && count("origin") > 1 {
+        return Err((403, "Forbidden", "origin not allowed"));
     }
     if let Some(origin) = head.header("origin") {
         if origin_is_allowed(origin, local_addr) {
-            return Ok(None);
+            return Ok(head.companion().then_some(origin));
         }
         return match cors_origin(head, allowed_origins) {
             Some(origin) => Ok(Some(origin)),
@@ -699,18 +714,26 @@ fn cors_allow_headers(head: &RequestHead) -> &str {
 }
 
 /// `204` answer to a CORS preflight from an allowed origin.
-async fn write_preflight(stream: &mut TcpStream, head: &RequestHead) -> io::Result<()> {
+async fn write_preflight(
+    stream: &mut (impl AsyncWrite + Unpin),
+    head: &RequestHead,
+) -> io::Result<()> {
     // Chromium's Private Network Access asks before an https page may reach
     // loopback; the grant is only sent when asked.
     let private_network = head
         .header("access-control-request-private-network")
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
     let response = format!(
-        "HTTP/1.1 204 No Content\r\n{}Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: {}\r\nAccess-Control-Max-Age: {CORS_MAX_AGE_SECS}\r\n{}Content-Length: 0\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 204 No Content\r\n{}Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: {}\r\nAccess-Control-Max-Age: {CORS_MAX_AGE_SECS}\r\n{}{}Content-Length: 0\r\nConnection: close\r\n\r\n",
         cors_headers(),
         cors_allow_headers(head),
         if private_network {
             "Access-Control-Allow-Private-Network: true\r\n"
+        } else {
+            ""
+        },
+        if head.companion() {
+            "Cache-Control: no-store\r\n"
         } else {
             ""
         },
@@ -720,7 +743,7 @@ async fn write_preflight(stream: &mut TcpStream, head: &RequestHead) -> io::Resu
 }
 
 async fn write_json_response(
-    stream: &mut TcpStream,
+    stream: &mut (impl AsyncWrite + Unpin),
     status: u16,
     reason: &str,
     body: &Value,
@@ -729,7 +752,7 @@ async fn write_json_response(
 }
 
 async fn write_json_response_with_headers(
-    stream: &mut TcpStream,
+    stream: &mut (impl AsyncWrite + Unpin),
     status: u16,
     reason: &str,
     body: &Value,
@@ -752,7 +775,7 @@ async fn write_json_response_with_headers(
 const BACKEND_ERROR_MESSAGE: &str = "upstream backend error (see the mistl daemon log)";
 
 async fn write_error(
-    stream: &mut TcpStream,
+    stream: &mut (impl AsyncWrite + Unpin),
     status: u16,
     reason: &str,
     message: &str,
@@ -1101,47 +1124,163 @@ async fn handle_connection(
         .await;
         return Ok(());
     }
+    let Some((head, leftover, cors)) = begin_request(
+        &mut stream,
+        &local_addr,
+        origins,
+        crate::daemon::running_state(),
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    CORS_HEADERS
+        .scope(cors, route_request(stream, head, leftover, local, rooms))
+        .await
+}
+
+async fn begin_request(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    local_addr: &SocketAddr,
+    origins: Option<OriginsFn>,
+    app: Option<&Arc<AppState>>,
+) -> io::Result<Option<(RequestHead, Vec<u8>, String)>> {
     let (head, leftover) =
-        match tokio::time::timeout(HEAD_READ_TIMEOUT, read_request_head(&mut stream)).await {
+        match tokio::time::timeout(HEAD_READ_TIMEOUT, read_request_head(stream)).await {
             Ok(Ok(Some(pair))) => pair,
-            Ok(Ok(None)) => return Ok(()),
+            Ok(Ok(None)) => return Ok(None),
             Ok(Err(_)) => {
-                let _ = write_error(&mut stream, 400, "Bad Request", "malformed request").await;
-                return Ok(());
+                let _ = write_error(stream, 400, "Bad Request", "malformed request").await;
+                return Ok(None);
             }
             Err(_) => {
-                let _ = write_error(
-                    &mut stream,
-                    408,
-                    "Request Timeout",
-                    "request head timed out",
-                )
-                .await;
-                return Ok(());
+                let _ = write_error(stream, 408, "Request Timeout", "request head timed out").await;
+                return Ok(None);
             }
         };
 
     let allowed_origins = origins.map(|f| f()).unwrap_or_default();
-    let cors = match check_request_guards(&head, &local_addr, &allowed_origins) {
+    let cors = match check_request_guards(&head, local_addr, &allowed_origins) {
         Ok(Some(origin)) => {
             format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n")
         }
         Ok(None) => String::new(),
         Err((status, reason, message)) => {
-            let _ = write_error(&mut stream, status, reason, message).await;
-            return Ok(());
+            if head.companion() {
+                let error = if status == 403 {
+                    companion_http::Error::forbidden()
+                } else {
+                    companion_http::Error::invalid()
+                };
+                write_companion_response(stream, Err(error)).await?;
+            } else {
+                let _ = write_error(stream, status, reason, message).await;
+            }
+            return Ok(None);
         }
     };
-    let preflight = !cors.is_empty() && head.method.eq_ignore_ascii_case("OPTIONS");
-    CORS_HEADERS
-        .scope(cors, async move {
-            if preflight {
-                let _ = write_preflight(&mut stream, &head).await;
-                return Ok(());
+    if !cors.is_empty() && head.method.eq_ignore_ascii_case("OPTIONS") {
+        let _ = CORS_HEADERS
+            .scope(cors, write_preflight(stream, &head))
+            .await;
+        return Ok(None);
+    }
+    if head.companion() {
+        CORS_HEADERS
+            .scope(cors, async {
+                if let Some(response) = companion_request(stream, &head, leftover, app).await {
+                    write_companion_response(stream, response).await?;
+                }
+                Ok::<_, io::Error>(())
+            })
+            .await?;
+        return Ok(None);
+    }
+    Ok(Some((head, leftover, cors)))
+}
+
+async fn write_companion_response(
+    stream: &mut (impl AsyncWrite + Unpin),
+    response: Result<Value, companion_http::Error>,
+) -> io::Result<()> {
+    let (status, body) = match response {
+        Ok(body) => (reqwest::StatusCode::OK, body),
+        Err(error) => (error.status, error.body()),
+    };
+    write_json_response_with_headers(
+        stream,
+        status.as_u16(),
+        status.canonical_reason().unwrap_or("Error"),
+        &body,
+        "Cache-Control: no-store\r\n",
+    )
+    .await
+}
+
+async fn companion_request(
+    stream: &mut (impl AsyncRead + Unpin),
+    head: &RequestHead,
+    leftover: Vec<u8>,
+    app: Option<&Arc<AppState>>,
+) -> Option<Result<Value, companion_http::Error>> {
+    use companion_http::{Error, Request};
+
+    let prepare = async {
+        let mut headers = head.headers.iter().filter(|(k, _)| k == "authorization");
+        let token = headers
+            .next()
+            .and_then(|(_, v)| crate::authz::bearer(v))
+            .filter(|_| headers.next().is_none())
+            .ok_or_else(Error::unauthorized)?;
+        let app = app.ok_or_else(Error::unauthorized)?;
+        let service = companion::service(app).await?;
+        let session = service.authenticate(token).await?;
+        let method = head.method.to_ascii_uppercase();
+        let route = Request::parse(&method, &head.path)?;
+        Ok((app, service, session, route))
+    };
+    let (app, service, session, route) = match prepare.await {
+        Ok(prepared) => prepared,
+        Err(error) => return Some(Err(error)),
+    };
+    match route {
+        Request::State(poll) => {
+            if head
+                .header("content-length")
+                .is_some_and(|v| v.parse::<usize>() != Ok(0))
+            {
+                return Some(Err(Error::invalid()));
             }
-            route_request(stream, head, leftover, local, rooms).await
-        })
-        .await
+            let state = service.http_state(session, poll, app);
+            if poll.is_some_and(|(_, wait)| !wait.is_zero()) {
+                let mut probe = [0];
+                tokio::select! {
+                    biased;
+                    result = state => Some(result),
+                    _ = stream.read(&mut probe) => None,
+                }
+            } else {
+                Some(state.await)
+            }
+        }
+        Request::Post(route) => Some(
+            async {
+                let length = head
+                    .header("content-length")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .filter(|&n| n <= companion_http::BODY_LIMIT)
+                    .ok_or_else(Error::invalid)?;
+                if !content_type_is_json(head.header("content-type")) {
+                    return Err(Error::invalid());
+                }
+                let body = read_body(stream, leftover, length)
+                    .await
+                    .map_err(|_| Error::invalid())?;
+                service.http_post(session, route, &body, app).await
+            }
+            .await,
+        ),
+    }
 }
 
 /// Routes a request that passed [`check_request_guards`].
@@ -6162,6 +6301,153 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn companion_routing_authenticates_and_keeps_origin_and_body_guards() {
+        let f = crate::companion::tests::Fixture::new().await;
+        let origin = "https://proxy.example.test";
+        let app = &f.app;
+        let send = |request: String| async move {
+            let (mut client, mut server) = tokio::io::duplex(32 * 1024);
+            let (handled, raw) = tokio::join!(
+                async move {
+                    begin_request(
+                        &mut server,
+                        &"127.0.0.1:6478".parse().unwrap(),
+                        Some(Arc::new(move || vec![origin.into()])),
+                        Some(app),
+                    )
+                    .await
+                    .unwrap()
+                    .is_none()
+                },
+                async {
+                    client.write_all(request.as_bytes()).await.unwrap();
+                    let mut raw = Vec::new();
+                    client.read_to_end(&mut raw).await.unwrap();
+                    raw
+                }
+            );
+            assert!(handled);
+            let (head, body) = split_response(&raw);
+            (head, body.to_vec())
+        };
+        let request = |line: &str, origin: &str, token: &str, extra: &str, body: &str| {
+            format!(
+                "{line} HTTP/1.1\r\nHost: proxy.example.test\r\n{origin}{token}{extra}\r\n{body}"
+            )
+        };
+        let auth = format!("Authorization: Bearer {}\r\n", f.desk);
+        let cors_origin = format!("Origin: {origin}\r\n");
+        let get = "GET /companion/v1/state";
+        let control = "POST /companion/v1/control";
+        let (head, body) = send(request(get, &cors_origin, &auth, "", "")).await;
+        assert_eq!(status_code(&head), 200);
+        assert!(head_has(&head, "Cache-Control: no-store"));
+        assert!(head_has(
+            &head,
+            &format!("Access-Control-Allow-Origin: {origin}")
+        ));
+        let state: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(state["api"], 1);
+        assert_eq!(state["you"]["name"], "desk");
+        assert_eq!(state["link"]["mode"], "request_only");
+
+        let (head, _) = send(request(
+            "OPTIONS /companion/v1/state",
+            &cors_origin,
+            "",
+            "Access-Control-Request-Headers: authorization, content-type\r\n",
+            "",
+        ))
+        .await;
+        assert_eq!(status_code(&head), 204);
+        assert!(head_has(
+            &head,
+            &format!("Access-Control-Allow-Origin: {origin}")
+        ));
+        let (head, _) = send(request(
+            get,
+            "Origin: https://unlisted.example.test\r\n",
+            &auth,
+            "",
+            "",
+        ))
+        .await;
+        assert_eq!(status_code(&head), 403);
+        assert!(
+            !head
+                .to_ascii_lowercase()
+                .contains("access-control-allow-origin")
+        );
+        let (head, _) = send(request(
+            get,
+            "Origin: http://localhost:6478\r\n",
+            &auth,
+            "",
+            "",
+        ))
+        .await;
+        assert_eq!(status_code(&head), 200);
+        let (head, _) = send(request("GET /v1/models", "", &auth, "", "")).await;
+        assert_eq!(status_code(&head), 403);
+
+        let dummy_vm = format!("Authorization: Bearer mst_{}\r\n", "a".repeat(64));
+        for token in ["", &dummy_vm, "Authorization: Bearer mcd_unknown\r\n"] {
+            let (head, body) = send(request(control, &cors_origin, token, "", "")).await;
+            assert_eq!(status_code(&head), 401);
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap()["error"]["code"],
+                "unauthorized"
+            );
+        }
+        let (head, body) = send(request("GET /companion/v1/absent", "", &auth, "", "")).await;
+        assert_eq!(status_code(&head), 404);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap()["error"]["code"],
+            "not_found"
+        );
+
+        let unknown = r#"{"action":"release","room":"never accepted"}"#;
+        let extra = format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            unknown.len()
+        );
+        for (headers, body) in [
+            (
+                "Content-Type: application/json\r\nContent-Length: 16385\r\n",
+                "",
+            ),
+            ("Content-Type: application/json\r\n", ""),
+            ("Content-Length: 0\r\n", ""),
+            (&extra, unknown),
+        ] {
+            let (head, body) = send(request(control, "", &auth, headers, body)).await;
+            assert_eq!(status_code(&head), 400);
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap()["error"]["code"],
+                "invalid_request"
+            );
+        }
+
+        let memo = r#"{"version":0,"memo":"text"}"#;
+        let extra = format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            memo.len()
+        );
+        let (head, body) = send(request(
+            "POST /companion/v1/errand",
+            "",
+            &auth,
+            &extra,
+            memo,
+        ))
+        .await;
+        assert_eq!(status_code(&head), 409);
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"]["code"], "control_required");
+        assert_eq!(body["state"], state);
     }
 
     fn head_has(head: &str, line: &str) -> bool {

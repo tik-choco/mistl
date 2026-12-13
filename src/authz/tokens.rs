@@ -133,6 +133,9 @@ impl TokenBook {
         now: DateTime<Utc>,
     ) -> Result<Option<&ApiToken>, Denied> {
         let secret = authorization.and_then(bearer);
+        if secret.is_some_and(|s| s.starts_with("mcd_")) {
+            return Err(Denied::unauthorized());
+        }
         let Some(secret) = secret.filter(|s| s.starts_with("mst_")) else {
             return if required {
                 Err(Denied::unauthorized())
@@ -163,7 +166,7 @@ impl TokenBook {
     }
 }
 
-fn bearer(header: &str) -> Option<&str> {
+pub(crate) fn bearer(header: &str) -> Option<&str> {
     let mut words = header.split_whitespace();
     let scheme = words.next()?;
     let secret = words.next()?;

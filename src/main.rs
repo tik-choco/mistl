@@ -9,6 +9,7 @@ mod bot;
 mod chat_relay;
 mod child_process;
 mod cli;
+mod companion;
 mod config;
 mod consensus;
 mod daemon;

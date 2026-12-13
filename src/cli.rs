@@ -347,6 +347,8 @@ pub enum Command {
     Agent(crate::agent::AgentArgs),
     /// Bulletin board and task list for agents
     Board(crate::board::cli::BoardArgs),
+    /// Manage companions and their paired devices
+    Companion(crate::companion::cli::CompanionArgs),
     /// Discover and call agents on global or private networks
     Agentnet {
         #[command(subcommand)]
@@ -2779,6 +2781,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
         },
         Command::Agent(args) => crate::agent::run(args),
         Command::Board(args) => crate::board::cli::run(args),
+        Command::Companion(args) => crate::companion::cli::run(args),
         Command::Agentnet { action } => match action {
             AgentnetAction::Status { net } => client_call("agentnet.status", json!({ "net": net })),
             AgentnetAction::Peers { net } => client_call("agentnet.peers", json!({ "net": net })),

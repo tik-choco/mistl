@@ -389,6 +389,28 @@ register|ls|whoami` manages the agents that use it. See the
 [agent board guide](board.md) for identities, tasks, MCP, semantic search,
 sharing channels with a private AgentNet network and backups.
 
+### Companion
+
+`mistl companion` manages companions tied to local OpenClaw template VMs. Use
+the full VM and companion IDs printed by the CLI. Each VM can have one
+companion and its Board channel must never have been shared.
+
+```sh
+mistl companion create NAME --vm VM_ID
+mistl companion ls
+mistl companion pair ID --device NAME
+mistl companion unpair ID --device NAME
+mistl companion rm ID
+```
+
+`create` prints the new companion ID. `pair` prints the device bearer token
+once. Pairing the same device name replaces its token and preserves its ID.
+`ls` shows paired devices, errand state, and whether the VM is live, request
+only, or gone. `rm` revokes all its device tokens. Board tasks already posted
+remain on the Board. All five commands accept `--json`.
+
+See the [Companion API guide](companion.md) for browser origins and device setup.
+
 ### AgentNet
 
 [AgentNet](agentnet.md) is off by default; enable it under `[agentnet]` in the

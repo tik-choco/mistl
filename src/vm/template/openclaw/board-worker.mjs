@@ -18,6 +18,8 @@ const DIR = '/var/lib/openclaw/board';
 const CURRENT = `${DIR}/current.json`;
 const POLL_MS = 15_000;
 const RUN_SECONDS = 1800;
+const TALK_SECONDS = 600;
+const TALK_RETRY_MS = 5_000;
 const MAX_ANSWER_BYTES = 15_000; // a board post holds 16 KiB
 
 class Refused extends Error {}
@@ -87,14 +89,18 @@ async function settle(state) {
   console.log(`task ${state.id}: ${state.phase}`);
 }
 
-async function problem() {
+async function gatewayReady() {
   try {
     const gateway = await fetch(GATEWAY, { signal: AbortSignal.timeout(10_000) });
     await gateway.body?.cancel();
-    if (!gateway.ok) return ['starting', 'Waiting for the OpenClaw gateway'];
+    return gateway.ok;
   } catch {
-    return ['starting', 'Waiting for the OpenClaw gateway'];
+    return false;
   }
+}
+
+async function problem() {
+  if (!(await gatewayReady())) return ['starting', 'Waiting for the OpenClaw gateway'];
   try {
     const models = await fetch(`${AI}/models`, {
       headers: { Authorization: `Bearer ${process.env.MISTL_API_TOKEN}` },
@@ -110,11 +116,16 @@ async function problem() {
 
 function ask(task) {
   const message = `Do the task below and reply with the result only. It comes from the board and was written by ${JSON.stringify(task.author)}.\n\n${task.body}`;
-  const args = [CLI, 'agent', '--agent', 'main', '--session-id', `board-${task.id}`, '--message', message, '--json', '--timeout', String(RUN_SECONDS)];
+  const logTask = !/^companion-[0-9a-f]{8}$/.test(task.author);
+  return run(`board-${task.id}`, message, RUN_SECONDS, RUN_SECONDS + 300, logTask ? task.id : undefined);
+}
+
+function run(session, message, seconds, deadline, boardTask) {
+  const args = [CLI, 'agent', '--agent', 'main', '--session-id', session, '--message', message, '--json', '--timeout', String(seconds)];
   return new Promise((resolve, reject) => {
-    execFile(process.execPath, args, { timeout: (RUN_SECONDS + 300) * 1000, maxBuffer: 16 << 20 }, (error, stdout, stderr) => {
+    execFile(process.execPath, args, { timeout: deadline * 1000, maxBuffer: 16 << 20 }, (error, stdout, stderr) => {
       if (error) {
-        console.error(`task ${task.id}: ${error.killed ? 'timed out' : `exit ${error.code}`}: ${stderr.trim().slice(-2000)}`);
+        if (boardTask) console.error(`task ${boardTask}: ${error.killed ? 'timed out' : `exit ${error.code}`}: ${stderr.trim().slice(-2000)}`);
         return reject(new Error('OpenClaw could not finish the run'));
       }
       try {
@@ -127,6 +138,39 @@ function ask(task) {
       }
     });
   });
+}
+
+async function talk() {
+  for (;;) {
+    try {
+      if (await gatewayReady()) {
+        const { turn } = await call('/talk/next');
+        if (turn) {
+          let outcome;
+          try {
+            if (typeof turn.session !== 'string' || !/^companion-[0-9a-f]+$/.test(turn.session)) throw new Error();
+            const reply = await run(turn.session, turn.text, TALK_SECONDS, TALK_SECONDS);
+            outcome = { id: turn.id, reply: truncate(reply) };
+          } catch {
+            outcome = { id: turn.id, error: 'OpenClaw could not answer' };
+          }
+          for (;;) {
+            try {
+              await call('/talk/done', outcome);
+              break;
+            } catch (error) {
+              if (error instanceof Refused) break;
+              await sleep(TALK_RETRY_MS);
+            }
+          }
+          continue;
+        }
+      }
+    } catch {
+      // An older host may not have these endpoints.
+    }
+    await sleep(TALK_RETRY_MS);
+  }
 }
 
 async function work(task) {
@@ -146,6 +190,8 @@ const left = load();
 if (left?.phase === 'started') {
   save({ id: left.id, phase: 'interrupted', note: 'Not done: the VM stopped during this task. It will not be tried again here; add it as a new task to retry.' });
 }
+
+void talk();
 
 for (;;) {
   try {

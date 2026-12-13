@@ -11,10 +11,12 @@ use tokio::sync::Mutex;
 use tokio::time::timeout;
 
 use super::{Link, State, install};
-use crate::{board, daemon::AppState, web::auth::ct_eq};
+use crate::{board, companion, daemon::AppState, web::auth::ct_eq};
 
 const HEAD_LIMIT: u64 = 16 * 1024;
 const BODY_LIMIT: usize = 64 * 1024;
+// A 15,000-byte reply can take up to 90,000 bytes in JSON.
+const TALK_BODY_LIMIT: usize = 96 * 1024;
 const MAX_SETTLED: usize = 1000;
 /// Asking another daemon for a task can take 15 seconds; the guest waits 60.
 const CLAIM_TIME: Duration = Duration::from_secs(35);
@@ -84,7 +86,12 @@ async fn read_request(stream: impl AsyncRead + Unpin, token: &str) -> Result<Req
         return Err(StatusCode::FORBIDDEN);
     }
     let length = length.unwrap_or(0);
-    if length > BODY_LIMIT {
+    let limit = if path == "/talk/done" {
+        TALK_BODY_LIMIT
+    } else {
+        BODY_LIMIT
+    };
+    if length > limit {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
     let mut body = vec![0; length];
@@ -163,6 +170,22 @@ struct Settlement {
     body: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TalkNext {}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum TalkDone {
+    Reply { id: String, reply: String },
+    Failed { id: String, error: String },
+}
+
+fn truncate(mut text: String, max: usize) -> String {
+    text.truncate(text.floor_char_boundary(max));
+    text
+}
+
 fn conflict(error: &anyhow::Error) -> bool {
     let message = error.to_string();
     [
@@ -185,6 +208,13 @@ impl Bridge {
             settings: Mutex::new(settings),
             app,
         }
+    }
+
+    fn vm_id(&self) -> Result<&str> {
+        self.dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .context("invalid VM directory")
     }
 
     pub(super) async fn handle(
@@ -270,6 +300,9 @@ impl Bridge {
                 Ok(ok())
             }
             ("POST", "/board/next") => {
+                if let (Ok(id), Ok(service)) = (self.vm_id(), companion::service(&self.app).await) {
+                    let _ = service.reconcile_vm(id).await;
+                }
                 let mut s = self.settings.lock().await;
                 let agent = self.session(&mut s).await?;
                 let channel = s.board.clone();
@@ -353,6 +386,36 @@ impl Bridge {
                 }
                 Ok(ok())
             }
+            ("POST", "/talk/next") => {
+                if serde_json::from_slice::<TalkNext>(&request.body).is_err() {
+                    return Ok(Reply::error(StatusCode::BAD_REQUEST));
+                }
+                let service = companion::service(&self.app).await?;
+                let turn = service.talk_next(self.vm_id()?).await?;
+                Ok(Reply::Json(StatusCode::OK, json!({"turn":turn})))
+            }
+            ("POST", "/talk/done") => {
+                let Ok(done) = serde_json::from_slice(&request.body) else {
+                    return Ok(Reply::error(StatusCode::BAD_REQUEST));
+                };
+                let (id, result) = {
+                    let s = self.settings.lock().await;
+                    match done {
+                        TalkDone::Reply { id, reply } => {
+                            (id, Ok(truncate(s.redact(&reply), 15_000)))
+                        }
+                        TalkDone::Failed { id, error } => {
+                            (id, Err(truncate(s.redact(&error), 500)))
+                        }
+                    }
+                };
+                let service = companion::service(&self.app).await?;
+                if service.talk_done(self.vm_id()?, id, result).await? {
+                    Ok(ok())
+                } else {
+                    Ok(Reply::error(StatusCode::CONFLICT))
+                }
+            }
             _ => Ok(Reply::error(StatusCode::NOT_FOUND)),
         }
     }
@@ -397,6 +460,7 @@ impl Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::companion::tests::{Fixture, TURN};
     use crate::vm::template::sample;
 
     struct Guest {
@@ -459,6 +523,103 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.bridge.dir);
         }
+    }
+
+    #[tokio::test]
+    async fn companion_conversation_goes_only_to_its_vm_and_is_delivered_once() {
+        let f = Fixture::new().await;
+        let dir = f.vm_dir();
+        let guest = Guest {
+            bridge: Bridge::new(dir.clone(), State::load(&dir).unwrap(), f.app.clone()),
+            link: Link::default(),
+        };
+        let mut wrong = Guest::new();
+        wrong.bridge.app = f.app.clone();
+        guest
+            .post("/talk/next", json!({"companion":f.id}), 400)
+            .await;
+        let caller = f
+            .app
+            .companion
+            .get()
+            .unwrap()
+            .authenticate(&f.desk)
+            .await
+            .ok()
+            .unwrap();
+        f.app
+            .companion
+            .get()
+            .unwrap()
+            .http_post(caller, "control", br#"{"action":"take"}"#, &f.app)
+            .await
+            .ok()
+            .unwrap();
+
+        let (received, waiting) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                guest.post("/talk/next", json!({}), 200),
+                f.say(TURN, "Hello!")
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(waiting["conversation"][0]["state"], "waiting");
+        assert_eq!(
+            received,
+            json!({
+                "turn":{"id":TURN,"text":"Hello!", "session":format!("companion-{}", f.id)}
+            })
+        );
+        assert_eq!(
+            f.state(&f.desk).await["conversation"][0]["state"],
+            "working"
+        );
+        wrong
+            .post("/talk/done", json!({"id":TURN,"reply":"wrong VM"}), 409)
+            .await;
+        guest
+            .post(
+                "/talk/done",
+                json!({"id":TURN,"reply":"both","error":"both"}),
+                400,
+            )
+            .await;
+
+        let reply = format!("{}{}", guest.bridge.token, "試".repeat(5001));
+        guest
+            .post("/talk/done", json!({"id":TURN,"reply":reply}), 200)
+            .await;
+        guest
+            .post("/talk/done", json!({"id":TURN,"reply":reply}), 409)
+            .await;
+        let state = f.state(&f.desk).await;
+        let saved = &state["conversation"][0];
+        assert_eq!(saved["state"], "done");
+        let reply = saved["reply"].as_str().unwrap();
+        assert!(reply.starts_with("[redacted]試"));
+        assert!(reply.len() <= 15_000 && reply.len() >= 14_998);
+
+        let lost = "b91e3b3d-bcc3-4ad2-8755-64bd38a28901";
+        f.say(lost, "One more").await;
+        assert_eq!(
+            guest.post("/talk/next", json!({}), 200).await["turn"]["id"],
+            lost
+        );
+        assert_eq!(
+            guest.post("/talk/next", json!({}), 200).await,
+            json!({"turn":null})
+        );
+        guest
+            .post("/talk/done", json!({"id":lost,"reply":"late"}), 409)
+            .await;
+        let after = f.state(&f.desk).await;
+        assert_eq!(after["conversation"][1]["state"], "failed");
+        assert_eq!(
+            after["conversation"][1]["error"],
+            "the VM stopped while answering"
+        );
+        assert_eq!(f.board_len().await, 0);
     }
 
     #[tokio::test]

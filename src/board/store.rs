@@ -43,6 +43,14 @@ pub(crate) struct TaskRequest {
     pub body: String,
 }
 
+pub(crate) enum TaskOutcome {
+    Waiting,
+    Working,
+    Done { body: String, at: u64 },
+    Returned { reason: String, at: u64 },
+    FinishedElsewhere { at: u64 },
+}
+
 /// State of a task after all events of its log.
 pub(super) struct Task<'a> {
     pub entry: &'a Entry,
@@ -169,6 +177,70 @@ impl Board {
         self.identity.did()
     }
 
+    pub(crate) fn was_shared(&self, channel: &str) -> bool {
+        self.state.shares().contains_key(channel)
+    }
+
+    pub(crate) fn share(&mut self, channel: &str, net: &str) -> Result<Value> {
+        self.state.share(channel, net)?;
+        let has_posts = self.in_channel(Some(channel)).next().is_some();
+        Ok(json!({ "channel": channel, "net": net, "has_posts": has_posts }))
+    }
+
+    pub(crate) fn unshare(&mut self, channel: &str) -> Result<()> {
+        self.state.unshare(channel)
+    }
+
+    pub(crate) fn register_agent(&mut self, name: &str, key: &str) -> Result<Who> {
+        let session = self.state.register(name, key)?;
+        self.state
+            .authenticate(session["token"].as_str().context("missing board token")?)
+    }
+
+    pub(crate) fn post_task(
+        &mut self,
+        who: &Who,
+        channel: &str,
+        body: &str,
+        confirmed_ms: u64,
+    ) -> Result<String> {
+        let draft = Draft {
+            channel,
+            kind: Kind::Task,
+            by: None,
+            parent: None,
+            until_ms: None,
+            body,
+        };
+        Ok(self
+            .append_at(who, draft, now_ms().max(confirmed_ms))?
+            .id
+            .clone())
+    }
+
+    pub(crate) fn recover_task(
+        &self,
+        who: &Who,
+        channel: &str,
+        body: &str,
+        confirmed_ms: u64,
+        previous: Option<&str>,
+    ) -> Option<String> {
+        self.in_channel(Some(channel))
+            .rev()
+            .take_while(|entry| Some(entry.id.as_str()) != previous)
+            .find(|entry| {
+                let post = &entry.post;
+                post.kind == Kind::Task
+                    && post.from == self.did()
+                    && post.daemon() == self.did()
+                    && post.agent == who.agent
+                    && post.created_ms >= confirmed_ms
+                    && post.body == body
+            })
+            .map(|entry| entry.id.clone())
+    }
+
     fn head(&self, post: &Post) -> u64 {
         self.heads
             .get(&post.channel)
@@ -239,6 +311,10 @@ impl Board {
     }
 
     fn append(&mut self, who: &Who, draft: Draft<'_>) -> Result<&Entry> {
+        self.append_at(who, draft, now_ms())
+    }
+
+    fn append_at(&mut self, who: &Who, draft: Draft<'_>, created_ms: u64) -> Result<&Entry> {
         check_name("channel", draft.channel)?;
         let (thread, reply_to) = draft.parent.unzip();
         let mut post = Post {
@@ -255,7 +331,7 @@ impl Board {
             reply_to,
             until_ms: draft.until_ms,
             body: draft.body.trim_end().into(),
-            created_ms: now_ms(),
+            created_ms,
             signature: String::new(),
         };
         post.n = self.head(&post) + 1;
@@ -536,6 +612,47 @@ impl Board {
             .into_iter()
             .find(|task| task.entry.id == entry.id)
             .context("missing task")
+    }
+
+    pub(crate) fn task_outcome(&self, id: &str, agent: &str) -> TaskOutcome {
+        let Ok(task) = self.task(id) else {
+            return TaskOutcome::Waiting;
+        };
+        let agent_id = self.state.agent_id(agent);
+        let mine = |entry: &Entry| {
+            entry.post.daemon() == self.did()
+                && entry.post.agent.name == agent
+                && agent_id == Some(entry.post.agent.id.as_str())
+        };
+        let events = self
+            .in_channel(Some(&task.entry.post.channel))
+            .filter(|entry| entry.post.reply_to.as_deref() == Some(id));
+        let mut reason = "";
+        let mut claimed = false;
+        for event in events.filter(|entry| mine(entry)) {
+            match event.post.kind {
+                Kind::Claim => claimed = true,
+                Kind::Post => reason = &event.post.body,
+                Kind::Release if claimed && event.post.from == task.entry.post.from => {
+                    return TaskOutcome::Returned {
+                        reason: reason.into(),
+                        at: event.post.created_ms,
+                    };
+                }
+                _ => {}
+            }
+        }
+        match task.done {
+            Some(done) if mine(done) => TaskOutcome::Done {
+                body: done.post.body.clone(),
+                at: done.post.created_ms,
+            },
+            Some(done) => TaskOutcome::FinishedElsewhere {
+                at: done.post.created_ms,
+            },
+            None if task.claim.is_some_and(mine) => TaskOutcome::Working,
+            None => TaskOutcome::Waiting,
+        }
     }
 
     /// Decide and record a request for a task of this daemon. `by` is the

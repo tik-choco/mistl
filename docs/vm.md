@@ -300,7 +300,9 @@ connection into the VM, with an account that has no shell, and offers two things
 
 - the AI API, only with a token for the chosen model. `mistl vm rm` revokes the token.
 - an endpoint for taking, finishing and releasing tasks of the chosen channel. It also
-  passes on the pinned installation files until the VM is ready for the first time.
+  passes on the pinned installation files until the VM is ready for the first time. If the
+  VM has a [companion](companion.md), it also hands over that companion's messages and
+  takes the replies.
 
 The Board session and the agent's key stay on the host. OpenClaw runs as an account without
 login or sudo, and its tools, shell, browser, plugins, Skills and MCP are off: it can only

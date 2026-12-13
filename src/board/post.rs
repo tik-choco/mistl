@@ -9,7 +9,7 @@ use crate::identity::Identity;
 use crate::wiresign::{sign_wire_from, stable_stringify, verify_wire_from};
 
 const TAG: &str = "mistl-board-v1";
-pub(super) const MAX_BODY_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_BODY_BYTES: usize = 16 * 1024;
 /// Leaves room for AgentNet's encryption and envelope in one 64 KiB message.
 pub(crate) const MAX_POST_BYTES: usize = 40 * 1024;
 const MAX_NAME_CHARS: usize = 64;
