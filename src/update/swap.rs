@@ -1,11 +1,12 @@
 //! Puts a verified release binary in place without losing the working one.
 //!
-//! 1. The candidate is written next to the executable, synced, and run once
-//!    with `--version`. A binary that cannot start here (wrong libc, damaged,
-//!    wrong version) is dropped before anything is replaced.
-//! 2. The running version is copied to `<data_dir>/update-backup/`.
+//! 1. The running version is copied to `<data_dir>/update-backup/` and that copy
+//!    is run once with `--version`. Without it an automatic update stops here.
+//! 2. The candidate is written next to the executable, synced, and run the same
+//!    way. A binary that cannot start here (wrong libc, damaged, wrong version)
+//!    is dropped before anything is replaced.
 //! 3. The candidate replaces the executable with a rename.
-//! 4. On restart the copy from step 2 supervises the first start of the new
+//! 4. On restart the copy from step 1 supervises the first start of the new
 //!    version ([`watch`]) and puts itself back if that daemon crashes.
 
 use std::path::{Path, PathBuf};
@@ -219,9 +220,34 @@ fn backup_path(data_dir: &Path) -> PathBuf {
         .join(format!("mistl{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// Keep a copy of the running version. Failing to write it aborts the update;
-/// a copy that cannot supervise a restart is only reported (`None`).
-fn back_up(image: &Path, current: &str, data_dir: &Path) -> Result<Option<PathBuf>> {
+/// The kept copy does not run as the current version, so it could neither
+/// supervise a restart nor be restored.
+#[derive(Debug)]
+pub(super) struct NoRollback;
+
+impl std::fmt::Display for NoRollback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no working copy of the running version can be kept")
+    }
+}
+
+impl std::error::Error for NoRollback {}
+
+/// A copy of the running version that was just seen to run. `existing` is one
+/// made earlier by this process; it is checked again, not trusted for being
+/// there. `image` is the running version's file.
+pub(super) fn ensure_backup(
+    existing: Option<&Path>,
+    image: &Path,
+    current: &str,
+    data_dir: &Path,
+) -> Result<PathBuf> {
+    if let Some(path) = existing {
+        match verify_backup(path, current) {
+            Ok(()) => return Ok(path.into()),
+            Err(error) => warn!("update: making a new backup: {error:#}"),
+        }
+    }
     let path = backup_path(data_dir);
     let dir = path.parent().expect("backup directory");
     std::fs::create_dir_all(dir).with_context(|| format!("update: creating {}", dir.display()))?;
@@ -230,36 +256,25 @@ fn back_up(image: &Path, current: &str, data_dir: &Path) -> Result<Option<PathBu
     let temp = Temp::write(dir, &mut source)?;
     // Off Linux this reads the file on disk, which another instance sharing
     // the executable may already have replaced.
-    if let Err(error) = probe(&temp.0, current, PROBE_TIMEOUT) {
-        warn!("update: no automatic rollback for this update: {error:#}");
-        return Ok(None);
-    }
+    verify_backup(&temp.0, current)?;
     temp.rename(&path)?;
-    Ok(Some(path))
+    Ok(path)
 }
 
-/// Replace `exe` with `bytes`. On any error `exe` is untouched. Returns the
-/// backup able to supervise the restart; `backup` is one made earlier by this
-/// process, kept because `exe` is no longer the running version then.
-pub(super) fn install(
-    bytes: &[u8],
-    version: &str,
-    exe: &Path,
-    image: &Path,
-    current: &str,
-    data_dir: &Path,
-    backup: Option<PathBuf>,
-) -> Result<Option<PathBuf>> {
+pub(super) fn verify_backup(path: &Path, current: &str) -> Result<()> {
+    // Not a `BadCandidate` to the caller: the new release is not to blame.
+    probe(path, current, PROBE_TIMEOUT)
+        .map_err(|error| anyhow::Error::new(NoRollback).context(format!("{error:#}")))
+}
+
+/// Replace `exe` with `bytes`. On any error `exe` is untouched.
+pub(super) fn install(bytes: &[u8], version: &str, exe: &Path) -> Result<()> {
     let dir = exe
         .parent()
         .context("update: current executable has no parent directory")?;
     sweep(dir);
     let temp = Temp::write(dir, &mut &bytes[..])?;
     probe(&temp.0, version, PROBE_TIMEOUT)?;
-    let backup = match backup.filter(|path| path.exists()) {
-        Some(path) => Some(path),
-        None => back_up(image, current, data_dir)?,
-    };
     // On Unix rename directly: `self_replace` there resolves
     // `std::env::current_exe`, which Linux reports as `mistl (deleted)` once an
     // earlier staged update replaced the file.
@@ -268,7 +283,7 @@ pub(super) fn install(
     #[cfg(not(unix))]
     self_replace::self_replace(&temp.0)
         .with_context(|| format!("update: replacing {}", exe.display()))?;
-    Ok(backup)
+    Ok(())
 }
 
 /// Start `backup` as the supervisor of the first start of `version`.
@@ -321,7 +336,11 @@ pub fn watch(exe: &Path, version: &str, host: Option<&str>) -> Result<()> {
         super::CURRENT_VERSION
     );
     set_rejected(&data_dir, version, &failure);
-    if let Err(error) = restore(&crate::runtime::running_image()?, exe) {
+    if let Err(error) = restore(
+        &crate::runtime::running_image()?,
+        exe,
+        super::CURRENT_VERSION,
+    ) {
         // Better the old version from its backup location than no daemon.
         warn!("update: could not put the old version back: {error:#}");
         crate::daemon::spawn_daemon_from(&std::env::current_exe()?, host)?;
@@ -331,12 +350,14 @@ pub fn watch(exe: &Path, version: &str, host: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn restore(image: &Path, exe: &Path) -> Result<()> {
+/// Put `image`, which must run as `version`, back over `exe`.
+pub(super) fn restore(image: &Path, exe: &Path, version: &str) -> Result<()> {
     let dir = exe
         .parent()
         .context("update: executable has no directory")?;
     let mut source = std::fs::File::open(image).context("update: opening the backup")?;
     let temp = Temp::write(dir, &mut source)?;
+    verify_backup(&temp.0, version)?;
     // A CLI may still be running from it: Windows allows renaming, not replacing.
     #[cfg(windows)]
     {
@@ -410,17 +431,11 @@ mod tests {
             std::fs::write(&path, text).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        fn install(&self, bytes: &str, version: &str) -> Result<Option<PathBuf>> {
+        fn install(&self, bytes: &str, version: &str) -> Result<PathBuf> {
             let exe = self.exe();
-            install(
-                bytes.as_bytes(),
-                version,
-                &exe,
-                &exe,
-                "1.0.0",
-                &self.data(),
-                None,
-            )
+            let backup = ensure_backup(None, &exe, "1.0.0", &self.data())?;
+            install(bytes.as_bytes(), version, &exe)?;
+            Ok(backup)
         }
         fn leftovers(&self) -> usize {
             [self.0.clone(), self.0.join("data/update-backup")]
@@ -448,26 +463,47 @@ mod tests {
     #[test]
     fn a_working_candidate_replaces_the_exe_and_keeps_the_old_one() {
         let dir = Dir::new();
-        let backup = dir.install(&script("2.0.0"), "2.0.0").unwrap().unwrap();
+        let backup = dir.install(&script("2.0.0"), "2.0.0").unwrap();
         assert_eq!(std::fs::read_to_string(dir.exe()).unwrap(), script("2.0.0"));
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), script("1.0.0"));
         assert_eq!(dir.leftovers(), 0);
-        // A second stage before the restart keeps the running version's copy.
+        // A second stage before the restart keeps the running version's copy,
+        // although the executable is another version by now.
         let exe = dir.exe();
-        let v3 = script("3.0.0");
-        install(
-            v3.as_bytes(),
-            "3.0.0",
-            &exe,
-            &exe,
-            "1.0.0",
-            &dir.data(),
-            Some(backup.clone()),
-        )
-        .unwrap();
+        let again = ensure_backup(Some(&backup), &exe, "1.0.0", &dir.data()).unwrap();
+        install(script("3.0.0").as_bytes(), "3.0.0", &exe).unwrap();
+        assert_eq!(again, backup);
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), script("1.0.0"));
-        restore(&backup, &exe).unwrap();
+        restore(&backup, &exe, "1.0.0").unwrap();
         assert_eq!(std::fs::read_to_string(exe).unwrap(), script("1.0.0"));
+    }
+
+    #[test]
+    fn a_copy_that_does_not_run_as_the_current_version_is_no_backup() {
+        let dir = Dir::new();
+        let (exe, data) = (dir.exe(), dir.data());
+        // The file on disk is another version, or cannot run.
+        for image in [script("1.5.0"), "#!/bin/sh\nexit 1\n".into()] {
+            dir.put("image", &image);
+            let error = ensure_backup(None, &dir.0.join("image"), "1.0.0", &data).unwrap_err();
+            assert!(error.is::<NoRollback>(), "{error:#}");
+            assert!(!error.is::<BadCandidate>(), "{error:#}");
+        }
+        assert!(!backup_path(&data).exists());
+        assert_eq!(dir.leftovers(), 0);
+
+        // A copy made earlier but damaged since is replaced when possible ...
+        let backup = ensure_backup(None, &exe, "1.0.0", &data).unwrap();
+        std::fs::write(&backup, "#!/bin/sh\nexit 1\n").unwrap();
+        ensure_backup(Some(&backup), &exe, "1.0.0", &data).unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), script("1.0.0"));
+        // ... and refused when the running version is gone from disk as well.
+        std::fs::write(&backup, "#!/bin/sh\nexit 1\n").unwrap();
+        dir.put("mistl", &script("2.0.0"));
+        assert!(ensure_backup(Some(&backup), &exe, "1.0.0", &data).is_err());
+        // Nor is it ever put back over the executable.
+        assert!(restore(&backup, &exe, "1.0.0").is_err());
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), script("2.0.0"));
     }
 
     #[test]

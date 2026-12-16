@@ -14,11 +14,13 @@ checked, and what is planned. Signing is covered in
 3. It downloads the compressed archive, checks its SHA-256, unpacks the binary in
    memory and checks that against the checksum of the **raw** binary. If the
    archive is missing or fails any check, it downloads the raw binary instead.
-4. The new binary is written next to the current one and run once with
-   `--version`. If it cannot start here (for example because the system's glibc
-   is too old) or reports another version, it is dropped.
-5. The running version is copied to `update-backup/` in the instance's data
-   directory. Then the new binary replaces the executable with a rename.
+   Before this download, the running version is copied to `update-backup/` in the
+   instance's data directory and the copy is run once with `--version`. If that
+   fails, an automatic update is postponed until the next check.
+4. The new binary is written next to the current one and run the same way. If it
+   cannot start here (for example because the system's glibc is too old) or
+   reports another version, it is dropped.
+5. The new binary replaces the executable with a rename.
 6. With `update.auto_restart`, the daemon restarts once nothing is in use.
    Otherwise the update applies at the next daemon start.
 
@@ -62,8 +64,21 @@ version is put back and started. The failed version is recorded (`rejected` in
 `mistl update status`) and automatic updates skip it. The next release is tried
 as usual, and `mistl update apply` tries the same one again.
 
+The copy is checked again right before an automatic restart, and once more when
+the old daemon hands over. If it does not work any more, the daemon does not
+restart by itself, and a restart by hand puts the old version back instead of
+starting the new one unwatched. Only if that fails too does the new version start
+without supervision, because the alternative is no daemon.
+
+`mistl update apply` and `install` may go ahead without a working copy, for
+example when the data directory does not allow running programs. They then report
+`rollback_ready: false`, and the updater never restarts into that version by
+itself. If the copy cannot be written at all, they stop too.
+
 This does not cover:
 
+- **The first update from a release up to v0.4.0-beta.1 to one with this
+  protection.** See [below](#moving-from-an-older-release).
 - A new version that keeps running but does not respond or misbehaves. It is
   left alone, because stopping it could interrupt real work.
 - The first start after a reboot, a login or `mistl daemon stop`. Only a
@@ -73,6 +88,24 @@ This does not cover:
 To go back by hand, stop the daemon and copy `update-backup/mistl` (`mistl.exe`
 on Windows) over the executable (`exe_path` in `mistl update status`). The copy
 uses as much disk space as the executable and is replaced by each update.
+
+### Moving from an older release
+
+An update is carried out by the version being replaced, so the first move to a
+release with this protection still runs the old updater (v0.4.0-beta.1 and
+earlier):
+
+| | First move, old updater | Updates after that |
+| --- | --- | --- |
+| Checksums, and signature if the old build has a key | Yes | Yes |
+| Download | Raw binary | Archive |
+| Trial run, copy of the old version, return after a crash | **No** | Yes |
+| Automatic restart waits for | Streams and tunnel connections only. **Running VMs are shut down** | Everything listed above |
+
+The new release cannot add this afterwards. To be safe, set
+`update.auto_restart` to `false` or stop the VMs first, copy the old executable
+somewhere, and restart when it suits. If the new version does not start, copy the
+old one back.
 
 ## What was checked
 
@@ -90,6 +123,8 @@ checkout stamped `0.4.0-beta.0` updated itself from GitHub to the published
 | Automatic update on an idle daemon | Restarted into the new version |
 | Automatic update with a running QEMU guest (TCG) | Not restarted for 2.5 minutes after it was due, guest still running, reason shown |
 | Guest stopped, another VM's record damaged | Not restarted, `state unknown` shown; restarted once the record was gone |
+| Running version cannot be copied | Automatic update postponed, executable and daemon untouched |
+| Copy damaged after staging | No automatic restart. After a restart by hand the old version is back and running |
 | Old version cannot be put back (directory not writable) | Old version started from `update-backup/` |
 
 Unit tests cover broken, truncated, oversized and swapped archives, a wrong or

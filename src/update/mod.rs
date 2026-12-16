@@ -87,6 +87,7 @@ static RESTART_WAITER_RUNNING: AtomicBool = AtomicBool::new(false);
 ///   the last background/manual check result. `restart_blocked_by` lists
 ///   `{kind, detail}` for whatever an automatic restart would wait for now;
 ///   `rejected` is the release that failed here and is skipped, or `null`.
+///   `rollback_ready`: a working copy of this version was kept when staging.
 /// - `update.check` `{}` -> `{current, latest, update_available,
 ///   asset_available, notes_url}`.
 /// - `update.releases` `{limit?: number}` -> `{current, target, auto_apply,
@@ -128,6 +129,7 @@ async fn cmd_status(state: &Arc<AppState>) -> Result<Value> {
         "auto_apply": update.auto_apply,
         "auto_restart": update.auto_restart,
         "staged": staged_version(),
+        "rollback_ready": backup_cell().lock().expect("update: backup lock").is_some(),
         "restart_blocked_by": restart_blockers().await,
         "rejected": crate::config::data_dir().ok().and_then(|dir| swap::rejected(&dir)),
         "check_interval_hours": update.check_interval_hours,
@@ -282,7 +284,7 @@ async fn cmd_apply(args: Value, state: &Arc<AppState>) -> Result<Value> {
             );
         };
 
-        if let Err(error) = stage(&client, &release, asset).await {
+        if let Err(error) = stage(&client, &release, asset, false).await {
             record_check(format!("apply failed: {error:#}"));
             return Err(error);
         }
@@ -312,6 +314,7 @@ async fn cmd_apply(args: Value, state: &Arc<AppState>) -> Result<Value> {
         "from": CURRENT_VERSION,
         "to": release.version,
         "restart": restart_mode,
+        "rollback_ready": backup_cell().lock().expect("update: backup lock").is_some(),
     });
     if explicit {
         response["downgrade"] = json!(downgrade);
@@ -422,7 +425,7 @@ async fn auto_check_once(update: &UpdateConfig, state: &Arc<AppState>) -> Result
         return Ok(());
     }
 
-    stage(&client, &release, asset).await?;
+    stage(&client, &release, asset, true).await?;
     record_check(format!("v{} staged; restart pending", release.version));
     info!(
         from = CURRENT_VERSION,
@@ -520,6 +523,16 @@ fn spawn_restart_waiter(state: Arc<AppState>) {
             let blockers = restart_blockers().await;
             if blockers.is_empty() {
                 if let Some(version) = staged_version() {
+                    // It may have been staged by hand without a rollback, or
+                    // the copy was damaged since. The next check tries again.
+                    if let Err(error) = secure_rollback().await {
+                        warn!("update: not restarting into v{version}: {error:#}");
+                        record_check(format!(
+                            "v{version} staged; not restarted automatically, the running \
+                             version could not be secured: {error:#}"
+                        ));
+                        break;
+                    }
                     info!(from = CURRENT_VERSION, to = %version, "update: restarting into staged version");
                     record_check(format!("restarting into v{version}"));
                     state.request_restart();
@@ -829,10 +842,13 @@ fn verify_sums_signature(pubkey: Option<&str>, sums: &[u8], sig: Option<&[u8]>) 
 /// Download + verify + self-replace. The SHA-256 is checked against the
 /// release's `SHA256SUMS.txt` BEFORE anything touches the on-disk exe; an
 /// unverifiable binary is never installed. The caller holds `apply_lock`.
+/// An `automatic` update also needs a working copy of the running version to
+/// return to; a manual one may go ahead without, and then says so.
 async fn stage(
     client: &reqwest::Client,
     release: &ReleaseInfo,
     asset: &ReleaseAsset,
+    automatic: bool,
 ) -> Result<()> {
     let sums_asset = release
         .assets
@@ -865,6 +881,11 @@ async fn stage(
     let expected = parse_sha256sums(&String::from_utf8_lossy(&sums), &asset.name)
         .with_context(|| format!("update: SHA256SUMS.txt has no entry for {}", asset.name))?;
 
+    // Before the large download, which would be wasted without it.
+    let ready = secure_rollback().await;
+    let unprotected = ready.is_err();
+    rollback_or(automatic, ready)?;
+
     let binary = fetch_binary(release, asset, &sums, &expected, |asset| {
         info!(asset = %asset.name, url = %asset.download_url, "update: downloading");
         download(client, &asset.download_url, MAX_DOWNLOAD_BYTES)
@@ -872,23 +893,13 @@ async fn stage(
     .await?;
 
     let version = release.version.clone();
-    let backup = backup_cell().lock().expect("update: backup lock").clone();
-    let installed = tokio::task::spawn_blocking(move || {
+    let exe = tokio::task::spawn_blocking(move || {
         let data_dir = crate::config::data_dir()?;
         let exe = crate::runtime::current_exe().context("update: resolving current executable")?;
         // Replace a symlink's target, not the link (matches `self_replace`).
         #[cfg(unix)]
         let exe = exe.canonicalize().unwrap_or(exe);
-        let image = crate::runtime::running_image()?;
-        let result = swap::install(
-            &binary,
-            &version,
-            &exe,
-            &image,
-            CURRENT_VERSION,
-            &data_dir,
-            backup,
-        );
+        let result = swap::install(&binary, &version, &exe);
         match &result {
             Ok(_) => swap::clear_rejected(&data_dir),
             Err(error) if error.is::<swap::BadCandidate>() => {
@@ -896,12 +907,13 @@ async fn stage(
             }
             Err(_) => {}
         }
-        result.map(|backup| (exe, backup))
+        result.map(|()| exe)
     })
     .await
     .context("update: replace task panicked")??;
-    let (exe, backup) = installed;
-    *backup_cell().lock().expect("update: backup lock") = backup;
+    if unprotected {
+        *backup_cell().lock().expect("update: backup lock") = None;
+    }
     *exe_cell().lock().expect("update: exe lock") = Some(exe);
     *staged_version_cell()
         .lock()
@@ -957,8 +969,41 @@ fn check_sha256(name: &str, bytes: &[u8], expected: &str) -> Result<()> {
     Ok(())
 }
 
-/// Copy of this process's version made by its first staged update, if it can
-/// supervise a restart.
+/// Make sure, by running it, that a copy of this version can supervise a
+/// restart and be restored. Remembers it for [`relaunch`].
+async fn secure_rollback() -> Result<()> {
+    let existing = backup_cell().lock().expect("update: backup lock").clone();
+    let backup = tokio::task::spawn_blocking(move || {
+        swap::ensure_backup(
+            existing.as_deref(),
+            &crate::runtime::running_image()?,
+            CURRENT_VERSION,
+            &crate::config::data_dir()?,
+        )
+    })
+    .await
+    .context("update: backup task panicked")?;
+    // On failure the earlier path stays known: `relaunch` checks it again and
+    // then keeps this version instead of starting the staged one unwatched.
+    *backup_cell().lock().expect("update: backup lock") = Some(backup?);
+    Ok(())
+}
+
+/// Whether to go on given the result of [`secure_rollback`]. Only a manual
+/// update may, and only past a copy that does not run: one that cannot even be
+/// written (no space) stops both.
+fn rollback_or(automatic: bool, ready: Result<()>) -> Result<()> {
+    match ready {
+        Err(error) if !automatic && error.is::<swap::NoRollback>() => {
+            warn!("update: no automatic rollback for this update: {error:#}");
+            Ok(())
+        }
+        ready => ready.context("update postponed: the running version could not be secured"),
+    }
+}
+
+/// Copy of this process's version that was seen to run, see
+/// [`secure_rollback`].
 fn backup_cell() -> &'static Mutex<Option<PathBuf>> {
     static CELL: Mutex<Option<PathBuf>> = Mutex::new(None);
     &CELL
@@ -971,23 +1016,33 @@ fn exe_cell() -> &'static Mutex<Option<PathBuf>> {
 }
 
 /// At the end of a daemon that was asked to restart: hand over to the update
-/// supervisor when an update is staged. False means "relaunch normally".
+/// supervisor when an update is staged. False means "relaunch normally", with
+/// this version put back first if its copy turns out not to work any more.
 pub(crate) fn relaunch(host: Option<&str>, log: impl FnOnce() -> Result<std::fs::File>) -> bool {
     let backup = backup_cell().lock().expect("update: backup lock").clone();
     let exe = exe_cell().lock().expect("update: exe lock").clone();
     let (Some(version), Some(backup), Some(exe)) = (staged_version(), backup, exe) else {
         return false;
     };
-    match log().and_then(|log| swap::spawn_watch(&backup, &exe, &version, host, log)) {
-        Ok(()) => {
-            info!(%version, "update: starting the new version under supervision");
-            true
-        }
-        Err(error) => {
-            warn!("update: starting without rollback: {error:#}");
-            false
-        }
+    let watching = swap::verify_backup(&backup, CURRENT_VERSION)
+        .and_then(|()| log())
+        .and_then(|log| swap::spawn_watch(&backup, &exe, &version, host, log));
+    let Err(error) = watching else {
+        info!(%version, "update: starting the new version under supervision");
+        return true;
+    };
+    // Nothing would bring this version back, so stay on it.
+    warn!("update: v{version} not started, it cannot be supervised: {error:#}");
+    let image = if cfg!(target_os = "linux") {
+        crate::runtime::running_image().unwrap_or(backup)
+    } else {
+        backup
+    };
+    match swap::restore(&image, &exe, CURRENT_VERSION) {
+        Ok(()) => info!("update: v{CURRENT_VERSION} is back in place"),
+        Err(error) => warn!("update: starting v{version} without rollback: {error:#}"),
     }
+    false
 }
 
 /// `[update] repo`, falling back to [`REPO_DEFAULT`] when empty.
@@ -1562,6 +1617,17 @@ y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+b
         // Both unusable: nothing is returned.
         let assets = [(raw.clone(), b"altered".to_vec()), (packed, Vec::new())];
         assert!(fetch(&assets, &sums, &expected).await.0.is_err());
+    }
+
+    #[test]
+    fn only_a_manual_update_goes_on_without_a_rollback() {
+        let unusable = || Err(anyhow::Error::new(swap::NoRollback).context("dummy"));
+        let unwritable = || Err(anyhow::anyhow!("no space"));
+        assert!(rollback_or(true, unusable()).is_err());
+        assert!(rollback_or(true, unwritable()).is_err());
+        assert!(rollback_or(false, unusable()).is_ok());
+        assert!(rollback_or(false, unwritable()).is_err());
+        assert!(rollback_or(true, Ok(())).is_ok());
     }
 
     #[test]

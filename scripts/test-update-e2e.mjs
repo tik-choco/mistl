@@ -173,6 +173,55 @@ async function brokenVersion() {
   log('old version not restorable: started from its backup');
 }
 
+async function noRollback() {
+  // The copy of the running version cannot be kept: an automatic update stops.
+  const box = new Box('postponed');
+  const before = await box.start();
+  const data = path.dirname(box.find('daemon.log')[0]);
+  writeFileSync(path.join(data, 'update-backup'), 'dummy');
+  box.enableAuto();
+  const postponed = await waitFor('the update to be postponed', () => {
+    const { last_result: r } = box.update();
+    return r?.includes('postponed') && r;
+  }, 90000);
+  assert.equal(sha(box.bin), oldSha);
+  assert.equal(box.update().staged, null);
+  assert.equal(box.update().rejected, null, 'the release is not to blame');
+  assert.equal(box.status().pid, before.pid);
+  assert.deepEqual(box.leftovers(), []);
+  log(`no copy of the running version: ${postponed}`);
+  await box.stop();
+
+  // Staged with a good copy that is damaged afterwards and cannot be remade.
+  const hurt = new Box('damaged');
+  const first = await hurt.start();
+  assert.equal(hurt.cli(['update', 'install', target], 180000).rollback_ready, true);
+  const [backup] = hurt.find('mistl').filter(f => f.includes('update-backup'));
+  writeFileSync(backup, '#!/bin/sh\nexit 1\n');
+  chmodSync(path.dirname(backup), 0o555);
+  try {
+    hurt.enableAuto();
+    const held = await waitFor('the automatic restart to be refused', () => {
+      const { last_result: r } = hurt.update();
+      return r?.includes('could not be secured') && r;
+    }, 200000);
+    assert.equal(hurt.status().pid, first.pid);
+    log(`damaged copy: ${held}`);
+    // Restarted by hand, the daemon stays on the version that works.
+    hurt.raw(['daemon', 'restart', '--no-wait'], 60000, old);
+    const back = await waitFor('the daemon to return', () => {
+      const s = hurt.status();
+      return s.pid !== first.pid && s;
+    }, 60000);
+    assert.equal(back.version, first.version);
+    assert.equal(sha(hurt.bin), oldSha);
+    log('damaged copy, restarted by hand: the old version is back in place');
+    await hurt.stop();
+  } finally {
+    chmodSync(path.dirname(backup), 0o755);
+  }
+}
+
 async function interrupted() {
   const box = new Box('interrupted');
   for (const delay of [100, 250, 400, 550, 700, 850, 1000, 2000]) {
@@ -247,7 +296,7 @@ async function automatic() {
 let failed = false;
 try {
   const only = process.env.ONLY?.split(',');
-  for (const test of [explicitUpdate, brokenVersion, interrupted, noSpace, automatic]) {
+  for (const test of [explicitUpdate, brokenVersion, noRollback, interrupted, noSpace, automatic]) {
     if (!only || only.includes(test.name)) await test();
   }
   log('all ok');
