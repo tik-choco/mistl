@@ -102,10 +102,87 @@ earlier):
 | Trial run, copy of the old version, return after a crash | **No** | Yes |
 | Automatic restart waits for | Streams and tunnel connections only. **Running VMs are shut down** | Everything listed above |
 
-The new release cannot add this afterwards. To be safe, set
-`update.auto_restart` to `false` or stop the VMs first, copy the old executable
-somewhere, and restart when it suits. If the new version does not start, copy the
-old one back.
+The new release cannot add this afterwards, so do the first move by hand. With the
+default settings v0.4.0-beta.1 restarted by itself about a minute after it
+downloaded the update and shut the running VM down. Start with step 1 **before**
+a newer release is out, or as soon as you can. These steps were
+[run on Linux](#what-was-checked); the Windows commands were not.
+
+1. Turn the old updater off. This applies at once, even while a restart is due.
+
+   ```sh
+   mistl config set update.auto_restart false
+   mistl config set update.auto_apply false
+   mistl update status
+   ```
+
+2. Keep a copy of the old version outside its directory. `exe_path` from
+   `mistl update status` is the file to copy; the copy must report the old version.
+
+   ```sh
+   cp "<exe_path>" ~/mistl-old && ~/mistl-old --version
+   ```
+   ```powershell
+   Copy-Item "<exe_path>" "$HOME\mistl-old.exe"; & "$HOME\mistl-old.exe" --version
+   ```
+
+   If `staged` was not `null`, the file has already been replaced. Then take the
+   old version from the running daemon on Linux (`pid` is in `mistl daemon status`):
+   `cp /proc/<pid>/exe ~/mistl-old`. On other systems download it from its release
+   page, with the version and system in the file name, and compare it with
+   `SHA256SUMS.txt`.
+
+3. Download the new version. This does not restart anything, and VMs keep running.
+   The other commands try the new program. If one fails, put the old file back as
+   [below](#if-the-new-version-does-not-start); the old daemon is still running, so
+   nothing has stopped yet.
+
+   ```sh
+   mistl update apply
+   mistl --version         # the new version
+   mistl status            # the new program talks to the old daemon
+   ```
+
+   From here on, every daemon start uses the new version, so do not reboot and do
+   not change settings that restart the daemon until you are ready.
+
+4. When it suits, finish streams, transfers and other work, stop each VM
+   (`mistl vm ls`, `mistl vm stop <id>`) and restart.
+
+   ```sh
+   mistl daemon restart
+   mistl daemon status     # "version" is the new one
+   mistl vm start <id>     # for each VM
+   ```
+
+5. Only now turn automatic updates on again. Before the restart the old updater
+   would still act on it.
+
+   ```sh
+   mistl config set update.auto_apply true
+   mistl config set update.auto_restart true
+   ```
+
+#### If the new version does not start
+
+After the restart `mistl daemon status` fails, and the old updater does not bring
+anything back. If a daemon of the new version is still running, stop it first. When
+the new program does not work at all, the kept copy takes the same commands
+(`~/mistl-old daemon stop`). Put the copy in place and start the daemon. Leave
+automatic updates off, and try again by hand with a later release.
+
+```sh
+cp ~/mistl-old "<exe_path>.new" && mv "<exe_path>.new" "<exe_path>"
+mistl daemon start
+```
+```powershell
+Copy-Item "$HOME\mistl-old.exe" "<exe_path>" -Force
+mistl daemon start
+```
+
+If you put the old file back before any restart, `mistl daemon start` is not
+needed. The daemon still believes the update is in place, so restart it when
+convenient before you run `mistl update apply` again.
 
 ## What was checked
 
@@ -127,6 +204,22 @@ checkout stamped `0.4.0-beta.0` updated itself from GitHub to the published
 | Copy damaged after staging | No automatic restart. After a restart by hand the old version is back and running |
 | Old version cannot be put back (directory not writable) | Old version started from `update-backup/` |
 
+The [first move](#moving-from-an-older-release) on the same day and platform, with
+`just test-migration-e2e`: the published v0.4.0-beta.1 file, unmodified, updating
+itself to a build of this checkout stamped `0.4.0-beta.2`. The releases came from
+a local stand-in for GitHub, unsigned like the published ones. Each case had a
+running QEMU guest (TCG) with a file in it.
+
+| Case | Result |
+| --- | --- |
+| Nothing prepared, automatic updates on | Restarted by itself after 68 and 75 s (two runs), guest shut down, no copy of the old version. The guest started again with its file |
+| Steps 1 to 4 | No restart in 150 s after step 1 and another 150 s after step 3, guest running. After step 4 same identity and settings, guest starts with its file |
+| After step 5, next update crashes at startup | Waited for the guest, restarted once it was stopped, and the version from the first move came back by itself. Guest starts with its file |
+| Step 1 only after the old updater had replaced the file | The restart that was due did not happen in 200 s. Old version copied from `/proc/<pid>/exe` |
+| New version broken, noticed in step 3 | Old file put back, daemon and guest not interrupted |
+| New version broken, restarted anyway | Daemon stayed down until the copy was put back. Guest starts with its file |
+| Back to v0.4.0-beta.1 after the new version had used the same state | Starts, guest starts with its file |
+
 With real `mistl lm` inference, on the same day and without internet access: two
 builds of this checkout, `0.9.0` updating itself to `0.9.1` from a stand-in for
 GitHub (`just test-lm-update-e2e`, Qwen3 0.6B on one CPU thread).
@@ -142,14 +235,16 @@ GitHub (`just test-lm-update-e2e`, Qwen3 0.6B on one CPU thread).
 Unit tests cover broken, truncated, oversized and swapped archives, a wrong or
 missing signature, a candidate that crashes, hangs or reports another version,
 and a full disk. The ones for the candidate check and the swap use Unix scripts,
-so they do not run on Windows. A local AI API
+so they do not run on Windows. `tests/update_watch.rs` does: real processes undo a
+new version that cannot be executed, and one that exits with an error while its
+file is in use. A local AI API
 request, a scheduled job, a store upload and a test stream were also seen live in
 `restart_blocked_by`; the other kinds were not tried live.
 
 | Platform | State |
 | --- | --- |
 | Linux x86_64 | Unit and live tests |
-| Windows x86_64 | New update code type-checked; CI builds it and runs the unit tests on each push to `develop`. Replacing and restoring a running `.exe` has not been tried live |
+| Windows x86_64 | New update code type-checked; CI builds it and runs the unit tests and `tests/update_watch.rs` on each push to `develop`. A complete update that replaces a running `.exe`, and the first move, have not been tried live |
 | macOS (both), Linux aarch64 | New update code type-checked for macOS aarch64. CI builds these only for releases; not tried |
 
 Published releases up to v0.4.0-beta.1 have no `SHA256SUMS.txt.minisig`.

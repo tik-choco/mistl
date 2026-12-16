@@ -104,6 +104,13 @@ test-connect-eval-report:
 test-update-e2e *args:
     node scripts/test-update-e2e.mjs {{args}}
 
+# First move from a published release without rollback protection, with a real
+# QEMU guest: the unmodified old release updates itself from a local stand-in
+# for GitHub. Needs bwrap, openssl, cc, qemu and a newer stable-channel build,
+# see the header of the script. <old-binary> <new-binary>
+test-migration-e2e *args:
+    node scripts/test-migration-e2e.mjs {{args}}
+
 # Live `mistl lm` flow in an empty home: first download, chat, offline reuse,
 # damaged files, background serving, kill -9. Needs network access (700 MB) the
 # first time: [--bin PATH] [--cache DIR to reuse] [--log FILE]. --gpu instead
