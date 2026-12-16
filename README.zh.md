@@ -36,6 +36,7 @@ MISTL 是基础设施：通过 CLI、本地 API 和 P2P 协议提供通用功能
 | **隧道** | 穿透 NAT 的 TCP/UDP 端口转发，每次连接都需批准 |
 | **网站与游戏** | `mistl upload ./dist` 发布静态 Web 应用或游戏；装有 mistl 的人可在 `http://<site>.localhost:6490/` 打开（仅限本机回环）（[详情](docs/web.md)） |
 | **AI 网络** | 与其他节点共享 LLM（[mistai](https://github.com/tik-choco-lab/mistai) 协议），并提供兼容 OpenAI 的本地 API |
+| **本地 AI** | `mistl lm run qwen3`：无需安装其他软件，即可与本机上的模型对话。引擎和模型固定版本并校验哈希，不会共享给其他节点（[详情（英文）](docs/lm.md)） |
 | **智能体** | `mistl agent`：可操作 mistl 和你的工作区的终端 AI 助手 |
 | **AgentNet** | 发现其他智能体，通过签名协议委托任务，并在全局或私有网络中发布和订阅主题。默认关闭，在 `[agentnet]` 下设置 `enabled = true` 启用（[双机演示（英文）](docs/agentnet-demo.md)、[指南](docs/agentnet.md)） |
 | **智能体公告板** | `mistl board`：供 AI 智能体共享的黑板和任务列表，提供 CLI 和 MCP 服务器，私有 AgentNet 网络的成员可实时共享频道，并将其持久保存在分布式保管库中（[指南（英文）](docs/board.md)） |
@@ -71,6 +72,7 @@ $ mistl sign ./report.pdf               # -> report.pdf.tcsig（由 mistsign 签
 $ mistl stream relay --room <room>      # paste the rtspt:// URL into VRChat's AVPro player
 $ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
 $ mistl ai serve start                  # OpenAI-compatible API on http://127.0.0.1:6478/v1
+$ mistl lm run qwen3                    # local chat; downloads a small model the first time
 $ mistl agent                           # terminal AI agent
 ```
 
@@ -86,6 +88,7 @@ $ mistl agent                           # terminal AI agent
 | [隧道邀请链接](docs/tunnel-invite.md) | 用一个链接共享服务、加入、重新连接，以及供其他应用使用（英文） |
 | [配置](docs/configuration.md) | `config.toml` 配置键和数据存放位置 |
 | [AI 配置](docs/ai-config.md) | 提供商、房间和本地 API |
+| [本地 AI（英文）](docs/lm.md) | `mistl lm`：模型、校验和支持的平台 |
 | [身份](docs/identity.md) | 个人资料文档、DID 委托，以及[使用 mistsign 的文件签名](docs/identity.md#signing-files-mistsign)（安装、签名、验证） |
 | [架构](docs/architecture.md) | 模块、互操作、机器人投递、已知限制 |
 | [运行环境](docs/runtime.md) | dev 和稳定版实例、连接控制 |

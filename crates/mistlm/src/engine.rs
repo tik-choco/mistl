@@ -1,0 +1,859 @@
+use crate::{
+    Endpoint, EngineArgs,
+    cache::{self, Cache, Scratch},
+    clean,
+    download::{Artifact, Downloader},
+    session::Record,
+};
+use anyhow::{Context, Result, bail, ensure};
+use flate2::read::GzDecoder;
+use reqwest::Client;
+use serde::Serialize;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs::{self, OpenOptions},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus, Stdio},
+    time::{Duration, Instant},
+};
+
+pub(crate) const BUILD: &str = "b13358";
+pub(crate) const COMMIT: &str = "08c00f2becc85024ef5cb4d705e402bf9a65b0a0";
+pub(crate) const LICENSE: &str = "MIT";
+pub(crate) const STARTUP_TIMEOUT: Duration = Duration::from_secs(300);
+const MAX_UNPACKED: u64 = 200_000_000;
+const SERVER: &str = if cfg!(windows) {
+    "llama-server.exe"
+} else {
+    "llama-server"
+};
+
+#[derive(Serialize)]
+pub(crate) struct Pin {
+    pub platform: &'static str,
+    pub asset: &'static str,
+    pub size: u64,
+    pub sha256: &'static str,
+    pub tree_sha256: &'static str,
+}
+
+const PINS: &[Pin] = &[
+    Pin {
+        platform: "linux-x86_64",
+        asset: "llama-b13358-bin-ubuntu-x64.tar.gz",
+        size: 24399188,
+        sha256: "ac97406113e0873a4d74eca2281ec3915c3055c3de03502e292db72653173821",
+        tree_sha256: "65ade797a99a1c83aca85b42c98369fbd94a69a226cc8060a9d0f59f800f6c1b",
+    },
+    Pin {
+        platform: "linux-aarch64",
+        asset: "llama-b13358-bin-ubuntu-arm64.tar.gz",
+        size: 19857761,
+        sha256: "0d8dc46615d34b7fbe45f9f7a328adcfc2d57d9aae74efd835b87e15520235e5",
+        tree_sha256: "06d30f1662f67e27af6f8291578b4f08c48e60b131a7a3b28fe34ded6fd6fb8e",
+    },
+    Pin {
+        platform: "macos-aarch64",
+        asset: "llama-b13358-bin-macos-arm64.tar.gz",
+        size: 17622588,
+        sha256: "284cb96e84cfe0102c3d47f0f28fca7098fb5c35aa320a63e8f349e44d2a332f",
+        tree_sha256: "5e6f7871c632abd12269d2b96552eeb42f11b0c9c0fbe6a3be5d55241be55827",
+    },
+    Pin {
+        platform: "windows-x86_64",
+        asset: "llama-b13358-bin-win-cpu-x64.zip",
+        size: 27351433,
+        sha256: "ac4bc027dd63c53e43baf0f9eedaeeedafc0e4abe71e482c0443bbc22fc500c6",
+        tree_sha256: "ec371b9ae67b624de5bcc095b9b1e76c2ddc87c4c0cffe17434d842e02482a66",
+    },
+    Pin {
+        platform: "windows-aarch64",
+        asset: "llama-b13358-bin-win-cpu-arm64.zip",
+        size: 15281225,
+        sha256: "2ae89b88ed8dc5b41885d27dcbc32ee8b208f777073fa7f6022b0dadc4403088",
+        tree_sha256: "dda21415fdfe9372dcc83de104e4c36526ff083ad3f2008a58274c0a7c300f12",
+    },
+];
+
+pub(crate) fn pin() -> Result<&'static Pin> {
+    let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    PINS.iter().find(|pin| pin.platform == platform).with_context(|| {
+        format!("There is no pinned engine for this platform ({platform}). See mistl releases for supported platforms.")
+    })
+}
+
+impl Pin {
+    pub fn dir(&self, cache: &Cache) -> PathBuf {
+        cache.engines.join(format!("{BUILD}-{}", self.platform))
+    }
+
+    pub fn verify(&self, cache: &Cache) -> Result<()> {
+        let dir = self.dir(cache);
+        verify_tree(&dir, self.tree_sha256)?;
+        let server = cache::regular(&dir.join(SERVER))?.context("llama-server is missing")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            ensure!(
+                server.permissions().mode() & 0o100 != 0,
+                "llama-server is not executable"
+            );
+        }
+        #[cfg(not(unix))]
+        let _ = server;
+        Ok(())
+    }
+
+    pub async fn ensure(
+        &self,
+        cache: &Cache,
+        downloads: &Downloader,
+        alias: &str,
+    ) -> Result<PathBuf> {
+        let dir = self.dir(cache);
+        if let Err(error) = self.verify(cache) {
+            if downloads.offline {
+                bail!(
+                    "The pinned llama.cpp engine is missing or failed verification ({error:#}). Run `mistl lm pull {alias}` online."
+                );
+            }
+            // Left by a killed install; the caller holds the cache lock.
+            for entry in fs::read_dir(&cache.engines)? {
+                let entry = entry?;
+                if entry.file_name().to_string_lossy().starts_with(".tmp-") {
+                    cache::remove(&entry.path())?;
+                }
+            }
+            let scratch = Scratch::new(&cache.engines)?;
+            let archive = scratch.0.join(self.asset);
+            let extracted = scratch.0.join("tree");
+            cache::make_dir(&extracted, false)?;
+            let url = format!("{}/{BUILD}/{}", downloads.network.engine_base, self.asset);
+            let artifact = Artifact {
+                name: "llama.cpp",
+                url: &url,
+                size: self.size,
+                sha256: self.sha256,
+            };
+            downloads.fetch(cache, &artifact, &archive).await?;
+            self.extract(&archive, &extracted).context(
+                "Installing the pinned llama.cpp engine. Retry the pull if installation failed",
+            )?;
+            let previous = scratch.0.join("previous");
+            if cache::metadata(&dir)?.is_some() {
+                fs::rename(&dir, &previous)
+                    .context("Moving aside the invalid engine. Stop mistlm sessions and retry")?;
+            }
+            if let Err(error) = fs::rename(&extracted, &dir) {
+                if previous.exists() {
+                    let _ = fs::rename(&previous, &dir);
+                }
+                return Err(error)
+                    .context("Installing the verified engine. Check cache permissions and retry");
+            }
+        }
+        Ok(dir)
+    }
+
+    fn extract(&self, archive: &Path, dir: &Path) -> Result<()> {
+        let artifact = Artifact {
+            name: "llama.cpp",
+            url: "",
+            size: self.size,
+            sha256: self.sha256,
+        };
+        ensure!(
+            artifact.verify(archive)?,
+            "Engine archive size or SHA-256 does not match the pin"
+        );
+        let file = cache::open_file(archive, OpenOptions::new().read(true))?;
+        if self.asset.ends_with(".zip") {
+            unpack_zip(file, dir)?;
+        } else {
+            unpack_tar(file, dir)?;
+        }
+        verify_tree(dir, self.tree_sha256)
+    }
+}
+
+pub(crate) fn remove_installs(cache: &Cache, keep_current: bool) -> Result<()> {
+    for entry in fs::read_dir(&cache.engines)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some((build, platform)) = name.to_str().and_then(|name| name.split_once('-')) else {
+            continue;
+        };
+        if build
+            .strip_prefix('b')
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            && platform.split_once('-').is_some_and(|(os, arch)| {
+                matches!(os, "linux" | "macos" | "windows")
+                    && !arch.is_empty()
+                    && arch.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+            && (!keep_current || build != BUILD)
+        {
+            cache::remove(&entry.path())
+                .with_context(|| format!("Removing engine {}", name.to_string_lossy()))?;
+        }
+    }
+    Ok(())
+}
+
+fn allowed(name: &str) -> bool {
+    !name.ends_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && (name.starts_with("LICENSE")
+            || matches!(name, "llama-server" | "llama-server.exe")
+            || name.ends_with(".dll") && !windows_device(name)
+            || name.starts_with("lib") && (name.contains(".so") || name.ends_with(".dylib")))
+}
+
+fn windows_device(name: &str) -> bool {
+    matches!(
+        name.split('.')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_uppercase()
+            .as_bytes(),
+        b"CON"
+            | b"PRN"
+            | b"AUX"
+            | b"NUL"
+            | [b'C', b'O', b'M', b'0'..=b'9']
+            | [b'L', b'P', b'T', b'0'..=b'9']
+    )
+}
+
+fn archive_name(raw: &[u8], tar: bool) -> Option<&str> {
+    let name = std::str::from_utf8(raw).ok()?;
+    let name = if tar {
+        name.strip_prefix("llama-")?
+            .strip_prefix(BUILD)?
+            .strip_prefix('/')?
+    } else {
+        name
+    };
+    allowed(name).then_some(name)
+}
+
+fn checked_size(total: &mut u64, size: u64) -> Result<()> {
+    ensure!(
+        size <= MAX_UNPACKED - *total,
+        "Engine archive exceeds the 200 MB unpacking limit"
+    );
+    *total += size;
+    Ok(())
+}
+
+fn unpack_tar(file: impl Read, dir: &Path) -> Result<()> {
+    let mut tar = tar::Archive::new(GzDecoder::new(file).take(MAX_UNPACKED + 1));
+    let mut total = 0;
+    for entry in tar.entries()? {
+        let mut entry = entry?;
+        let size = entry.size();
+        checked_size(&mut total, size)?;
+        let raw = entry.path_bytes();
+        let Some(name) = archive_name(&raw, true).map(str::to_owned) else {
+            continue;
+        };
+        let kind = entry.header().entry_type();
+        if kind.is_symlink() {
+            let target = entry
+                .link_name_bytes()
+                .context("Engine symlink has no target")?;
+            add_link(dir, &name, &target)?;
+        } else if kind.is_file() {
+            add_file(dir, &name, size, &mut entry)?;
+        } else {
+            bail!("Unsupported archive entry {name}");
+        }
+    }
+    Ok(())
+}
+
+fn unpack_zip(file: impl Read + Seek, dir: &Path) -> Result<()> {
+    let mut zip = zip::ZipArchive::new(file)?;
+    let mut total = 0;
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index)?;
+        let size = entry.size();
+        checked_size(&mut total, size)?;
+        let Some(name) = archive_name(entry.name_raw(), false).map(str::to_owned) else {
+            continue;
+        };
+        if entry.is_symlink() {
+            ensure!(size <= 255, "Engine symlink target is too long");
+            let mut target = Vec::new();
+            entry.take(256).read_to_end(&mut target)?;
+            ensure!(target.len() as u64 == size, "Invalid symlink target size");
+            add_link(dir, &name, &target)?;
+        } else if entry.is_file()
+            && entry
+                .unix_mode()
+                .is_none_or(|mode| matches!(mode & 0o170000, 0 | 0o100000))
+        {
+            add_file(dir, &name, size, &mut entry)?;
+        } else {
+            bail!("Unsupported archive entry {name}");
+        }
+    }
+    Ok(())
+}
+
+fn add_file(dir: &Path, name: &str, size: u64, reader: &mut impl Read) -> Result<()> {
+    let mut file = cache::new_file(&dir.join(name))?;
+    let written = io::copy(&mut reader.take(size + 1), &mut file)?;
+    ensure!(
+        written == size,
+        "Archive entry {name} did not match its declared size"
+    );
+    #[cfg(unix)]
+    if name == "llama-server" {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+fn add_link(dir: &Path, name: &str, target: &[u8]) -> Result<()> {
+    let target =
+        std::str::from_utf8(target).context("Engine symlink target must be a flat name")?;
+    ensure!(
+        allowed(target),
+        "Engine symlink {name} has an invalid target"
+    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, dir.join(name))?;
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(target, dir.join(name))?;
+    #[cfg(not(any(unix, windows)))]
+    bail!("Engine symlinks are unsupported on this platform");
+    Ok(())
+}
+
+fn verify_tree(dir: &Path, expected: &str) -> Result<()> {
+    ensure!(
+        tree_digest(dir)? == expected,
+        "Engine directory failed its pinned tree digest"
+    );
+    Ok(())
+}
+
+fn tree_digest(dir: &Path) -> Result<String> {
+    ensure!(
+        cache::metadata(dir)?.is_some_and(|info| info.is_dir() && !cache::is_link(&info)),
+        "Engine directory is missing or is a link"
+    );
+    let mut entries = BTreeMap::new();
+    let mut size = 0;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("Invalid engine filename"))?;
+        ensure!(allowed(&name), "Unexpected engine entry {name:?}");
+        let info = fs::symlink_metadata(entry.path())?;
+        let value = if info.file_type().is_symlink() {
+            let target = fs::read_link(entry.path())?;
+            let target = target
+                .to_str()
+                .filter(|name| allowed(name))
+                .context("Engine symlink must target a flat name in the engine directory")?;
+            format!("->{target}")
+        } else {
+            ensure!(
+                info.is_file() && !cache::is_link(&info),
+                "Unexpected engine entry {name}"
+            );
+            checked_size(&mut size, info.len())?;
+            cache::digest(&entry.path())?
+        };
+        entries.insert(name, value);
+    }
+
+    let mut hash = Sha256::new();
+    for (name, value) in &entries {
+        let mut next = value.as_str();
+        for _ in 0..entries.len() {
+            let Some(target) = next.strip_prefix("->") else {
+                break;
+            };
+            next = entries
+                .get(target)
+                .with_context(|| format!("Engine symlink {name} points to a missing entry"))?;
+        }
+        ensure!(
+            !next.starts_with("->"),
+            "Engine symlinks contain a cycle at {name}"
+        );
+        hash.update(name.as_bytes());
+        hash.update(b"\0");
+        hash.update(value.as_bytes());
+        hash.update(b"\n");
+    }
+    Ok(hex::encode(hash.finalize()))
+}
+
+fn command(dir: &Path, key: Option<&str>) -> Command {
+    let mut command = Command::new(dir.join(SERVER));
+    command.current_dir(dir).env_clear().stdin(Stdio::null());
+    if let Some(key) = key {
+        command.env("LLAMA_API_KEY", key);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+        command.creation_flags(CREATE_NO_WINDOW);
+        for name in ["SystemRoot", "TEMP", "TMP"] {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+        #[cfg(target_os = "linux")]
+        {
+            let parent = std::process::id() as libc::pid_t;
+            // Check the parent again after prctl to cover exit during fork.
+            unsafe {
+                command.pre_exec(move || {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    if libc::getppid() != parent {
+                        return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                    }
+                    Ok(())
+                });
+            }
+        }
+    }
+    command
+}
+
+fn server_command(
+    dir: &Path,
+    model: &Path,
+    alias: &str,
+    key: &str,
+    options: &EngineArgs,
+) -> Command {
+    let mut command = command(dir, Some(key));
+    command.arg("-m").arg(model).args([
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--offline",
+        "--no-ui",
+        "--no-slots",
+        "--cors-origins",
+        "localhost",
+        "-np",
+        "1",
+        "-c",
+        &options.ctx.to_string(),
+        "--device",
+        "none",
+        "-ngl",
+        "0",
+        "-a",
+        alias,
+        "--log-colors",
+        "off",
+        // The default for API clients too: thinking costs minutes on a CPU.
+        // A request can still turn it on with the same field.
+        "--chat-template-kwargs",
+        r#"{"enable_thinking":false}"#,
+    ]);
+    command.args(["-t", &options.threads().to_string()]);
+    command
+}
+
+pub(crate) fn local_client() -> Result<Client> {
+    Ok(Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(2))
+        .build()?)
+}
+
+pub(crate) struct Process {
+    child: Child,
+    log: PathBuf,
+    key: Option<String>,
+    #[cfg(windows)]
+    job: windows_sys::Win32::Foundation::HANDLE,
+}
+
+impl Process {
+    fn spawn(mut command: Command, log: PathBuf, key: Option<&str>) -> Result<Self> {
+        let output = cache::new_file(&log)?;
+        command.stdout(output.try_clone()?).stderr(output);
+        let child = command
+            .spawn()
+            .context("Starting llama-server. Run `mistl lm doctor` to check its dependencies")?;
+        #[cfg(windows)]
+        let (child, job) = attach_job(child)?;
+        Ok(Self {
+            child,
+            log,
+            key: key.map(str::to_owned),
+            #[cfg(windows)]
+            job,
+        })
+    }
+
+    pub fn check(&mut self) -> Result<()> {
+        if let Some(status) = self.child.try_wait()? {
+            return Err(exit_error(status, &self.log, self.key.as_deref()));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.job);
+        }
+        if matches!(self.child.try_wait(), Ok(None)) {
+            #[cfg(unix)]
+            unsafe {
+                libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL);
+            }
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+#[cfg(windows)]
+fn attach_job(mut child: Child) -> Result<(Child, windows_sys::Win32::Foundation::HANDLE)> {
+    use std::{os::windows::io::AsRawHandle, ptr::null};
+    use windows_sys::Win32::{Foundation::CloseHandle, System::JobObjects::*};
+    // Keep the only job handle in Process so exit also kills the child.
+    unsafe {
+        let job = CreateJobObjectW(null(), null());
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if !job.is_null()
+            && SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &limits as *const _ as _,
+                std::mem::size_of_val(&limits) as u32,
+            ) != 0
+            && AssignProcessToJobObject(job, child.as_raw_handle() as _) != 0
+        {
+            return Ok((child, job));
+        }
+        let error = io::Error::last_os_error();
+        if !job.is_null() {
+            CloseHandle(job);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(error).context("Attaching llama-server to its Windows job")
+    }
+}
+
+pub(crate) async fn start(
+    dir: &Path,
+    model: &Path,
+    record: &Record,
+    cache: &Cache,
+    options: &EngineArgs,
+    client: &Client,
+) -> Result<(Process, Endpoint)> {
+    let log = cache.logs.join(format!("{}.engine.log", record.id));
+    let command = server_command(dir, model, &record.model, &record.api_key, options);
+    let mut process = Process::spawn(command, log.clone(), Some(&record.api_key))?;
+    let mut reader = BufReader::new(cache::open_file(&log, OpenOptions::new().read(true))?);
+    let mut line = Vec::new();
+    let mut port = None;
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    while Instant::now() < deadline {
+        process.check()?;
+        if port.is_none() {
+            while reader.read_until(b'\n', &mut line)? != 0 {
+                if line.last() != Some(&b'\n') {
+                    if line.len() > 65536 {
+                        line.clear();
+                    }
+                    break;
+                }
+                port = listening_port(&String::from_utf8_lossy(&line));
+                line.clear();
+                if port.is_some() {
+                    break;
+                }
+            }
+        }
+        if let Some(port) = port {
+            let endpoint = Endpoint {
+                base_url: format!("http://127.0.0.1:{port}/v1"),
+                api_key: record.api_key.clone(),
+                model: record.model.clone(),
+            };
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if ready(client, &endpoint, remaining).await {
+                process.check()?;
+                return Ok((process, endpoint));
+            }
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        tokio::time::sleep(remaining.min(Duration::from_millis(250))).await;
+    }
+    bail!(
+        "llama-server did not become ready within 300 seconds. Run `mistl lm doctor` or try a smaller --ctx.\nRecent engine log\n{}",
+        redacted_tail(&log, Some(&record.api_key))
+    );
+}
+
+fn listening_port(line: &str) -> Option<u16> {
+    let (_, port) = line.split_once("listening on http://127.0.0.1:")?;
+    port.trim_end().parse().ok().filter(|port| *port != 0)
+}
+
+async fn ready(client: &Client, endpoint: &Endpoint, remaining: Duration) -> bool {
+    let request = async {
+        client
+            .get(format!("{}/models", endpoint.base_url))
+            .bearer_auth(&endpoint.api_key)
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Value>()
+            .await
+    };
+    matches!(tokio::time::timeout(remaining.min(Duration::from_secs(2)), request).await,
+    Ok(Ok(value)) if value["data"].as_array().is_some_and(|models| {
+        models.iter().any(|model| model["id"].as_str() == Some(endpoint.model.as_str()))
+    }))
+}
+
+pub(crate) async fn version(dir: &Path, cache: &Cache) -> Result<()> {
+    let scratch = Scratch::new(&cache.logs)?;
+    let log = scratch.0.join("version.log");
+    let mut command = command(dir, None);
+    command.arg("--version");
+    let mut process = Process::spawn(command, log.clone(), None)?;
+    for _ in 0..40 {
+        if let Some(status) = process.child.try_wait()? {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(exit_error(status, &log, None))
+            };
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    bail!("llama-server --version timed out. Run `mistl lm pull qwen3` to check the installation.");
+}
+
+pub(crate) fn tail(path: &Path) -> String {
+    let read = || -> Result<String> {
+        let mut file = cache::open_file(path, OpenOptions::new().read(true))?;
+        file.seek(SeekFrom::Start(file.metadata()?.len().saturating_sub(8192)))?;
+        let mut bytes = Vec::new();
+        file.take(8192).read_to_end(&mut bytes)?;
+        let text = String::from_utf8_lossy(&bytes);
+        let lines: Vec<_> = text.lines().collect();
+        Ok(clean(&lines[lines.len().saturating_sub(12)..].join("\n")))
+    };
+    read().unwrap_or_else(|_| "Engine log is unavailable.".into())
+}
+
+fn redacted_tail(log: &Path, key: Option<&str>) -> String {
+    let lines = tail(log);
+    match key {
+        Some(key) => lines.replace(key, "[redacted]"),
+        None => lines,
+    }
+}
+
+fn exit_error(status: ExitStatus, log: &Path, key: Option<&str>) -> anyhow::Error {
+    let lines = redacted_tail(log, key);
+    let hint = if lines.contains("GLIBC_") {
+        "This engine needs glibc 2.34 or newer. Upgrade your Linux distribution.".into()
+    } else if let Some((_, details)) = lines.split_once("error while loading shared libraries: ") {
+        let lib = details.split(':').next().unwrap_or(details).trim();
+        match lib {
+            "libgomp.so.1" => "Install libgomp.so.1 with `sudo apt install libgomp1` or `sudo dnf install libgomp`.".into(),
+            "libssl.so.3" => "Install libssl.so.3 with `sudo apt install libssl3` or `sudo dnf install openssl-libs`.".into(),
+            "libstdc++.so.6" => "Install libstdc++.so.6 with `sudo apt install libstdc++6` or `sudo dnf install libstdc++`.".into(),
+            _ => format!("Install the package that provides {lib}, then retry."),
+        }
+    } else if cfg!(windows) && status.code() == Some(0xc000_0135_u32 as i32) {
+        "Install the Microsoft Visual C++ Redistributable 2015–2022, then retry.".into()
+    } else {
+        "Run `mistl lm doctor` to check this installation.".into()
+    };
+    anyhow::anyhow!("llama-server exited ({status}). {hint}\n{lines}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tree_rejects_changed_missing_and_extra_entries() {
+        let dir = cache::test_dir();
+        let license = dir.0.join("LICENSE");
+        let library = dir.0.join("libggml.so.1");
+        fs::write(&license, "license").unwrap();
+        fs::write(&library, "library").unwrap();
+        let expected = tree_digest(&dir.0).unwrap();
+        verify_tree(&dir.0, &expected).unwrap();
+        fs::write(&license, "tampered").unwrap();
+        assert!(verify_tree(&dir.0, &expected).is_err());
+        fs::remove_file(&license).unwrap();
+        assert!(verify_tree(&dir.0, &expected).is_err());
+        fs::write(&license, "license").unwrap();
+        fs::write(dir.0.join("libggml-extra.so"), "extra").unwrap();
+        assert!(verify_tree(&dir.0, &expected).is_err());
+        fs::write(dir.0.join("anything"), "not allowed").unwrap();
+        assert!(tree_digest(&dir.0).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tree_rejects_bad_links() {
+        use std::os::unix::fs::symlink;
+        let dir = cache::test_dir();
+        let name = dir.0.join("libggml.so");
+        fs::write(dir.0.join("libggml.so.1"), "library").unwrap();
+        symlink("libggml.so.1", &name).unwrap();
+        let digest = tree_digest(&dir.0).unwrap();
+        verify_tree(&dir.0, &digest).unwrap();
+        for target in [
+            "../libggml.so.1",
+            "/tmp/libggml.so.1",
+            "libggml.so.2",
+            "libggml.so",
+        ] {
+            fs::remove_file(&name).unwrap();
+            symlink(target, &name).unwrap();
+            assert!(tree_digest(&dir.0).is_err(), "{target}");
+        }
+    }
+
+    #[test]
+    fn archive_filters_hostile_names() {
+        for name in [
+            "../libwild.so",
+            "/llama-server",
+            "lib/../libbad.so",
+            "lib\\bad.so",
+            "C:foo.dll",
+            "NUL.dll",
+            "LICENSE/secret",
+            "foo.dll.",
+            "llama-b13358/llama-server",
+        ] {
+            assert_eq!(archive_name(name.as_bytes(), false), None, "{name}");
+            assert_eq!(
+                archive_name(format!("llama-b13358/{name}").as_bytes(), true),
+                None,
+                "{name}"
+            );
+        }
+        assert_eq!(
+            archive_name(b"llama-b13358/libgood.so.1", true),
+            Some("libgood.so.1")
+        );
+        assert_eq!(
+            archive_name(b"llama-server.exe", false),
+            Some("llama-server.exe")
+        );
+        assert_eq!(archive_name(b"some-other-root/llama-server", true), None);
+        let dir = cache::test_dir();
+        assert!(add_link(&dir.0, "libfoo.so", b"../libfoo.so").is_err());
+    }
+
+    #[test]
+    fn command_uses_only_allowed_environment_and_cpu_flags() {
+        let dir = cache::test_dir();
+        let command = server_command(
+            &dir.0,
+            Path::new("test.gguf"),
+            "qwen3:0.6b",
+            "key",
+            &EngineArgs {
+                ctx: 8192,
+                threads: Some(4),
+            },
+        );
+        assert_eq!(command.get_current_dir(), Some(dir.0.as_path()));
+        let env: BTreeMap<_, _> = command.get_envs().collect();
+        assert_eq!(
+            env[std::ffi::OsStr::new("LLAMA_API_KEY")],
+            Some(std::ffi::OsStr::new("key"))
+        );
+        assert!(env.keys().all(|key| {
+            *key == "LLAMA_API_KEY"
+                || cfg!(windows)
+                    && ["SystemRoot", "TEMP", "TMP"]
+                        .iter()
+                        .any(|allowed| *key == *allowed)
+        }));
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy())
+            .collect();
+        for pair in [
+            ["--port", "0"],
+            ["--device", "none"],
+            ["-ngl", "0"],
+            ["-t", "4"],
+        ] {
+            assert!(args.windows(2).any(|args| args == pair));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let server = dir.0.join(SERVER);
+            fs::write(&server, "#!/bin/sh\ntest -z \"${HOME+x}\" && test -z \"${LD_PRELOAD+x}\" && test \"$LLAMA_API_KEY\" = key\n").unwrap();
+            fs::set_permissions(server, fs::Permissions::from_mode(0o700)).unwrap();
+            let mut command = command;
+            assert!(command.status().unwrap().success());
+        }
+    }
+
+    #[test]
+    fn listens_only_on_reported_loopback_port() {
+        assert_eq!(
+            listening_port("srv: listening on http://127.0.0.1:44629\n"),
+            Some(44629)
+        );
+        assert_eq!(listening_port("http://127.0.0.1:44629"), None);
+        assert_eq!(listening_port("listening on http://0.0.0.0:44629"), None);
+        assert_eq!(listening_port("listening on http://127.0.0.1:0"), None);
+    }
+
+    #[test]
+    #[ignore = "requires the five pinned archives in MISTLM_TEST_ARCHIVES"]
+    fn pinned_archives_match_tree_digests() {
+        let base = PathBuf::from(
+            std::env::var_os("MISTLM_TEST_ARCHIVES").expect("Set MISTLM_TEST_ARCHIVES"),
+        );
+        for pin in PINS {
+            let dir = cache::test_dir();
+            pin.extract(&base.join(pin.asset), &dir.0)
+                .unwrap_or_else(|error| panic!("{}: {error:#}", pin.asset));
+        }
+    }
+}

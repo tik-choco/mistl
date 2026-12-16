@@ -52,6 +52,7 @@ fn main() {
     let mut hash = Sha256::new();
     for input in [
         "src",
+        "crates",
         "Cargo.toml",
         "Cargo.lock",
         "build.rs",

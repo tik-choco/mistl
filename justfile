@@ -104,6 +104,12 @@ test-connect-eval-report:
 test-update-e2e *args:
     node scripts/test-update-e2e.mjs {{args}}
 
+# Live `mistl lm` flow in an empty home: first download, chat, offline reuse,
+# damaged files, background serving, kill -9. Needs network access (700 MB) the
+# first time: [--bin PATH] [--cache DIR to reuse] [--log FILE]
+test-lm-e2e *args:
+    node scripts/test-lm-e2e.mjs {{args}}
+
 # Needs the mistsign CLI (--mistsign PATH, $MISTL_MISTSIGN or PATH).
 # Offline mistl <-> mistsign file signatures: link, sign, verify, revoke
 test-mistsign-e2e *args:
@@ -257,7 +263,7 @@ check: _ensure-mistlib _ensure-mistlib-consensus
 
 # Run the test suite
 test: _ensure-mistlib _ensure-mistlib-consensus
-    cargo test --locked
+    cargo test --workspace --locked
 
 # Build the fast-rebuilding `lab` profile, then run the automated screen-share
 # relay measurement (tools/stream-lab, docs/stream-lab.md). Pass --bin <exe> to
@@ -287,21 +293,21 @@ watch: _ensure-mistlib _ensure-mistlib-consensus
 
 # --- quality ---------------------------------------------------------------
 
-# Format this crate only. NOT `--all`: the mistlib/mistlib-consensus path
+# Format this workspace's crates only. NOT `--all`: the mistlib/mistlib-consensus path
 # dependencies live in .mistlib-src/.mistlib-consensus-src, and `--all` reaches
 # into them and reformats upstream sources. That leaves the vendored clones
 # dirty, which makes `just fetch-mistlib*` hit a stash conflict and silently
 # keep the old commit -- how mistl once drifted 91 commits behind mistlib.
 fmt:
-    cargo fmt -p mistl
+    cargo fmt -p mistl -p mistlm
 
 # Verify formatting (used by `dist`/CI). Same `-p mistl` scoping as `fmt`.
 fmt-check:
-    cargo fmt -p mistl -- --check
+    cargo fmt -p mistl -p mistlm -- --check
 
 # Clippy with warnings promoted to errors
 lint:
-    cargo clippy --all-targets --locked -- -D warnings
+    cargo clippy --workspace --all-targets --locked -- -D warnings
 
 # --- housekeeping ----------------------------------------------------------
 

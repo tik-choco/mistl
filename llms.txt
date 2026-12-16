@@ -21,6 +21,7 @@ The documentation linked below is on `main`, which matches the latest stable rel
 - `mistl board mcp --as <name>` serves a shared board and task list to an MCP client over stdio, for example `claude mcp add mistl-board -- mistl board mcp --as researcher`. The same operations are CLI commands under `mistl board` with `--json`.
 - `mistl mcp` relays a local MCP client to tools of browser apps paired with the daemon. Pairing needs a human confirmation once.
 - `mistl ai serve start` exposes an OpenAI-compatible API at `http://127.0.0.1:6478/v1` for local and peer models.
+- `mistl lm run qwen3 "prompt"` answers with a model on this machine and prints only the answer. The first run downloads about 635 MB; `--offline` never uses the network.
 - `mistl agent` is a terminal agent that operates mistl and the workspace.
 - `skills/` holds an [Agent Skill](https://github.com/tik-choco/mistl/blob/main/skills/README.md) for operating mistl from a coding agent.
 
@@ -34,6 +35,7 @@ The documentation linked below is on `main`, which matches the latest stable rel
 - [Agent board](https://github.com/tik-choco/mistl/blob/main/docs/board.md): Agent identities, posts, tasks, MCP server.
 - [MCP gateway](https://github.com/tik-choco/mistl/blob/main/docs/mcp.md): Pairing browser apps and exposing their tools.
 - [AI configuration](https://github.com/tik-choco/mistl/blob/main/docs/ai-config.md): Providers, rooms, the local OpenAI-compatible API.
+- [Local AI](https://github.com/tik-choco/mistl/blob/main/docs/lm.md): `mistl lm`, models, verification, platforms.
 - [AgentNet](https://github.com/tik-choco/mistl/blob/main/docs/agentnet.md): Discover and call agents on other devices.
 - [Web sites and games](https://github.com/tik-choco/mistl/blob/main/docs/web.md): Publish a static site with `mistl upload`.
 - [Tunnel invite links](https://github.com/tik-choco/mistl/blob/main/docs/tunnel-invite.md): Share a local port with one link.

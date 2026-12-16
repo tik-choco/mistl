@@ -1,0 +1,266 @@
+use crate::{
+    cache::{self, Cache},
+    download::{Artifact, Downloader},
+};
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, Metadata},
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Serialize)]
+pub(crate) struct Model {
+    pub name: &'static str,
+    pub tag: &'static str,
+    pub repo: &'static str,
+    pub revision: &'static str,
+    pub file: &'static str,
+    pub size: u64,
+    pub sha256: &'static str,
+    pub license: &'static str,
+    pub publisher: &'static str,
+    pub note: &'static str,
+}
+
+pub(crate) const MODELS: &[Model] = &[
+    Model {
+        name: "qwen3",
+        tag: "0.6b",
+        repo: "Qwen/Qwen3-0.6B-GGUF",
+        revision: "23749fefcc72300e3a2ad315e1317431b06b590a",
+        file: "Qwen3-0.6B-Q8_0.gguf",
+        size: 639446688,
+        sha256: "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
+        license: "Apache-2.0",
+        publisher: "Qwen",
+        note: "Smallest and fastest. Often wrong about facts; qwen3:4b is more reliable.",
+    },
+    Model {
+        name: "qwen3",
+        tag: "1.7b",
+        repo: "Qwen/Qwen3-1.7B-GGUF",
+        revision: "90862c4b9d2787eaed51d12237eafdfe7c5f6077",
+        file: "Qwen3-1.7B-Q8_0.gguf",
+        size: 1834426016,
+        sha256: "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
+        license: "Apache-2.0",
+        publisher: "Qwen",
+        note: "Between 0.6b and 4b in speed and accuracy.",
+    },
+    Model {
+        name: "qwen3",
+        tag: "4b",
+        repo: "Qwen/Qwen3-4B-GGUF",
+        revision: "bc640142c66e1fdd12af0bd68f40445458f3869b",
+        file: "Qwen3-4B-Q4_K_M.gguf",
+        size: 2497280256,
+        sha256: "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+        license: "Apache-2.0",
+        publisher: "Qwen",
+        note: "Most reliable of these on facts and arithmetic. Needs about 5.5 GB of RAM.",
+    },
+];
+
+pub(crate) fn resolve(query: &str) -> Result<&'static Model> {
+    if query == "qwen3" {
+        return Ok(&MODELS[0]);
+    }
+    MODELS
+        .iter()
+        .find(|model| model.alias() == query)
+        .with_context(|| {
+            let names = MODELS
+                .iter()
+                .map(Model::alias)
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("Unknown model {query:?}. Choose one of {names}.")
+        })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum State {
+    Missing,
+    Unverified,
+    Verified,
+}
+
+impl std::fmt::Display for State {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Missing => "not installed",
+            Self::Unverified => "unverified",
+            Self::Verified => "verified",
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+struct Stamp {
+    sha256: String,
+    size: u64,
+    mtime: i128,
+}
+
+impl Model {
+    pub fn alias(&self) -> String {
+        format!("{}:{}", self.name, self.tag)
+    }
+
+    pub fn dir(&self, cache: &Cache) -> PathBuf {
+        cache.models.join(format!("{}-{}", self.name, self.tag))
+    }
+
+    pub fn path(&self, cache: &Cache) -> PathBuf {
+        self.dir(cache).join(self.file)
+    }
+
+    fn stamp(&self, info: &Metadata) -> Result<Stamp> {
+        Ok(Stamp {
+            sha256: self.sha256.into(),
+            size: info.len(),
+            mtime: info
+                .modified()?
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos() as i128)
+                .unwrap_or_else(|error| -(error.duration().as_nanos() as i128)),
+        })
+    }
+
+    fn info(&self, cache: &Cache) -> Result<Option<Metadata>> {
+        let dir = self.dir(cache);
+        match cache::metadata(&dir)? {
+            None => Ok(None),
+            Some(info) if info.is_dir() && !cache::is_link(&info) => {
+                cache::regular(&self.path(cache))
+            }
+            Some(_) => bail!(
+                "{} must be a real directory. Move it aside and retry.",
+                dir.display()
+            ),
+        }
+    }
+
+    fn stamp_path(&self, cache: &Cache) -> PathBuf {
+        self.dir(cache).join("verified.json")
+    }
+
+    pub fn state(&self, cache: &Cache) -> Result<State> {
+        let Some(info) = self.info(cache)? else {
+            return Ok(State::Missing);
+        };
+        let path = self.stamp_path(cache);
+        if info.len() == self.size
+            && cache::regular(&path)?.is_some_and(|meta| meta.len() <= 4096)
+            && let Ok(bytes) = fs::read(path)
+            && let Ok(stored) = serde_json::from_slice::<Stamp>(&bytes)
+            && stored == self.stamp(&info)?
+        {
+            return Ok(State::Verified);
+        }
+        Ok(State::Unverified)
+    }
+
+    pub fn verify(&self, cache: &Cache) -> Result<bool> {
+        let Some(info) = self.info(cache)? else {
+            return Ok(false);
+        };
+        let sha256 = cache::digest(&self.path(cache))?;
+        Ok(info.len() == self.size && sha256 == self.sha256)
+    }
+
+    pub fn url(&self, base: &str) -> String {
+        format!(
+            "{base}/{}/resolve/{}/{}",
+            self.repo, self.revision, self.file
+        )
+    }
+
+    pub async fn ensure(
+        &self,
+        cache: &Cache,
+        downloads: &Downloader,
+        force: bool,
+    ) -> Result<PathBuf> {
+        let path = self.path(cache);
+        if !force && self.state(cache)? == State::Verified {
+            return Ok(path);
+        }
+        if !self.verify(cache)? {
+            let alias = self.alias();
+            let url = self.url(&downloads.network.model_base);
+            let artifact = Artifact {
+                name: &alias,
+                url: &url,
+                size: self.size,
+                sha256: self.sha256,
+            };
+            if downloads.offline {
+                bail!(
+                    "{alias} is missing or failed verification. Run `mistl lm pull {alias}` online."
+                );
+            }
+            cache::make_dir(&self.dir(cache), false)?;
+            downloads.fetch(cache, &artifact, &path).await?;
+        }
+        let info = self
+            .info(cache)?
+            .context("Model disappeared. Run mistl lm pull again.")?;
+        cache::atomic_write(
+            &self.stamp_path(cache),
+            &serde_json::to_vec(&self.stamp(&info)?)?,
+        )?;
+        Ok(path)
+    }
+
+    pub fn has_cached_files(&self, cache: &Cache) -> Result<bool> {
+        if self.info(cache)?.is_some() {
+            return Ok(true);
+        }
+        let dir = self.dir(cache);
+        if cache::metadata(&dir)?.is_none() {
+            return Ok(false);
+        }
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.path().extension().is_some_and(|ext| ext == "gguf")
+                && entry.file_type()?.is_file()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn relative_path(&self, cache: &Cache) -> PathBuf {
+        self.path(cache)
+            .strip_prefix(&cache.root)
+            .unwrap_or(Path::new(self.file))
+            .to_owned()
+    }
+}
+
+pub(crate) fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_pinned_names() {
+        assert_eq!(resolve("qwen3").unwrap().alias(), "qwen3:0.6b");
+        for model in MODELS {
+            assert_eq!(resolve(&model.alias()).unwrap().sha256, model.sha256);
+        }
+        let error = resolve("../qwen3").err().unwrap().to_string();
+        assert!(MODELS.iter().all(|model| error.contains(&model.alias())));
+    }
+}

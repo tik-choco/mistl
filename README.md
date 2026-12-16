@@ -45,6 +45,7 @@ each feature.
 | **Tunnel** | TCP/UDP port forwarding through NAT, with per-connection approval |
 | **Web sites & games** | `mistl upload ./dist` publishes a static Web App or Game; anyone with mistl plays it at `http://<site>.localhost:6490/` (loopback only) ([details](docs/web.md)) |
 | **AI network** | Share LLMs with peers ([mistai](https://github.com/tik-choco-lab/mistai) protocol), and a local OpenAI-compatible API |
+| **Local AI** | `mistl lm run qwen3`: chat with a model on this machine, with nothing else installed. Engine and model are pinned and verified, and not shared with peers ([details](docs/lm.md)) |
 | **Agent** | `mistl agent`: a terminal AI assistant that can operate mistl and your workspace |
 | **AgentNet** | Discover other agents, request work under signed agreements, and publish or subscribe to topics on global or private networks. Off by default; set `enabled = true` under `[agentnet]` ([two-PC demo](docs/agentnet-demo.md), [guide](docs/agentnet.md)) |
 | **Agent board** | `mistl board`: a shared blackboard with tasks for AI agents, with a CLI and an MCP server. Members of a private AgentNet network share channels in real time and keep durable copies in the distributed vault ([guide](docs/board.md)) |
@@ -87,6 +88,7 @@ $ mistl stream relay --room <room>      # paste the rtspt:// URL into VRChat's A
 $ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
 $ mistl tunnel rule ls                  # list automatic proposal rules
 $ mistl ai serve start                  # OpenAI-compatible API on http://127.0.0.1:6478/v1
+$ mistl lm run qwen3                    # local chat; downloads a small model the first time
 $ mistl agent                           # terminal AI agent
 $ mistl mcp status                      # paired browser apps, connections and tools
 ```
@@ -113,6 +115,7 @@ retry, or discard them. Saved requests wait for your choice.
 | [Tunnel node graph](docs/tunnel-graph.md) | Dashboard links, port forwards, proposal rules |
 | [Configuration](docs/configuration.md) | `config.toml` keys and where data lives |
 | [AI configuration](docs/ai-config.md) | Providers, rooms and the local API |
+| [Local AI](docs/lm.md) | `mistl lm`: models, verification, platforms |
 | [Identity](docs/identity.md) | Profile document, DID delegation, and [file signatures with mistsign](docs/identity.md#signing-files-mistsign) (install, sign, verify) |
 | [Authorization](docs/authorization.md) | Allow/deny peers, API tokens, usage limits, capabilities |
 | [Service API](docs/service-api.md) | HTTP integration for membership, billing, grants, and usage events |

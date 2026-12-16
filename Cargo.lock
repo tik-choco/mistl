@@ -1815,6 +1815,7 @@ dependencies = [
  "mistlib-consensus-native",
  "mistlib-core",
  "mistlib-native",
+ "mistlm",
  "mpeg2ts",
  "openh264",
  "opus",
@@ -1948,6 +1949,27 @@ dependencies = [
  "webrtc",
  "webrtc-sctp",
  "webrtc-util",
+]
+
+[[package]]
+name = "mistlm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "directories",
+ "flate2",
+ "hex",
+ "libc",
+ "rand 0.8.6",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tokio",
+ "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]

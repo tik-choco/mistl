@@ -261,6 +261,12 @@ pub enum Command {
         #[command(subcommand)]
         action: AiAction,
     },
+    /// Local AI: download a pinned model and engine, and chat on this machine
+    ///
+    /// `mistl lm run qwen3` is enough to start: the first run downloads a
+    /// small model and llama.cpp, checks both against hashes built into this
+    /// binary, and answers on the CPU. Nothing is shared with peers.
+    Lm(mistlm::LmArgs),
     /// Job scheduler: run commands on a cron or interval schedule
     ///
     /// While external connections are OFF (the default for a new instance)
@@ -2792,6 +2798,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             }
             TunnelAction::Tui => crate::tunnel::tui::run(),
         },
+        Command::Lm(args) => crate::lm::run(args),
         Command::Agent(args) => crate::agent::run(args),
         Command::Board(args) => crate::board::cli::run(args),
         Command::Companion(args) => crate::companion::cli::run(args),

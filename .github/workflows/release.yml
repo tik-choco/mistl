@@ -172,7 +172,7 @@ jobs:
       # Test on the runner's native architecture (the macOS x86_64 build
       # can be cross-compiled on an ARM runner). Publishing requires this.
       - name: Test
-        run: cargo test -- --test-threads=1
+        run: cargo test --workspace -- --test-threads=1
 
       - name: Build
         if: github.ref_type == 'tag'

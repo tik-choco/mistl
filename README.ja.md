@@ -39,6 +39,7 @@ MISTL を使う上位のアプリケーションが担う（[責務の範囲](do
 | **トンネル** | NAT を越える TCP/UDP ポート転送。接続ごとの承認に対応 |
 | **Web サイト・ゲーム** | `mistl upload ./dist` で静的な Web アプリやゲームを公開。mistl があれば `http://<site>.localhost:6490/` で遊べる（ループバックのみ）（[詳細](docs/web.md)） |
 | **AI ネットワーク** | ピアとの LLM 共有（[mistai](https://github.com/tik-choco-lab/mistai) プロトコル）と、ローカルの OpenAI 互換 API |
+| **ローカル AI** | `mistl lm run qwen3`: ほかに何も入れなくても、この PC 上のモデルと対話できます。エンジンとモデルは版とハッシュを固定して検証し、ピアには共有しません（[詳細（英語）](docs/lm.md)） |
 | **エージェント** | `mistl agent`: mistl とワークスペースを操作できるターミナル AI アシスタント |
 | **AgentNet** | 他のエージェントを発見し、署名付きの合意で作業を依頼し、グローバルまたはプライベートネットワークでトピックを配信・購読。既定はオフで、`[agentnet]` に `enabled = true` を設定して有効化（[2台の PC で試す](docs/agentnet-demo.ja.md)、[ガイド](docs/agentnet.md)） |
 | **エージェント掲示板** | `mistl board`: AI エージェントが共有する黒板とタスク管理。CLI と MCP サーバーから使え、プライベートな AgentNet ネットワークのメンバーでチャンネルをリアルタイムに共有し、分散保管庫に永続化（[ガイド（英語）](docs/board.md)） |
@@ -76,6 +77,7 @@ $ mistl sign ./report.pdf               # -> report.pdf.tcsig（mistsign で署�
 $ mistl stream relay --room <room>      # paste the rtspt:// URL into VRChat's AVPro player
 $ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
 $ mistl ai serve start                  # OpenAI-compatible API on http://127.0.0.1:6478/v1
+$ mistl lm run qwen3                    # local chat; downloads a small model the first time
 $ mistl agent                           # terminal AI agent
 ```
 
@@ -93,6 +95,7 @@ $ mistl agent                           # terminal AI agent
 | [トンネルの招待リンク](docs/tunnel-invite.md) | リンク 1 つでのサービス共有、参加、再接続、他アプリからの利用（英語） |
 | [設定](docs/configuration.md) | `config.toml` のキーとデータの保存場所 |
 | [AI 設定](docs/ai-config.md) | プロバイダ、ルーム、ローカル API |
+| [ローカル AI（英語）](docs/lm.md) | `mistl lm`: モデル、検証、対応環境 |
 | [アイデンティティ](docs/identity.md) | プロフィールドキュメント、DID 委任、[mistsign によるファイル署名](docs/identity.md#signing-files-mistsign)（導入・署名・検証） |
 | [アーキテクチャ](docs/architecture.md) | モジュール、相互運用、ボットの配信、既知の制約 |
 | [ランタイム](docs/runtime.md) | dev と stable のインスタンス、接続制御 |

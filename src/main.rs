@@ -19,6 +19,7 @@ mod dm;
 mod escrow;
 mod identity;
 mod install;
+mod lm;
 mod mcp;
 mod mistsign;
 mod net;

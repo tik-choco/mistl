@@ -133,6 +133,12 @@ $ mistl update list           # recent releases, including prereleases
 $ mistl update install 0.6.1  # install a specific version (also older ones)
 $ mistl update status         # also: what an automatic restart waits for (docs/updates.md)
 
+# Local AI (see lm.md)
+$ mistl lm run qwen3          # chat on this machine; fetches engine and model the first time
+$ mistl lm serve qwen3        # keep it loaded and list it in the AI settings (not shared)
+$ mistl lm ps                 # running models; stop with `mistl lm stop`
+$ mistl lm doctor             # check engine, models, disk and libraries
+
 # AI network
 $ mistl ai provide start      # turn provide on for enabled Rooms with a nonempty shared list
 $ mistl ai provide stop       # turn provide off for every Room
