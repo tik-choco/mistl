@@ -119,7 +119,9 @@ impl Engine {
         let engine = self.clone();
         let deadline = Instant::now()
             + Duration::from_millis(offer.terms.deadline_ms.saturating_sub(now_ms()));
+        let work = crate::daemon::activity::begin(crate::daemon::activity::AGENT);
         tokio::spawn(async move {
+            let _work = work;
             engine.run_offer(key, offer, deadline, token, accept).await;
         });
     }

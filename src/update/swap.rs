@@ -1,0 +1,568 @@
+//! Puts a verified release binary in place without losing the working one.
+//!
+//! 1. The candidate is written next to the executable, synced, and run once
+//!    with `--version`. A binary that cannot start here (wrong libc, damaged,
+//!    wrong version) is dropped before anything is replaced.
+//! 2. The running version is copied to `<data_dir>/update-backup/`.
+//! 3. The candidate replaces the executable with a rename.
+//! 4. On restart the copy from step 2 supervises the first start of the new
+//!    version ([`watch`]) and puts itself back if that daemon crashes.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use tracing::{info, warn};
+
+const TEMP_PREFIX: &str = ".mistl-update-";
+/// Generous: a virus scanner may inspect the new file before its first run.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
+/// A new daemon still running after this long is kept.
+const WATCH: Duration = Duration::from_secs(60);
+const LOCK_WAIT: Duration = Duration::from_secs(60);
+const STATE_FILE: &str = "update-state.json";
+
+#[derive(Default, Serialize, Deserialize)]
+struct State {
+    rejected: Option<Rejected>,
+}
+
+/// A release that failed on this machine. Automatic updates skip it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Rejected {
+    pub version: String,
+    pub reason: String,
+    pub at: String,
+}
+
+pub(super) fn rejected(data_dir: &Path) -> Option<Rejected> {
+    match crate::statefile::read::<State>(data_dir, STATE_FILE) {
+        Ok(state) => state.rejected,
+        Err(error) => {
+            warn!("update: ignoring unreadable state: {error:#}");
+            None
+        }
+    }
+}
+
+pub(super) fn set_rejected(data_dir: &Path, version: &str, reason: &str) {
+    let rejected = Some(Rejected {
+        version: version.into(),
+        reason: reason.into(),
+        at: chrono::Utc::now().to_rfc3339(),
+    });
+    if let Err(error) = crate::statefile::write(data_dir, STATE_FILE, &State { rejected }) {
+        warn!("update: could not record the failed version: {error:#}");
+    }
+}
+
+pub(super) fn clear_rejected(data_dir: &Path) {
+    let _ = std::fs::remove_file(data_dir.join(STATE_FILE));
+}
+
+/// The candidate ran and is unusable here, as opposed to a check that could
+/// not be completed (no space, timeout), which may succeed next time.
+#[derive(Debug)]
+pub(super) struct BadCandidate(String);
+
+impl std::fmt::Display for BadCandidate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BadCandidate {}
+
+/// An executable file that is deleted unless it was renamed into place.
+struct Temp(PathBuf);
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+impl Temp {
+    /// `create_new` (O_EXCL) with an unpredictable name: never follows or
+    /// clobbers a pre-planted file/symlink in the target directory.
+    fn write(dir: &Path, source: &mut dyn std::io::Read) -> Result<Self> {
+        let path = dir.join(format!(
+            "{TEMP_PREFIX}{}-{:016x}.tmp{}",
+            std::process::id(),
+            rand::random::<u64>(),
+            std::env::consts::EXE_SUFFIX
+        ));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o755);
+        }
+        let mut file = options
+            .open(&path)
+            .with_context(|| format!("update: creating {}", path.display()))?;
+        let temp = Self(path);
+        std::io::copy(source, &mut file)
+            .and_then(|_| file.sync_all())
+            .with_context(|| format!("update: writing {}", temp.0.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o755))
+                .with_context(|| format!("update: marking {} executable", temp.0.display()))?;
+        }
+        Ok(temp)
+    }
+
+    fn rename(self, to: &Path) -> Result<()> {
+        std::fs::rename(&self.0, to)
+            .with_context(|| format!("update: replacing {}", to.display()))?;
+        std::mem::forget(self);
+        // Make the rename itself survive a power loss.
+        #[cfg(unix)]
+        if let Some(dir) = to.parent()
+            && let Ok(dir) = std::fs::File::open(dir)
+        {
+            let _ = dir.sync_all();
+        }
+        Ok(())
+    }
+}
+
+/// Remove files an interrupted update left behind. Recent ones may belong to
+/// another instance that shares this executable.
+fn sweep(dir: &Path) {
+    let stale = |entry: &std::fs::DirEntry| {
+        entry.file_name().to_string_lossy().starts_with(TEMP_PREFIX)
+            && entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|at| SystemTime::now().duration_since(at).ok())
+                .is_some_and(|age| age > Duration::from_secs(3600))
+    };
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if stale(&entry) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Run `exe --version` and require it to report `version`.
+fn probe(exe: &Path, version: &str, timeout: Duration) -> Result<()> {
+    let bad = |why: String| anyhow::Error::new(BadCandidate(why));
+    let started = Instant::now();
+    let mut child = loop {
+        let mut command = Command::new(exe);
+        command
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        hide_window(&mut command);
+        match command.spawn() {
+            Ok(child) => break child,
+            // Another thread forked while the file was open for writing.
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && started.elapsed() < Duration::from_secs(5) =>
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(bad(format!("v{version} cannot run here: {error}"))),
+        }
+    };
+    let status = loop {
+        if let Some(status) = child.try_wait().context("update: waiting for --version")? {
+            break status;
+        }
+        if started.elapsed() > timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("update: v{version} did not answer --version in time");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut output = String::new();
+    if let Some(stdout) = child.stdout.take() {
+        use std::io::Read;
+        let _ = stdout.take(4096).read_to_string(&mut output);
+    }
+    if !status.success() {
+        return Err(bad(format!("v{version} cannot run here ({status})")));
+    }
+    // "mistl 1.2.3 stable", then the build id.
+    let mut words = output.split_whitespace();
+    if (words.next(), words.next()) != (Some("mistl"), Some(version)) {
+        let first = output.lines().next().unwrap_or_default();
+        return Err(bad(format!(
+            "the v{version} binary reports itself as {first:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn hide_window(_command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        _command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+}
+
+fn backup_path(data_dir: &Path) -> PathBuf {
+    data_dir
+        .join("update-backup")
+        .join(format!("mistl{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// Keep a copy of the running version. Failing to write it aborts the update;
+/// a copy that cannot supervise a restart is only reported (`None`).
+fn back_up(image: &Path, current: &str, data_dir: &Path) -> Result<Option<PathBuf>> {
+    let path = backup_path(data_dir);
+    let dir = path.parent().expect("backup directory");
+    std::fs::create_dir_all(dir).with_context(|| format!("update: creating {}", dir.display()))?;
+    sweep(dir);
+    let mut source = std::fs::File::open(image).context("update: opening the running version")?;
+    let temp = Temp::write(dir, &mut source)?;
+    // Off Linux this reads the file on disk, which another instance sharing
+    // the executable may already have replaced.
+    if let Err(error) = probe(&temp.0, current, PROBE_TIMEOUT) {
+        warn!("update: no automatic rollback for this update: {error:#}");
+        return Ok(None);
+    }
+    temp.rename(&path)?;
+    Ok(Some(path))
+}
+
+/// Replace `exe` with `bytes`. On any error `exe` is untouched. Returns the
+/// backup able to supervise the restart; `backup` is one made earlier by this
+/// process, kept because `exe` is no longer the running version then.
+pub(super) fn install(
+    bytes: &[u8],
+    version: &str,
+    exe: &Path,
+    image: &Path,
+    current: &str,
+    data_dir: &Path,
+    backup: Option<PathBuf>,
+) -> Result<Option<PathBuf>> {
+    let dir = exe
+        .parent()
+        .context("update: current executable has no parent directory")?;
+    sweep(dir);
+    let temp = Temp::write(dir, &mut &bytes[..])?;
+    probe(&temp.0, version, PROBE_TIMEOUT)?;
+    let backup = match backup.filter(|path| path.exists()) {
+        Some(path) => Some(path),
+        None => back_up(image, current, data_dir)?,
+    };
+    // On Unix rename directly: `self_replace` there resolves
+    // `std::env::current_exe`, which Linux reports as `mistl (deleted)` once an
+    // earlier staged update replaced the file.
+    #[cfg(unix)]
+    temp.rename(exe)?;
+    #[cfg(not(unix))]
+    self_replace::self_replace(&temp.0)
+        .with_context(|| format!("update: replacing {}", exe.display()))?;
+    Ok(backup)
+}
+
+/// Start `backup` as the supervisor of the first start of `version`.
+pub(super) fn spawn_watch(
+    backup: &Path,
+    exe: &Path,
+    version: &str,
+    host: Option<&str>,
+    log: std::fs::File,
+) -> Result<()> {
+    let mut command = Command::new(backup);
+    crate::runtime::child_args(&mut command);
+    command
+        .args(["daemon", "update-watch", "--release", version, "--exe"])
+        .arg(exe);
+    if let Some(host) = host {
+        command.args(["--host", host]);
+    }
+    crate::daemon::detach(&mut command, log);
+    command.spawn().context("starting the update supervisor")?;
+    Ok(())
+}
+
+/// `mistl daemon update-watch`: start the new daemon from `exe`; if it crashes
+/// within [`WATCH`], restore this binary over `exe` and start that instead.
+/// A daemon that stays up but misbehaves is left alone.
+pub fn watch(exe: &Path, version: &str, host: Option<&str>) -> Result<()> {
+    let data_dir = crate::config::data_dir()?;
+    ensure!(
+        crate::runtime::daemon_lock_free(LOCK_WAIT)?,
+        "another daemon is running; not starting v{version}"
+    );
+    let failure = match crate::daemon::spawn_daemon_from(exe, host) {
+        Err(error) => format!("did not start: {error:#}"),
+        Ok(mut child) => match wait_for_crash(&mut child, WATCH)? {
+            None => {
+                info!(version, "update: new version is running");
+                return Ok(());
+            }
+            Some(status) => format!("crashed while starting ({status})"),
+        },
+    };
+    // It may have failed only because another daemon holds the instance.
+    if !crate::runtime::daemon_lock_free(Duration::from_secs(1))? {
+        bail!("v{version} {failure}, but another daemon is running; nothing restored");
+    }
+    warn!(
+        version,
+        "update: new version {failure}; restoring v{}",
+        super::CURRENT_VERSION
+    );
+    set_rejected(&data_dir, version, &failure);
+    if let Err(error) = restore(&crate::runtime::running_image()?, exe) {
+        // Better the old version from its backup location than no daemon.
+        warn!("update: could not put the old version back: {error:#}");
+        crate::daemon::spawn_daemon_from(&std::env::current_exe()?, host)?;
+        return Ok(());
+    }
+    crate::daemon::spawn_daemon_from(exe, host)?;
+    Ok(())
+}
+
+fn restore(image: &Path, exe: &Path) -> Result<()> {
+    let dir = exe
+        .parent()
+        .context("update: executable has no directory")?;
+    let mut source = std::fs::File::open(image).context("update: opening the backup")?;
+    let temp = Temp::write(dir, &mut source)?;
+    // A CLI may still be running from it: Windows allows renaming, not replacing.
+    #[cfg(windows)]
+    {
+        let aside = dir.join(format!("{TEMP_PREFIX}{:016x}.old", rand::random::<u64>()));
+        let moved = std::fs::rename(exe, &aside).is_ok();
+        let result = temp.rename(exe);
+        if moved && result.is_err() {
+            let _ = std::fs::rename(&aside, exe);
+        }
+        let _ = std::fs::remove_file(&aside);
+        result
+    }
+    #[cfg(not(windows))]
+    temp.rename(exe)
+}
+
+fn wait_for_crash(child: &mut std::process::Child, window: Duration) -> Result<Option<ExitStatus>> {
+    let started = Instant::now();
+    while started.elapsed() < window {
+        if let Some(status) = child
+            .try_wait()
+            .context("update: watching the new daemon")?
+        {
+            return Ok(Some(status).filter(crashed));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(None)
+}
+
+/// A normal exit (stop, restart) or a signal sent by the user or the system is
+/// not the new version's fault.
+fn crashed(status: &ExitStatus) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return !matches!(
+                signal,
+                libc::SIGTERM | libc::SIGINT | libc::SIGHUP | libc::SIGKILL
+            );
+        }
+    }
+    !status.success()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new() -> Self {
+            let path =
+                std::env::temp_dir().join(format!("mistl-swap-{:016x}", rand::random::<u64>()));
+            std::fs::create_dir_all(path.join("data")).unwrap();
+            let dir = Self(path);
+            dir.put("mistl", &script("1.0.0"));
+            dir
+        }
+        fn exe(&self) -> PathBuf {
+            self.0.join("mistl")
+        }
+        fn data(&self) -> PathBuf {
+            self.0.join("data")
+        }
+        fn put(&self, name: &str, text: &str) {
+            let path = self.0.join(name);
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fn install(&self, bytes: &str, version: &str) -> Result<Option<PathBuf>> {
+            let exe = self.exe();
+            install(
+                bytes.as_bytes(),
+                version,
+                &exe,
+                &exe,
+                "1.0.0",
+                &self.data(),
+                None,
+            )
+        }
+        fn leftovers(&self) -> usize {
+            [self.0.clone(), self.0.join("data/update-backup")]
+                .iter()
+                .flat_map(std::fs::read_dir)
+                .flatten()
+                .filter(|e| {
+                    let name = e.as_ref().unwrap().file_name();
+                    name.to_string_lossy().starts_with(TEMP_PREFIX)
+                })
+                .count()
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn script(version: &str) -> String {
+        format!("#!/bin/sh\necho 'mistl {version} stable'\n")
+    }
+
+    #[test]
+    fn a_working_candidate_replaces_the_exe_and_keeps_the_old_one() {
+        let dir = Dir::new();
+        let backup = dir.install(&script("2.0.0"), "2.0.0").unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(dir.exe()).unwrap(), script("2.0.0"));
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), script("1.0.0"));
+        assert_eq!(dir.leftovers(), 0);
+        // A second stage before the restart keeps the running version's copy.
+        let exe = dir.exe();
+        let v3 = script("3.0.0");
+        install(
+            v3.as_bytes(),
+            "3.0.0",
+            &exe,
+            &exe,
+            "1.0.0",
+            &dir.data(),
+            Some(backup.clone()),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), script("1.0.0"));
+        restore(&backup, &exe).unwrap();
+        assert_eq!(std::fs::read_to_string(exe).unwrap(), script("1.0.0"));
+    }
+
+    #[test]
+    fn a_broken_candidate_never_replaces_the_exe() {
+        let dir = Dir::new();
+        for broken in [
+            "",
+            "\x7fELF garbage",
+            "#!/bin/sh\nexit 1\n",
+            "#!/bin/sh\nkill -SEGV $$\n",
+            "#!/nonexistent/interpreter\n",
+            &script("1.9.9"),
+        ] {
+            let error = dir.install(broken, "2.0.0").unwrap_err();
+            assert!(error.is::<BadCandidate>(), "{broken:?}: {error:#}");
+            assert_eq!(std::fs::read_to_string(dir.exe()).unwrap(), script("1.0.0"));
+        }
+        assert_eq!(dir.leftovers(), 0);
+    }
+
+    #[test]
+    fn a_hanging_candidate_is_stopped_and_may_be_retried() {
+        let dir = Dir::new();
+        dir.put("hang", "#!/bin/sh\nexec sleep 30\n");
+        let error = probe(&dir.0.join("hang"), "2.0.0", Duration::from_millis(200)).unwrap_err();
+        assert!(!error.is::<BadCandidate>(), "{error:#}");
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_exe_and_leaves_nothing() {
+        struct Full(usize);
+        impl std::io::Read for Full {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 == 0 {
+                    return Err(std::io::Error::from_raw_os_error(libc::ENOSPC));
+                }
+                self.0 -= 1;
+                Ok(buf.len())
+            }
+        }
+        let dir = Dir::new();
+        assert!(Temp::write(&dir.0, &mut Full(3)).is_err());
+        assert_eq!(dir.leftovers(), 0);
+        // The backup cannot be written: the update stops before the swap.
+        std::fs::write(dir.0.join("data/update-backup"), b"dummy").unwrap();
+        assert!(dir.install(&script("2.0.0"), "2.0.0").is_err());
+        assert_eq!(std::fs::read_to_string(dir.exe()).unwrap(), script("1.0.0"));
+    }
+
+    #[test]
+    fn only_old_leftovers_are_swept() {
+        let dir = Dir::new();
+        let (old, new) = (format!("{TEMP_PREFIX}1.tmp"), format!("{TEMP_PREFIX}2.tmp"));
+        dir.put(&old, "");
+        dir.put(&new, "");
+        let past = SystemTime::now() - Duration::from_secs(7200);
+        let file = std::fs::File::options()
+            .write(true)
+            .open(dir.0.join(&old))
+            .unwrap();
+        file.set_modified(past).unwrap();
+        sweep(&dir.0);
+        assert!(!dir.0.join(old).exists() && dir.0.join(new).exists() && dir.exe().exists());
+    }
+
+    #[test]
+    fn only_crashes_count_as_a_failed_start() {
+        let run = |script: &str| {
+            let mut child = Command::new("sh").args(["-c", script]).spawn().unwrap();
+            wait_for_crash(&mut child, Duration::from_secs(10)).unwrap()
+        };
+        assert!(run("exit 0").is_none());
+        assert!(run("kill -TERM $$").is_none());
+        assert!(run("kill -KILL $$").is_none());
+        assert!(run("exit 1").is_some());
+        assert!(run("kill -SEGV $$").is_some());
+        let mut alive = Command::new("sleep").arg("30").spawn().unwrap();
+        assert!(
+            wait_for_crash(&mut alive, Duration::from_millis(200))
+                .unwrap()
+                .is_none()
+        );
+        alive.kill().unwrap();
+        alive.wait().unwrap();
+    }
+
+    #[test]
+    fn a_rejected_version_is_remembered_until_cleared() {
+        let dir = Dir::new();
+        assert_eq!(rejected(&dir.data()), None);
+        set_rejected(&dir.data(), "2.0.0", "dummy");
+        assert_eq!(rejected(&dir.data()).unwrap().version, "2.0.0");
+        std::fs::write(dir.data().join(STATE_FILE), b"{").unwrap();
+        assert_eq!(rejected(&dir.data()), None);
+        clear_rejected(&dir.data());
+        assert!(!dir.data().join(STATE_FILE).exists());
+    }
+}

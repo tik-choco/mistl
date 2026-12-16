@@ -1,3 +1,4 @@
+pub(crate) mod activity;
 pub mod ipc;
 pub(crate) mod restart;
 mod services;
@@ -380,9 +381,14 @@ async fn daemon_main(host_override: Option<String>) -> Result<()> {
     // bound to the configured (typically loopback-only) `ui.listen` host,
     // silently dropping external devices with connection-refused.
     if state.wants_restart() {
-        match spawn_daemon(host_override.as_deref(), true) {
-            Ok(_) => info!("relaunched daemon from the same instance"),
-            Err(error) => tracing::warn!(%error, "failed to relaunch daemon after update"),
+        // After a staged update the kept copy of this version starts the new
+        // one, so that a crash at startup brings this version back.
+        let watched = crate::update::relaunch(host_override.as_deref(), || open_log(true));
+        if !watched {
+            match spawn_daemon(host_override.as_deref(), true) {
+                Ok(_) => info!("relaunched daemon from the same instance"),
+                Err(error) => tracing::warn!(%error, "failed to relaunch daemon after update"),
+            }
         }
     }
     Ok(())
@@ -410,21 +416,45 @@ fn override_listen_host(listen: &str, host: &str) -> String {
 /// relaunched process keeps the same dashboard bind address.
 fn spawn_daemon(host: Option<&str>, append: bool) -> Result<std::process::Child> {
     let exe = crate::runtime::current_exe().context("resolving current executable")?;
+    spawn_daemon_process(&exe, host, open_log(append)?)
+}
+
+/// [`spawn_daemon`] from a given executable, for the update supervisor.
+pub(crate) fn spawn_daemon_from(
+    exe: &std::path::Path,
+    host: Option<&str>,
+) -> Result<std::process::Child> {
+    spawn_daemon_process(exe, host, open_log(true)?)
+}
+
+fn open_log(append: bool) -> Result<std::fs::File> {
     let log_path = config::data_dir()?.join("daemon.log");
-    let log = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .create(true)
         .append(append)
         .write(true)
         .truncate(!append)
         .open(&log_path)
-        .with_context(|| format!("opening {}", log_path.display()))?;
+        .with_context(|| format!("opening {}", log_path.display()))
+}
 
+fn spawn_daemon_process(
+    exe: &std::path::Path,
+    host: Option<&str>,
+    log: std::fs::File,
+) -> Result<std::process::Child> {
     let mut command = std::process::Command::new(exe);
     crate::runtime::child_args(&mut command);
     command.args(["daemon", "run"]);
     if let Some(host) = host {
         command.args(["--host", host]);
     }
+    detach(&mut command, log);
+    command.spawn().context("spawning daemon process")
+}
+
+/// Run `command` in the background, independent of this process and terminal.
+pub(crate) fn detach(command: &mut std::process::Command, log: std::fs::File) {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -443,8 +473,6 @@ fn spawn_daemon(host: Option<&str>, append: bool) -> Result<std::process::Child>
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-
-    command.spawn().context("spawning daemon process")
 }
 
 /// Spawn `mistl daemon run` as a detached background process and wait for it
@@ -808,6 +836,7 @@ pub async fn dispatch_as(
     // The router's future holds every command's state. Keep it on the heap so
     // callers that embed a dispatch (e.g. the dashboard upload handlers) do
     // not overflow a tokio worker's stack in unoptimized builds.
+    let _work = activity::for_command(cmd);
     Box::pin(dispatch_routed(caller, cmd, args, state)).await
 }
 

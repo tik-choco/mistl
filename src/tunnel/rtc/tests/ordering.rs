@@ -114,7 +114,13 @@ async fn rapid_leave_then_join_always_ends_with_peer_present() {
             peer_id.clone(),
             Vec::new(),
         );
-        dispatch_event(&weak, &tx, mistlib::EVENT_PEER_CONNECTED, peer_id, Vec::new());
+        dispatch_event(
+            &weak,
+            &tx,
+            mistlib::EVENT_PEER_CONNECTED,
+            peer_id,
+            Vec::new(),
+        );
     }
 
     // Wait for every enqueued leave/join pair to actually be processed by

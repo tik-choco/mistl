@@ -399,7 +399,10 @@ mod tests {
         assert!(
             merge_known_hosts(&root, id, &[format!("mistl-vm-{id},* ssh-ed25519 {blob}")]).is_err()
         );
-        assert_eq!(export_known_hosts(&root, id).unwrap(), std::slice::from_ref(&line));
+        assert_eq!(
+            export_known_hosts(&root, id).unwrap(),
+            std::slice::from_ref(&line)
+        );
         assert_eq!(
             fs::read_to_string(known_hosts_path(&root)).unwrap(),
             format!("{other_line}\n{line}\n")

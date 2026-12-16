@@ -52,7 +52,10 @@ pub fn spawn_background(state: Arc<AppState>) {
         loop {
             match host::host(&state).await {
                 Ok(host) => {
-                    if !state.network.permitted() || !state.config().web.enabled || host.ensure_joined().await {
+                    if !state.network.permitted()
+                        || !state.config().web.enabled
+                        || host.ensure_joined().await
+                    {
                         break;
                     }
                 }
@@ -232,7 +235,9 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
                         Ok(json!({ "site": site, "trusted": true }))
                     } else {
                         let still = host.untrust(&site, false).await?;
-                        Ok(json!({ "site": site, "trusted": still, "via": still.then_some("publisher") }))
+                        Ok(
+                            json!({ "site": site, "trusted": still, "via": still.then_some("publisher") }),
+                        )
                     }
                 }
                 TrustTarget::Did(did) => {

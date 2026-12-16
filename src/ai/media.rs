@@ -295,7 +295,9 @@ impl Store {
         let task_relay = relay.clone();
         let upstream_path = Arc::new(Mutex::new(None));
         let task_path = upstream_path.clone();
+        let work = crate::daemon::activity::begin(crate::daemon::activity::AI);
         let task = tokio::spawn(async move {
+            let _work = work;
             let result = store.run(&task_id, kind, body, task_relay, task_path).await;
             store.finish(&task_id, result);
         });

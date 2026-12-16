@@ -65,6 +65,7 @@ Download the binary for your platform from
 `mistl install` copies it to a per-user location and enables start at login.
 `mistl update` keeps it current; `mistl update list` and
 `mistl update install <version>` pick a specific release, including an older one.
+See [Updates](docs/updates.md) for when it restarts and what happens if an update fails.
 
 ## Quick start
 

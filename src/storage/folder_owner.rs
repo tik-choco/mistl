@@ -1274,6 +1274,7 @@ async fn rescan_and_announce(
         return Ok(());
     }
 
+    let _work = crate::daemon::activity::begin(crate::daemon::activity::TRANSFER);
     republish(identity, entry, &result).await?;
 
     let folder_id = entry.folder_id.clone();

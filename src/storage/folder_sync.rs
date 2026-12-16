@@ -1419,6 +1419,7 @@ async fn full_resync(
     cid: &str,
     folder_signature: Option<String>,
 ) -> Result<()> {
+    let _work = crate::daemon::activity::begin(crate::daemon::activity::TRANSFER);
     let bundle = folder_share::fetch_folder_bundle(store, cid, &entry.folder_key)
         .await
         .with_context(|| format!("fetching folder bundle {cid}"))?;

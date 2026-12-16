@@ -129,6 +129,10 @@ semver = "1"
 # crates.io package is `self-replace`; keep the `self_replace` import name.
 self_replace = { package = "self-replace", version = "1" }
 minisign-verify = "0.3.0"
+# Unpack the compressed release archives the updater prefers to download.
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
 
 [dev-dependencies]
 # Signs dummy release checksums the way minisign does (update tests).

@@ -17,6 +17,9 @@ the binary **before** trusting any checksum.
   is never affected; only staging a download is.
 - Only prehashed (`ED`, the minisign default) signatures are accepted. Do not
   sign with `minisign -l` (legacy).
+- The updater downloads the `.tar.gz`/`.zip` when it can. The archive must match
+  its own line in `SHA256SUMS.txt`, and the binary unpacked from it must match
+  the raw binary's line, so the signature covers both.
 - The key is pinned for every `update.repo`. A fork releasing from its own repo
   must build with its own key. Non-default repos still never auto-apply.
 

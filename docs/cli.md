@@ -131,7 +131,7 @@ $ mistl update                # check for a newer release
 $ mistl update apply --restart   # install the latest release and restart now
 $ mistl update list           # recent releases, including prereleases
 $ mistl update install 0.6.1  # install a specific version (also older ones)
-$ mistl update status
+$ mistl update status         # also: what an automatic restart waits for (docs/updates.md)
 
 # AI network
 $ mistl ai provide start      # turn provide on for enabled Rooms with a nonempty shared list

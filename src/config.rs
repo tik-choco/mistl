@@ -317,7 +317,8 @@ pub struct UpdateConfig {
     /// When a newer version is found, download + verify it and swap the
     /// on-disk binary in place. Restart behaviour is controlled by auto_restart.
     pub auto_apply: bool,
-    /// After an automatic update is staged, restart the daemon into it once idle.
+    /// After an automatic update is staged, restart the daemon into it once
+    /// nothing a restart would cut off is in use (see docs/updates.md).
     pub auto_restart: bool,
     /// Hours between background update checks.
     pub check_interval_hours: u64,

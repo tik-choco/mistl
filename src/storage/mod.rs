@@ -1824,7 +1824,12 @@ mod tests {
         let (store, _dir) = temp_store_with_capacity("pin-claimed-oversize", mib as u64).await;
         let data = patterned(3 * mib, 5);
         let cid = file_root_cid("too-big", data.chunks(mib));
-        assert!(store.put_pinned_claimed("too-big", data, &cid).await.is_err());
+        assert!(
+            store
+                .put_pinned_claimed("too-big", data, &cid)
+                .await
+                .is_err()
+        );
         assert!(store.is_pinned(&cid).await.unwrap());
         store.unpin_file(&cid).await.unwrap();
         assert!(!store.is_pinned(&cid).await.unwrap());
@@ -1876,10 +1881,7 @@ mod tests {
     #[tokio::test]
     async fn fetch_file_pinned_failure_keeps_the_pin() {
         let (store, dir) = temp_store("fetch-keeps-pin").await;
-        let cid = store
-            .put("c", patterned(2 * 1024 * 1024, 4))
-            .await
-            .unwrap();
+        let cid = store.put("c", patterned(2 * 1024 * 1024, 4)).await.unwrap();
         let file = store.local_file(&cid).await.unwrap().unwrap();
         // Lose a chunk: even a first-time fetch claims the root and then
         // fails (no rooms), leaving the pin for the caller to reconcile.

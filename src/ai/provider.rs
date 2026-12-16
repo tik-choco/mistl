@@ -214,6 +214,7 @@ pub(super) struct JobLimiter {
 }
 
 pub(super) struct JobGuard {
+    _work: crate::daemon::activity::Work,
     _permit: tokio::sync::OwnedSemaphorePermit,
     per_peer: Arc<Mutex<HashMap<String, usize>>>,
     peer: String,
@@ -247,6 +248,7 @@ impl JobLimiter {
         let permit = self.global.clone().try_acquire_owned().ok()?;
         *map.entry(peer.to_string()).or_insert(0) += 1;
         Some(JobGuard {
+            _work: crate::daemon::activity::begin(crate::daemon::activity::AI),
             _permit: permit,
             per_peer: self.per_peer.clone(),
             peer: peer.to_string(),

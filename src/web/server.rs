@@ -771,6 +771,11 @@ pub(super) async fn handle_connection_inner(
         return write_error(stream, 409, "Conflict", "daemon changed; reload this page").await;
     }
 
+    let transfers = ["/api/store/", "/api/escrow/", "/api/ai/media/"];
+    let _work = (transfers.iter().any(|prefix| path.starts_with(prefix))
+        || path.starts_with(super::web_upload::ROUTE_PREFIX))
+    .then(|| crate::daemon::activity::begin(crate::daemon::activity::TRANSFER));
+
     match (method.as_str(), path.as_str()) {
         ("GET", "/") | ("GET", "/index.html") => {
             // Page load: a strong signal the dashboard tab is open, used by
@@ -790,14 +795,10 @@ pub(super) async fn handle_connection_inner(
         ("GET", "/favicon.png") => {
             write_binary_response(stream, 200, "OK", "image/png", super::FAVICON_PNG).await
         }
-        ("GET", path) if path.starts_with("/assets/") => {
-            match super::assets::feature_asset(path) {
-                Some((content_type, body)) => {
-                    write_feature_response(stream, content_type, &body).await
-                }
-                None => write_error(stream, 404, "Not Found", "not found").await,
-            }
-        }
+        ("GET", path) if path.starts_with("/assets/") => match super::assets::feature_asset(path) {
+            Some((content_type, body)) => write_feature_response(stream, content_type, &body).await,
+            None => write_error(stream, 404, "Not Found", "not found").await,
+        },
         ("GET", "/api/dev/instance") => {
             #[cfg(debug_assertions)]
             let data = json!({"instance": instance_id, "assets": super::assets::fingerprint()});
@@ -2102,11 +2103,7 @@ mod tests {
 
     #[tokio::test]
     async fn dashboard_assets_and_fingerprint_require_a_session() {
-        for path in [
-            "/",
-            "/assets/features/authz.js",
-            "/api/dev/instance",
-        ] {
+        for path in ["/", "/assets/features/authz.js", "/api/dev/instance"] {
             let response = dashboard_request(path, false).await;
             assert!(response.starts_with("HTTP/1.1 401 "), "{path}");
         }

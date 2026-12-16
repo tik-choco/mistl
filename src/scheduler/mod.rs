@@ -801,10 +801,19 @@ mod tests {
             json!({"id": on_id, "name": "renamed", "command": "echo renamed"}),
         )
         .await;
-        call(&service, &state, "sched.enable", json!({"id": off_id, "enabled": true})).await;
+        call(
+            &service,
+            &state,
+            "sched.enable",
+            json!({"id": off_id, "enabled": true}),
+        )
+        .await;
         let saved = load_jobs_unlocked(&dir).unwrap();
         let on = saved.iter().find(|j| j.id == on_id).unwrap();
-        assert_eq!((on.name.as_str(), on.command.as_str()), ("renamed", "echo renamed"));
+        assert_eq!(
+            (on.name.as_str(), on.command.as_str()),
+            ("renamed", "echo renamed")
+        );
         assert!(saved.iter().find(|j| j.id == off_id).unwrap().enabled);
 
         let err = handle_with(&service, "sched.run", json!({"id": on_id}), &state)
@@ -819,7 +828,12 @@ mod tests {
         for job_state in service.jobs.write().await.iter_mut() {
             job_state.next_fire = Some(past);
         }
-        assert!(service.background_due(&state, Local::now()).await.is_empty());
+        assert!(
+            service
+                .background_due(&state, Local::now())
+                .await
+                .is_empty()
+        );
         assert!(read_run_records(&dir).await.unwrap().is_empty());
 
         call(&service, &state, "sched.rm", json!({"id": off_id})).await;

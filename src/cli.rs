@@ -493,6 +493,16 @@ pub enum DaemonAction {
     },
     /// Show daemon status
     Status,
+    /// Started by the daemon itself to supervise the first start of an update
+    #[command(hide = true)]
+    UpdateWatch {
+        #[arg(long)]
+        release: String,
+        #[arg(long)]
+        exe: std::path::PathBuf,
+        #[arg(long)]
+        host: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1996,6 +2006,9 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             DaemonAction::Stop => client_call("daemon.stop", json!({})),
             DaemonAction::Restart { no_wait } => daemon_restart_cli(no_wait),
             DaemonAction::Status => client_call("daemon.status", json!({})),
+            DaemonAction::UpdateWatch { release, exe, host } => {
+                crate::update::watch(&exe, &release, host.as_deref())
+            }
         },
         Command::Profile { action } => match action {
             ProfileAction::Show => client_call("profile.show", json!({})),
@@ -3293,6 +3306,13 @@ fn status_update(cli_build: &Value, daemon: &Value, update_status: Option<&Value
         }
         if let Some(auto_restart) = status["auto_restart"].as_bool() {
             update["auto_restart"] = json!(auto_restart);
+        }
+        // Why a staged update has not been restarted into yet.
+        if let Some(waiting) = status["restart_blocked_by"]
+            .as_array()
+            .filter(|reasons| status["staged"].is_string() && !reasons.is_empty())
+        {
+            update["restart_blocked_by"] = json!(waiting);
         }
     }
     update
@@ -8001,7 +8021,10 @@ mod store_output_tests {
             std::path::Path::new(&resolved),
             cwd.join("restored").join("notes.md")
         );
-        let absolute = cwd.join("already-absolute.md").to_string_lossy().into_owned();
+        let absolute = cwd
+            .join("already-absolute.md")
+            .to_string_lossy()
+            .into_owned();
         assert_eq!(caller_output(Some(absolute.clone())), Some(absolute));
         assert_eq!(caller_output(None), None);
     }
@@ -8256,7 +8279,10 @@ mod sched_render_tests {
         assert!(note.contains("mistl network on"), "{note}");
         assert!(note.contains("arbitrary command"), "{note}");
         // stdout stays the same table; the note goes to stderr.
-        assert_eq!(render_sched_ls(&offline), render_sched_ls(&json!({ "jobs": [job] })));
+        assert_eq!(
+            render_sched_ls(&offline),
+            render_sched_ls(&json!({ "jobs": [job] }))
+        );
         assert!(
             sched_paused_note(&json!({ "auto_run_paused": "scheduler_disabled" }))
                 .unwrap()

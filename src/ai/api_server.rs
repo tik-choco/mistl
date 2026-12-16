@@ -1137,6 +1137,11 @@ async fn handle_connection(
     else {
         return Ok(());
     };
+    // Clients poll the GET routes (model lists, job status); only POSTs are work.
+    let _work = head
+        .method
+        .eq_ignore_ascii_case("POST")
+        .then(|| crate::daemon::activity::begin(crate::daemon::activity::AI));
     CORS_HEADERS
         .scope(cors, route_request(stream, head, leftover, local, rooms))
         .await

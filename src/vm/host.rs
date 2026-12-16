@@ -137,6 +137,23 @@ pub(super) fn remember_qemu(dir: &Path, pid: Option<u32>) -> Result<()> {
     .context("saving QEMU process identity")
 }
 
+/// Whether the QEMU last recorded for this VM still runs. The daemon's own
+/// guests are in the registry; anything else found here is a leftover.
+pub(super) fn previous_qemu_alive(dir: &Path) -> Result<bool> {
+    if require_ha_support(env::consts::OS).is_err() {
+        return Ok(false);
+    }
+    let bytes = match std::fs::read(dir.join("qemu-process.json")) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error).context("reading QEMU process identity"),
+    };
+    let saved: QemuIdentity =
+        serde_json::from_slice(&bytes).context("invalid QEMU process identity")?;
+    Ok(QemuIdentity::inspect(saved.pid)?
+        .is_some_and(|live| live.started == saved.started && live.boot_id == saved.boot_id))
+}
+
 pub(super) fn fence_previous_qemu(dir: &Path) -> Result<()> {
     if require_ha_support(env::consts::OS).is_err() {
         return Ok(());

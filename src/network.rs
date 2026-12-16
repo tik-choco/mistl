@@ -74,11 +74,17 @@ impl NetworkControl {
         }
     }
     pub fn permitted(&self) -> bool {
-        self.state.lock().expect("network lock poisoned").permitted()
+        self.state
+            .lock()
+            .expect("network lock poisoned")
+            .permitted()
     }
     /// True while an ON/OFF change waits for the daemon restart.
     pub fn switching(&self) -> bool {
-        self.state.lock().expect("network lock poisoned").transitioning
+        self.state
+            .lock()
+            .expect("network lock poisoned")
+            .transitioning
     }
     pub fn require_online(&self) -> Result<()> {
         if !self.permitted() {
@@ -379,8 +385,14 @@ mod tests {
         assert!(err.contains("mistl network on"), "{err}");
         assert!(err.contains("arbitrary command"), "{err}");
         // Other commands keep the shared message.
-        let err = n.require_online_for("update.check").unwrap_err().to_string();
-        assert_eq!(err, "external connections are OFF or switching; use mistl network on");
+        let err = n
+            .require_online_for("update.check")
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            err,
+            "external connections are OFF or switching; use mistl network on"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

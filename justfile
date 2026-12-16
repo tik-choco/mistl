@@ -98,6 +98,12 @@ test-companion-tcspace *args:
 test-connect-eval-report:
     node scripts/test-connect-eval-report.mjs
 
+# Live self-update against the published release in an isolated home: needs
+# network access and a stable-channel build with an older version, see the
+# header of the script. <old-binary> <target-version> [--vm]
+test-update-e2e *args:
+    node scripts/test-update-e2e.mjs {{args}}
+
 # Needs the mistsign CLI (--mistsign PATH, $MISTL_MISTSIGN or PATH).
 # Offline mistl <-> mistsign file signatures: link, sign, verify, revoke
 test-mistsign-e2e *args:

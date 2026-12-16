@@ -6,12 +6,12 @@
 //! Policy is "download & stage": `update.apply` (and the background task
 //! when `[update] auto_apply` is on) downloads the release binary for this
 //! build's target triple, verifies its SHA-256 against the release's
-//! `SHA256SUMS.txt`, and swaps the on-disk executable in place via
-//! `self_replace` -- which handles the Windows rename-then-write dance, so
-//! even the currently running daemon can replace its own exe. The staged
-//! version takes effect on the next daemon start. With
-//! `[update] auto_restart`, a background auto-stage waits for an idle daemon
-//! (no stream pipeline or active tunnel connections) before restarting. An
+//! `SHA256SUMS.txt`, runs it once, and swaps the on-disk executable in place
+//! (see [`swap`]). The compressed archive is preferred; the binary unpacked
+//! from it ([`archive`]) must match the same checksum as the raw one. The
+//! staged version takes effect on the next daemon start. With
+//! `[update] auto_restart`, a background auto-stage waits until
+//! [`restart_blockers`] finds nothing a restart would cut off. An
 //! explicit `update.apply {"restart": true}` requests an immediate restart
 //! after a successful swap or when that version is already staged.
 //!
@@ -23,6 +23,10 @@
 //! staged; users are pointed at the release page instead. A binary whose
 //! checksum can't be verified is never written over the exe.
 
+mod archive;
+mod swap;
+
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -34,6 +38,8 @@ use tracing::{debug, info, warn};
 
 use crate::config::UpdateConfig;
 use crate::daemon::AppState;
+
+pub use swap::watch;
 
 /// GitHub repo used when `[update] repo` is empty.
 pub const REPO_DEFAULT: &str = "tik-choco/mistl";
@@ -71,11 +77,16 @@ const RESTART_GRACE: Duration = Duration::from_secs(60);
 /// How often to re-check idleness and the restart settings.
 const IDLE_POLL: Duration = Duration::from_secs(60);
 
+/// Work that ended this recently may be one step of a longer job.
+const QUIET: Duration = Duration::from_secs(60);
+
 static RESTART_WAITER_RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Handle `update.*` IPC commands:
 /// - `update.status` `{}` -> version/target/config plus install state and
-///   the last background/manual check result.
+///   the last background/manual check result. `restart_blocked_by` lists
+///   `{kind, detail}` for whatever an automatic restart would wait for now;
+///   `rejected` is the release that failed here and is skipped, or `null`.
 /// - `update.check` `{}` -> `{current, latest, update_available,
 ///   asset_available, notes_url}`.
 /// - `update.releases` `{limit?: number}` -> `{current, target, auto_apply,
@@ -94,7 +105,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
         }
     }
     match cmd {
-        "update.status" => cmd_status(state),
+        "update.status" => cmd_status(state).await,
         "update.check" => cmd_check(state).await,
         "update.releases" => cmd_releases(args, state).await,
         "update.apply" => cmd_apply(args, state).await,
@@ -102,7 +113,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
     }
 }
 
-fn cmd_status(state: &Arc<AppState>) -> Result<Value> {
+async fn cmd_status(state: &Arc<AppState>) -> Result<Value> {
     let update = state.config().update;
     // The exe updates replace is the one this process runs from.
     let exe_path = crate::runtime::current_exe()
@@ -117,6 +128,8 @@ fn cmd_status(state: &Arc<AppState>) -> Result<Value> {
         "auto_apply": update.auto_apply,
         "auto_restart": update.auto_restart,
         "staged": staged_version(),
+        "restart_blocked_by": restart_blockers().await,
+        "rejected": crate::config::data_dir().ok().and_then(|dir| swap::rejected(&dir)),
         "check_interval_hours": update.check_interval_hours,
         "installed": crate::install::is_installed(),
         "exe_path": exe_path,
@@ -354,6 +367,16 @@ async fn auto_check_once(update: &UpdateConfig, state: &Arc<AppState>) -> Result
         return Ok(());
     }
 
+    if let Some(rejected) =
+        swap::rejected(&crate::config::data_dir()?).filter(|r| r.version == release.version)
+    {
+        record_check(format!(
+            "v{} skipped: it failed on this machine ({}); `mistl update apply` tries it again",
+            rejected.version, rejected.reason
+        ));
+        return Ok(());
+    }
+
     if is_staged_version(&release.version, staged_version().as_deref()) {
         record_check(format!("v{} staged; restart pending", release.version));
         if state.config().update.auto_restart {
@@ -412,6 +435,67 @@ async fn auto_check_once(update: &UpdateConfig, state: &Arc<AppState>) -> Result
     Ok(())
 }
 
+/// Something an automatic restart would cut off.
+#[derive(Debug, PartialEq, serde::Serialize)]
+struct Blocker {
+    kind: &'static str,
+    detail: String,
+}
+
+impl std::fmt::Display for Blocker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.kind, self.detail)
+    }
+}
+
+/// What an automatic restart has to wait for; empty means it may go ahead.
+/// Not seen here: a `mistl agent` session between its calls to the daemon,
+/// peers fetching blocks or sites from this node, and relayed Nostr, DM and
+/// escrow traffic, which reconnects or retries by itself.
+async fn restart_blockers() -> Vec<Blocker> {
+    let mut blockers = Vec::new();
+    if crate::stream::is_running().await {
+        blockers.push(Blocker {
+            kind: "stream",
+            detail: "a stream is running".into(),
+        });
+    }
+    let connections = crate::tunnel::active_conns().await;
+    if connections > 0 {
+        blockers.push(Blocker {
+            kind: "tunnel",
+            detail: format!("{connections} open connections"),
+        });
+    }
+    blockers.extend(
+        crate::daemon::activity::busy(QUIET)
+            .into_iter()
+            .map(work_blocker),
+    );
+    blockers.extend(vm_blocker(crate::vm::restart_blocker().await));
+    blockers
+}
+
+fn work_blocker((kind, running): (&'static str, usize)) -> Blocker {
+    Blocker {
+        kind,
+        detail: match running {
+            0 => format!("finished less than {} s ago", QUIET.as_secs()),
+            n => format!("{n} running"),
+        },
+    }
+}
+
+/// Restarting powers guests down, so an unknown VM state blocks too.
+fn vm_blocker(state: Result<Option<String>>) -> Option<Blocker> {
+    let detail = match state {
+        Ok(None) => return None,
+        Ok(Some(detail)) => detail,
+        Err(error) => format!("state unknown: {error:#}"),
+    };
+    Some(Blocker { kind: "vm", detail })
+}
+
 /// Wait for an idle daemon before restarting into an automatically staged release.
 fn spawn_restart_waiter(state: Arc<AppState>) {
     if RESTART_WAITER_RUNNING.swap(true, Ordering::AcqRel) {
@@ -433,13 +517,25 @@ fn spawn_restart_waiter(state: Arc<AppState>) {
             if !update.auto_restart || !update.auto_apply {
                 break;
             }
-            if crate::daemon::restart::is_idle().await {
+            let blockers = restart_blockers().await;
+            if blockers.is_empty() {
                 if let Some(version) = staged_version() {
                     info!(from = CURRENT_VERSION, to = %version, "update: restarting into staged version");
                     record_check(format!("restarting into v{version}"));
                     state.request_restart();
                 }
                 break;
+            }
+            if let Some(version) = staged_version() {
+                let reasons: Vec<_> = blockers.iter().map(Blocker::to_string).collect();
+                let waiting = format!(
+                    "v{version} staged; restart waits for {}",
+                    reasons.join("; ")
+                );
+                if last_check().1.as_ref() != Some(&waiting) {
+                    info!("update: {waiting}");
+                }
+                record_check(waiting);
             }
             drop(guard);
             tokio::time::sleep(IDLE_POLL).await;
@@ -506,6 +602,9 @@ const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
 fn build_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent(format!("mistl/{CURRENT_VERSION}"))
+        // A stalled transfer would otherwise block every later update.
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(60))
         .no_proxy()
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 5 {
@@ -766,80 +865,129 @@ async fn stage(
     let expected = parse_sha256sums(&String::from_utf8_lossy(&sums), &asset.name)
         .with_context(|| format!("update: SHA256SUMS.txt has no entry for {}", asset.name))?;
 
-    info!(asset = %asset.name, url = %asset.download_url, "update: downloading");
-    let binary = download(client, &asset.download_url, MAX_DOWNLOAD_BYTES).await?;
-    let actual = sha256_hex(&binary);
-    if actual != expected {
-        bail!(
-            "update: sha256 mismatch for {} (expected {expected}, got {actual}); refusing to \
-             install",
-            asset.name
-        );
-    }
-    debug!(sha256 = %actual, size = binary.len(), "update: verified");
+    let binary = fetch_binary(release, asset, &sums, &expected, |asset| {
+        info!(asset = %asset.name, url = %asset.download_url, "update: downloading");
+        download(client, &asset.download_url, MAX_DOWNLOAD_BYTES)
+    })
+    .await?;
 
-    tokio::task::spawn_blocking(move || replace_current_exe(&binary))
-        .await
-        .context("update: replace task panicked")??;
+    let version = release.version.clone();
+    let backup = backup_cell().lock().expect("update: backup lock").clone();
+    let installed = tokio::task::spawn_blocking(move || {
+        let data_dir = crate::config::data_dir()?;
+        let exe = crate::runtime::current_exe().context("update: resolving current executable")?;
+        // Replace a symlink's target, not the link (matches `self_replace`).
+        #[cfg(unix)]
+        let exe = exe.canonicalize().unwrap_or(exe);
+        let image = crate::runtime::running_image()?;
+        let result = swap::install(
+            &binary,
+            &version,
+            &exe,
+            &image,
+            CURRENT_VERSION,
+            &data_dir,
+            backup,
+        );
+        match &result {
+            Ok(_) => swap::clear_rejected(&data_dir),
+            Err(error) if error.is::<swap::BadCandidate>() => {
+                swap::set_rejected(&data_dir, &version, &format!("{error:#}"));
+            }
+            Err(_) => {}
+        }
+        result.map(|backup| (exe, backup))
+    })
+    .await
+    .context("update: replace task panicked")??;
+    let (exe, backup) = installed;
+    *backup_cell().lock().expect("update: backup lock") = backup;
+    *exe_cell().lock().expect("update: exe lock") = Some(exe);
     *staged_version_cell()
         .lock()
         .expect("update: staged-version lock poisoned") = Some(release.version.clone());
     Ok(())
 }
 
-/// Swap the verified bytes in over the running executable: write them to a
-/// sibling temp file (same volume, so the swap is a rename), mark it
-/// executable on Unix, then `self_replace` -- which handles replacing a
-/// running exe on Windows. The temp file is removed on both paths.
-///
-/// On Unix the temp file is renamed over the exe directly: `self_replace`
-/// there resolves `std::env::current_exe`, which Linux reports as
-/// `mistl (deleted)` once an earlier staged update replaced the file, so a
-/// second update before a restart would fail.
-fn replace_current_exe(bytes: &[u8]) -> Result<()> {
-    let exe = crate::runtime::current_exe().context("update: resolving current executable")?;
-    // Replace a symlink's target, not the link (matches `self_replace`).
-    #[cfg(unix)]
-    let exe = exe.canonicalize().unwrap_or(exe);
-    let dir = exe
-        .parent()
-        .context("update: current executable has no parent directory")?;
-    // `create_new` (O_EXCL) with an unpredictable name: never follows or
-    // clobbers a pre-planted file/symlink in the exe directory.
-    let temp = dir.join(format!(
-        ".mistl-update-{}-{:016x}.tmp",
-        std::process::id(),
-        rand::random::<u64>()
-    ));
-    {
-        use std::io::Write;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)
-            .with_context(|| format!("update: creating {}", temp.display()))?;
-        if let Err(error) = file.write_all(bytes) {
-            drop(file);
-            let _ = std::fs::remove_file(&temp);
-            return Err(error).with_context(|| format!("update: writing {}", temp.display()));
+/// The release binary, checked against `expected` (its entry in the already
+/// authenticated `sums`). Tries the smaller archive first; whatever is wrong
+/// with that, the raw binary is still checked on its own.
+async fn fetch_binary<'a, F>(
+    release: &'a ReleaseInfo,
+    asset: &'a ReleaseAsset,
+    sums: &[u8],
+    expected: &str,
+    get: impl Fn(&'a ReleaseAsset) -> F,
+) -> Result<Vec<u8>>
+where
+    F: Future<Output = Result<Vec<u8>>>,
+{
+    let name = archive::name(&release.version, TARGET);
+    let packed_sum = parse_sha256sums(&String::from_utf8_lossy(sums), &name);
+    if let (Some(packed), Some(packed_sum)) = (release.asset(&name), packed_sum) {
+        let unpacked = async {
+            let bytes = get(packed).await?;
+            check_sha256(&name, &bytes, &packed_sum)?;
+            let binary = tokio::task::spawn_blocking(move || {
+                archive::extract(&bytes, TARGET, MAX_DOWNLOAD_BYTES)
+            })
+            .await??;
+            check_sha256(&asset.name, &binary, expected)?;
+            Ok::<_, anyhow::Error>(binary)
+        };
+        match unpacked.await {
+            Ok(binary) => return Ok(binary),
+            Err(error) => warn!("update: {name} unusable, using the raw binary: {error:#}"),
         }
     }
+    let binary = get(asset).await?;
+    check_sha256(&asset.name, &binary, expected)?;
+    Ok(binary)
+}
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o755))
-            .with_context(|| format!("update: marking {} executable", temp.display()))?;
+fn check_sha256(name: &str, bytes: &[u8], expected: &str) -> Result<()> {
+    let actual = sha256_hex(bytes);
+    if actual != expected {
+        bail!(
+            "update: sha256 mismatch for {name} (expected {expected}, got {actual}); refusing to \
+             install"
+        );
     }
+    info!(sha256 = %actual, bytes = bytes.len(), "update: verified {name}");
+    Ok(())
+}
 
-    #[cfg(unix)]
-    let result = std::fs::rename(&temp, &exe)
-        .with_context(|| format!("update: replacing {}", exe.display()));
-    #[cfg(not(unix))]
-    let result = self_replace::self_replace(&temp)
-        .with_context(|| format!("update: replacing {}", exe.display()));
-    let _ = std::fs::remove_file(&temp);
-    result
+/// Copy of this process's version made by its first staged update, if it can
+/// supervise a restart.
+fn backup_cell() -> &'static Mutex<Option<PathBuf>> {
+    static CELL: Mutex<Option<PathBuf>> = Mutex::new(None);
+    &CELL
+}
+
+/// The executable the staged update replaced.
+fn exe_cell() -> &'static Mutex<Option<PathBuf>> {
+    static CELL: Mutex<Option<PathBuf>> = Mutex::new(None);
+    &CELL
+}
+
+/// At the end of a daemon that was asked to restart: hand over to the update
+/// supervisor when an update is staged. False means "relaunch normally".
+pub(crate) fn relaunch(host: Option<&str>, log: impl FnOnce() -> Result<std::fs::File>) -> bool {
+    let backup = backup_cell().lock().expect("update: backup lock").clone();
+    let exe = exe_cell().lock().expect("update: exe lock").clone();
+    let (Some(version), Some(backup), Some(exe)) = (staged_version(), backup, exe) else {
+        return false;
+    };
+    match log().and_then(|log| swap::spawn_watch(&backup, &exe, &version, host, log)) {
+        Ok(()) => {
+            info!(%version, "update: starting the new version under supervision");
+            true
+        }
+        Err(error) => {
+            warn!("update: starting without rollback: {error:#}");
+            false
+        }
+    }
 }
 
 /// `[update] repo`, falling back to [`REPO_DEFAULT`] when empty.
@@ -1336,6 +1484,95 @@ y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+b
     fn only_the_default_repo_counts_as_default() {
         assert!(is_default_repo(REPO_DEFAULT));
         assert!(!is_default_repo("me/fork"));
+    }
+
+    /// Serves `assets` and records what was requested.
+    async fn fetch(
+        assets: &[(String, Vec<u8>)],
+        sums: &str,
+        expected: &str,
+    ) -> (Result<Vec<u8>>, Vec<String>) {
+        let release = ReleaseInfo {
+            version: "2.0.0".into(),
+            notes_url: String::new(),
+            prerelease: false,
+            published_at: None,
+            assets: assets
+                .iter()
+                .map(|(name, _)| ReleaseAsset {
+                    name: name.clone(),
+                    download_url: String::new(),
+                })
+                .collect(),
+        };
+        let asked = Mutex::new(Vec::new());
+        let raw = release.asset(&asset_name("2.0.0", TARGET)).unwrap();
+        let result = fetch_binary(&release, raw, sums.as_bytes(), expected, |asset| {
+            asked.lock().unwrap().push(asset.name.clone());
+            let found = assets.iter().find(|(name, _)| *name == asset.name);
+            let body = found.map(|(_, body)| body.clone()).unwrap();
+            // An empty body stands for a transfer that broke off.
+            async move {
+                anyhow::ensure!(!body.is_empty(), "connection closed");
+                Ok(body)
+            }
+        })
+        .await;
+        (result, asked.into_inner().unwrap())
+    }
+
+    #[tokio::test]
+    async fn the_archive_is_used_only_when_its_content_matches_the_raw_checksum() {
+        let raw = asset_name("2.0.0", TARGET);
+        let packed = archive::name("2.0.0", TARGET);
+        let inner = if cfg!(windows) { "mistl.exe" } else { "mistl" };
+        let good = b"dummy release binary".to_vec();
+        let pack = |data: &[u8]| archive::tests::pack(TARGET, inner, data);
+        let expected = sha256_hex(&good);
+        let line = |name: &str, data: &[u8]| format!("{}  {name}\n", sha256_hex(data));
+
+        let archive = pack(&good);
+        let sums = line(&raw, &good) + &line(&packed, &archive);
+        let assets = [
+            (raw.clone(), good.clone()),
+            (packed.clone(), archive.clone()),
+        ];
+        let (result, asked) = fetch(&assets, &sums, &expected).await;
+        assert_eq!(result.unwrap(), good);
+        assert_eq!(asked, [packed.clone()]);
+
+        // A signed archive holding something else, an altered archive, a
+        // broken-off transfer, or no checksum for it: the raw binary decides.
+        let evil = pack(b"something else");
+        let evil_sums = line(&raw, &good) + &line(&packed, &evil);
+        for (body, sums) in [
+            (evil.clone(), &evil_sums),
+            (evil, &sums),
+            (Vec::new(), &sums),
+        ] {
+            let assets = [(raw.clone(), good.clone()), (packed.clone(), body)];
+            let (result, asked) = fetch(&assets, sums, &expected).await;
+            assert_eq!(result.unwrap(), good);
+            assert_eq!(asked, [packed.clone(), raw.clone()]);
+        }
+        let (result, asked) = fetch(&assets, &line(&raw, &good), &expected).await;
+        assert_eq!(result.unwrap(), good);
+        assert_eq!(asked, [raw.clone()]);
+
+        // Both unusable: nothing is returned.
+        let assets = [(raw.clone(), b"altered".to_vec()), (packed, Vec::new())];
+        assert!(fetch(&assets, &sums, &expected).await.0.is_err());
+    }
+
+    #[test]
+    fn a_running_or_unknown_vm_blocks_the_restart() {
+        assert_eq!(vm_blocker(Ok(None)), None);
+        let running = vm_blocker(Ok(Some("00 is running".into()))).unwrap();
+        assert_eq!(running.to_string(), "vm: 00 is running");
+        let unknown = vm_blocker(Err(anyhow::anyhow!("dummy"))).unwrap();
+        assert_eq!(unknown.to_string(), "vm: state unknown: dummy");
+        assert_eq!(work_blocker(("ai", 2)).to_string(), "ai: 2 running");
+        assert!(work_blocker(("ai", 0)).to_string().contains("finished"));
     }
 
     #[test]

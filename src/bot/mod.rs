@@ -94,6 +94,7 @@ struct BotEngine {
 /// [`BotEngine::running`]. Acquired via
 /// [`BotEngine::try_start_running`].
 struct RunningGuard {
+    _work: crate::daemon::activity::Work,
     engine: Arc<BotEngine>,
     pipeline_id: String,
 }
@@ -121,6 +122,7 @@ impl BotEngine {
             return None; // already present -- already running
         }
         Some(RunningGuard {
+            _work: crate::daemon::activity::begin(crate::daemon::activity::BOT),
             engine: self.clone(),
             pipeline_id: pipeline_id.to_string(),
         })

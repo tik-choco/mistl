@@ -25,6 +25,7 @@ const OUTPUT_CAP: usize = 64 * 1024;
 /// propagated -- there's no caller left to hand them to once a background
 /// tick has fired.
 pub(super) async fn execute_and_record(data_dir: &Path, job: &Job) {
+    let _work = crate::daemon::activity::begin(crate::daemon::activity::SCHEDULER);
     let started_at = Utc::now();
     info!(job_id = %job.id, job_name = %job.name, "scheduler: job starting");
     let (exit_code, output) = run_command(&job.command).await;

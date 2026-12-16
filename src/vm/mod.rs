@@ -1839,6 +1839,84 @@ pub fn spawn_background(state: Arc<AppState>) {
     });
 }
 
+/// Why an automatic restart of this daemon could stop or pause a guest; `None`
+/// when no guest depends on it. [`shutdown_all`] powers guests down, so callers
+/// must treat an error (the state could not be read) as "do not restart".
+pub(crate) async fn restart_blocker() -> Result<Option<String>> {
+    let root = crate::config::data_dir()?.join("vm");
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        restart_blocker_in(
+            &root,
+            &REGISTRY,
+            &CREATE_LOCK,
+            &[&VM_LOCKS, &VM_START_LOCKS],
+        ),
+    )
+    .await
+    .context("the VM registry did not answer in time")?
+}
+
+async fn restart_blocker_in(
+    root: &Path,
+    registry: &Mutex<Registry>,
+    create: &Mutex<()>,
+    locks: &[&VmLocks],
+) -> Result<Option<String>> {
+    {
+        let registry = registry.lock().await;
+        let mut states: Vec<_> = registry
+            .running
+            .iter()
+            .map(|(id, vm)| format!("{id} is {}", vm.process.state))
+            .collect();
+        if !states.is_empty() {
+            states.sort_unstable();
+            return Ok(Some(states.join(", ")));
+        }
+    }
+    let operating = locks.iter().any(|locks| {
+        locks
+            .lock()
+            .expect("VM operation locks")
+            .values()
+            .filter_map(Weak::upgrade)
+            .any(|lock| lock.try_lock().is_err())
+    });
+    if operating || create.try_lock().is_err() {
+        return Ok(Some("a VM operation is in progress".into()));
+    }
+    let root = root.to_owned();
+    tokio::task::spawn_blocking(move || stopped_vms_blocker(&root)).await?
+}
+
+/// With no guest registered: look for what the registry cannot know about.
+fn stopped_vms_blocker(root: &Path) -> Result<Option<String>> {
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).context("reading the VM directory"),
+    };
+    for entry in entries {
+        let entry = entry.context("reading the VM directory")?;
+        let name = entry.file_name();
+        let Some(id) = name.to_str().filter(|id| store::valid_server_id(id)) else {
+            continue;
+        };
+        let dir = entry.path();
+        if host::previous_qemu_alive(&dir).with_context(|| format!("checking VM {id}"))? {
+            return Ok(Some(format!(
+                "{id} still has a QEMU process of an earlier daemon"
+            )));
+        }
+        // A member that only votes still keeps the holder's lease alive.
+        if dir.join("ha.json").try_exists()? {
+            return Ok(Some(format!("{id} belongs to a VM group (HA)")));
+        }
+    }
+    Ok(None)
+}
+
 /// ACPI-powers-down every running guest (bounded wait), then kills leftovers.
 pub async fn shutdown_all() {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
@@ -1955,6 +2033,61 @@ mod tests {
         }
         let config: VmConfig = serde_json::from_value(json!({"enabled": false})).unwrap();
         assert_eq!(config.checkpoint_keep, 3);
+    }
+
+    #[tokio::test]
+    async fn restart_waits_for_guests_operations_and_unreadable_state() {
+        let root =
+            std::env::temp_dir().join(format!("mistl-vm-restart-{}", store::new_server_id()));
+        let registry = Mutex::new(Registry::default());
+        let (create, locks) = (Mutex::const_new(()), VmLocks::default());
+        let all_locks = [&locks];
+        let check = || restart_blocker_in(&root, &registry, &create, &all_locks);
+        // No VM directory at all, then one stopped VM.
+        assert_eq!(check().await.unwrap(), None);
+        let id = "0123456789abcdef";
+        let dir = store::vm_dir(&root, id);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(check().await.unwrap(), None);
+
+        for state in ["starting", "running", "stopping"] {
+            registry.lock().await.running.insert(
+                id.into(),
+                Running {
+                    memory_mb: 1024,
+                    cpus: 1,
+                    process: ProcessStatus::new(state, &HostInfo::default()),
+                    control: Arc::new(Control::default()),
+                    qmp: mpsc::channel(1).0,
+                },
+            );
+            assert_eq!(check().await.unwrap().unwrap(), format!("{id} is {state}"));
+        }
+        registry.lock().await.running.clear();
+
+        let operation = lock_vm_in(id, &locks).await.unwrap();
+        assert!(check().await.unwrap().unwrap().contains("operation"));
+        drop(operation);
+        let creating = create.lock().await;
+        assert!(check().await.unwrap().unwrap().contains("operation"));
+        drop(creating);
+        assert_eq!(check().await.unwrap(), None);
+
+        if host::require_ha_support(std::env::consts::OS).is_ok() {
+            // This test process stands in for a QEMU left by an earlier daemon.
+            host::remember_qemu(&dir, Some(std::process::id())).unwrap();
+            assert!(check().await.unwrap().unwrap().contains("earlier daemon"));
+            std::fs::write(dir.join("qemu-process.json"), b"{").unwrap();
+            assert!(check().await.is_err());
+            std::fs::remove_file(dir.join("qemu-process.json")).unwrap();
+        }
+        std::fs::write(dir.join("ha.json"), b"{}").unwrap();
+        assert!(check().await.unwrap().unwrap().contains("group"));
+        std::fs::remove_dir_all(&root).unwrap();
+        // A root that is not a directory cannot be read: unknown, not "no VMs".
+        std::fs::write(&root, b"dummy").unwrap();
+        assert!(check().await.is_err());
+        std::fs::remove_file(&root).unwrap();
     }
 
     #[test]

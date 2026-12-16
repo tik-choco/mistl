@@ -73,9 +73,11 @@ impl AppState {
     }
 }
 
-/// Shared with the updater: a running stream pipeline or any tunnel connection
-/// defers automatic restarts, even when no RTSP client is currently watching.
-pub(crate) async fn is_idle() -> bool {
+/// A running stream pipeline or any tunnel connection defers the restart after
+/// a settings change, even when no RTSP client is currently watching. Automatic
+/// updates, which nobody asked for at that moment, wait for more than this: see
+/// `crate::update::restart_blockers`.
+async fn is_idle() -> bool {
     !crate::stream::is_running().await && crate::tunnel::active_conns().await == 0
 }
 

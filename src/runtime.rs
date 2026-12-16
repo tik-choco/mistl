@@ -111,6 +111,28 @@ pub fn build_info() -> Value {
         "mistlib_version": mistlib::build_info::get_version(),
         "mistlib": serde_json::from_str::<Value>(&mistlib::build_info::get_build_info()).unwrap_or(Value::Null)})
 }
+/// Wait up to `wait` until no daemon runs for this instance.
+pub fn daemon_lock_free(wait: Duration) -> Result<bool> {
+    let path = dirs(false)?.join("daemon.lock");
+    let start = Instant::now();
+    loop {
+        // Released again when `file` drops.
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)?;
+        match file.try_lock() {
+            Ok(()) => return Ok(true),
+            Err(std::fs::TryLockError::WouldBlock) if start.elapsed() < wait => {
+                std::thread::sleep(Duration::from_millis(50))
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(false),
+            Err(err) => bail!("daemon lock unavailable: {err}"),
+        }
+    }
+}
 pub fn acquire_daemon_lock() -> Result<()> {
     let file = File::options()
         .create(true)

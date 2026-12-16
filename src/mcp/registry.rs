@@ -519,6 +519,7 @@ impl Gateway {
         cancel: &CancellationToken,
         timeout: Duration,
     ) -> Result<Value, Error> {
+        let _work = crate::daemon::activity::begin(crate::daemon::activity::MCP);
         let deadline = Instant::now() + timeout.min(client::MAX_CALL_TIMEOUT);
         let result = self
             .invoke(name, expected, arguments, cancel, deadline)

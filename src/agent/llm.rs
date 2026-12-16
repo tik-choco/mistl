@@ -722,7 +722,10 @@ mod tests {
         let success = json!({"choices":[{"message":{"content":"ok"}}]});
         let (url, requests) = endpoints(vec![
             ("400 Bad Request", none_unsupported_body()),
-            ("400 Bad Request", json!({"error":{"message":"still failing"}})),
+            (
+                "400 Bad Request",
+                json!({"error":{"message":"still failing"}}),
+            ),
             ("200 OK", success),
         ])
         .await;
@@ -793,21 +796,32 @@ mod tests {
                 "reasoning_effort does not support 'none'",
                 use_("low"),
             ),
-            (None, "reasoning_effort does not support 'none'", use_("low")),
+            (
+                None,
+                "reasoning_effort does not support 'none'",
+                use_("low"),
+            ),
             (
                 Some("high"),
                 "reasoning_effort does not support 'none'",
                 Some(EffortFallback::Omit),
             ),
             // A request for "none" still means "none"; sending it again cannot help.
-            (None, "reasoning_effort must be 'none' with tools", use_("none")),
-            (Some("none"), "reasoning_effort must be 'none' with tools", None),
+            (
+                None,
+                "reasoning_effort must be 'none' with tools",
+                use_("none"),
+            ),
+            (
+                Some("none"),
+                "reasoning_effort must be 'none' with tools",
+                None,
+            ),
         ] {
             let error = anyhow::Error::new(UpstreamHttpError {
                 label: "test",
                 status: 400,
-                detail: json!({"error":{"param":"reasoning_effort","message":message}})
-                    .to_string(),
+                detail: json!({"error":{"param":"reasoning_effort","message":message}}).to_string(),
             });
             assert_eq!(
                 reasoning_effort_fallback(&error, effort),
