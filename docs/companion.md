@@ -1,5 +1,9 @@
 # Companion API v1
 
+> **Development version only.** `mistl companion` is not in v0.3.0 or v0.4.0-beta.1.
+> To use it, [build the `develop` branch](building.md). For the stable release, see
+> [Try the stable release](try-stable.md).
+
 A companion is one creature that several screens show at the same time, for example TC
 Space on a PC and on a phone. This daemon keeps the only copy of it: its ID, who may
 control it, a version number, its one errand and the envelope that comes back. Errands and

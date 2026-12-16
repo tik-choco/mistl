@@ -249,5 +249,9 @@ jobs:
           prerelease: ${{ needs.plan.outputs.prerelease }}
           # A beta must not become the "Latest" release stable updaters fetch.
           make_latest: ${{ needs.plan.outputs.prerelease == 'true' && 'false' || 'true' }}
+          # Put before the generated notes. The guide must match the binaries, so
+          # link the tag, not main.
+          body: |
+            New here? Follow the [first-run guide for this version](https://github.com/${{ github.repository }}/blob/v${{ needs.plan.outputs.version }}/docs/first-run.md). [All guides for this version](https://github.com/${{ github.repository }}/tree/v${{ needs.plan.outputs.version }}/docs).
           generate_release_notes: true
           files: dist/*

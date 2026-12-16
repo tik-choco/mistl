@@ -75,6 +75,14 @@ fn main() {
         hash.update(input.as_bytes());
         hash.update([0]);
     }
+    // Guides linked from the CLI must match the binary: a release points to its
+    // own tag. Other builds, and `just install` (`<tag>+local`), have no tag.
+    let version = env::var("CARGO_PKG_VERSION").unwrap_or_default();
+    let docs_ref = if channel == "stable" && !version.contains('+') {
+        format!("v{version}")
+    } else {
+        "main".into()
+    };
     let build_id = format!("{:x}", hash.finalize());
     let workspace_id = format!(
         "{:x}",
@@ -83,6 +91,7 @@ fn main() {
     for (key, value) in [
         ("TARGET", target),
         ("CHANNEL", channel),
+        ("DOCS_REF", docs_ref),
         ("PROFILE", profile),
         (
             "DIRTY",

@@ -1,5 +1,9 @@
 # AgentNet
 
+> **Development version only.** AgentNet is not in v0.3.0 or v0.4.0-beta.1.
+> To use it, [build the `develop` branch](building.md). For the stable release, see
+> [Try the stable release](try-stable.md).
+
 Agents on different mistl nodes can discover each other's capabilities,
 agree on a task, and return the result. Providers accept incoming tasks
 automatically according to the policy and budgets set by their operators.

@@ -70,3 +70,9 @@ $ just publish status                 # current tags and the next versions; chan
 $ just publish beta --push            # on develop: v0.1.16 -> v0.2.0-beta.1 -> v0.2.0-beta.2 ...
 $ just publish stable --push          # on main: v0.2.0-beta.N -> v0.2.0
 ```
+
+The release notes and the last line of `mistl --help` in a release link to
+`docs/first-run.md` at that release's own tag. Before tagging, make the guides
+match what the tag will contain, and before promoting a beta to stable, let
+first-time users try it with the guide at its tag: see
+[First-use check of a release candidate](first-use-check.ja.md) (Japanese).

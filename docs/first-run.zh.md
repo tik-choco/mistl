@@ -2,10 +2,13 @@
 
 [English](first-run.md) · [日本語](first-run.ja.md) · 简体中文
 
+> **本指南仅适用于开发版。** v0.3.0 和 v0.4.0-beta.1 中没有模型设置卡片和 `mistl diag`。
+> 使用稳定版时，请改为按照[试用稳定版](try-stable.zh.md)操作。
+
 启动守护进程，设置默认模型，然后逐项检查各个功能。
-按照[安装](../README.zh.md#安装)获取 `mistl`，并确认 `mistl --version` 可以运行。
-使用 AI 时，还需要一个正在运行、带有聊天模型的 OpenAI 兼容端点。MISTL 不会下载模型。
-不使用 AI 时，请跳过第 2 步。
+请[构建 `develop` 分支](building.md)（英文），把得到的可执行文件作为 `mistl` 使用，并确认 `mistl diag --help` 可以运行。
+使用 AI 时，还需要一个正在运行、带有聊天模型的 OpenAI 兼容端点。不使用 AI 时，请跳过第 2 步。
+如果想不依赖其他服务器进行对话，请参阅[本地 AI](lm.md)（英文）。
 
 ## 1. 启动守护进程
 

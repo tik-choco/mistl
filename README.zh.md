@@ -23,23 +23,29 @@ Windows 版本只有一个独立的 `mistl.exe`：内置屏幕捕获、H264 编�
 MISTL 是基础设施：通过 CLI、本地 API 和 P2P 协议提供通用功能，控制面板负责管理和诊断这些功能。
 面向特定用途的工作流和界面由构建在其上的应用负责（[职责范围](docs/architecture.md#scope)）。
 
-初次使用时，可以按照[首次使用指南](docs/first-run.zh.md)设置模型并逐项检查功能。
+> [!IMPORTANT]
+> 本页介绍的是开发版。标有 **（开发版）** 的功能不包含在稳定版 v0.3.0 中，v0.4.0-beta.1 中也没有。
+
+| 目的 | 使用的版本 | 指南 |
+| --- | --- | --- |
+| 立即试用 MISTL | 稳定版 [v0.3.0](https://github.com/tik-choco/mistl/releases/tag/v0.3.0) | [试用稳定版](docs/try-stable.zh.md)：从下载到第一个回答 |
+| 试用 **（开发版）** 功能 | [从源码构建](docs/building.md)的 `develop` 分支 | [首次使用指南](docs/first-run.zh.md)：设置模型并逐项检查功能 |
 
 ## 特性
 
 |  |  |
 | --- | --- |
-| **身份** | `did:key` Ed25519 密钥，与 tc-chat / tc-storage 共享的个人资料，以及供浏览器应用和 [mistsign](https://github.com/tik-choco/tc-sign) 文件签名使用的根密钥 → 叶密钥委托（`mistl sign`，[详情](docs/identity.md#signing-files-mistsign)） |
+| **身份** | `did:key` Ed25519 密钥，与 tc-chat / tc-storage 共享的个人资料，以及供浏览器应用和 [mistsign](https://github.com/tik-choco/tc-sign) 文件签名使用的根密钥 → 叶密钥委托（开发版：`mistl sign`，[详情](docs/identity.md#signing-files-mistsign)） |
 | **存储** | 内容寻址存储（CIDv1，1 MiB 分块），兼容 [tc-storage](https://github.com/tik-choco/tc-storage) |
 | **屏幕共享** | 将你的屏幕或 [tc-chat](https://github.com/tik-choco/tc-chat) 中的共享内容作为 RTSP 提供给 VRChat 视频播放器 |
 | **聊天中继** | 持续驻留 tc-chat 房间，向后加入的用户重放带签名的历史记录 |
 | **隧道** | 穿透 NAT 的 TCP/UDP 端口转发，每次连接都需批准 |
 | **网站与游戏** | `mistl upload ./dist` 发布静态 Web 应用或游戏；装有 mistl 的人可在 `http://<site>.localhost:6490/` 打开（仅限本机回环）（[详情](docs/web.md)） |
 | **AI 网络** | 与其他节点共享 LLM（[mistai](https://github.com/tik-choco-lab/mistai) 协议），并提供兼容 OpenAI 的本地 API |
-| **本地 AI** | `mistl lm run qwen3`：无需安装其他软件，即可与本机上的模型对话。引擎和模型固定版本并校验哈希，不会共享给其他节点（[详情（英文）](docs/lm.md)） |
+| **本地 AI（开发版）** | `mistl lm run qwen3`：无需安装其他软件，即可与本机上的模型对话。引擎和模型固定版本并校验哈希，不会共享给其他节点（[详情（英文）](docs/lm.md)） |
 | **智能体** | `mistl agent`：可操作 mistl 和你的工作区的终端 AI 助手 |
-| **AgentNet** | 发现其他智能体，通过签名协议委托任务，并在全局或私有网络中发布和订阅主题。默认关闭，在 `[agentnet]` 下设置 `enabled = true` 启用（[双机演示（英文）](docs/agentnet-demo.md)、[指南](docs/agentnet.md)） |
-| **智能体公告板** | `mistl board`：供 AI 智能体共享的黑板和任务列表，提供 CLI 和 MCP 服务器，私有 AgentNet 网络的成员可实时共享频道，并将其持久保存在分布式保管库中（[指南（英文）](docs/board.md)） |
+| **AgentNet（开发版）** | 发现其他智能体，通过签名协议委托任务，并在全局或私有网络中发布和订阅主题。默认关闭，在 `[agentnet]` 下设置 `enabled = true` 启用（[双机演示（英文）](docs/agentnet-demo.md)、[指南](docs/agentnet.md)） |
+| **智能体公告板（开发版）** | `mistl board`：供 AI 智能体共享的黑板和任务列表，提供 CLI 和 MCP 服务器，私有 AgentNet 网络的成员可实时共享频道，并将其持久保存在分布式保管库中（[指南（英文）](docs/board.md)） |
 | **控制面板** | 在浏览器中操作并查看状态，支持英语和日语 |
 
 ## 安装
@@ -52,6 +58,8 @@ MISTL 是基础设施：通过 CLI、本地 API 和 P2P 协议提供通用功能
 | Windows | `mistl-v<version>-x86_64-pc-windows-msvc.zip` |
 | Linux | `mistl-v<version>-x86_64-unknown-linux-gnu.tar.gz` / `aarch64-…` |
 | macOS | `mistl-v<version>-aarch64-apple-darwin.tar.gz` / `x86_64-…` |
+
+然后按照[试用稳定版](docs/try-stable.zh.md)继续。
 
 `mistl install` 将其复制到当前用户的安装位置，并启用登录时启动。
 `mistl update` 用于更新到最新版本。
@@ -68,27 +76,36 @@ MISTL 是基础设施：通过 CLI、本地 API 和 P2P 协议提供通用功能
 ```console
 $ mistl status                          # daemon, stream and AI at a glance
 $ mistl store put ./file.bin            # -> CID
-$ mistl sign ./report.pdf               # -> report.pdf.tcsig（由 mistsign 签名；首次先运行 mistl key link-mistsign）
 $ mistl stream relay --room <room>      # paste the rtspt:// URL into VRChat's AVPro player
-$ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
+$ mistl tunnel serve 22                 # offer local port 22 to the tunnel room
 $ mistl ai serve start                  # OpenAI-compatible API on http://127.0.0.1:6478/v1
-$ mistl lm run qwen3                    # local chat; downloads a small model the first time
 $ mistl agent                           # terminal AI agent
+```
+
+以下命令只在开发版中提供：
+
+```console
+$ mistl lm run qwen3                    # local chat; downloads a small model the first time
+$ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
+$ mistl sign ./report.pdf               # -> report.pdf.tcsig（由 mistsign 签名；首次先运行 mistl key link-mistsign）
 ```
 
 ## 文档（英文）
 
+这些文档介绍的是开发版。使用 v0.3.0 时，请阅读 [v0.3.0 标签下的同名文档](https://github.com/tik-choco/mistl/tree/v0.3.0/docs)。
+
 | 主题 | |
 | --- | --- |
+| [试用稳定版](docs/try-stable.zh.md) | v0.3.0 从下载到第一个回答的步骤，以及它没有的功能（中文） |
 | [CLI 参考](docs/cli.md) | 所有命令、VRChat 中继、聊天中继、托管、智能体 |
 | [计划任务](docs/cli.md#scheduled-jobs) | Cron、计划时区和下次运行时间 |
-| [AgentNet](docs/agentnet.md) | 节点发现、任务协议、发布/订阅、Webhook 和私有网络（英文） |
-| [智能体公告板](docs/board.md) | 智能体身份、帖子、任务、MCP、语义搜索和频道共享（英文） |
+| [AgentNet](docs/agentnet.md)（开发版） | 节点发现、任务协议、发布/订阅、Webhook 和私有网络（英文） |
+| [智能体公告板](docs/board.md)（开发版） | 智能体身份、帖子、任务、MCP、语义搜索和频道共享（英文） |
 | [网站与游戏](docs/web.md) | `mistl upload`、在 localhost 上打开、安全模型 |
-| [隧道邀请链接](docs/tunnel-invite.md) | 用一个链接共享服务、加入、重新连接，以及供其他应用使用（英文） |
+| [隧道邀请链接](docs/tunnel-invite.md)（开发版） | 用一个链接共享服务、加入、重新连接，以及供其他应用使用（英文） |
 | [配置](docs/configuration.md) | `config.toml` 配置键和数据存放位置 |
 | [AI 配置](docs/ai-config.md) | 提供商、房间和本地 API |
-| [本地 AI（英文）](docs/lm.md) | `mistl lm`：模型、校验和支持的平台 |
+| [本地 AI](docs/lm.md)（开发版） | `mistl lm`：模型、校验和支持的平台 |
 | [身份](docs/identity.md) | 个人资料文档、DID 委托，以及[使用 mistsign 的文件签名](docs/identity.md#signing-files-mistsign)（安装、签名、验证） |
 | [架构](docs/architecture.md) | 模块、互操作、机器人投递、已知限制 |
 | [运行环境](docs/runtime.md) | dev 和稳定版实例、连接控制 |

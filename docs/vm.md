@@ -4,6 +4,10 @@ A node runs QEMU guests from a pinned cloud image. SSH addresses use a stable **
 id** across boots and moves. Local checkpoints capture a guest's disk. An optional group
 replicates those checkpoints to other hosts and elects a host after a failure.
 
+This page describes the development version. The [OpenClaw template](#openclaw-template)
+is not in any release yet. With v0.3.0, read
+[this page at the v0.3.0 tag](https://github.com/tik-choco/mistl/blob/v0.3.0/docs/vm.md).
+
 ## Requirements
 
 - An x86-64 host and QEMU (`qemu-system-x86_64` + `qemu-img`). mistl looks at
@@ -247,6 +251,10 @@ over above `max_vms`. If every host is at its limit, the VM stays down until a
 slot frees up.
 
 ### OpenClaw template
+
+> **Development version only.** This template is not in v0.3.0 or v0.4.0-beta.1.
+> To use it, [build the `develop` branch](building.md). For the stable release, see
+> [Try the stable release](try-stable.md).
 
 A template creates a VM with software already set up. `openclaw` installs the
 [OpenClaw](https://docs.openclaw.ai) Gateway, connects it to one AI model of this node

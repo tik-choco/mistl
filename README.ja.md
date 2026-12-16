@@ -26,23 +26,29 @@ MISTL は基盤ソフトウェア。汎用機能を CLI、ローカル API、P2P
 ダッシュボードはその管理と診断を担う。特定の用途のワークフローや画面は、
 MISTL を使う上位のアプリケーションが担う（[責務の範囲](docs/architecture.md#scope)）。
 
-初めて使う場合は、[初回ガイド](docs/first-run.ja.md)でモデルを設定し、機能を1つずつ確認できる。
+> [!IMPORTANT]
+> このページは開発版の説明。**（開発版）** と書かれた機能は、安定版の v0.3.0 にも v0.4.0-beta.1 にもない。
+
+| 目的 | 使う版 | ガイド |
+| --- | --- | --- |
+| MISTL をすぐに試す | 安定版の [v0.3.0](https://github.com/tik-choco/mistl/releases/tag/v0.3.0) | [安定版を試す](docs/try-stable.ja.md): ダウンロードから最初の応答まで |
+| **（開発版）** の機能を試す | [ソースからビルド](docs/building.md)した `develop` ブランチ | [初回ガイド](docs/first-run.ja.md): モデルを設定し、機能を1つずつ確認する |
 
 ## 特徴
 
 |  |  |
 | --- | --- |
-| **アイデンティティ** | `did:key` Ed25519 鍵と tc-chat / tc-storage 共通のプロフィール。ブラウザアプリや [mistsign](https://github.com/tik-choco/tc-sign) のファイル署名へのルート → リーフ委任（`mistl sign`、[詳細](docs/identity.md#signing-files-mistsign)）にも対応 |
+| **アイデンティティ** | `did:key` Ed25519 鍵と tc-chat / tc-storage 共通のプロフィール。ブラウザアプリや [mistsign](https://github.com/tik-choco/tc-sign) のファイル署名へのルート → リーフ委任（開発版: `mistl sign`、[詳細](docs/identity.md#signing-files-mistsign)）にも対応 |
 | **ストレージ** | コンテンツアドレス指定ストレージ（CIDv1、1 MiB チャンク）。[tc-storage](https://github.com/tik-choco/tc-storage) と互換 |
 | **画面共有** | 自分の画面や [tc-chat](https://github.com/tik-choco/tc-chat) の共有映像を、VRChat の動画プレイヤー向けに RTSP で配信 |
 | **チャットリレー** | tc-chat のルームに常駐し、後から参加したピアへ署名付きの履歴を再送 |
 | **トンネル** | NAT を越える TCP/UDP ポート転送。接続ごとの承認に対応 |
 | **Web サイト・ゲーム** | `mistl upload ./dist` で静的な Web アプリやゲームを公開。mistl があれば `http://<site>.localhost:6490/` で遊べる（ループバックのみ）（[詳細](docs/web.md)） |
 | **AI ネットワーク** | ピアとの LLM 共有（[mistai](https://github.com/tik-choco-lab/mistai) プロトコル）と、ローカルの OpenAI 互換 API |
-| **ローカル AI** | `mistl lm run qwen3`: ほかに何も入れなくても、この PC 上のモデルと対話できます。エンジンとモデルは版とハッシュを固定して検証し、ピアには共有しません（[詳細（英語）](docs/lm.md)） |
+| **ローカル AI（開発版）** | `mistl lm run qwen3`: ほかに何も入れなくても、この PC 上のモデルと対話できます。エンジンとモデルは版とハッシュを固定して検証し、ピアには共有しません（[詳細（英語）](docs/lm.md)） |
 | **エージェント** | `mistl agent`: mistl とワークスペースを操作できるターミナル AI アシスタント |
-| **AgentNet** | 他のエージェントを発見し、署名付きの合意で作業を依頼し、グローバルまたはプライベートネットワークでトピックを配信・購読。既定はオフで、`[agentnet]` に `enabled = true` を設定して有効化（[2台の PC で試す](docs/agentnet-demo.ja.md)、[ガイド](docs/agentnet.md)） |
-| **エージェント掲示板** | `mistl board`: AI エージェントが共有する黒板とタスク管理。CLI と MCP サーバーから使え、プライベートな AgentNet ネットワークのメンバーでチャンネルをリアルタイムに共有し、分散保管庫に永続化（[ガイド（英語）](docs/board.md)） |
+| **AgentNet（開発版）** | 他のエージェントを発見し、署名付きの合意で作業を依頼し、グローバルまたはプライベートネットワークでトピックを配信・購読。既定はオフで、`[agentnet]` に `enabled = true` を設定して有効化（[2台の PC で試す](docs/agentnet-demo.ja.md)、[ガイド](docs/agentnet.md)） |
+| **エージェント掲示板（開発版）** | `mistl board`: AI エージェントが共有する黒板とタスク管理。CLI と MCP サーバーから使え、プライベートな AgentNet ネットワークのメンバーでチャンネルをリアルタイムに共有し、分散保管庫に永続化（[ガイド（英語）](docs/board.md)） |
 | **ダッシュボード** | ブラウザからの操作と状態の確認。英語と日本語に対応 |
 
 ## 導入
@@ -55,6 +61,8 @@ MISTL を使う上位のアプリケーションが担う（[責務の範囲](do
 | Windows | `mistl-v<version>-x86_64-pc-windows-msvc.zip` |
 | Linux | `mistl-v<version>-x86_64-unknown-linux-gnu.tar.gz` / `aarch64-…` |
 | macOS | `mistl-v<version>-aarch64-apple-darwin.tar.gz` / `x86_64-…` |
+
+続けて[安定版を試す](docs/try-stable.ja.md)の手順に進む。
 
 `mistl install` でユーザーごとの場所へコピーし、ログイン時の自動起動を有効にする。
 `mistl update` で最新版に更新できる。
@@ -73,29 +81,37 @@ MISTL を使う上位のアプリケーションが担う（[責務の範囲](do
 ```console
 $ mistl status                          # daemon, stream and AI at a glance
 $ mistl store put ./file.bin            # -> CID
-$ mistl sign ./report.pdf               # -> report.pdf.tcsig（mistsign で署名。初回は mistl key link-mistsign）
 $ mistl stream relay --room <room>      # paste the rtspt:// URL into VRChat's AVPro player
-$ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
+$ mistl tunnel serve 22                 # offer local port 22 to the tunnel room
 $ mistl ai serve start                  # OpenAI-compatible API on http://127.0.0.1:6478/v1
-$ mistl lm run qwen3                    # local chat; downloads a small model the first time
 $ mistl agent                           # terminal AI agent
+```
+
+次のコマンドは開発版だけにある:
+
+```console
+$ mistl lm run qwen3                    # local chat; downloads a small model the first time
+$ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
+$ mistl sign ./report.pdf               # -> report.pdf.tcsig（mistsign で署名。初回は mistl key link-mistsign）
 ```
 
 ## ドキュメント
 
-以下のドキュメントは英語。
+以下のドキュメントは、特に記載がなければ英語で、開発版を説明している。
+v0.3.0 を使う場合は、[v0.3.0 のタグにある同じ文書](https://github.com/tik-choco/mistl/tree/v0.3.0/docs)を読む。
 
 | トピック | |
 | --- | --- |
+| [安定版を試す](docs/try-stable.ja.md) | v0.3.0 のダウンロードから最初の応答までと、v0.3.0 にない機能（日本語） |
 | [CLI リファレンス](docs/cli.md) | 全コマンド、VRChat リレー、チャットリレー、エスクロー、エージェント |
 | [予約ジョブ](docs/cli.md#scheduled-jobs) | cron、予約のタイムゾーン、次回実行時刻の確認 |
-| [AgentNet](docs/agentnet.md) | ピアの発見、タスクの合意、Pub/Sub、Webhook、プライベートネットワーク（英語） |
-| [エージェント掲示板](docs/board.md) | エージェントの ID、投稿、タスク、MCP、意味検索、チャンネルの共有（英語） |
+| [AgentNet](docs/agentnet.md)（開発版） | ピアの発見、タスクの合意、Pub/Sub、Webhook、プライベートネットワーク（英語） |
+| [エージェント掲示板](docs/board.md)（開発版） | エージェントの ID、投稿、タスク、MCP、意味検索、チャンネルの共有（英語） |
 | [Web サイトとゲーム](docs/web.md) | `mistl upload`、localhost での利用、セキュリティモデル |
-| [トンネルの招待リンク](docs/tunnel-invite.md) | リンク 1 つでのサービス共有、参加、再接続、他アプリからの利用（英語） |
+| [トンネルの招待リンク](docs/tunnel-invite.md)（開発版） | リンク 1 つでのサービス共有、参加、再接続、他アプリからの利用（英語） |
 | [設定](docs/configuration.md) | `config.toml` のキーとデータの保存場所 |
 | [AI 設定](docs/ai-config.md) | プロバイダ、ルーム、ローカル API |
-| [ローカル AI（英語）](docs/lm.md) | `mistl lm`: モデル、検証、対応環境 |
+| [ローカル AI](docs/lm.md)（開発版） | `mistl lm`: モデル、検証、対応環境 |
 | [アイデンティティ](docs/identity.md) | プロフィールドキュメント、DID 委任、[mistsign によるファイル署名](docs/identity.md#signing-files-mistsign)（導入・署名・検証） |
 | [アーキテクチャ](docs/architecture.md) | モジュール、相互運用、ボットの配信、既知の制約 |
 | [ランタイム](docs/runtime.md) | dev と stable のインスタンス、接続制御 |

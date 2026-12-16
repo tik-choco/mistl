@@ -1,4 +1,5 @@
-//! Keeps the agent-facing summaries (`llms.txt`, `skills/`) in step with the
+//! Keeps the agent-facing summaries (`llms.txt`, `skills/`) and the entry
+//! guides (README, first-run, try-stable) in step with the
 //! CLI and the docs of the same commit: every `mistl ...` command they name must
 //! parse as a subcommand path with known flags, and every link into this
 //! repository must resolve. Run with `cargo test agent_docs`.
@@ -56,7 +57,7 @@ fn invocations(snippet: &str) -> Vec<Vec<String>> {
     let tokens: Vec<&str> = snippet.split_whitespace().collect();
     let mut out = Vec::new();
     for (i, t) in tokens.iter().enumerate() {
-        if *t == "mistl" {
+        if matches!(*t, "mistl" | "./mistl") {
             let rest = tokens[i + 1..]
                 .iter()
                 .take_while(|t| !matches!(**t, "|" | "&&" | ";" | "--"))
@@ -66,6 +67,14 @@ fn invocations(snippet: &str) -> Vec<Vec<String>> {
         }
     }
     out
+}
+
+/// The pages a first-time user reads, in every language.
+fn entry_guides() -> Vec<PathBuf> {
+    ["README", "docs/first-run", "docs/try-stable"]
+        .iter()
+        .flat_map(|page| ["", ".ja", ".zh"].map(|lang| root().join(format!("{page}{lang}.md"))))
+        .collect()
 }
 
 fn has_flag(cmd: &clap::Command, flag: &str) -> bool {
@@ -121,7 +130,7 @@ fn agent_docs_name_existing_commands() {
     cli.build();
     let mut errors = Vec::new();
     let mut checked = 0;
-    for file in agent_files() {
+    for file in agent_files().into_iter().chain(entry_guides()) {
         let text = std::fs::read_to_string(&file).unwrap();
         for snippet in code_snippets(&text) {
             for args in invocations(&snippet) {
@@ -170,7 +179,7 @@ fn repo_path(file: &Path, target: &str) -> Option<PathBuf> {
 #[test]
 fn agent_docs_links_resolve() {
     let mut errors = Vec::new();
-    for file in agent_files() {
+    for file in agent_files().into_iter().chain(entry_guides()) {
         let text = std::fs::read_to_string(&file).unwrap();
         for target in link_targets(&text) {
             if let Some(path) = repo_path(&file, &target)

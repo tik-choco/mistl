@@ -2,11 +2,15 @@
 
 English · [日本語](first-run.ja.md) · [简体中文](first-run.zh.md)
 
-Start the daemon, set a default model, and check each feature on its own. Get
-`mistl` as described in [Install](../README.md#install) and check that
-`mistl --version` runs. For AI you also need a running OpenAI-compatible
-endpoint with a chat model. MISTL does not download models. Skip step 2 if you
-do not use AI.
+> **Development version only.** The model setup card and `mistl diag` are not in
+> v0.3.0 or v0.4.0-beta.1. With the stable release, follow
+> [Try the stable release](try-stable.md) instead.
+
+Start the daemon, set a default model, and check each feature on its own.
+[Build the `develop` branch](building.md), use that binary as `mistl`, and
+check that `mistl diag --help` runs. For AI you also need a running
+OpenAI-compatible endpoint with a chat model. Skip step 2 if you do not use AI.
+To chat without another server, see [Local AI](lm.md).
 
 ## 1. Start the daemon
 

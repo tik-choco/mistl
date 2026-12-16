@@ -16,8 +16,8 @@ lists what an agent needs to run mistl unattended.
    [Releases](https://github.com/tik-choco/mistl/releases). `releases/latest` is the stable
    release; prereleases carry newer features. Check the archive with `sha256sum -c`.
 2. Extract it and run `mistl --version`. Read docs at the tag of that version
-   (`https://github.com/tik-choco/mistl/tree/v<version>`), because `main` describes only the
-   latest stable release. If a command from the docs is missing, run `mistl help` and
+   (`https://github.com/tik-choco/mistl/tree/v<version>`), because `main` describes the
+   development version, which has commands no release has yet. If a command from the docs is missing, run `mistl help` and
    `mistl <command> --help` and follow them.
 3. `mistl install --no-autostart` puts it on the user's PATH. Skip it for a throwaway test.
 
@@ -29,12 +29,13 @@ Do not touch the user's own instance unless asked. Put the same isolation flags 
 A="--instance agent-test --state-dir ./mistl-state --no-tray"
 mistl daemon start $A            # background daemon
 mistl status --brief $A          # compact JSON, no credentials
-mistl diag storage $A            # {"ok": true, ...}; non-zero exit on failure
+mistl diag storage $A            # {"ok": true, ...}; non-zero exit on failure (not in v0.3.0)
 mistl daemon stop $A
 ```
 
 External connections start OFF. Storage, the board and local checks work offline. Anything that
-reaches other machines needs `mistl network on $A`, which returns after the daemon reports ON.
+reaches other machines needs `mistl network on $A`, which returns after the daemon reports ON
+(v0.3.0 returns earlier: poll `mistl network status $A` until `state` is `on`).
 Turn it back off with `mistl network off $A` when the task no longer needs it.
 
 ## 3. Pick the feature

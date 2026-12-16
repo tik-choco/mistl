@@ -1,5 +1,9 @@
 # Tunnel invite links
 
+> **Development version only.** `mistl tunnel invite` and `join` are not in v0.3.0 or v0.4.0-beta.1.
+> To use them, [build the `develop` branch](building.md). For the stable release, see
+> [Try the stable release](try-stable.md).
+
 An invite link lets someone reach a TCP or UDP service on your PC, such as a
 game server or a web app, without typing room ids and ports. The guest needs
 only MISTL and the application itself. No ports are opened on either router.
@@ -37,7 +41,7 @@ service need no approval. It is not kept for an unverified peer.
 
 ## Guest
 
-1. [Install MISTL](../README.md#install) and turn external connections on
+1. Get the same development version of MISTL and turn external connections on
    (the dashboard switch, or `mistl network on`).
 2. Paste the link into **Room id or invite link** in the Tunnel panel, check the
    host and services shown, and confirm. Or run `mistl tunnel join <link>`.

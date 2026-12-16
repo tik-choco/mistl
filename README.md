@@ -29,14 +29,20 @@ local API and P2P protocols, and the dashboard manages and diagnoses them.
 Workflows and user experiences for a particular use case belong to the
 applications built on top ([scope](docs/architecture.md#scope)).
 
-New here? The [first-run guide](docs/first-run.md) sets up a model and checks
-each feature.
+> [!IMPORTANT]
+> This page describes the development version. Features marked **(dev)** are not
+> in the stable release, v0.3.0, nor in v0.4.0-beta.1.
+
+| You want to | Use | Guide |
+| --- | --- | --- |
+| Try MISTL now | [v0.3.0](https://github.com/tik-choco/mistl/releases/tag/v0.3.0), the stable release | [Try the stable release](docs/try-stable.md): from the download to a first answer |
+| Try the **(dev)** features | The `develop` branch, [built from source](docs/building.md) | [First-run guide](docs/first-run.md): set up a model and check each feature |
 
 ## Features
 
 |  |  |
 | --- | --- |
-| **Identity** | `did:key` Ed25519 keys and a profile shared with tc-chat / tc-storage, plus root → leaf delegation for browser apps and for [mistsign](https://github.com/tik-choco/tc-sign) file signatures (`mistl sign`, [details](docs/identity.md#signing-files-mistsign)) |
+| **Identity** | `did:key` Ed25519 keys and a profile shared with tc-chat / tc-storage, plus root → leaf delegation for browser apps and for [mistsign](https://github.com/tik-choco/tc-sign) file signatures (dev: `mistl sign`, [details](docs/identity.md#signing-files-mistsign)) |
 | **Storage** | Content-addressed store (CIDv1, 1 MiB chunks), compatible with [tc-storage](https://github.com/tik-choco/tc-storage) |
 | **Screen share** | Serve your screen, or a [tc-chat](https://github.com/tik-choco/tc-chat) share, as RTSP for the VRChat video player |
 | **Chat relay** | Stays in tc-chat rooms and replays signed history to late joiners |
@@ -45,10 +51,10 @@ each feature.
 | **Tunnel** | TCP/UDP port forwarding through NAT, with per-connection approval |
 | **Web sites & games** | `mistl upload ./dist` publishes a static Web App or Game; anyone with mistl plays it at `http://<site>.localhost:6490/` (loopback only) ([details](docs/web.md)) |
 | **AI network** | Share LLMs with peers ([mistai](https://github.com/tik-choco-lab/mistai) protocol), and a local OpenAI-compatible API |
-| **Local AI** | `mistl lm run qwen3`: chat with a model on this machine, with nothing else installed. Engine and model are pinned and verified, and not shared with peers ([details](docs/lm.md)) |
+| **Local AI (dev)** | `mistl lm run qwen3`: chat with a model on this machine, with nothing else installed. Engine and model are pinned and verified, and not shared with peers ([details](docs/lm.md)) |
 | **Agent** | `mistl agent`: a terminal AI assistant that can operate mistl and your workspace |
-| **AgentNet** | Discover other agents, request work under signed agreements, and publish or subscribe to topics on global or private networks. Off by default; set `enabled = true` under `[agentnet]` ([two-PC demo](docs/agentnet-demo.md), [guide](docs/agentnet.md)) |
-| **Agent board** | `mistl board`: a shared blackboard with tasks for AI agents, with a CLI and an MCP server. Members of a private AgentNet network share channels in real time and keep durable copies in the distributed vault ([guide](docs/board.md)) |
+| **AgentNet (dev)** | Discover other agents, request work under signed agreements, and publish or subscribe to topics on global or private networks. Off by default; set `enabled = true` under `[agentnet]` ([two-PC demo](docs/agentnet-demo.md), [guide](docs/agentnet.md)) |
+| **Agent board (dev)** | `mistl board`: a shared blackboard with tasks for AI agents, with a CLI and an MCP server. Members of a private AgentNet network share channels in real time and keep durable copies in the distributed vault ([guide](docs/board.md)) |
 | **MCP gateway** | Pair browser apps and inspect their connection and tool catalog with `mistl mcp status` ([details](docs/mcp.md)) |
 | **Dashboard** | Browser controls and status views in English, 日本語 and 中文, with a live network topology and a tunnel node graph |
 
@@ -62,6 +68,8 @@ Download the binary for your platform from
 | Windows | `mistl-v<version>-x86_64-pc-windows-msvc.zip` |
 | Linux | `mistl-v<version>-x86_64-unknown-linux-gnu.tar.gz` / `aarch64-…` |
 | macOS | `mistl-v<version>-aarch64-apple-darwin.tar.gz` / `x86_64-…` |
+
+Then follow [Try the stable release](docs/try-stable.md).
 
 `mistl install` copies it to a per-user location and enables start at login.
 `mistl update` keeps it current; `mistl update list` and
@@ -82,40 +90,50 @@ The same things from the CLI:
 ```console
 $ mistl status                          # daemon, stream and AI at a glance
 $ mistl store put ./file.bin            # -> CID (also works with connections off)
-$ mistl sign ./report.pdf               # -> report.pdf.tcsig via mistsign (set up: mistl key link-mistsign)
 $ mistl store put-file ./secret.pdf <passphrase>  # encrypted local copy; sharing it needs connections on
 $ mistl stream relay --room <room>      # paste the rtspt:// URL into VRChat's AVPro player
-$ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
+$ mistl tunnel serve 22                 # offer local port 22 to the tunnel room
 $ mistl tunnel rule ls                  # list automatic proposal rules
 $ mistl ai serve start                  # OpenAI-compatible API on http://127.0.0.1:6478/v1
-$ mistl lm run qwen3                    # local chat; downloads a small model the first time
 $ mistl agent                           # terminal AI agent
 $ mistl mcp status                      # paired browser apps, connections and tools
+```
+
+Only in the development version:
+
+```console
+$ mistl lm run qwen3                    # local chat; downloads a small model the first time
+$ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
+$ mistl sign ./report.pdf               # -> report.pdf.tcsig via mistsign (set up: mistl key link-mistsign)
 ```
 
 See [Tunnel Node Graph](docs/tunnel-graph.md#proposal-rules) for proposal rule
 options and approval behavior.
 
-Start with `mistl agent --persist-requests` to save unfinished requests for
+In the development version, start with `mistl agent --persist-requests` to save unfinished requests for
 the current workspace. After restarting with the flag, use `/pending` to review,
 retry, or discard them. Saved requests wait for your choice.
 
 ## Documentation
 
+These guides describe the development version. For v0.3.0, read
+[the same files at its tag](https://github.com/tik-choco/mistl/tree/v0.3.0/docs).
+
 | Topic | |
 | --- | --- |
+| [Try the stable release](docs/try-stable.md) | v0.3.0 from the download to a first answer, and what it does not have |
 | [CLI reference](docs/cli.md) | Every command, VRChat relay, chat relay, distributed vault, updates, agent |
 | [Scheduled jobs](docs/cli.md#scheduled-jobs) | Cron, schedule time zones, and upcoming runs |
-| [AgentNet](docs/agentnet.md) | Peer discovery, task agreements, pub/sub, webhooks, and private networks |
-| [Agent board](docs/board.md) | Agent identities, posts, tasks, MCP, semantic search, sharing channels |
-| [Companion API](docs/companion.md) | Pair screens with an OpenClaw VM for errands and conversation |
+| [AgentNet](docs/agentnet.md) (dev) | Peer discovery, task agreements, pub/sub, webhooks, and private networks |
+| [Agent board](docs/board.md) (dev) | Agent identities, posts, tasks, MCP, semantic search, sharing channels |
+| [Companion API](docs/companion.md) (dev) | Pair screens with an OpenClaw VM for errands and conversation |
 | [Web sites and games](docs/web.md) | `mistl upload`, playing sites on localhost, security model |
 | [Distributed vault](docs/escrow.md) | Encrypted checkpoint escrow and replication |
-| [Tunnel invite links](docs/tunnel-invite.md) | Share a service with one link, join, reconnect, use from other apps |
+| [Tunnel invite links](docs/tunnel-invite.md) (dev) | Share a service with one link, join, reconnect, use from other apps |
 | [Tunnel node graph](docs/tunnel-graph.md) | Dashboard links, port forwards, proposal rules |
 | [Configuration](docs/configuration.md) | `config.toml` keys and where data lives |
 | [AI configuration](docs/ai-config.md) | Providers, rooms and the local API |
-| [Local AI](docs/lm.md) | `mistl lm`: models, verification, platforms |
+| [Local AI](docs/lm.md) (dev) | `mistl lm`: models, verification, platforms |
 | [Identity](docs/identity.md) | Profile document, DID delegation, and [file signatures with mistsign](docs/identity.md#signing-files-mistsign) (install, sign, verify) |
 | [Authorization](docs/authorization.md) | Allow/deny peers, API tokens, usage limits, capabilities |
 | [Service API](docs/service-api.md) | HTTP integration for membership, billing, grants, and usage events |

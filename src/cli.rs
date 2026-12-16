@@ -13,10 +13,10 @@ use crate::tunnel::forward_args;
     version,
     long_version = concat!(env!("CARGO_PKG_VERSION"), " ", env!("MISTL_CHANNEL"), "\nbuild ", env!("MISTL_BUILD_ID")),
     about = "MISTL - unified P2P daemon: identity, storage, VRChat screen share, tc-chat relay, AI network",
-    after_help = "Running `mistl` with no arguments opens the web dashboard \
+    after_help = concat!("Running `mistl` with no arguments opens the web dashboard \
                   (starts the daemon if needed) -- double-clicking mistl.exe does the same.\n\
                   External connections start OFF; turn them on with `mistl network on`.\n\
-                  New here? First-run guide: https://github.com/tik-choco/mistl/blob/main/docs/first-run.md"
+                  New here? First-run guide: https://github.com/tik-choco/mistl/blob/", env!("MISTL_DOCS_REF"), "/docs/first-run.md")
 )]
 pub struct Cli {
     /// Isolated instance name (development builds default to this worktree).
