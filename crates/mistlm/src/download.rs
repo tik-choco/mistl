@@ -361,8 +361,8 @@ mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
     use std::{
-        io::{BufRead, BufReader},
-        net::TcpListener,
+        io::{BufRead, BufReader, Read},
+        net::{TcpListener, TcpStream},
         thread,
     };
 
@@ -393,6 +393,9 @@ mod tests {
                             Err(error) => panic!("Accepting download request: {error}"),
                         }
                     };
+                    // Windows sockets inherit the listener's non-blocking mode, which
+                    // would make reads fail instead of waiting for the request.
+                    socket.set_nonblocking(false).unwrap();
                     socket
                         .set_read_timeout(Some(Duration::from_secs(5)))
                         .unwrap();
@@ -450,6 +453,27 @@ mod tests {
             .await
             .and_then(|()| Ok(fs::read(dest)?));
         (result, fs::read(partial).ok(), handle.join().unwrap())
+    }
+
+    #[test]
+    fn server_waits_for_a_request_that_arrives_after_the_connection() {
+        let (base, handle) = server(&[("200 OK", CONTENT)]);
+        let mut client = TcpStream::connect(base.strip_prefix("http://").unwrap()).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        for part in ["GET /artifact HTTP/1.1\r\n", "Host: test\r\n\r\n"] {
+            // Long enough for the server to accept and start reading first.
+            thread::sleep(Duration::from_millis(100));
+            client.write_all(part.as_bytes()).unwrap();
+        }
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).unwrap();
+        assert!(response.ends_with(CONTENT));
+        assert_eq!(
+            handle.join().unwrap(),
+            ["get /artifact http/1.1\r\nhost: test\r\n"]
+        );
     }
 
     #[tokio::test]
