@@ -51,6 +51,7 @@ key_path = ""                                # PEM private key; set together wit
 tls_hosts = []                               # extra DNS names or IPs on the self-signed certificate
 rooms = ["mistl-nostr-global-v1"]            # relay cluster rooms; the open common room needs confirmation at start, [] for standalone
 origin_routing = true                        # direct signaling/discovery when all peers support it
+live_index = false                           # experimental: find recipients of new events through an index
 upstreams = []                               # external ws:// or wss:// relay URLs
 upstream_filters = []                        # JSON filter strings; empty disables subscriptions
 upstream_publish = true                      # publish accepted events to upstream relays
@@ -237,9 +238,11 @@ An empty `rooms` list keeps the relay standalone. `write_pubkeys` restricts
 writes from both clients and mesh peers to the listed hexadecimal Nostr public
 keys; an empty list allows any author.
 
-A new event is sent only to connections whose subscriptions it may match. Each
-connection has its own queue; one that reads too slowly loses its oldest queued
-events without delaying the others ([design and measurements](nostr-live-delivery.md)).
+By default every new event is checked by every connection. `live_index = true`
+finds the matching connections through an index of their subscriptions instead.
+It is experimental and off by default: it saves CPU with many connections but needs
+more memory per subscription ([design and measurements](nostr-live-delivery.md)).
+Like all `[nostr]` settings it applies the next time the relay starts.
 
 Configure `upstreams` to connect to external Nostr relays. The elected cluster
 leader (gateway), or a standalone relay, connects; followers receive upstream

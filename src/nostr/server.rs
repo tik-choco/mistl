@@ -1,6 +1,7 @@
 //! Bounded TCP/TLS listener with a small HTTP parser and NIP-01 sessions.
 //!
-//! Each session owns its subscriptions and one live-event queue. Guards
+//! Each session owns its subscriptions and one live-event receiver: the relay's
+//! broadcast of every event or, with `[nostr] live_index`, its own queue. Guards
 //! release connection and subscription counters on every exit path.
 
 use std::collections::HashMap;
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout};
 use tokio_rustls::TlsAcceptor;
@@ -440,56 +441,59 @@ impl Bucket {
     }
 }
 
-struct Session {
-    relay: Arc<Relay>,
-    /// Interest key of this connection (see `Relay::set_interest`).
-    conn: u64,
-    queue: Arc<LiveQueue>,
-    subscriptions: SessionSubs,
-    events: Bucket,
-    queries: Bucket,
+/// How new events reach a session, with the state each way needs.
+enum Delivery {
+    /// Every event, checked against this session's subscriptions (default).
+    Broadcast {
+        live: broadcast::Receiver<Arc<Event>>,
+        subs: HashMap<String, Vec<Filter>>,
+    },
+    /// Only events the subscription index found (`[nostr] live_index`).
+    Indexed(Indexed),
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.relay.index.disconnect(self.conn);
-        self.relay
-            .subscriptions
-            .fetch_sub(self.subscriptions.len(), Ordering::Relaxed);
-        self.relay
-            .set_interest(InterestSource::Conn(self.conn), &[], None);
-    }
+enum Received {
+    Broadcast(Arc<Event>),
+    Indexed(Live),
 }
 
-impl Session {
-    fn new(relay: Arc<Relay>) -> Self {
-        let conn = relay.next_conn_id();
-        let queue = relay.index.connect(conn);
-        Self {
-            relay,
-            conn,
-            queue,
-            subscriptions: SessionSubs::default(),
-            events: Bucket::new(EVENT_RATE, EVENT_BURST),
-            queries: Bucket::new(QUERY_RATE, QUERY_BURST),
+impl Received {
+    fn event(&self) -> &Event {
+        match self {
+            Self::Broadcast(event) => event,
+            Self::Indexed(live) => &live.event,
         }
     }
+}
 
-    /// Publishes this connection's subscriptions as interest (the relay
-    /// keeps only the mirrored kinds).
-    fn report_interest(&self) {
-        let filters: Vec<Filter> = self.subscriptions.filters().cloned().collect();
-        self.relay
-            .set_interest(InterestSource::Conn(self.conn), &filters, None);
+struct Indexed {
+    relay: Arc<Relay>,
+    conn: u64,
+    queue: Arc<LiveQueue>,
+    subs: SessionSubs,
+}
+
+impl Drop for Indexed {
+    fn drop(&mut self) {
+        self.relay.index.disconnect(self.conn);
     }
+}
 
+impl Indexed {
     fn index_req(&mut self, id: &str, filters: &Arc<[Filter]>) -> u32 {
-        let key = self.subscriptions.key_for_set(id);
+        let key = self.subs.key_for_set(id);
         self.relay.index.set(self.conn, key, filters.clone());
         key
     }
 
-    fn snapshot_req(&mut self, id: &str, key: u32, filters: Arc<[Filter]>, now: u64) -> Vec<Event> {
+    /// The history for a REQ, and whether its id is new.
+    fn snapshot_req(
+        &mut self,
+        id: &str,
+        key: u32,
+        filters: Arc<[Filter]>,
+        now: u64,
+    ) -> (Vec<Event>, bool) {
         let (stored, boundary) =
             self.relay
                 .query_with_seq(&filters, self.relay.cfg().max_limit, now);
@@ -500,7 +504,163 @@ impl Session {
         } else {
             self.queue.history_ids(&stored, boundary)
         };
-        if self.subscriptions.set(id, key, filters, boundary, history) {
+        let fresh = self.subs.set(id, key, filters, boundary, history);
+        (stored, fresh)
+    }
+}
+
+impl Delivery {
+    fn new(relay: &Arc<Relay>, conn: u64) -> Self {
+        if relay.cfg().live_index {
+            Self::Indexed(Indexed {
+                relay: relay.clone(),
+                conn,
+                queue: relay.index.connect(conn),
+                subs: SessionSubs::default(),
+            })
+        } else {
+            Self::Broadcast {
+                live: relay.subscribe(),
+                subs: HashMap::new(),
+            }
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Broadcast { subs, .. } => subs.len(),
+            Self::Indexed(indexed) => indexed.subs.len(),
+        }
+    }
+
+    fn contains(&self, id: &str) -> bool {
+        match self {
+            Self::Broadcast { subs, .. } => subs.contains_key(id),
+            Self::Indexed(indexed) => indexed.subs.key(id).is_some(),
+        }
+    }
+
+    fn filters(&self) -> Vec<Filter> {
+        match self {
+            Self::Broadcast { subs, .. } => subs.values().flatten().cloned().collect(),
+            Self::Indexed(indexed) => indexed.subs.filters().cloned().collect(),
+        }
+    }
+
+    /// Opens or replaces a subscription: its history, and whether its id is new.
+    fn open(
+        &mut self,
+        relay: &Relay,
+        id: &str,
+        filters: Vec<Filter>,
+        now: u64,
+    ) -> (Vec<Event>, bool) {
+        match self {
+            Self::Broadcast { subs, .. } => {
+                let stored = relay.query(&filters, relay.cfg().max_limit, now);
+                (stored, subs.insert(id.to_string(), filters).is_none())
+            }
+            Self::Indexed(indexed) => {
+                let filters = Arc::from(filters);
+                let key = indexed.index_req(id, &filters);
+                indexed.snapshot_req(id, key, filters, now)
+            }
+        }
+    }
+
+    fn close(&mut self, id: &str) -> bool {
+        match self {
+            Self::Broadcast { subs, .. } => subs.remove(id).is_some(),
+            Self::Indexed(indexed) => match indexed.subs.close(id) {
+                Some(key) => {
+                    indexed.relay.index.remove(indexed.conn, key);
+                    true
+                }
+                None => false,
+            },
+        }
+    }
+
+    /// Cancel-safe. `None` once the relay is gone.
+    async fn recv(&mut self) -> Option<Received> {
+        match self {
+            Self::Broadcast { live, .. } => loop {
+                match live.recv().await {
+                    Ok(event) => return Some(Received::Broadcast(event)),
+                    Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                        debug!(skipped, "nostr: live receiver lagged")
+                    }
+                    Err(broadcast::error::RecvError::Closed) => return None,
+                }
+            },
+            Self::Indexed(indexed) => {
+                let (live, skipped) = indexed.queue.recv().await;
+                if skipped != 0 {
+                    debug!(skipped, "nostr: live receiver lagged");
+                }
+                Some(Received::Indexed(live))
+            }
+        }
+    }
+
+    /// The subscriptions that get this event, as they are now.
+    fn matching(&mut self, received: &Received) -> Vec<&str> {
+        match (self, received) {
+            (Self::Broadcast { subs, .. }, Received::Broadcast(event)) => subs
+                .iter()
+                .filter(|(_, filters)| filters.iter().any(|filter| filter.matches(event)))
+                .map(|(id, _)| id.as_str())
+                .collect(),
+            (Self::Indexed(indexed), Received::Indexed(live)) => indexed.subs.deliveries(live),
+            _ => unreachable!("a session never changes its delivery"),
+        }
+    }
+}
+
+struct Session {
+    relay: Arc<Relay>,
+    /// Interest key of this connection (see `Relay::set_interest`).
+    conn: u64,
+    delivery: Delivery,
+    events: Bucket,
+    queries: Bucket,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.relay
+            .subscriptions
+            .fetch_sub(self.delivery.len(), Ordering::Relaxed);
+        self.relay
+            .set_interest(InterestSource::Conn(self.conn), &[], None);
+    }
+}
+
+impl Session {
+    fn new(relay: Arc<Relay>) -> Self {
+        let conn = relay.next_conn_id();
+        Self {
+            delivery: Delivery::new(&relay, conn),
+            relay,
+            conn,
+            events: Bucket::new(EVENT_RATE, EVENT_BURST),
+            queries: Bucket::new(QUERY_RATE, QUERY_BURST),
+        }
+    }
+
+    /// Publishes this connection's subscriptions as interest (the relay
+    /// keeps only the mirrored kinds).
+    fn report_interest(&self) {
+        self.relay.set_interest(
+            InterestSource::Conn(self.conn),
+            &self.delivery.filters(),
+            None,
+        );
+    }
+
+    fn open(&mut self, id: &str, filters: Vec<Filter>, now: u64) -> Vec<Event> {
+        let (stored, fresh) = self.delivery.open(&self.relay, id, filters, now);
+        if fresh {
             self.relay.subscriptions.fetch_add(1, Ordering::Relaxed);
         }
         self.report_interest();
@@ -510,15 +670,11 @@ impl Session {
     async fn send_live<S: AsyncRead + AsyncWrite + Unpin>(
         &mut self,
         ws: &mut WebSocketStream<S>,
-        live: Live,
-        skipped: u64,
+        received: Received,
         shutdown: &mut watch::Receiver<bool>,
     ) -> Result<()> {
-        if skipped != 0 {
-            debug!(skipped, "nostr: live receiver lagged");
-        }
-        for id in self.subscriptions.deliveries(&live) {
-            send_json(ws, json!(["EVENT", id, *live.event]), shutdown).await?;
+        for id in self.delivery.matching(&received) {
+            send_json(ws, json!(["EVENT", id, received.event()]), shutdown).await?;
         }
         Ok(())
     }
@@ -598,8 +754,8 @@ impl Session {
                     let n = self.relay.count(&filters, now_secs());
                     return send_json(ws, json!(["COUNT", id, {"count": n}]), shutdown).await;
                 }
-                if self.subscriptions.key(id).is_none()
-                    && self.subscriptions.len() >= self.relay.cfg().max_subscriptions
+                if !self.delivery.contains(id)
+                    && self.delivery.len() >= self.relay.cfg().max_subscriptions
                 {
                     return send_json(
                         ws,
@@ -608,14 +764,11 @@ impl Session {
                     )
                     .await;
                 }
-                let filters = Arc::from(filters);
-                let key = self.index_req(id, &filters);
-                let stored = self.snapshot_req(id, key, filters, now_secs());
+                let stored = self.open(id, filters, now_secs());
                 send_history(ws, id, stored, shutdown).await?;
             }
             "CLOSE" if parts.len() == 2 && parts.get(1).is_some_and(Value::is_string) => {
-                if let Some(key) = self.subscriptions.close(id) {
-                    self.relay.index.remove(self.conn, key);
+                if self.delivery.close(id) {
                     self.relay.subscriptions.fetch_sub(1, Ordering::Relaxed);
                     self.report_interest();
                 }
@@ -679,8 +832,9 @@ async fn websocket<S: AsyncRead + AsyncWrite + Unpin + Send>(
                     _ => {},
                 }
             }
-            (live, skipped) = session.queue.recv() => {
-                session.send_live(&mut ws, live, skipped, &mut shutdown).await?;
+            received = session.delivery.recv() => {
+                let Some(received) = received else { return Ok(()) };
+                session.send_live(&mut ws, received, &mut shutdown).await?;
             }
         }
     }
@@ -711,6 +865,46 @@ mod tests {
             None,
         ))
     }
+
+    fn cfg(live_index: bool) -> NostrConfig {
+        NostrConfig {
+            live_index,
+            ..NostrConfig::default()
+        }
+    }
+
+    impl Session {
+        fn indexed(&mut self) -> &mut Indexed {
+            let Delivery::Indexed(indexed) = &mut self.delivery else {
+                panic!("not using the index");
+            };
+            indexed
+        }
+    }
+
+    /// Runs the same test with every event broadcast and with the index.
+    macro_rules! on_both_paths {
+        ($($name:ident),* $(,)?) => {
+            mod broadcast {
+                $(#[tokio::test] async fn $name() { super::$name(false).await })*
+            }
+            mod indexed {
+                $(#[tokio::test] async fn $name() { super::$name(true).await })*
+            }
+        };
+    }
+    on_both_paths!(
+        event_accept_invalid_and_duplicate,
+        stored_eose_live_close_and_count,
+        subscription_limits_replacement_and_bad_filters,
+        malformed_binary_auth_and_ping,
+        shutdown_closes_websocket_and_pending_http,
+        connection_limit_and_disconnect_cleanup,
+        upgrade_preserves_pipelined_frame,
+        oversized_websocket_frame_is_disconnected,
+        live_events_ignore_filter_limits_and_match_each_subscription,
+        mistlib_room_rotation_and_disconnect,
+    );
 
     struct Server {
         relay: Arc<Relay>,
@@ -887,9 +1081,8 @@ mod tests {
         server.stop().await;
     }
 
-    #[tokio::test]
-    async fn event_accept_invalid_and_duplicate() {
-        let server = Server::start(NostrConfig::default()).await;
+    async fn event_accept_invalid_and_duplicate(live_index: bool) {
+        let server = Server::start(cfg(live_index)).await;
         let mut client = server.client().await;
         let event = test_event(&[1; 32], now_secs(), 1, vec![], "hello");
         assert_eq!(
@@ -917,9 +1110,8 @@ mod tests {
         server.stop().await;
     }
 
-    #[tokio::test]
-    async fn stored_eose_live_close_and_count() {
-        let server = Server::start(NostrConfig::default()).await;
+    async fn stored_eose_live_close_and_count(live_index: bool) {
+        let server = Server::start(cfg(live_index)).await;
         let mut publisher = server.client().await;
         let first = test_event(&[1; 32], now_secs(), 1, vec![], "stored");
         assert_eq!(publish(&mut publisher, &first).await[2], true);
@@ -962,12 +1154,11 @@ mod tests {
         server.stop().await;
     }
 
-    #[tokio::test]
-    async fn subscription_limits_replacement_and_bad_filters() {
+    async fn subscription_limits_replacement_and_bad_filters(live_index: bool) {
         let cfg = NostrConfig {
             max_subscriptions: 1,
             max_filters: 1,
-            ..NostrConfig::default()
+            ..cfg(live_index)
         };
         let server = Server::start(cfg).await;
         let mut client = server.client().await;
@@ -1004,9 +1195,8 @@ mod tests {
         server.stop().await;
     }
 
-    #[tokio::test]
-    async fn malformed_binary_auth_and_ping() {
-        let server = Server::start(NostrConfig::default()).await;
+    async fn malformed_binary_auth_and_ping(live_index: bool) {
+        let server = Server::start(cfg(live_index)).await;
         let mut client = server.client().await;
         for text in [
             "not json",
@@ -1039,9 +1229,8 @@ mod tests {
         server.stop().await;
     }
 
-    #[tokio::test]
-    async fn shutdown_closes_websocket_and_pending_http() {
-        let server = Server::start(NostrConfig::default()).await;
+    async fn shutdown_closes_websocket_and_pending_http(live_index: bool) {
+        let server = Server::start(cfg(live_index)).await;
         let mut client = server.client().await;
         write(&mut client, json!(["REQ", "a", {}])).await;
         assert_eq!(read(&mut client).await, json!(["EOSE", "a"]));
@@ -1074,11 +1263,10 @@ mod tests {
         server.stop().await;
     }
 
-    #[tokio::test]
-    async fn connection_limit_and_disconnect_cleanup() {
+    async fn connection_limit_and_disconnect_cleanup(live_index: bool) {
         let cfg = NostrConfig {
             max_connections: 1,
-            ..NostrConfig::default()
+            ..cfg(live_index)
         };
         let server = Server::start(cfg).await;
         let mut client = server.client().await;
@@ -1106,9 +1294,8 @@ mod tests {
         server.stop().await;
     }
 
-    #[tokio::test]
-    async fn upgrade_preserves_pipelined_frame() {
-        let server = Server::start(NostrConfig::default()).await;
+    async fn upgrade_preserves_pipelined_frame(live_index: bool) {
+        let server = Server::start(cfg(live_index)).await;
         let mut stream = TcpStream::connect(server.addr).await.unwrap();
         let payload = br#"["COUNT","pipelined",{}]"#;
         let mask = [1u8, 2, 3, 4];
@@ -1212,11 +1399,10 @@ mod tests {
         assert_eq!(relay.index.index_len(), (0, 0, 0));
     }
 
-    #[tokio::test]
-    async fn oversized_websocket_frame_is_disconnected() {
+    async fn oversized_websocket_frame_is_disconnected(live_index: bool) {
         let server = Server::start(NostrConfig {
             max_event_bytes: 1024,
-            ..NostrConfig::default()
+            ..cfg(live_index)
         })
         .await;
         let mut client = server.client().await;
@@ -1234,9 +1420,8 @@ mod tests {
         server.stop().await;
     }
 
-    #[tokio::test]
-    async fn live_events_ignore_filter_limits_and_match_each_subscription() {
-        let server = Server::start(NostrConfig::default()).await;
+    async fn live_events_ignore_filter_limits_and_match_each_subscription(live_index: bool) {
+        let server = Server::start(cfg(live_index)).await;
         let mut subscriber = server.client().await;
         write(
             &mut subscriber,
@@ -1271,10 +1456,98 @@ mod tests {
         server.stop().await;
     }
 
+    /// Two clients with mistlib's two subscriptions, over real sockets: REQs are
+    /// replaced under the same ids as the scope rotates, then one disconnects.
+    async fn mistlib_room_rotation_and_disconnect(live_index: bool) {
+        let server = Server::start(cfg(live_index)).await;
+        let window = |own: &str, buckets: std::ops::Range<u32>| {
+            let scopes: Vec<_> = buckets.clone().map(|b| format!("scope{b}")).collect();
+            let targets: Vec<_> = std::iter::once(own.to_owned())
+                .chain(buckets.map(|b| format!("sentinel{b}")))
+                .collect();
+            let since = now_secs() - 600;
+            [
+                json!(["REQ", "disc", {"kinds": [25049], "since": since, "#d": scopes}]),
+                json!(["REQ", "msg", {"kinds": [25050], "since": since, "#d": scopes, "#p": targets}]),
+            ]
+        };
+        let mut serial = 0;
+        let mut signal = |kind, bucket: u32, to: Option<&str>| {
+            serial += 1;
+            let mut tags = vec![vec!["d".into(), format!("scope{bucket}")]];
+            tags.extend(to.map(|to| vec!["p".into(), to.into()]));
+            test_event(&[1; 32], now_secs(), kind, tags, &serial.to_string())
+        };
+        let (mut a, mut b) = (server.client().await, server.client().await);
+        let mut publisher = server.client().await;
+        for start in [0, 1] {
+            // The second round replaces both REQs; the ids stay the same.
+            for (client, own) in [(&mut a, "a"), (&mut b, "b")] {
+                for request in window(own, start..start + 3) {
+                    let id = request[1].clone();
+                    write(client, request).await;
+                    assert_eq!(read(client).await, json!(["EOSE", id]));
+                }
+            }
+            assert_eq!(server.relay.subscriptions.load(Ordering::Relaxed), 4);
+            let shared = start + 2;
+            let directed = signal(25050, shared, Some("a"));
+            let to_room = signal(25050, shared, Some(&format!("sentinel{shared}")));
+            let ad = signal(25049, shared, None);
+            let outside = signal(25049, start + 3, None);
+            for event in [&directed, &outside, &to_room, &ad] {
+                assert_eq!(publish(&mut publisher, event).await[2], true);
+            }
+            assert_eq!(read(&mut a).await, json!(["EVENT", "msg", directed]));
+            for client in [&mut a, &mut b] {
+                assert_eq!(read(client).await, json!(["EVENT", "msg", to_room]));
+                assert_eq!(read(client).await, json!(["EVENT", "disc", ad]));
+            }
+        }
+        // A scope that rotated out no longer arrives.
+        publish(&mut publisher, &signal(25049, 0, None)).await;
+        drop(a);
+        timeout(Duration::from_secs(3), async {
+            while server.relay.subscriptions.load(Ordering::Relaxed) != 2 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let last = signal(25049, 3, None);
+        publish(&mut publisher, &last).await;
+        assert_eq!(read(&mut b).await, json!(["EVENT", "disc", last]));
+        drop(b);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn live_index_is_off_by_default_and_then_unused() {
+        let server = Server::start(NostrConfig::default()).await;
+        let mut client = server.client().await;
+        write(&mut client, json!(["REQ", "all", {}])).await;
+        assert_eq!(read(&mut client).await, json!(["EOSE", "all"]));
+        let event = test_event(&[1; 32], now_secs(), 1, vec![], "live");
+        submit_now(&server.relay, &event);
+        assert_eq!(read(&mut client).await, json!(["EVENT", "all", event]));
+        assert_eq!(server.relay.index.index_len(), (0, 0, 0));
+        assert_eq!(
+            serde_json::to_value(server.relay.index.stats()).unwrap()["dispatched"],
+            0
+        );
+        server.stop().await;
+    }
+
+    fn submit_now(relay: &Relay, event: &Event) {
+        assert!(
+            relay
+                .submit(event.clone(), &Origin::Client, now_secs())
+                .fresh
+        );
+    }
+
     fn install(session: &mut Session, id: &str, filter: Value) -> Vec<Event> {
-        let filters = Arc::from([Filter::parse(&filter).unwrap()]);
-        let key = session.index_req(id, &filters);
-        session.snapshot_req(id, key, filters, TEST_NOW)
+        session.open(id, vec![Filter::parse(&filter).unwrap()], TEST_NOW)
     }
 
     fn submit_fresh(relay: &Relay, event: &Event) {
@@ -1282,14 +1555,15 @@ mod tests {
         assert!(submitted.accepted && submitted.fresh, "{submitted:?}");
     }
 
-    fn take_live(session: &Session) -> (Live, u64) {
+    fn take_live(session: &mut Session) -> Live {
         let (live, skipped) = session
+            .indexed()
             .queue
             .recv()
             .now_or_never()
             .expect("queued live event");
         assert_eq!(skipped, 0);
-        (live, skipped)
+        live
     }
 
     async fn duplex_client() -> (
@@ -1308,12 +1582,9 @@ mod tests {
         ws: &mut WebSocketStream<S>,
         shutdown: &mut watch::Receiver<bool>,
     ) {
-        while !session.queue.is_empty() {
-            let (live, skipped) = take_live(session);
-            session
-                .send_live(ws, live, skipped, shutdown)
-                .await
-                .unwrap();
+        while !session.indexed().queue.is_empty() {
+            let live = Received::Indexed(take_live(session));
+            session.send_live(ws, live, shutdown).await.unwrap();
         }
     }
 
@@ -1321,7 +1592,7 @@ mod tests {
     async fn websocket_loop_routes_only_registered_subscriptions_and_cleans_up() {
         let relay = test_relay(NostrConfig {
             max_subscriptions: 1,
-            ..NostrConfig::default()
+            ..cfg(true)
         });
         let (ws, mut client) = duplex_client().await;
         let (_tx, shutdown) = watch::channel(false);
@@ -1357,15 +1628,18 @@ mod tests {
 
     #[tokio::test]
     async fn fresh_req_delivers_snapshot_history_then_postsnapshot_live() {
-        let relay = test_relay(NostrConfig::default());
+        let relay = test_relay(cfg(true));
         let mut session = Session::new(relay.clone());
         let filters = Arc::from([Filter::default()]);
-        let key = session.index_req("feed", &filters);
+        let key = session.indexed().index_req("feed", &filters);
         let stored = test_event(&[1; 32], 1, 1, vec![], "stored before snapshot");
         let ephemeral = test_event(&[1; 32], 2, 25049, vec![], "ephemeral before snapshot");
         submit_fresh(&relay, &stored);
         submit_fresh(&relay, &ephemeral);
-        let history = session.snapshot_req("feed", key, filters, TEST_NOW);
+        let (history, fresh) = session
+            .indexed()
+            .snapshot_req("feed", key, filters, TEST_NOW);
+        assert!(fresh);
         let after = test_event(&[1; 32], 3, 25050, vec![], "accepted before EOSE");
         submit_fresh(&relay, &after);
 
@@ -1392,7 +1666,7 @@ mod tests {
         let both = test_event(&[1; 32], 3, 25050, vec![], "matches both");
         let old_only = test_event(&[1; 32], 4, 25049, vec![], "matches old only");
         for limit in [0, 1, 2] {
-            let relay = test_relay(NostrConfig::default());
+            let relay = test_relay(cfg(true));
             let mut session = Session::new(relay.clone());
             assert!(install(&mut session, "feed", json!({"limit": 0})).is_empty());
             for event in [&older, &newer, &both, &old_only] {
@@ -1423,7 +1697,7 @@ mod tests {
 
     #[tokio::test]
     async fn close_then_req_with_the_same_id_starts_a_new_origin() {
-        let relay = test_relay(NostrConfig::default());
+        let relay = test_relay(cfg(true));
         let mut session = Session::new(relay.clone());
         let (mut ws, mut client) = duplex_client().await;
         let (_tx, mut shutdown) = watch::channel(false);
@@ -1475,14 +1749,14 @@ mod tests {
     }
 
     fn expect_delivery(session: &mut Session, event: &Event, sub: &str) {
-        let (live, _) = take_live(session);
+        let live = take_live(session);
         assert_eq!(*live.event, *event);
-        assert_eq!(session.subscriptions.deliveries(&live), [sub]);
+        assert_eq!(session.indexed().subs.deliveries(&live), [sub]);
     }
 
     #[test]
     fn mistlib_window_rotation_keeps_shared_scopes_and_routes_recipients() {
-        let relay = test_relay(NostrConfig::default());
+        let relay = test_relay(cfg(true));
         let keys: Vec<_> = (2..5)
             .map(|n| crate::nostr::event::test_pubkey(&[n; 32]))
             .collect();
@@ -1506,7 +1780,11 @@ mod tests {
         let directed = signaling_event(25050, "now", Some(&keys[0]), "directed");
         submit_fresh(&relay, &directed);
         expect_delivery(&mut members[0], &directed, "signals");
-        assert!(members[1..].iter().all(|session| session.queue.is_empty()));
+        assert!(
+            members[1..]
+                .iter_mut()
+                .all(|session| session.indexed().queue.is_empty())
+        );
 
         let discovery = signaling_event(25049, "now", None, "shared discovery");
         let sentinel = signaling_event(25050, "next", Some(sentinels[2]), "shared signal");
@@ -1532,26 +1810,26 @@ mod tests {
         for member in &mut members {
             expect_delivery(member, &discovery, "discovery");
             expect_delivery(member, &sentinel, "signals");
-            let (live, _) = take_live(member);
+            let live = take_live(member);
             assert_eq!(*live.event, past);
-            assert!(member.subscriptions.deliveries(&live).is_empty());
+            assert!(member.indexed().subs.deliveries(&live).is_empty());
             expect_delivery(member, &during, "discovery");
             expect_delivery(member, &future, "signals");
-            assert!(member.queue.is_empty());
+            assert!(member.indexed().queue.is_empty());
         }
-        assert!(outsider.queue.is_empty());
+        assert!(outsider.indexed().queue.is_empty());
     }
 
     #[test]
     fn disconnect_races_with_dispatch_and_removes_only_its_own_entries() {
-        let relay = test_relay(NostrConfig::default());
+        let relay = test_relay(cfg(true));
         let mut leaving = Session::new(relay.clone());
         let mut remaining = Session::new(relay.clone());
         for session in [&mut leaving, &mut remaining] {
             install(session, "scope", json!({"kinds": [25049], "#d": ["room"]}));
             install(session, "fallback", json!({"#d": ["room"]}));
         }
-        let left_queue = leaving.queue.clone();
+        let left_queue = leaving.indexed().queue.clone();
         let events: Vec<_> = (0..32)
             .map(|i| signaling_event(25049, "room", None, &i.to_string()))
             .collect();
@@ -1579,9 +1857,9 @@ mod tests {
         submit_fresh(&relay, &marker);
         assert!(left_queue.is_empty());
         for event in events.iter().chain([&marker]) {
-            let (item, _) = take_live(&remaining);
+            let item = take_live(&mut remaining);
             assert_eq!(*item.event, *event);
-            let mut deliveries = remaining.subscriptions.deliveries(&item);
+            let mut deliveries = remaining.indexed().subs.deliveries(&item);
             deliveries.sort_unstable();
             assert_eq!(deliveries, ["fallback", "scope"]);
         }
@@ -1591,7 +1869,7 @@ mod tests {
 
     #[test]
     fn concurrent_signed_publishers_and_req_generations_keep_order_and_coverage() {
-        let relay = test_relay(NostrConfig::default());
+        let relay = test_relay(cfg(true));
         let mut broadcast = relay.subscribe();
         let mut client = Session::new(relay.clone());
         let mut observer = Session::new(relay.clone());
@@ -1625,11 +1903,11 @@ mod tests {
             for event in &history {
                 add(event);
             }
-            while !session.queue.is_empty() {
-                let (item, _) = take_live(session);
+            while !session.indexed().queue.is_empty() {
+                let item = take_live(session);
                 assert_eq!(item.seq, last_seq + 1);
                 last_seq = item.seq;
-                if !session.subscriptions.deliveries(&item).is_empty() {
+                if !session.indexed().subs.deliveries(&item).is_empty() {
                     add(&item.event);
                 }
             }
@@ -1665,12 +1943,12 @@ mod tests {
             }
         }
         for seq in 1..=300 {
-            let (item, _) = take_live(&observer);
+            let item = take_live(&mut observer);
             assert_eq!(item.seq, seq);
             assert_eq!(item.event, broadcast.try_recv().unwrap());
-            assert_eq!(observer.subscriptions.deliveries(&item), ["feed"]);
+            assert_eq!(observer.indexed().subs.deliveries(&item), ["feed"]);
         }
-        assert!(observer.queue.is_empty());
+        assert!(observer.indexed().queue.is_empty());
         assert!(broadcast.try_recv().is_err());
     }
 }

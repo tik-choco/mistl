@@ -5,10 +5,22 @@ concerns, and the measurements behind it. This is about one relay and its own
 clients. What relays send to each other (`interest.rs`, `mesh.rs`) is separate and
 was not changed, and neither was the Nostr protocol.
 
+**Status: the index is off by default.** It missed one of the criteria set before
+measuring (memory per connection, see [Decision](#decision)). Every event is offered
+to every connection, as before the index existed. To try or compare the index:
+
+```toml
+[nostr]
+live_index = true   # applies when the relay starts
+```
+
 ## Design
 
-Before, every accepted event woke every connection, and each connection checked it
-against its own subscriptions. Now `src/nostr/subs.rs` keeps an index:
+By default every accepted event goes to one broadcast channel of 1,024 events. It
+wakes every connection, and each checks the event against its own subscriptions. A
+connection more than 1,024 events behind misses the oldest.
+
+With `live_index`, `src/nostr/subs.rs` keeps an index instead:
 
 | Subscription filter | Found by |
 |---|---|
@@ -22,31 +34,96 @@ against its own subscriptions. Now `src/nostr/subs.rs` keeps an index:
   connection itself checks, in parallel with the others; for the broader rows the
   relay checks before waking anyone.
 - **One queue per connection**, at most 1,024 events and 2 MiB. When it is full the
-  oldest events are dropped, as before, but only that connection is affected, and
-  only events that may concern it count.
+  oldest events are dropped, as by default, but only events that may concern the
+  connection count.
 - **Order.** Accepted events get a sequence number, and all connections see the same
   order. A REQ notes the number at its history query, so an event is sent either as
-  history or live, not both and not neither. The old code could send it twice.
+  history or live, not both and not neither. The default way can send an event
+  twice if it is accepted just before the REQ, as history and again live.
 - **Replacing a REQ** (mistlib does this as room scopes rotate): signaling kinds
   25049 and 25050 are never stored, so an event still queued for the old filters is
   delivered if it also matches the new ones. After CLOSE, the same ID starts afresh.
 - **Locks** are never held while sending to a client. Accepting events is serialized
   until they are queued; in a huge room that is the longest lock (see Limits).
 
-`mistl nostr status --json` reports the counters under `live`: `dispatched`,
-`candidates`, `filter_checks`, `queued` and `dropped`.
+With the index on, `mistl nostr status --json` reports counters under `live_index`:
+`dispatched`, `candidates`, `filter_checks`, `queued` and `dropped`. Otherwise it is
+`null`.
 
-## Result
+## Decision
 
-The index replaces delivery to every connection. Criteria were set before measuring:
+The criteria were set before measuring, together with the rule that the default does
+not change unless all are met:
 
 | Criterion | Outcome |
 |---|---|
 | 100,000 random operations agree with checking every filter | Met, no mismatch |
 | 1,000+ connections, many rooms: at most half the CPU, p99 no worse | Met, at most 1/7 of the CPU |
-| 1–10 connections, one huge room, constant REQ replacement: within 10%, 20 µs or the spread between runs | Met for CPU, huge rooms and REQ replacement. At 1–10 connections p99 differences are within the spread, which was wide |
+| 1–10 connections, one huge room, constant REQ replacement: within 10%, 20 µs or the spread between runs | Met for CPU, huge rooms and REQ replacement. At 1–10 connections the spread was too wide to tell for p99 |
 | No additional loss | Met, nothing lost, duplicated or unexpected in any run |
-| At most 4 KiB more memory per connection | Met for mistlib's two subscriptions (2 KB). **Not met with 32 subscriptions per connection (24 KB)**; accepted because the default limit of 256 connections makes that about 6 MB |
+| At most 4 KiB more memory per connection | **Not met**: 2 KB with mistlib's two subscriptions, but 20 KB, or 29 KB if their values are not shared, with 32 |
+
+So the default stays. The index was briefly the default between commits `53e8f3b` and
+`f10a4fb`, against this rule.
+
+## Memory
+
+Two different things, measured separately.
+
+### Idle subscriptions
+
+Growth of one process holding 10,000 connections' subscriptions, no event sent.
+Medians of five runs, bytes per connection. "Own values": the extra subscriptions of
+each connection name a value nobody else uses, the worst case for the index.
+
+| Subscriptions | Default | Index | Difference |
+|---|---|---|---|
+| 2, mistlib's | 2,707 | 4,768 | +2,061 |
+| 32 | 28,306 | 48,404 | +20,098 |
+| 32, own values | 28,282 | 57,006 | +28,724 |
+
+Built in stages, the index itself accounts for 1,294, 15,140 and 24,999 bytes
+of these, and the empty queue for 459 to 675. The rest is what a connection
+remembers about its REQs. Most of the cost is therefore per subscription, not per
+connection.
+
+### Clients that stop reading
+
+Real relay process on loopback. 50 healthy clients in 5 rooms get 50 small events/s
+for 20 s. Meanwhile other clients subscribe, then never read, and 8 MiB of 48 KiB
+events is sent for each of them, or the same 8 MiB for all. Medians of five runs. Peak
+RSS is the server process's highest value in that time (`VmHWM`, reset after the
+clients connected); growth is from just before the events started. Socket buffers are
+kernel memory and not included.
+
+| Not reading | Events | Delivery | Idle RSS (MB) | Peak RSS (MB) | Growth (MB) | Healthy p50 (µs) | Healthy p99 (µs) | Healthy lost |
+|---|---|---|---|---|---|---|---|---|
+| 0 | – | default | 49 | 59 | 10 | 236 | 504 | 0 of 20,071 |
+| 0 | – | index | 49 | 59 | 10 | 207 | 438 | 0 of 20,071 |
+| 32 | different | default | 75 | 162 | 87 | 236 | 520 | 0 of 20,071 |
+| 32 | different | index | 70 | 186 | 116 | 240 | 504 | 0 of 20,071 |
+| 128 | different | default | 99 | 206 | 105 | 274 | 991 | 0 of 20,071 |
+| 128 | different | index | 102 | 468 | 367 | 266 | 565 | 0 of 20,071 |
+| 200 | different | default | 116 | 236 | 120 | 266 | 2,261 | 0 of 20,071 |
+| 200 | different | index | 118 | 672 | 556 | 244 | 598 | 0 of 20,071 |
+| 200 | the same | default | 99 | 143 | 44 | 283 | 1,163 | 0 of 20,071 |
+| 200 | the same | index | 100 | 145 | 44 | 227 | 582 | 0 of 20,071 |
+
+- **Memory:** with different events for each client the index needs far more, because
+  every client has its own queue, while the default keeps one buffer for all. The
+  queues then held 413 MB for 200 clients. If the events are the same for all, the
+  queues share them and the peak is the same as by default.
+- **Healthy clients** lost nothing either way. Their p99 stayed near 0.6 ms with the
+  index and rose to 1–2 ms by default, where they also have to look at the events
+  meant for others.
+- Every stalled queue reached its 2 MiB limit and then dropped its oldest events. How
+  many the stalled clients lost by default was not recorded.
+
+## Delivery
+
+The in-memory part was measured before the default was restored, with the same
+index and a copy of the default delivery loop. The real-WebSocket part was repeated
+with the current code.
 
 A first version checked all filters before queueing. It was faster with many rooms
 but made p99 in one room of 10,000 and 100,000 members 42% and 56% worse
@@ -55,7 +132,7 @@ tag hits moved to the connections.
 
 ### In memory
 
-Medians at a fixed event rate, before → after. Five runs, three at 100,000.
+Medians at a fixed event rate, default → index. Five runs, three at 100,000.
 Two subscriptions per connection, shaped like mistlib's; 70% of events go to one
 member, the rest to the whole room. CPU is the whole process, including building the
 JSON that would be sent.
@@ -98,29 +175,31 @@ once takes longer (100,000 connections: about 0.11 s → 0.53 s).
 
 ### Real WebSockets
 
-Separate server process on loopback, signed events, four runs (two at 1,000
-connections). CPU is the server's, including signature checks.
+Separate server process on loopback, signed events, default → index. Three runs of
+the current code, switching only `live_index`. CPU is the server's, including
+signature checks.
 
 | Connections | Rooms | CPU per event (µs) | p50 (µs) | p95 (µs) | p99 (µs) |
 |---|---|---|---|---|---|
-| 1 | one | 400 → 250 | 356 → 365 | 696 → 827 | 1,221 → 952 |
-| 10 | 3, even | 700 → 400 | 381 → 397 | 680 → 827 | 1,229 → 1,327 |
-| 10 | one | 800 → 450 | 430 → 373 | 1,622 → 1,393 | 22,282 → 21,758 |
-| 100 | 10, even | 4,100 → 500 | 909 → 414 | 1,786 → 811 | 2,392 → 1,130 |
-| 100 | 10, Zipf | 4,475 → 700 | 942 → 598 | 1,819 → 1,688 | 2,195 → 2,392 |
-| 100 | one | 5,400 → 2,000 | 1,098 → 1,360 | 22,282 → 22,807 | 32,768 → 32,768 |
-| 100 | 10, even, 50 rotations per second | 5,400 → 1,250 | 778 → 389 | 1,294 → 811 | 2,982 → 2,261 |
-| 100 | 10, even, 4 more clients that never read | 4,525 → 450 | 762 → 373 | 1,393 → 827 | 1,655 → 1,065 |
-| 500 | 50, even | 18,450 → 525 | 2,015 → 430 | 3,768 → 778 | 4,162 → 1,098 |
-| 1,000 | 100, even | 45,875 → 600 | 11,403 → 696 | 34,079 → 1,982 | 51,905 → 2,916 |
+| 1 | one | 250 → 150 | 236 → 170 | 332 → 266 | 369 → 364 |
+| 10 | 3, even | 350 → 250 | 195 → 231 | 324 → 315 | 512 → 549 |
+| 10 | one | 400 → 300 | 211 → 252 | 1,393 → 1,458 | 21,758 → 21,758 |
+| 100 | 10, even | 1,000 → 325 | 236 → 231 | 455 → 397 | 844 → 446 |
+| 100 | 10, Zipf | 3,225 → 425 | 479 → 252 | 893 → 471 | 1,098 → 631 |
+| 100 | one | 3,625 → 1,600 | 647 → 631 | 21,234 → 21,758 | 32,244 → 32,244 |
+| 100 | 10, even, 50 rotations per second | 2,150 → 750 | 283 → 236 | 631 → 356 | 860 → 496 |
+| 100 | 10, even, 4 more clients that never read | 1,225 → 300 | 244 → 215 | 496 → 315 | 680 → 365 |
+| 500 | 50, even | 20,225 → 375 | 1,458 → 283 | 2,851 → 422 | 3,310 → 471 |
 
-In one room, sending to every member dominates, so p50 to p99 do not improve. The
-20–30 ms tail there is the same before and after.
+In one room, sending to every member dominates, so latency does not improve. The
+20–30 ms tail there is the same either way. Earlier runs on a busier host
+(`compare-ws.csv`, and 1,000 connections in `compare-ws1000.csv`) show the same
+picture with higher values.
 
 ## Limits
 
 - **Noisy host.** Other work ran on the same 32-thread machine, with load averages
-  from about 4 to over 150. Variants alternated within each repetition, so compare
+  from about 4 to over 150 for the `compare-*` results and below 5 for `optin-*`. Variants alternated within each repetition, so compare
   columns, not absolute values. `compare-small` ran at the highest load and
   `compare-small-overlapped` partly overlapped another benchmark; their p99 values
   decide nothing.
@@ -130,25 +209,28 @@ In one room, sending to every member dominates, so p50 to p99 do not improve. Th
 - **Registration is unchanged and slow**: connecting 1,000 clients takes 43–51 s
   either way, as every REQ recomputes the combined interest of all connections for
   relay-to-relay routing (`Relay::set_interest`). That is the next bottleneck.
-- **Memory of stalled clients.** Each can hold up to 2 MiB of events, 512 MiB in
-  total at the default limit, if all stall on different large events. The old shared
-  buffer held at most 1,024 events. A client that accepts nothing for 30 s is
-  disconnected, as before.
+- **Stalled clients**: at most 2 MiB each, so 512 MiB at the default limit of 256
+  connections. That is the limit multiplied, not a measurement; the highest measured
+  is in the table above, with 200 stalled clients. A client that accepts nothing for
+  30 s is disconnected either way, so longer stalls were not measured.
 - **Not measured**: more than 1,000 real connections, real networks and TLS, several
   publishers competing for the lock (tested for correctness only), lock waiting time
-  on its own, queue overflow under load (unit tests only), other operating systems,
+  on its own, clients that read slowly rather than not at all, other operating systems,
   and hours of continuous use. The results say nothing about larger scales.
 
 ## Reproduce
 
-`just bench-nostr-live --out target/nostr-bench` (Linux, loopback only).
-`--baseline-bin` adds the real-WebSocket comparison with a test binary built from a
-tree without the index: commit `14ff479` plus `src/nostr/bench.rs` without its
-`Indexed` engine.
+`just bench-nostr-live --out target/nostr-bench` (Linux, loopback only) runs
+everything, both ways with one binary. `just test-connect-eval --live-index` connects
+real mistlib nodes through a relay that uses the index; without the flag, the default.
 
-Raw results are in [`nostr-live-delivery/`](nostr-live-delivery), one CSV row per
-run and phase, with every measured field. `baseline-*` was recorded at `14ff479` before the index was added,
-`compare-*` alternates both. Print them as a table with
-`node scripts/bench-nostr-live.mjs --report docs/nostr-live-delivery/compare-*.csv`.
-The measured code differs from the committed code only in comments and the name of a
-counter.
+Raw results are in [`nostr-live-delivery/`](nostr-live-delivery), one CSV row per run
+and phase, with every measured field. Print them with
+`node scripts/bench-nostr-live.mjs --report FILE.csv...`.
+
+| Files | Recorded |
+|---|---|
+| `baseline-*` | at `14ff479`, before the index existed |
+| `rejected-mem` | with the first version of the index |
+| `compare-*` | `14ff479` against the index as in `53e8f3b` |
+| `optin-*` | after the default was restored: real WebSockets, stalled clients, idle memory |

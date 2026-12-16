@@ -95,8 +95,8 @@ test-companion-tcspace *args:
     node scripts/test-companion-tcspace.mjs {{args}}
 
 # Live event delivery of the embedded Nostr relay, with and without the
-# subscription index (Linux, loopback only, about 10 minutes; see
-# docs/nostr-live-delivery.md): --out DIR [--max-conns N] [--baseline-bin PATH]
+# subscription index (Linux, loopback only, about an hour; see
+# docs/nostr-live-delivery.md): --out DIR [--max-conns N] [--stall-reps N]
 bench-nostr-live *args:
     node scripts/bench-nostr-live.mjs {{args}}
 

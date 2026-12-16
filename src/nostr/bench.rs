@@ -3,7 +3,10 @@
 //! CONNS=100000 ROOMS=1000 DIST=zipf EVENTS=100 RATE=100 DURATION=10 NOSTR_BENCH_OUT=/tmp/nostr.jsonl cargo test --offline --locked --profile lab -p mistl --bin mistl -- --ignored --exact nostr::bench::mem --nocapture
 //! CONNS=100 RATE=150 DURATION=10 SLOW=2 NOSTR_BENCH_OUT=/tmp/nostr.jsonl cargo test --offline --locked --profile lab -p mistl --bin mistl -- --ignored --exact nostr::bench::ws --nocapture
 //! mem compares ENGINE=broadcast (every connection sees every event, as before the index) with
-//! ENGINE=indexed; ws measures the relay this binary contains. See docs/nostr-live-delivery.md.
+//! ENGINE=indexed; ws measures the real relay with LIVE_INDEX=0 or 1. See docs/nostr-live-delivery.md.
+//! footprint reports the heap that idle subscriptions need, with no events at all.
+//! ws with SLOW=n FLOOD_KIB=k EVENT_BYTES=b sends k KiB meant only for each of n clients that never
+//! read (FLOOD_SHARED=1: the same events to all of them) and samples what the server holds.
 //! CHURN counts rotations per event in mem and per second in ws. Each rotation replaces two REQs.
 
 use std::cell::Cell;
@@ -12,10 +15,10 @@ use std::fmt::Display;
 use std::fs::{self, OpenOptions};
 use std::hint::black_box;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
@@ -23,7 +26,7 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
@@ -92,6 +95,10 @@ struct Params {
     extra_subs: usize,
     fallback_pct: f64,
     slow: usize,
+    live_index: u8,
+    flood_kib: usize,
+    flood_shared: u8,
+    event_bytes: usize,
     label: String,
     serialize: bool,
     workers: usize,
@@ -112,6 +119,10 @@ impl Params {
             extra_subs: env("EXTRA_SUBS", 0),
             fallback_pct: env("FALLBACK_PCT", 0.),
             slow: env("SLOW", 0),
+            live_index: env("LIVE_INDEX", 0),
+            flood_kib: env("FLOOD_KIB", 0),
+            flood_shared: env("FLOOD_SHARED", 0),
+            event_bytes: env("EVENT_BYTES", 48 * 1024),
             label: env("LABEL", String::new()),
             serialize: env("SERIALIZE", 1) == 1,
             workers: env("WORKERS", 8),
@@ -857,6 +868,9 @@ fn delta(start: [f64; 2], end: [f64; 2]) -> [f64; 2] {
 fn row(p: &Params, bench: &str, engine: &str, phase: &str) -> Value {
     let mut row = serde_json::to_value(p).unwrap();
     let common = json!({"bench":bench, "engine":engine, "phase":phase,
+        "server_peak_rss_bytes":null, "server_peak_queued_bytes":null, "server_peak_queued_events":null,
+        "server_fullest_queue_bytes":null, "server_queue_dropped":null, "flood_published":null,
+        "flood_accepted":null, "slow_disconnected":null,
         "git_sha":std::env::var("BENCH_SHA").ok(), "host_cpus":std::thread::available_parallelism().ok().map(usize::from),
         "server_cpu_user_seconds":null, "server_cpu_sys_seconds":null, "server_rss_bytes_start":null,
         "server_rss_bytes_end":null, "server_rss_hwm_bytes":null, "server_voluntary_context_switches":null,
@@ -1072,26 +1086,34 @@ fn mem() {
     });
 }
 
-struct Server(Child);
+/// The process and, once its input is closed, the line it ends with.
+struct Server {
+    child: Child,
+    output: Option<BufReader<ChildStdout>>,
+}
 
 impl Server {
-    fn start(max_connections: usize) -> (Self, u16) {
-        let mut server = Self(
-            Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--ignored",
-                    "--exact",
-                    "nostr::bench::ws_server",
-                    "--nocapture",
-                ])
-                .env("NOSTR_BENCH_MAX_CONNECTIONS", max_connections.to_string())
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap(),
-        );
-        let output = BufReader::new(server.0.stdout.take().unwrap());
-        let port = output
+    fn start(max_connections: usize, live_index: bool) -> (Self, u16) {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "nostr::bench::ws_server",
+                "--nocapture",
+            ])
+            .env("NOSTR_BENCH_MAX_CONNECTIONS", max_connections.to_string())
+            .env("LIVE_INDEX", u8::from(live_index).to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = child.stdout.take().map(BufReader::new);
+        let mut server = Self { child, output };
+        let port = server
+            .output
+            .as_mut()
+            .unwrap()
+            .by_ref()
             .lines()
             .map_while(Result::ok)
             .find_map(|line| {
@@ -1101,12 +1123,24 @@ impl Server {
             .expect("server exited before reporting its port");
         (server, port)
     }
+
+    /// Stops the relay and returns what it sampled of its queues.
+    fn finish(mut self) -> Value {
+        drop(self.child.stdin.take());
+        self.output
+            .take()
+            .unwrap()
+            .lines()
+            .map_while(Result::ok)
+            .find_map(|line| serde_json::from_str(line.strip_prefix("QUEUES=")?).ok())
+            .expect("server exited without its queue samples")
+    }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -1116,6 +1150,7 @@ fn ws_server() {
     let cfg = NostrConfig {
         max_connections: env("NOSTR_BENCH_MAX_CONNECTIONS", 256),
         rooms: Vec::new(),
+        live_index: env("LIVE_INDEX", 0) == 1,
         ..NostrConfig::default()
     };
     let store = Store::open(
@@ -1136,7 +1171,26 @@ fn ws_server() {
             std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
             let _ = shutdown.send(true);
         });
-        server::serve(relay, listener, None, changes).await;
+        let sampled = relay.clone();
+        let peak = Arc::new(Mutex::new((0, 0, 0)));
+        let store = peak.clone();
+        let sampler = tokio::spawn(async move {
+            let mut peak: (usize, usize, usize) = (0, 0, 0);
+            loop {
+                let now = sampled.index.queued_now();
+                peak = (peak.0.max(now.0), peak.1.max(now.1), peak.2.max(now.2));
+                *store.lock().unwrap() = peak;
+                sleep(Duration::from_millis(50)).await;
+            }
+        });
+        server::serve(relay.clone(), listener, None, changes).await;
+        sampler.abort();
+        let (events, bytes, fullest) = *peak.lock().unwrap();
+        let dropped = serde_json::to_value(relay.index.stats()).unwrap()["dropped"].clone();
+        println!(
+            "\nQUEUES={}",
+            json!({"events":events, "bytes":bytes, "fullest":fullest, "dropped":dropped})
+        );
     });
 }
 
@@ -1178,8 +1232,16 @@ fn server_stats(pid: &str) -> ServerStats {
 }
 
 async fn connect(port: u16) -> Client {
+    connect_with(port, None).await
+}
+
+async fn connect_with(port: u16, receive_buffer: Option<u32>) -> Client {
     timeout(Duration::from_secs(10), async {
-        let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let socket = TcpSocket::new_v4().unwrap();
+        if let Some(bytes) = receive_buffer {
+            socket.set_recv_buffer_size(bytes).unwrap();
+        }
+        let stream = socket.connect(([127, 0, 0, 1], port).into()).await.unwrap();
         stream.set_nodelay(true).unwrap();
         client_async(format!("ws://127.0.0.1:{port}/"), stream)
             .await
@@ -1341,13 +1403,223 @@ async fn ws_churn(
     (sent, skipped)
 }
 
+/// Established connections on the server's side, from the kernel.
+fn established(port: u16) -> usize {
+    let local = format!("0100007F:{port:04X}");
+    fs::read_to_string("/proc/net/tcp")
+        .unwrap()
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter(|f| f.get(1) == Some(&local.as_str()) && f.get(3) == Some(&"01"))
+        // A changing table can list a socket twice.
+        .map(|f| f[2].to_owned())
+        .collect::<HashSet<_>>()
+        .len()
+}
+
+/// Large events only the clients that never read subscribe to. They are signed
+/// while sending, as all of them together would not fit in memory.
+struct Flood {
+    shared: bool,
+    events: usize,
+    publishers: usize,
+}
+
+impl Flood {
+    fn new(p: &Params) -> Self {
+        let each = (p.flood_kib * 1024).div_ceil(p.event_bytes.max(1));
+        let shared = p.flood_shared == 1;
+        let events = each * if shared { p.slow.min(1) } else { p.slow };
+        // The relay takes 20 events/s from one connection.
+        let publishers = (events as f64 / (15. * p.duration)).ceil() as usize;
+        Self {
+            shared,
+            events,
+            publishers,
+        }
+    }
+
+    fn shared_request(&self) -> Option<(String, Value)> {
+        self.shared.then(|| {
+            let target = key("flood", 0, 0);
+            ("flood".into(), json!({"kinds":[MSG], "#p":[target]}))
+        })
+    }
+
+    async fn run(
+        &self,
+        p: &Params,
+        w: &Workload,
+        start: Instant,
+        clients: Vec<Client>,
+    ) -> (usize, usize) {
+        let mut tasks = JoinSet::new();
+        for (first, mut ws) in clients.into_iter().enumerate() {
+            let (events, step, shared) = (self.events, self.publishers, self.shared);
+            let (slow, conns, duration, bytes) = (p.slow, p.conns, p.duration, p.event_bytes);
+            let scopes: Vec<_> = (0..slow)
+                .map(|i| w.rooms[w.conns[i % conns].room].scopes[1].clone())
+                .collect();
+            let now = w.now;
+            tasks.spawn(async move {
+                let (mut sent, mut accepted) = (0, 0);
+                for i in (first..events).step_by(step) {
+                    pace(start, i as f64 / events as f64 * duration).await;
+                    let to = i % slow;
+                    let target = if shared {
+                        key("flood", 0, 0)
+                    } else {
+                        key("conn", conns + to, 0)
+                    };
+                    let tags = vec![
+                        vec!["d".into(), scopes[to].clone()],
+                        vec!["p".into(), target],
+                    ];
+                    let content = format!("{i:016x}{}", "y".repeat(bytes));
+                    let event = test_event(&secret(0), now, MSG, tags, &content);
+                    ws.send(Message::Text(json!(["EVENT", event]).to_string().into()))
+                        .await
+                        .unwrap();
+                    sent += 1;
+                    let Message::Text(reply) = ws.next().await.unwrap().unwrap() else {
+                        panic!("expected OK");
+                    };
+                    let reply: Value = serde_json::from_str(&reply).unwrap();
+                    accepted += usize::from(reply[0] == "OK" && reply[2] == true);
+                }
+                (ws, sent, accepted)
+            });
+        }
+        let mut total = (0, 0);
+        let mut open = Vec::new();
+        while let Some(result) = tasks.join_next().await {
+            let (ws, sent, accepted) = result.unwrap();
+            open.push(ws);
+            total = (total.0 + sent, total.1 + accepted);
+        }
+        std::mem::forget(open); // Keep them connected: their number is part of the count.
+        total
+    }
+}
+
+/// Idle memory only, as growth of this process (mistl's allocator has no usable counter, so use
+/// thousands of connections). EXTRA_SUBS adds subscriptions to mistlib's two; UNIQUE=1 gives each
+/// its own value instead of one shared by all connections. PARTS=1 builds the indexed state in
+/// stages to show where memory goes; the staging itself costs some, so totals come without it.
+#[test]
+#[ignore]
+fn footprint() {
+    let p = Params::read();
+    let [unique, parts]: [u8; 2] = [env("UNIQUE", 0), env("PARTS", 0)];
+    let w = Workload::new(&p, now_secs());
+    let requests = |i: usize| {
+        w.window(&w.conns[i], 0)
+            .into_iter()
+            .map(|(id, v)| (id.to_owned(), v))
+            .chain((0..p.extra_subs).map(move |n| {
+                let owner = if unique == 1 { i + 1 } else { 0 };
+                let filter = json!({"kinds":[1], "#p":[key("unused", n, owner)]});
+                (format!("extra{n}"), filter)
+            }))
+            .map(subscription)
+    };
+    let grown = |from: u64| (rss("self")[0].unwrap().saturating_sub(from)) as f64 / p.conns as f64;
+    let now = || rss("self")[0].unwrap();
+    let set = |session: &mut SessionSubs, id: &str, filters| {
+        let key = session.key_for_set(id);
+        session.set(id, key, filters, 0, HashSet::new());
+    };
+
+    // Let parsing and formatting reach their steady state first.
+    drop((0..100).flat_map(requests).collect::<Vec<_>>());
+    let start = now();
+    let mut row = row(&p, "footprint", "indexed", "idle");
+    extend(
+        &mut row,
+        json!({"unique_values":unique, "rss_bytes_per_connection":null,
+        "filters_bytes_per_connection":null, "queues_bytes_per_connection":null,
+        "index_bytes_per_connection":null, "sessions_bytes_per_connection":null}),
+    );
+    if p.live_index == 0 {
+        let (live, _) = broadcast::channel::<Arc<Event>>(LIVE_CAPACITY);
+        let sessions: Vec<(_, Subscriptions)> = (0..p.conns)
+            .map(|i| (live.subscribe(), requests(i).collect()))
+            .collect();
+        extend(
+            &mut row,
+            json!({"engine":"broadcast", "rss_bytes_per_connection":grown(start)}),
+        );
+        drop(sessions);
+    } else if parts == 0 {
+        let index = SubIndex::default();
+        let sessions: Vec<_> = (0..p.conns)
+            .map(|i| {
+                let queue = index.connect(i as u64);
+                let mut session = SessionSubs::default();
+                for (id, filters) in requests(i) {
+                    let filters: Arc<[Filter]> = filters.into();
+                    let key = session.key_for_set(&id);
+                    index.set(i as u64, key, filters.clone());
+                    set(&mut session, &id, filters);
+                }
+                (queue, session)
+            })
+            .collect();
+        extend(&mut row, json!({"rss_bytes_per_connection":grown(start)}));
+        drop(sessions);
+    } else {
+        let index = SubIndex::default();
+        let filters: Vec<Vec<(String, Arc<[Filter]>)>> = (0..p.conns)
+            .map(|i| requests(i).map(|(id, f)| (id, f.into())).collect())
+            .collect();
+        extend(
+            &mut row,
+            json!({"filters_bytes_per_connection":grown(start)}),
+        );
+        let start = now();
+        let queues: Vec<_> = (0..p.conns).map(|i| index.connect(i as u64)).collect();
+        extend(
+            &mut row,
+            json!({"queues_bytes_per_connection":grown(start)}),
+        );
+        let start = now();
+        for (conn, subs) in filters.iter().enumerate() {
+            for (key, (_, filters)) in subs.iter().enumerate() {
+                index.set(conn as u64, key as u32, filters.clone());
+            }
+        }
+        extend(&mut row, json!({"index_bytes_per_connection":grown(start)}));
+        let start = now();
+        let sessions: Vec<_> = filters
+            .iter()
+            .map(|subs| {
+                let mut session = SessionSubs::default();
+                for (id, filters) in subs {
+                    set(&mut session, id, filters.clone());
+                }
+                session
+            })
+            .collect();
+        extend(
+            &mut row,
+            json!({"sessions_bytes_per_connection":grown(start)}),
+        );
+        drop((queues, sessions));
+    }
+    emit(row);
+}
+
 async fn run_ws(p: &Params) {
     let w = Arc::new(Workload::new(p, now_secs()));
     let events = Arc::new(WireEvents::new(p, &w));
     let sink = Arc::new(Sink::new(p, events.frames.len()));
     let publishers = (p.rate / 15.).ceil().max(1.) as usize;
-    let (server, port) = Server::start(p.conns + p.slow + publishers);
-    let pid = server.0.id().to_string();
+    let flood = Flood::new(p);
+    let (server, port) = Server::start(
+        p.conns + p.slow + publishers + flood.publishers,
+        p.live_index == 1,
+    );
+    let pid = server.child.id().to_string();
     let before = rss(&pid)[0];
     let registration = Instant::now();
     let mut tasks = JoinSet::new();
@@ -1373,7 +1645,7 @@ async fn run_ws(p: &Params) {
     }
     let mut slow = Vec::new();
     for i in 0..p.slow {
-        let mut ws = connect(port).await;
+        let mut ws = connect_with(port, Some(4096)).await;
         let c = Conn {
             room: w.conns[i % p.conns].room,
             slot: 0,
@@ -1382,7 +1654,11 @@ async fn run_ws(p: &Params) {
         };
         timeout(
             Duration::from_secs(10),
-            register(&mut ws, w.requests(&c, p.extra_subs), true),
+            register(
+                &mut ws,
+                w.requests(&c, p.extra_subs).chain(flood.shared_request()),
+                true,
+            ),
         )
         .await
         .expect("slow subscriber registration timed out");
@@ -1414,9 +1690,17 @@ async fn run_ws(p: &Params) {
             }
         });
     }
+    let mut flooders = Vec::new();
+    for _ in 0..flood.publishers {
+        flooders.push(connect(port).await);
+    }
     let registered = registration.elapsed().as_secs_f64();
+    // Let a relay that has just accepted everyone settle, then restart its peak.
+    sleep(Duration::from_millis(500)).await;
+    fs::write(format!("/proc/{pid}/clear_refs"), "5").unwrap();
     let server_start = server_stats(&pid);
     let start = Start::new();
+    let flooding = flood.run(p, &w, start.wall, flooders);
     let sending = async {
         let mut n = 0;
         for (i, event) in events.frames.iter().enumerate() {
@@ -1435,7 +1719,8 @@ async fn run_ws(p: &Params) {
         pace(start.wall, p.duration).await;
         n
     };
-    let (n, (rotations, skipped)) = tokio::join!(sending, ws_churn(p, start.wall, &w, &edits));
+    let (n, (rotations, skipped), (flooded, flood_accepted)) =
+        tokio::join!(sending, ws_churn(p, start.wall, &w, &edits), flooding);
     let wall = start.wall.elapsed();
     let end = server_stats(&pid);
     let server_cpu = delta(server_start.cpu, end.cpu);
@@ -1444,6 +1729,8 @@ async fn run_ws(p: &Params) {
     let drain = Instant::now();
     sleep(Duration::from_secs(5)).await;
     let drained = drain.elapsed().as_secs_f64();
+    let peak_rss = rss(&pid)[1];
+    let slow_disconnected = p.conns + p.slow + publishers + flood.publishers - established(port);
     let cleanup = Instant::now();
     drop((writers, slow, edits));
     tasks.abort_all();
@@ -1454,6 +1741,7 @@ async fn run_ws(p: &Params) {
     }
     let cleanup = cleanup.elapsed().as_secs_f64();
     let cleaned = rss(&pid)[0];
+    let queues = server.finish();
     let (counters, latency, _) = sink.take(false);
     let delivered = counters["delivered"].as_u64().unwrap();
     let expected: u64 = events.routes[..n].iter().map(|r| r.expected).sum();
@@ -1474,6 +1762,10 @@ async fn run_ws(p: &Params) {
             "server_cpu_user_seconds":server_cpu[0], "server_cpu_sys_seconds":server_cpu[1],
             "server_voluntary_context_switches":end.switches[0].checked_sub(server_start.switches[0]),
             "server_involuntary_context_switches":end.switches[1].checked_sub(server_start.switches[1]),
+            "server_peak_rss_bytes":peak_rss, "server_peak_queued_bytes":queues["bytes"],
+            "server_peak_queued_events":queues["events"], "server_fullest_queue_bytes":queues["fullest"],
+            "server_queue_dropped":queues["dropped"], "flood_published":flooded,
+            "flood_accepted":flood_accepted, "slow_disconnected":slow_disconnected,
             "publisher_connections":publishers, "ok_missing":acks[0], "ok_accepted":acks[1], "ok_rejected":acks[2],
             "ok_duplicates":duplicates
         }),
@@ -1508,6 +1800,10 @@ fn generator_and_broadcast() {
         extra_subs: 2,
         fallback_pct: 75.,
         slow: 0,
+        live_index: 0,
+        flood_kib: 0,
+        flood_shared: 0,
+        event_bytes: 0,
         label: String::new(),
         serialize: false,
         workers: 2,

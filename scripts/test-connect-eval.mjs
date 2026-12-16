@@ -4,6 +4,7 @@
 // no public relays, no update checks. Usage:
 //   node scripts/test-connect-eval.mjs [--bin PATH] [--trials N] [--messages M]
 //     [--timeout SECS] [--json PATH] [--keep] [--scenario connect|peer-gone]
+//     [--live-index]   the relay runs with `[nostr] live_index = true`
 // `--scenario peer-gone` (default 3 trials) kills "two" with SIGKILL, once never
 // restarted (A) and once restarted 3 s later (B), and records on "one" every
 // 0.25 s for 25 s: peers.ls online/verified_ms, DM statuses, and what the
@@ -22,7 +23,7 @@ import { NOT_EXECUTED, summarize, messageSummary, parseSs, externalOf, formatMar
 const { values: opt } = parseArgs({ options: {
   bin: { type: 'string' }, trials: { type: 'string' }, messages: { type: 'string', default: '10' },
   timeout: { type: 'string', default: '60' }, json: { type: 'string' }, keep: { type: 'boolean', default: false },
-  scenario: { type: 'string', default: 'connect' },
+  scenario: { type: 'string', default: 'connect' }, 'live-index': { type: 'boolean', default: false },
 } });
 // `--scenario peer-gone`: kill -9 "two" and watch what "one" and its UI show (3 trials by default).
 if (!['connect', 'peer-gone'].includes(opt.scenario)) throw new Error('--scenario must be connect or peer-gone');
@@ -165,7 +166,7 @@ async function prepare(node, { relayPort, nostrEnabled, tunnelRoom }) {
     '[stream]', `rtsp_url = "rtsp://127.0.0.1:${rtsp}/stream"`,
     '[network]', `signaling_relays = ["${relayUrl}"]`, 'ice_servers = []',
     '[nostr]', `enabled = ${nostrEnabled}`, `listen = "127.0.0.1:${nostrEnabled ? relayPort : await freePort()}"`,
-    'rooms = []', 'signaling_bridge = false', 'upstreams = []', 'bridge_relays = []',
+    `live_index = ${opt['live-index']}`, 'rooms = []', 'signaling_bridge = false', 'upstreams = []', 'bridge_relays = []',
     ...(tunnelRoom ? ['[tunnel]', 'enabled = true', `room_id = "${tunnelRoom}"`] : []),
     '',
   ].join('\n');
@@ -183,6 +184,7 @@ async function prepare(node, { relayPort, nostrEnabled, tunnelRoom }) {
   assert.deepEqual(shown.network.ice_servers, [], `${node.name}: ice_servers not applied`);
   assert.equal(shown.update.auto_check, false, `${node.name}: update check not disabled`);
   assert.deepEqual(shown.nostr.rooms, []);
+  assert.equal(shown.nostr.live_index, opt['live-index']);
   assert.equal(shown.nostr.signaling_bridge, false);
 }
 

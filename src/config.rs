@@ -1503,6 +1503,10 @@ pub struct NostrConfig {
     pub rooms: Vec<String>,
     /// Route signaling and discovery directly when every room peer supports it.
     pub origin_routing: bool,
+    /// Find the connections a new event concerns through a subscription index
+    /// instead of offering every event to every connection. Experimental: it
+    /// uses more memory per subscription, see `docs/nostr-live-delivery.md`.
+    pub live_index: bool,
     /// External (non-mistl) relays, `ws://` or `wss://` URLs. Only the
     /// cluster leader connects to them (a standalone relay always does);
     /// the other nodes get those events through the cluster.
@@ -1558,6 +1562,7 @@ impl Default for NostrConfig {
             tls_hosts: Vec::new(),
             rooms: vec![crate::nostr::COMMON_ROOM.to_string()],
             origin_routing: true,
+            live_index: false,
             upstreams: Vec::new(),
             upstream_filters: Vec::new(),
             upstream_publish: true,

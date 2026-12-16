@@ -1,4 +1,5 @@
-//! Which WebSocket sessions an event may concern, and their live queues.
+//! Which WebSocket sessions an event may concern, and their live queues. Used
+//! only with `[nostr] live_index`.
 //!
 //! The index maps (kind, `#p` value), (kind, `#d` value) or the kind alone to
 //! subscriptions; filters without such a key are checked for every event. It
@@ -337,6 +338,23 @@ impl SubIndex {
             queued: self.queued.load(Relaxed),
             dropped: self.dropped.load(Relaxed),
         }
+    }
+
+    /// Queued (events, bytes) over all connections, and the fullest one's bytes.
+    #[cfg(test)]
+    pub fn queued_now(&self) -> (usize, usize, usize) {
+        let inner = self.inner.read().unwrap();
+        inner
+            .connections
+            .values()
+            .fold((0, 0, 0), |(n, bytes, max), connection| {
+                let queue = connection.queue.queue.lock().unwrap();
+                (
+                    n + queue.items.len(),
+                    bytes + queue.bytes,
+                    max.max(queue.bytes),
+                )
+            })
     }
 
     #[cfg(test)]

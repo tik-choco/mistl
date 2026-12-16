@@ -4,13 +4,14 @@
 // interleaved. See docs/nostr-live-delivery.md.
 //
 //   node scripts/bench-nostr-live.mjs --out DIR [--reps 5] [--ws-reps 4] [--max-conns N]
-//        [--bin TEST_BINARY] [--baseline-bin TEST_BINARY]
+//        [--stall-reps 5] [--footprint-reps 5] [--bin TEST_BINARY]
 //   node scripts/bench-nostr-live.mjs --report FILE.jsonl|FILE.csv...
 //   node scripts/bench-nostr-live.mjs --csv FILE.jsonl > FILE.csv
 //
 // --bin is a test binary built with the lab profile (built here if omitted).
-// The real WebSocket part measures whatever relay a binary contains, so it needs
-// --baseline-bin, built from a tree without the index, to have a comparison.
+// mem: delivery alone, in one process. ws: the real relay and real connections with
+// `[nostr] live_index` off and on. stall: the same while some clients stop reading.
+// footprint: memory of idle subscriptions, without any event.
 // Everything runs on loopback; Linux only.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -25,7 +26,8 @@ const { values: opt, positionals } = parseArgs({
     'ws-reps': { type: 'string', default: '4' },
     'max-conns': { type: 'string', default: '100000' },
     bin: { type: 'string' },
-    'baseline-bin': { type: 'string' },
+    'stall-reps': { type: 'string', default: '5' },
+    'footprint-reps': { type: 'string', default: '5' },
     report: { type: 'boolean', default: false },
     csv: { type: 'boolean', default: false },
   },
@@ -64,6 +66,15 @@ const WS = [
   [500, 50, 'uniform', 100, 0, 0],
 ];
 
+// clients that never read, KiB meant for each of them, 1 = the same events for all
+const STALL = [
+  [0, 0, 0],
+  [32, 8192, 0],
+  [128, 8192, 0],
+  [200, 8192, 0],
+  [200, 8192, 1],
+];
+
 const median = (values) => {
   const known = values.filter((v) => v != null).sort((a, b) => a - b);
   return known.length ? known[Math.floor(known.length / 2)] : null;
@@ -99,17 +110,51 @@ function load(file) {
   });
 }
 
+const mb = (v) => (v == null ? null : v / 1e6);
+// What each kind of run is about; the rest of the fields stay in the raw rows.
+const VIEWS = {
+  stall: [['Connections', 'conns'], ['Not reading', 'slow'], ['KiB for each', 'flood_kib'], ['Same events', 'flood_shared']],
+  footprint: [['Connections', 'conns'], ['Subscriptions', (r) => r.extra_subs + 2], ['Own values', 'unique_values']],
+};
+const COLUMNS = {
+  stall: [
+    ['Healthy p50 µs', (r) => r.latency_us.p50], ['Healthy p99 µs', (r) => r.latency_us.p99],
+    ['Healthy lost %', (r) => (100 * r.lost) / r.expected], ['Idle RSS MB', (r) => mb(r.server_rss_bytes_start)],
+    ['Peak RSS MB', (r) => mb(r.server_peak_rss_bytes)], ['Peak growth MB', (r) => mb(r.server_peak_rss_bytes - r.server_rss_bytes_start)],
+    ['Counted in queues MB', (r) => mb(r.server_peak_queued_bytes)], ['Dropped from queues', (r) => r.server_queue_dropped],
+  ],
+  footprint: ['rss', 'filters', 'queues', 'index', 'sessions']
+    .map((part) => [`${part} B/connection`, (r) => r[`${part}_bytes_per_connection`]]),
+};
+
+function reportView(view, rows) {
+  const at = (row, pick) => (typeof pick === 'string' ? row[pick] : pick(row));
+  console.log(`| ${[...VIEWS[view], ['Delivery'], ['Runs'], ...COLUMNS[view]].map(([name]) => name).join(' | ')} |`);
+  console.log(`|${'---|'.repeat(VIEWS[view].length + 2 + COLUMNS[view].length)}`);
+  for (const group of Map.groupBy(rows, (r) => [...VIEWS[view].map(([, pick]) => at(r, pick)), r.label].join(' | ')).entries()) {
+    const [name, runs] = group;
+    console.log(`| ${name} | ${runs.length} | ${COLUMNS[view].map(([, pick]) => show(median(runs.map(pick)))).join(' | ')} |`);
+  }
+  console.log();
+}
+
 function report(files) {
+  const rows = files.flatMap(load);
+  const viewOf = (r) => (r.bench === 'footprint' ? 'footprint' : r.flood_kib > 0 || r.duration === 20 ? 'stall' : 'delivery');
+  const views = Map.groupBy(rows, viewOf);
+  for (const view of ['stall', 'footprint']) if (views.has(view)) reportView(view, views.get(view));
+  if (views.has('delivery')) reportDelivery(views.get('delivery'));
+}
+
+function reportDelivery(rows) {
   const groups = new Map();
-  for (const file of files) {
-    for (const row of load(file)) {
-      const scenario = [row.bench, row.phase, row.conns, row.dist === 'giant' ? 1 : row.rooms, row.dist,
-        row.churn, row.fallback_pct, row.extra_subs, row.slow].join(' | ');
-      if (!groups.has(scenario)) groups.set(scenario, new Map());
-      const variants = groups.get(scenario);
-      if (!variants.has(row.label)) variants.set(row.label, []);
-      variants.get(row.label).push(row);
-    }
+  for (const row of rows) {
+    const scenario = [row.bench, row.phase, row.conns, row.dist === 'giant' ? 1 : row.rooms, row.dist,
+      row.churn, row.fallback_pct, row.extra_subs, row.slow].join(' | ');
+    if (!groups.has(scenario)) groups.set(scenario, new Map());
+    const variants = groups.get(scenario);
+    if (!variants.has(row.label)) variants.set(row.label, []);
+    variants.get(row.label).push(row);
   }
   console.log('| Bench | Phase | Connections | Rooms | Rooms filled | Rotations | Generic % | Extra subs | Stalled | Delivery | Runs | CPU µs/event | p50 µs | p95 µs | p99 µs | Lost | RSS MB |');
   console.log(`|${'---|'.repeat(17)}`);
@@ -149,7 +194,7 @@ if (opt.csv) {
   mkdirSync(opt.out, { recursive: true });
   const bin = opt.bin ?? build();
   const max = Number(opt['max-conns']);
-  const files = ['mem.jsonl', 'ws.jsonl'].map((name) => join(opt.out, name));
+  const files = ['mem.jsonl', 'ws.jsonl', 'stall.jsonl', 'footprint.jsonl'].map((name) => join(opt.out, name));
   const seeds = { 4: 2, 5: 3 }; // repetitions 1-3 share a seed
   const ordered = (variants, rep) => (rep % 2 ? variants : variants.toReversed());
   const used = new Set();
@@ -163,14 +208,27 @@ if (opt.csv) {
       }
     }
   }
-  const relays = [...(opt['baseline-bin'] ? [['broadcast', opt['baseline-bin']]] : []), ['indexed', bin]];
+  const ws = (file, rep, fields) => {
+    for (const LIVE_INDEX of ordered([0, 1], rep)) {
+      run(bin, 'ws', file, { LIVE_INDEX, LABEL: LIVE_INDEX ? 'indexed' : 'broadcast', SEED: seeds[rep] ?? 1, REP: rep, ...fields });
+      used.add(file);
+    }
+  };
   for (let rep = 1; rep <= Number(opt['ws-reps']); rep++) {
     for (const [CONNS, ROOMS, DIST, RATE, CHURN, SLOW] of WS) {
-      if (CONNS > max) continue;
-      for (const [LABEL, relay] of ordered(relays, rep)) {
-        run(relay, 'ws', files[1], { LABEL, CONNS, ROOMS, DIST, RATE, DURATION: 4, CHURN, SLOW,
-          SEED: seeds[rep] ?? 1, REP: rep });
-        used.add(files[1]);
+      if (CONNS <= max) ws(files[1], rep, { CONNS, ROOMS, DIST, RATE, DURATION: 4, CHURN, SLOW });
+    }
+  }
+  for (let rep = 1; rep <= Number(opt['stall-reps']); rep++) {
+    for (const [SLOW, FLOOD_KIB, FLOOD_SHARED] of STALL) {
+      ws(files[2], rep, { CONNS: 50, ROOMS: 5, RATE: 50, DURATION: 20, SLOW, FLOOD_KIB, FLOOD_SHARED });
+    }
+  }
+  for (let rep = 1; rep <= Number(opt['footprint-reps']); rep++) {
+    for (const [EXTRA_SUBS, UNIQUE] of [[0, 0], [30, 0], [30, 1]]) {
+      for (const [LABEL, LIVE_INDEX, PARTS] of [['broadcast', 0, 0], ['indexed', 1, 0], ['indexed parts', 1, 1]]) {
+        run(bin, 'footprint', files[3], { LABEL, LIVE_INDEX, PARTS, EXTRA_SUBS, UNIQUE, CONNS: 10000, ROOMS: 1000, REP: rep });
+        used.add(files[3]);
       }
     }
   }

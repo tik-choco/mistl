@@ -16,7 +16,8 @@
 //!   filter matching (pure).
 //! - [`store`]: bounded event store with replaceable / addressable /
 //!   ephemeral / deletion semantics, persisted to `<data_dir>/nostr/`.
-//! - [`subs`]: which sessions an event may concern, and their live queues.
+//! - [`subs`]: optional index of which sessions an event may concern
+//!   (`[nostr] live_index`), and their live queues.
 //! - [`server`]: TCP listener, TLS, HTTP upgrade, per-connection protocol.
 //! - [`mesh`]: the leader-sequenced cluster between mistl nodes.
 //! - [`upstream`]: WebSocket client to external relays, gateway-only.
@@ -28,7 +29,7 @@
 //! and passes the same write policy as one from a local client.
 //!
 //! IPC (`nostr.*`):
-//! - `nostr.status {}` -> `{running, url?, listen, tls, events, connections, live, mesh}`
+//! - `nostr.status {}` -> `{running, url?, listen, tls, events, connections, live_index, mesh}`
 //! - `nostr.start {scope?: "common"|"standalone"}` / `nostr.stop {}` -> status
 //!   (also persist `[nostr] enabled`; a scope is saved to `[nostr] rooms`, and
 //!   starting in the common room requires naming it)
@@ -71,7 +72,8 @@ use subs::SubIndex;
 pub const COMMON_ROOM: &str = "mistl-nostr-global-v1";
 /// How often new / removed events are written to disk.
 const FLUSH_INTERVAL: Duration = Duration::from_secs(2);
-/// Live fan-out buffer for non-WebSocket consumers.
+/// Live fan-out buffer to connections; a connection that falls further
+/// behind misses events (it logs and keeps its subscriptions).
 const LIVE_BUFFER: usize = 1024;
 /// Newly accepted events queued for the mesh; dropped when full.
 const MESH_BUFFER: usize = 1024;
@@ -215,8 +217,9 @@ impl Seen {
 /// The shared relay core: store, live fan-out and policy.
 pub struct Relay {
     cfg: NostrConfig,
-    /// Held from storing an event until it is queued for every session, so all
-    /// see one order. Taken before `store`, never while holding it.
+    /// With `live_index`: held from storing an event until it is queued for
+    /// every session, so all see one order. Taken before `store`, never while
+    /// holding it.
     order: Mutex<()>,
     store: Mutex<Store>,
     /// Events accepted so far. Updated under the store lock so a query sees the
@@ -394,8 +397,8 @@ impl Relay {
         self.store.lock().expect("nostr store poisoned")
     }
 
-    /// Live feed of every fresh event (stored or ephemeral) for in-process consumers.
-    #[allow(dead_code)] // Retained as a non-WebSocket API.
+    /// Live feed of every fresh event (stored or ephemeral), for
+    /// subscriptions opened after their initial query.
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<Event>> {
         self.live.subscribe()
     }
@@ -449,14 +452,18 @@ impl Relay {
             return Submitted::rejected("invalid: event has expired");
         }
         let ev = Arc::new(ev);
-        let order = self.order.lock().expect("nostr live order poisoned");
+        let order = self
+            .cfg
+            .live_index
+            .then(|| self.order.lock().expect("nostr live order poisoned"));
         let (outcome, seq) = {
             let mut store = self.store();
-            if self
-                .seen
-                .lock()
-                .expect("nostr seen poisoned")
-                .contains(&ev.id)
+            if order.is_some()
+                && self
+                    .seen
+                    .lock()
+                    .expect("nostr seen poisoned")
+                    .contains(&ev.id)
             {
                 return Submitted::ok(false, "duplicate: already have this event");
             }
@@ -475,7 +482,9 @@ impl Relay {
                     .expect("nostr seen poisoned")
                     .insert(&ev.id);
                 let _ = self.live.send(ev.clone());
-                self.index.dispatch(&ev, seq);
+                if order.is_some() {
+                    self.index.dispatch(&ev, seq);
+                }
                 if let Some(tx) = &self.mesh_tx {
                     // The mesh distinguishes forwarded events from terminal
                     // room deliveries. Both may cross rooms; `seen` + the
@@ -890,7 +899,7 @@ fn status(running: Option<&Running>, state: &AppState) -> Value {
         "subscriptions": relay.subscriptions.load(Ordering::Relaxed),
         "accepted": relay.accepted.load(Ordering::Relaxed),
         "rejected": relay.rejected.load(Ordering::Relaxed),
-        "live": relay.index.stats(),
+        "live_index": relay.cfg.live_index.then(|| relay.index.stats()),
         "common": joins_common(&relay.cfg.rooms),
         "rooms": relay.cfg.rooms,
         "mesh": running.mesh.as_ref().map(|m| m.status()),

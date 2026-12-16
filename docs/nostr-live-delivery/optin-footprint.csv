@@ -1,0 +1,46 @@
+bench,churn,conns,dist,duration,engine,event_bytes,events,extra_subs,fallback_pct,filters_bytes_per_connection,flood_kib,flood_shared,git_sha,host_cpus,index_bytes_per_connection,label,live_index,phase,queues_bytes_per_connection,rate,rep,rooms,rss_bytes_per_connection,seed,serialize,sessions_bytes_per_connection,slow,unique_values,workers
+footprint,0,10000,uniform,5,broadcast,49152,100,0,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,1,1000,2621.44,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,0,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,1,1000,4771.84,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,0,0,2385.92,0,0,f10a4fb+live_index,32,1293.5168,indexed parts,1,idle,469.4016,100,1,1000,,1,true,432.9472,0,0,8
+footprint,0,10000,uniform,5,broadcast,49152,100,30,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,1,1000,28304.1792,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,1,1000,48404.0704,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,27102.4128,0,0,f10a4fb+live_index,32,15121.2032,indexed parts,1,idle,661.9136,100,1,1000,,1,true,8605.696,0,0,8
+footprint,0,10000,uniform,5,broadcast,49152,100,30,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,1,1000,28282.0608,1,true,,0,1,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,1,1000,57015.5008,1,true,,0,1,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,27141.3248,0,0,f10a4fb+live_index,32,24998.7072,indexed parts,1,idle,675.4304,100,1,1000,,1,true,8402.5344,0,1,8
+footprint,0,10000,uniform,5,broadcast,49152,100,0,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,2,1000,2700.0832,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,0,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,2,1000,4751.7696,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,0,0,2366.2592,0,0,f10a4fb+live_index,32,1284.9152,indexed parts,1,idle,458.752,100,2,1000,,1,true,432.5376,0,0,8
+footprint,0,10000,uniform,5,broadcast,49152,100,30,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,2,1000,28311.9616,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,2,1000,48422.5024,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,27102.0032,0,0,f10a4fb+live_index,32,15120.7936,indexed parts,1,idle,662.3232,100,2,1000,,1,true,8606.1056,0,0,8
+footprint,0,10000,uniform,5,broadcast,49152,100,30,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,2,1000,28282.4704,1,true,,0,1,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,2,1000,57016.7296,1,true,,0,1,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,27141.7344,0,0,f10a4fb+live_index,32,24998.7072,indexed parts,1,idle,675.4304,100,2,1000,,1,true,8402.944,0,1,8
+footprint,0,10000,uniform,5,broadcast,49152,100,0,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,3,1000,2707.0464,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,0,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,3,1000,4767.744,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,0,0,2385.92,0,0,f10a4fb+live_index,32,1298.0224,indexed parts,1,idle,465.3056,100,3,1000,,1,true,432.5376,0,0,8
+footprint,0,10000,uniform,5,broadcast,49152,100,30,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,3,1000,28275.5072,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,3,1000,48401.2032,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,27148.288,0,0,f10a4fb+live_index,32,15140.4544,indexed parts,1,idle,675.0208,100,3,1000,,1,true,8612.6592,0,0,8
+footprint,0,10000,uniform,5,broadcast,49152,100,30,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,3,1000,28307.456,1,true,,0,1,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,3,1000,56990.5152,1,true,,0,1,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,27128.6272,0,0,f10a4fb+live_index,32,24985.6,indexed parts,1,idle,662.7328,100,3,1000,,1,true,8402.5344,0,1,8
+footprint,0,10000,uniform,5,broadcast,49152,100,0,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,4,1000,2709.504,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,0,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,4,1000,4768.9728,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,0,0,2361.344,0,0,f10a4fb+live_index,32,1296.384,indexed parts,1,idle,453.8368,100,4,1000,,1,true,432.5376,0,0,8
+footprint,0,10000,uniform,5,broadcast,49152,100,30,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,4,1000,28306.2272,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,4,1000,48389.3248,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,27146.24,0,0,f10a4fb+live_index,32,15140.4544,indexed parts,1,idle,675.0208,100,4,1000,,1,true,8612.6592,0,0,8
+footprint,0,10000,uniform,5,broadcast,49152,100,30,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,4,1000,28312.7808,1,true,,0,1,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,4,1000,57006.4896,1,true,,0,1,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,27126.5792,0,0,f10a4fb+live_index,32,24985.6,indexed parts,1,idle,667.2384,100,4,1000,,1,true,8402.5344,0,1,8
+footprint,0,10000,uniform,5,broadcast,49152,100,0,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,5,1000,2706.6368,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,0,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,5,1000,4764.0576,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,0,0,2366.2592,0,0,f10a4fb+live_index,32,1284.5056,indexed parts,1,idle,458.752,100,5,1000,,1,true,432.5376,0,0,8
+footprint,0,10000,uniform,5,broadcast,49152,100,30,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,5,1000,28308.2752,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,5,1000,48422.5024,1,true,,0,0,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,27135.1808,0,0,f10a4fb+live_index,32,15140.864,indexed parts,1,idle,675.0208,100,5,1000,,1,true,8612.2496,0,0,8
+footprint,0,10000,uniform,5,broadcast,49152,100,30,0,,0,0,f10a4fb+live_index,32,,broadcast,0,idle,,100,5,1000,28275.0976,1,true,,0,1,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,,0,0,f10a4fb+live_index,32,,indexed,1,idle,,100,5,1000,57003.2128,1,true,,0,1,8
+footprint,0,10000,uniform,5,indexed,49152,100,30,0,27138.8672,0,0,f10a4fb+live_index,32,24998.7072,indexed parts,1,idle,675.0208,100,5,1000,,1,true,8402.944,0,1,8
