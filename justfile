@@ -94,6 +94,12 @@ test-companion-e2e *args:
 test-companion-tcspace *args:
     node scripts/test-companion-tcspace.mjs {{args}}
 
+# Live event delivery of the embedded Nostr relay, with and without the
+# subscription index (Linux, loopback only, about 10 minutes; see
+# docs/nostr-live-delivery.md): --out DIR [--max-conns N] [--baseline-bin PATH]
+bench-nostr-live *args:
+    node scripts/bench-nostr-live.mjs {{args}}
+
 # Offline check of the connection evaluation report logic (no daemon, no network)
 test-connect-eval-report:
     node scripts/test-connect-eval-report.mjs

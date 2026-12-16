@@ -1,6 +1,6 @@
 //! Bounded TCP/TLS listener with a small HTTP parser and NIP-01 sessions.
 //!
-//! Each session owns its subscriptions and one live-event receiver. Guards
+//! Each session owns its subscriptions and one live-event queue. Guards
 //! release connection and subscription counters on every exit path.
 
 use std::collections::HashMap;
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout};
 use tokio_rustls::TlsAcceptor;
@@ -26,6 +26,7 @@ use tracing::debug;
 
 use super::event::Event;
 use super::filter::Filter;
+use super::subs::{Live, LiveQueue, SessionSubs};
 use super::{InterestSource, Origin, Relay, now_secs};
 
 const MAX_HEAD: usize = 8 * 1024;
@@ -369,13 +370,12 @@ async fn http_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
         result = prepared => result?,
     };
     if let Some(leftover) = leftover {
-        let live = relay.subscribe();
         let config = WebSocketConfig::default()
             .max_message_size(Some(relay.cfg().max_event_bytes))
             .max_frame_size(Some(relay.cfg().max_event_bytes));
         let ws = WebSocketStream::from_partially_read(stream, leftover, Role::Server, Some(config))
             .await;
-        websocket(relay, ws, live, shutdown).await?;
+        websocket(relay, ws, shutdown).await?;
     }
     Ok(())
 }
@@ -444,13 +444,15 @@ struct Session {
     relay: Arc<Relay>,
     /// Interest key of this connection (see `Relay::set_interest`).
     conn: u64,
-    subscriptions: HashMap<String, Vec<Filter>>,
+    queue: Arc<LiveQueue>,
+    subscriptions: SessionSubs,
     events: Bucket,
     queries: Bucket,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
+        self.relay.index.disconnect(self.conn);
         self.relay
             .subscriptions
             .fetch_sub(self.subscriptions.len(), Ordering::Relaxed);
@@ -460,12 +462,65 @@ impl Drop for Session {
 }
 
 impl Session {
+    fn new(relay: Arc<Relay>) -> Self {
+        let conn = relay.next_conn_id();
+        let queue = relay.index.connect(conn);
+        Self {
+            relay,
+            conn,
+            queue,
+            subscriptions: SessionSubs::default(),
+            events: Bucket::new(EVENT_RATE, EVENT_BURST),
+            queries: Bucket::new(QUERY_RATE, QUERY_BURST),
+        }
+    }
+
     /// Publishes this connection's subscriptions as interest (the relay
     /// keeps only the mirrored kinds).
     fn report_interest(&self) {
-        let filters: Vec<Filter> = self.subscriptions.values().flatten().cloned().collect();
+        let filters: Vec<Filter> = self.subscriptions.filters().cloned().collect();
         self.relay
             .set_interest(InterestSource::Conn(self.conn), &filters, None);
+    }
+
+    fn index_req(&mut self, id: &str, filters: &Arc<[Filter]>) -> u32 {
+        let key = self.subscriptions.key_for_set(id);
+        self.relay.index.set(self.conn, key, filters.clone());
+        key
+    }
+
+    fn snapshot_req(&mut self, id: &str, key: u32, filters: Arc<[Filter]>, now: u64) -> Vec<Event> {
+        let (stored, boundary) =
+            self.relay
+                .query_with_seq(&filters, self.relay.cfg().max_limit, now);
+        // A publish included in the snapshot may still be between insert and dispatch.
+        drop(self.relay.order.lock().expect("nostr live order poisoned"));
+        let history = if stored.is_empty() || self.queue.is_empty() {
+            Default::default()
+        } else {
+            self.queue.history_ids(&stored, boundary)
+        };
+        if self.subscriptions.set(id, key, filters, boundary, history) {
+            self.relay.subscriptions.fetch_add(1, Ordering::Relaxed);
+        }
+        self.report_interest();
+        stored
+    }
+
+    async fn send_live<S: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        ws: &mut WebSocketStream<S>,
+        live: Live,
+        skipped: u64,
+        shutdown: &mut watch::Receiver<bool>,
+    ) -> Result<()> {
+        if skipped != 0 {
+            debug!(skipped, "nostr: live receiver lagged");
+        }
+        for id in self.subscriptions.deliveries(&live) {
+            send_json(ws, json!(["EVENT", id, *live.event]), shutdown).await?;
+        }
+        Ok(())
     }
 
     async fn text<S: AsyncRead + AsyncWrite + Unpin>(
@@ -543,7 +598,7 @@ impl Session {
                     let n = self.relay.count(&filters, now_secs());
                     return send_json(ws, json!(["COUNT", id, {"count": n}]), shutdown).await;
                 }
-                if !self.subscriptions.contains_key(id)
+                if self.subscriptions.key(id).is_none()
                     && self.subscriptions.len() >= self.relay.cfg().max_subscriptions
                 {
                     return send_json(
@@ -553,20 +608,14 @@ impl Session {
                     )
                     .await;
                 }
-                let stored = self
-                    .relay
-                    .query(&filters, self.relay.cfg().max_limit, now_secs());
-                if self.subscriptions.insert(id.to_string(), filters).is_none() {
-                    self.relay.subscriptions.fetch_add(1, Ordering::Relaxed);
-                }
-                self.report_interest();
-                for event in stored {
-                    send_json(ws, json!(["EVENT", id, event]), shutdown).await?;
-                }
-                send_json(ws, json!(["EOSE", id]), shutdown).await?;
+                let filters = Arc::from(filters);
+                let key = self.index_req(id, &filters);
+                let stored = self.snapshot_req(id, key, filters, now_secs());
+                send_history(ws, id, stored, shutdown).await?;
             }
             "CLOSE" if parts.len() == 2 && parts.get(1).is_some_and(Value::is_string) => {
-                if self.subscriptions.remove(id).is_some() {
+                if let Some(key) = self.subscriptions.close(id) {
+                    self.relay.index.remove(self.conn, key);
                     self.relay.subscriptions.fetch_sub(1, Ordering::Relaxed);
                     self.report_interest();
                 }
@@ -585,20 +634,24 @@ impl Session {
     }
 }
 
+async fn send_history<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+    id: &str,
+    stored: Vec<Event>,
+    shutdown: &mut watch::Receiver<bool>,
+) -> Result<()> {
+    for event in stored {
+        send_json(ws, json!(["EVENT", id, event]), shutdown).await?;
+    }
+    send_json(ws, json!(["EOSE", id]), shutdown).await
+}
+
 async fn websocket<S: AsyncRead + AsyncWrite + Unpin + Send>(
     relay: Arc<Relay>,
     mut ws: WebSocketStream<S>,
-    mut live: broadcast::Receiver<Arc<Event>>,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
-    let conn = relay.next_conn_id();
-    let mut session = Session {
-        relay,
-        conn,
-        subscriptions: HashMap::new(),
-        events: Bucket::new(EVENT_RATE, EVENT_BURST),
-        queries: Bucket::new(QUERY_RATE, QUERY_BURST),
-    };
+    let mut session = Session::new(relay);
     let mut last_received = Instant::now();
     let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     loop {
@@ -626,17 +679,9 @@ async fn websocket<S: AsyncRead + AsyncWrite + Unpin + Send>(
                     _ => {},
                 }
             }
-            event = live.recv() => match event {
-                Ok(event) => {
-                    for (id, filters) in &session.subscriptions {
-                        if filters.iter().any(|filter| filter.matches(&event)) {
-                            send_json(&mut ws, json!(["EVENT", id, *event]), &mut shutdown).await?;
-                        }
-                    }
-                }
-                Err(broadcast::error::RecvError::Lagged(skipped)) => debug!(skipped, "nostr: live receiver lagged"),
-                Err(broadcast::error::RecvError::Closed) => return Ok(()),
-            },
+            (live, skipped) = session.queue.recv() => {
+                session.send_live(&mut ws, live, skipped, &mut shutdown).await?;
+            }
         }
     }
 }
@@ -647,11 +692,25 @@ mod tests {
     use crate::config::NostrConfig;
     use crate::nostr::event::test_event;
     use crate::nostr::store::{Store, StoreLimits};
+    use futures_util::FutureExt;
+    use std::collections::HashSet;
     use std::net::SocketAddr;
+    use std::sync::Barrier;
     use tokio::task::JoinHandle;
 
     type Client = WebSocketStream<TcpStream>;
     const UPGRADE: &str = "GET /any/path HTTP/1.1\r\nHost: localhost\r\nuPgRaDe: WebSocket\r\ncOnNeCtIoN: keep-alive, UpGrAdE\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    const TEST_NOW: u64 = 1000;
+
+    fn test_relay(cfg: NostrConfig) -> Arc<Relay> {
+        Arc::new(Relay::new(
+            cfg,
+            Store::open(None, StoreLimits { max_events: 1000 }, 0).unwrap(),
+            None,
+            None,
+            None,
+        ))
+    }
 
     struct Server {
         relay: Arc<Relay>,
@@ -662,13 +721,7 @@ mod tests {
 
     impl Server {
         async fn start(cfg: NostrConfig) -> Self {
-            let relay = Arc::new(Relay::new(
-                cfg,
-                Store::open(None, StoreLimits { max_events: 1000 }, 0).unwrap(),
-                None,
-                None,
-                None,
-            ));
+            let relay = test_relay(cfg);
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
             let (shutdown, rx) = watch::channel(false);
@@ -722,6 +775,7 @@ mod tests {
                 .unwrap();
             assert_eq!(self.relay.connections.load(Ordering::Relaxed), 0);
             assert_eq!(self.relay.subscriptions.load(Ordering::Relaxed), 0);
+            assert_eq!(self.relay.index.index_len(), (0, 0, 0));
             assert!(TcpStream::connect(self.addr).await.is_err());
         }
     }
@@ -1124,18 +1178,14 @@ mod tests {
 
     #[tokio::test]
     async fn rate_limited_protocol_replies() {
-        let server = Server::start(NostrConfig::default()).await;
+        let relay = test_relay(NostrConfig::default());
         let (stream, client_stream) = tokio::io::duplex(4096);
         let mut ws = WebSocketStream::from_raw_socket(stream, Role::Server, None).await;
         let mut client = WebSocketStream::from_raw_socket(client_stream, Role::Client, None).await;
         let (_shutdown_tx, mut shutdown) = watch::channel(false);
-        let mut session = Session {
-            relay: server.relay.clone(),
-            conn: 0,
-            subscriptions: HashMap::new(),
-            events: Bucket::new(0.0, 0.0),
-            queries: Bucket::new(0.0, 0.0),
-        };
+        let mut session = Session::new(relay.clone());
+        session.events = Bucket::new(0.0, 0.0);
+        session.queries = Bucket::new(0.0, 0.0);
         session
             .text(&mut ws, r#"["EVENT",{"id":"limited"}]"#, &mut shutdown)
             .await
@@ -1158,7 +1208,8 @@ mod tests {
                 json!(["CLOSED", "limited", "rate-limited: slow down"])
             );
         }
-        server.stop().await;
+        drop(session);
+        assert_eq!(relay.index.index_len(), (0, 0, 0));
     }
 
     #[tokio::test]
@@ -1218,5 +1269,408 @@ mod tests {
                 .is_err()
         );
         server.stop().await;
+    }
+
+    fn install(session: &mut Session, id: &str, filter: Value) -> Vec<Event> {
+        let filters = Arc::from([Filter::parse(&filter).unwrap()]);
+        let key = session.index_req(id, &filters);
+        session.snapshot_req(id, key, filters, TEST_NOW)
+    }
+
+    fn submit_fresh(relay: &Relay, event: &Event) {
+        let submitted = relay.submit(event.clone(), &Origin::Client, TEST_NOW);
+        assert!(submitted.accepted && submitted.fresh, "{submitted:?}");
+    }
+
+    fn take_live(session: &Session) -> (Live, u64) {
+        let (live, skipped) = session
+            .queue
+            .recv()
+            .now_or_never()
+            .expect("queued live event");
+        assert_eq!(skipped, 0);
+        (live, skipped)
+    }
+
+    async fn duplex_client() -> (
+        WebSocketStream<tokio::io::DuplexStream>,
+        WebSocketStream<tokio::io::DuplexStream>,
+    ) {
+        let (server, client) = tokio::io::duplex(8192);
+        (
+            WebSocketStream::from_raw_socket(server, Role::Server, None).await,
+            WebSocketStream::from_raw_socket(client, Role::Client, None).await,
+        )
+    }
+
+    async fn drain_live<S: AsyncRead + AsyncWrite + Unpin>(
+        session: &mut Session,
+        ws: &mut WebSocketStream<S>,
+        shutdown: &mut watch::Receiver<bool>,
+    ) {
+        while !session.queue.is_empty() {
+            let (live, skipped) = take_live(session);
+            session
+                .send_live(ws, live, skipped, shutdown)
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn websocket_loop_routes_only_registered_subscriptions_and_cleans_up() {
+        let relay = test_relay(NostrConfig {
+            max_subscriptions: 1,
+            ..NostrConfig::default()
+        });
+        let (ws, mut client) = duplex_client().await;
+        let (_tx, shutdown) = watch::channel(false);
+        let task = tokio::spawn(websocket(relay.clone(), ws, shutdown));
+        for request in [
+            r#"["REQ","feed",{"kinds":[25049]},{"kinds":[25049]}]"#,
+            r#"["REQ","rejected",{"kinds":[25050]}]"#,
+        ] {
+            client.send(Message::Text(request.into())).await.unwrap();
+        }
+        assert_eq!(read(&mut client).await, json!(["EOSE", "feed"]));
+        assert_eq!(
+            read(&mut client).await,
+            json!(["CLOSED", "rejected", "error: too many subscriptions"])
+        );
+        assert_eq!(relay.index.index_len(), (1, 1, 0));
+
+        let ignored = test_event(&[1; 32], 1, 25050, vec![], "rejected kind");
+        let accepted = test_event(&[1; 32], 2, 25049, vec![], "registered kind");
+        submit_fresh(&relay, &ignored);
+        submit_fresh(&relay, &accepted);
+        assert_eq!(read(&mut client).await, json!(["EVENT", "feed", accepted]));
+        client.send(Message::Close(None)).await.unwrap();
+        assert!(matches!(client.next().await, Some(Ok(Message::Close(_)))));
+        timeout(Duration::from_secs(3), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(relay.index.index_len(), (0, 0, 0));
+        assert_eq!(relay.subscriptions.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn fresh_req_delivers_snapshot_history_then_postsnapshot_live() {
+        let relay = test_relay(NostrConfig::default());
+        let mut session = Session::new(relay.clone());
+        let filters = Arc::from([Filter::default()]);
+        let key = session.index_req("feed", &filters);
+        let stored = test_event(&[1; 32], 1, 1, vec![], "stored before snapshot");
+        let ephemeral = test_event(&[1; 32], 2, 25049, vec![], "ephemeral before snapshot");
+        submit_fresh(&relay, &stored);
+        submit_fresh(&relay, &ephemeral);
+        let history = session.snapshot_req("feed", key, filters, TEST_NOW);
+        let after = test_event(&[1; 32], 3, 25050, vec![], "accepted before EOSE");
+        submit_fresh(&relay, &after);
+
+        let (mut ws, mut client) = duplex_client().await;
+        let (_tx, mut shutdown) = watch::channel(false);
+        send_history(&mut ws, "feed", history, &mut shutdown)
+            .await
+            .unwrap();
+        drain_live(&mut session, &mut ws, &mut shutdown).await;
+        for expected in [
+            json!(["EVENT", "feed", stored]),
+            json!(["EOSE", "feed"]),
+            json!(["EVENT", "feed", after]),
+        ] {
+            assert_eq!(read(&mut client).await, expected);
+        }
+        assert!(client.next().now_or_never().is_none());
+    }
+
+    #[tokio::test]
+    async fn overwrite_deduplicates_only_history_that_was_sent() {
+        let older = test_event(&[1; 32], 1, 1, vec![], "older");
+        let newer = test_event(&[1; 32], 2, 1, vec![], "newer");
+        let both = test_event(&[1; 32], 3, 25050, vec![], "matches both");
+        let old_only = test_event(&[1; 32], 4, 25049, vec![], "matches old only");
+        for limit in [0, 1, 2] {
+            let relay = test_relay(NostrConfig::default());
+            let mut session = Session::new(relay.clone());
+            assert!(install(&mut session, "feed", json!({"limit": 0})).is_empty());
+            for event in [&older, &newer, &both, &old_only] {
+                submit_fresh(&relay, event);
+            }
+            let (mut ws, mut client) = duplex_client().await;
+            let (_tx, mut shutdown) = watch::channel(false);
+            session
+                .text(
+                    &mut ws,
+                    &json!(["REQ", "feed", {"kinds":[1, 25050], "limit": limit}]).to_string(),
+                    &mut shutdown,
+                )
+                .await
+                .unwrap();
+            drain_live(&mut session, &mut ws, &mut shutdown).await;
+            for event in [&newer, &older].into_iter().take(limit) {
+                assert_eq!(read(&mut client).await, json!(["EVENT", "feed", event]));
+            }
+            assert_eq!(read(&mut client).await, json!(["EOSE", "feed"]));
+            for event in [&older, &newer].into_iter().take(2 - limit).chain([&both]) {
+                assert_eq!(read(&mut client).await, json!(["EVENT", "feed", event]));
+            }
+            assert!(client.next().now_or_never().is_none());
+            assert_eq!(relay.subscriptions.load(Ordering::Relaxed), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn close_then_req_with_the_same_id_starts_a_new_origin() {
+        let relay = test_relay(NostrConfig::default());
+        let mut session = Session::new(relay.clone());
+        let (mut ws, mut client) = duplex_client().await;
+        let (_tx, mut shutdown) = watch::channel(false);
+        assert!(install(&mut session, "feed", json!({"kinds": [25049]})).is_empty());
+        let stale = test_event(&[1; 32], 1, 25049, vec![], "queued before close");
+        submit_fresh(&relay, &stale);
+        session
+            .text(&mut ws, r#"["CLOSE","feed"]"#, &mut shutdown)
+            .await
+            .unwrap();
+        assert_eq!(relay.index.index_len(), (1, 0, 0));
+        session
+            .text(
+                &mut ws,
+                r#"["REQ","feed",{"kinds":[25049]}]"#,
+                &mut shutdown,
+            )
+            .await
+            .unwrap();
+        let fresh = test_event(&[1; 32], 2, 25049, vec![], "published after reopening");
+        submit_fresh(&relay, &fresh);
+        drain_live(&mut session, &mut ws, &mut shutdown).await;
+        assert_eq!(read(&mut client).await, json!(["EOSE", "feed"]));
+        assert_eq!(read(&mut client).await, json!(["EVENT", "feed", fresh]));
+        assert!(client.next().now_or_never().is_none());
+    }
+
+    fn signaling_event(kind: u32, scope: &str, recipient: Option<&str>, content: &str) -> Event {
+        let mut tags = vec![vec!["d".into(), scope.into()]];
+        if let Some(recipient) = recipient {
+            tags.push(vec!["p".into(), recipient.into()]);
+        }
+        test_event(&[1; 32], 1, kind, tags, content)
+    }
+
+    fn install_window(session: &mut Session, own: &str, scopes: [&str; 3], sentinels: [&str; 3]) {
+        let recipients = [&[own], sentinels.as_slice()].concat();
+        assert!(install(session, "discovery", json!({"kinds":[25049], "#d": scopes})).is_empty());
+        assert!(
+            install(
+                session,
+                "signals",
+                json!({
+                    "kinds":[25050], "#d": scopes, "#p": recipients
+                })
+            )
+            .is_empty()
+        );
+    }
+
+    fn expect_delivery(session: &mut Session, event: &Event, sub: &str) {
+        let (live, _) = take_live(session);
+        assert_eq!(*live.event, *event);
+        assert_eq!(session.subscriptions.deliveries(&live), [sub]);
+    }
+
+    #[test]
+    fn mistlib_window_rotation_keeps_shared_scopes_and_routes_recipients() {
+        let relay = test_relay(NostrConfig::default());
+        let keys: Vec<_> = (2..5)
+            .map(|n| crate::nostr::event::test_pubkey(&[n; 32]))
+            .collect();
+        let sentinels = ["sentinel-prev", "sentinel-now", "sentinel-next"];
+        let mut members: Vec<_> = keys
+            .iter()
+            .map(|own| {
+                let mut session = Session::new(relay.clone());
+                install_window(&mut session, own, ["prev", "now", "next"], sentinels);
+                session
+            })
+            .collect();
+        let mut outsider = Session::new(relay.clone());
+        install_window(
+            &mut outsider,
+            "outsider",
+            ["other-a", "other-b", "other-c"],
+            ["a", "b", "c"],
+        );
+
+        let directed = signaling_event(25050, "now", Some(&keys[0]), "directed");
+        submit_fresh(&relay, &directed);
+        expect_delivery(&mut members[0], &directed, "signals");
+        assert!(members[1..].iter().all(|session| session.queue.is_empty()));
+
+        let discovery = signaling_event(25049, "now", None, "shared discovery");
+        let sentinel = signaling_event(25050, "next", Some(sentinels[2]), "shared signal");
+        let past = signaling_event(25050, "prev", Some(sentinels[0]), "old scope");
+        for event in [&discovery, &sentinel, &past] {
+            submit_fresh(&relay, event);
+        }
+        let during = signaling_event(25049, "next", None, "during rotation");
+        for (i, (session, own)) in members.iter_mut().zip(&keys).enumerate() {
+            install_window(
+                session,
+                own,
+                ["now", "next", "future"],
+                [sentinels[1], sentinels[2], "sentinel-future"],
+            );
+            if i == 0 {
+                submit_fresh(&relay, &during);
+            }
+        }
+
+        let future = signaling_event(25050, "future", Some("sentinel-future"), "new scope");
+        submit_fresh(&relay, &future);
+        for member in &mut members {
+            expect_delivery(member, &discovery, "discovery");
+            expect_delivery(member, &sentinel, "signals");
+            let (live, _) = take_live(member);
+            assert_eq!(*live.event, past);
+            assert!(member.subscriptions.deliveries(&live).is_empty());
+            expect_delivery(member, &during, "discovery");
+            expect_delivery(member, &future, "signals");
+            assert!(member.queue.is_empty());
+        }
+        assert!(outsider.queue.is_empty());
+    }
+
+    #[test]
+    fn disconnect_races_with_dispatch_and_removes_only_its_own_entries() {
+        let relay = test_relay(NostrConfig::default());
+        let mut leaving = Session::new(relay.clone());
+        let mut remaining = Session::new(relay.clone());
+        for session in [&mut leaving, &mut remaining] {
+            install(session, "scope", json!({"kinds": [25049], "#d": ["room"]}));
+            install(session, "fallback", json!({"#d": ["room"]}));
+        }
+        let left_queue = leaving.queue.clone();
+        let events: Vec<_> = (0..32)
+            .map(|i| signaling_event(25049, "room", None, &i.to_string()))
+            .collect();
+        let barrier = Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                barrier.wait();
+                for event in &events {
+                    submit_fresh(&relay, event);
+                }
+            });
+            barrier.wait();
+            drop(leaving);
+        });
+        assert_eq!(relay.index.index_len(), (1, 1, 1));
+        assert_eq!(relay.subscriptions.load(Ordering::Relaxed), 2);
+        let mut left = 0;
+        while !left_queue.is_empty() {
+            let (item, skipped) = left_queue.recv().now_or_never().unwrap();
+            assert_eq!(skipped, 0);
+            assert_eq!(*item.event, events[left]);
+            left += 1;
+        }
+        let marker = signaling_event(25049, "room", None, "after disconnect");
+        submit_fresh(&relay, &marker);
+        assert!(left_queue.is_empty());
+        for event in events.iter().chain([&marker]) {
+            let (item, _) = take_live(&remaining);
+            assert_eq!(*item.event, *event);
+            let mut deliveries = remaining.subscriptions.deliveries(&item);
+            deliveries.sort_unstable();
+            assert_eq!(deliveries, ["fallback", "scope"]);
+        }
+        drop(remaining);
+        assert_eq!(relay.index.index_len(), (0, 0, 0));
+    }
+
+    #[test]
+    fn concurrent_signed_publishers_and_req_generations_keep_order_and_coverage() {
+        let relay = test_relay(NostrConfig::default());
+        let mut broadcast = relay.subscribe();
+        let mut client = Session::new(relay.clone());
+        let mut observer = Session::new(relay.clone());
+        let filter = json!({"kinds": [1, 25049, 25050]});
+        assert!(install(&mut client, "feed", filter.clone()).is_empty());
+        assert!(install(&mut observer, "feed", filter.clone()).is_empty());
+
+        let events: Vec<_> = (0..300)
+            .map(|i| {
+                test_event(
+                    &[1; 32],
+                    i,
+                    [1, 25049, 25050][i as usize % 3],
+                    vec![],
+                    "concurrent",
+                )
+            })
+            .collect();
+        let mut delivered = HashMap::new();
+        let mut last_seq = 0;
+        let mut record = |session: &mut Session, history: Vec<Event>| {
+            let mut generation = HashSet::new();
+            let mut add = |event: &Event| {
+                assert!(
+                    generation.insert(event.id.clone()),
+                    "duplicate in REQ generation: {}",
+                    event.id
+                );
+                *delivered.entry(event.id.clone()).or_insert(0) += 1;
+            };
+            for event in &history {
+                add(event);
+            }
+            while !session.queue.is_empty() {
+                let (item, _) = take_live(session);
+                assert_eq!(item.seq, last_seq + 1);
+                last_seq = item.seq;
+                if !session.subscriptions.deliveries(&item).is_empty() {
+                    add(&item.event);
+                }
+            }
+        };
+
+        for batch in events.chunks(25) {
+            let barrier = Barrier::new(5);
+            std::thread::scope(|scope| {
+                for chunk in batch.chunks(7) {
+                    let barrier = &barrier;
+                    let relay = &relay;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        for event in chunk {
+                            submit_fresh(relay, event);
+                        }
+                    });
+                }
+                barrier.wait();
+                let history = install(&mut client, "feed", filter.clone());
+                record(&mut client, history);
+            });
+            let history = install(&mut client, "feed", filter.clone());
+            record(&mut client, history);
+        }
+        assert_eq!(last_seq, 300);
+        assert_eq!(delivered.len(), 300);
+        for event in &events {
+            if event.kind == 1 {
+                assert!(delivered[&event.id] >= 1);
+            } else {
+                assert_eq!(delivered[&event.id], 1);
+            }
+        }
+        for seq in 1..=300 {
+            let (item, _) = take_live(&observer);
+            assert_eq!(item.seq, seq);
+            assert_eq!(item.event, broadcast.try_recv().unwrap());
+            assert_eq!(observer.subscriptions.deliveries(&item), ["feed"]);
+        }
+        assert!(observer.queue.is_empty());
+        assert!(broadcast.try_recv().is_err());
     }
 }

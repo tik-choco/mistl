@@ -16,6 +16,7 @@
 //!   filter matching (pure).
 //! - [`store`]: bounded event store with replaceable / addressable /
 //!   ephemeral / deletion semantics, persisted to `<data_dir>/nostr/`.
+//! - [`subs`]: which sessions an event may concern, and their live queues.
 //! - [`server`]: TCP listener, TLS, HTTP upgrade, per-connection protocol.
 //! - [`mesh`]: the leader-sequenced cluster between mistl nodes.
 //! - [`upstream`]: WebSocket client to external relays, gateway-only.
@@ -27,18 +28,21 @@
 //! and passes the same write policy as one from a local client.
 //!
 //! IPC (`nostr.*`):
-//! - `nostr.status {}` -> `{running, url?, listen, tls, events, connections, mesh}`
+//! - `nostr.status {}` -> `{running, url?, listen, tls, events, connections, live, mesh}`
 //! - `nostr.start {scope?: "common"|"standalone"}` / `nostr.stop {}` -> status
 //!   (also persist `[nostr] enabled`; a scope is saved to `[nostr] rooms`, and
 //!   starting in the common room requires naming it)
 //! - `nostr.query {filters: [..] | filter: {..}, limit?}` -> `{events}`
 
+#[cfg(all(test, target_os = "linux"))]
+mod bench;
 pub mod event;
 pub mod filter;
 pub mod interest;
 pub mod mesh;
 pub mod server;
 pub mod store;
+mod subs;
 pub mod tls;
 pub mod upstream;
 
@@ -60,14 +64,14 @@ use event::{Event, EventError};
 use filter::Filter;
 use interest::{DeliveryInterest, DeliveryKind};
 use store::{Insert, Store, StoreLimits};
+use subs::SubIndex;
 
 /// Default `[nostr] rooms` entry: the shared, open cluster a relay joins when
 /// it is started with scope `common`. Changing it splits the cluster between versions.
 pub const COMMON_ROOM: &str = "mistl-nostr-global-v1";
 /// How often new / removed events are written to disk.
 const FLUSH_INTERVAL: Duration = Duration::from_secs(2);
-/// Live fan-out buffer to connections; a connection that falls further
-/// behind misses events (it logs and keeps its subscriptions).
+/// Live fan-out buffer for non-WebSocket consumers.
 const LIVE_BUFFER: usize = 1024;
 /// Newly accepted events queued for the mesh; dropped when full.
 const MESH_BUFFER: usize = 1024;
@@ -211,9 +215,16 @@ impl Seen {
 /// The shared relay core: store, live fan-out and policy.
 pub struct Relay {
     cfg: NostrConfig,
+    /// Held from storing an event until it is queued for every session, so all
+    /// see one order. Taken before `store`, never while holding it.
+    order: Mutex<()>,
     store: Mutex<Store>,
+    /// Events accepted so far. Updated under the store lock so a query sees the
+    /// matching value.
+    seq: AtomicU64,
     seen: Mutex<Seen>,
     live: broadcast::Sender<Arc<Event>>,
+    index: SubIndex,
     mesh_tx: Option<mpsc::Sender<Fresh>>,
     /// Fresh events not from an upstream, for publishing to the upstreams.
     upstream_tx: Option<mpsc::Sender<Arc<Event>>>,
@@ -248,9 +259,12 @@ impl Relay {
         let (live, _) = broadcast::channel(LIVE_BUFFER);
         Self {
             cfg,
+            order: Mutex::new(()),
             store: Mutex::new(store),
+            seq: AtomicU64::new(0),
             seen: Mutex::new(Seen::default()),
             live,
+            index: SubIndex::default(),
             mesh_tx,
             upstream_tx,
             dir,
@@ -380,15 +394,16 @@ impl Relay {
         self.store.lock().expect("nostr store poisoned")
     }
 
-    /// Live feed of every fresh event (stored or ephemeral), for
-    /// subscriptions opened after their initial query.
+    /// Live feed of every fresh event (stored or ephemeral) for in-process consumers.
+    #[allow(dead_code)] // Retained as a non-WebSocket API.
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<Event>> {
         self.live.subscribe()
     }
 
     /// Cheap pre-signature duplicate check (for mesh input).
     pub fn knows(&self, id: &str) -> bool {
-        self.seen.lock().expect("nostr seen poisoned").contains(id) || self.store().contains(id)
+        let seen = self.seen.lock().expect("nostr seen poisoned").contains(id);
+        seen || self.store().contains(id)
     }
 
     /// Every event, from a client or a mesh peer, goes through here: shape
@@ -434,7 +449,25 @@ impl Relay {
             return Submitted::rejected("invalid: event has expired");
         }
         let ev = Arc::new(ev);
-        let outcome = self.store().insert((*ev).clone(), now);
+        let order = self.order.lock().expect("nostr live order poisoned");
+        let (outcome, seq) = {
+            let mut store = self.store();
+            if self
+                .seen
+                .lock()
+                .expect("nostr seen poisoned")
+                .contains(&ev.id)
+            {
+                return Submitted::ok(false, "duplicate: already have this event");
+            }
+            let outcome = store.insert((*ev).clone(), now);
+            let seq = if matches!(outcome, Insert::Stored | Insert::Ephemeral) {
+                self.seq.fetch_add(1, Ordering::Relaxed) + 1
+            } else {
+                0
+            };
+            (outcome, seq)
+        };
         let result = match outcome {
             Insert::Stored | Insert::Ephemeral => {
                 self.seen
@@ -442,6 +475,7 @@ impl Relay {
                     .expect("nostr seen poisoned")
                     .insert(&ev.id);
                 let _ = self.live.send(ev.clone());
+                self.index.dispatch(&ev, seq);
                 if let Some(tx) = &self.mesh_tx {
                     // The mesh distinguishes forwarded events from terminal
                     // room deliveries. Both may cross rooms; `seen` + the
@@ -462,6 +496,7 @@ impl Relay {
             Insert::Obsolete => Submitted::ok(false, "duplicate: a newer version is stored"),
             Insert::Deleted => Submitted::rejected("blocked: this event was deleted by its author"),
         };
+        drop(order);
         if let Origin::Mesh { room, peer } | Origin::MeshDelivery { room, peer } = origin
             && !result.accepted
         {
@@ -474,6 +509,15 @@ impl Relay {
     /// (and each filter's own `limit`).
     pub fn query(&self, filters: &[Filter], cap: usize, now: u64) -> Vec<Event> {
         self.store().query(filters, cap, now)
+    }
+
+    /// `query` plus the sequence number of the last event it could have seen.
+    pub fn query_with_seq(&self, filters: &[Filter], cap: usize, now: u64) -> (Vec<Event>, u64) {
+        let store = self.store();
+        (
+            store.query(filters, cap, now),
+            self.seq.load(Ordering::Relaxed),
+        )
     }
 
     pub fn count(&self, filters: &[Filter], now: u64) -> usize {
@@ -846,6 +890,7 @@ fn status(running: Option<&Running>, state: &AppState) -> Value {
         "subscriptions": relay.subscriptions.load(Ordering::Relaxed),
         "accepted": relay.accepted.load(Ordering::Relaxed),
         "rejected": relay.rejected.load(Ordering::Relaxed),
+        "live": relay.index.stats(),
         "common": joins_common(&relay.cfg.rooms),
         "rooms": relay.cfg.rooms,
         "mesh": running.mesh.as_ref().map(|m| m.status()),

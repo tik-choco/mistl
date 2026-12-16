@@ -237,6 +237,10 @@ An empty `rooms` list keeps the relay standalone. `write_pubkeys` restricts
 writes from both clients and mesh peers to the listed hexadecimal Nostr public
 keys; an empty list allows any author.
 
+A new event is sent only to connections whose subscriptions it may match. Each
+connection has its own queue; one that reads too slowly loses its oldest queued
+events without delaying the others ([design and measurements](nostr-live-delivery.md)).
+
 Configure `upstreams` to connect to external Nostr relays. The elected cluster
 leader (gateway), or a standalone relay, connects; followers receive upstream
 events through the cluster. The gateway subscribes using the JSON filter
