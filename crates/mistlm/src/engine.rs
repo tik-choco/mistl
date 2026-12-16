@@ -3,6 +3,7 @@ use crate::{
     cache::{self, Cache, Scratch},
     clean,
     download::{Artifact, Downloader},
+    gpu::{self, Backend, Device, Offload},
     session::Record,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -34,6 +35,7 @@ const SERVER: &str = if cfg!(windows) {
 #[derive(Serialize)]
 pub(crate) struct Pin {
     pub platform: &'static str,
+    pub backend: Backend,
     pub asset: &'static str,
     pub size: u64,
     pub sha256: &'static str,
@@ -43,6 +45,7 @@ pub(crate) struct Pin {
 const PINS: &[Pin] = &[
     Pin {
         platform: "linux-x86_64",
+        backend: Backend::Cpu,
         asset: "llama-b13358-bin-ubuntu-x64.tar.gz",
         size: 24399188,
         sha256: "ac97406113e0873a4d74eca2281ec3915c3055c3de03502e292db72653173821",
@@ -50,6 +53,7 @@ const PINS: &[Pin] = &[
     },
     Pin {
         platform: "linux-aarch64",
+        backend: Backend::Cpu,
         asset: "llama-b13358-bin-ubuntu-arm64.tar.gz",
         size: 19857761,
         sha256: "0d8dc46615d34b7fbe45f9f7a328adcfc2d57d9aae74efd835b87e15520235e5",
@@ -57,6 +61,7 @@ const PINS: &[Pin] = &[
     },
     Pin {
         platform: "macos-aarch64",
+        backend: Backend::Cpu,
         asset: "llama-b13358-bin-macos-arm64.tar.gz",
         size: 17622588,
         sha256: "284cb96e84cfe0102c3d47f0f28fca7098fb5c35aa320a63e8f349e44d2a332f",
@@ -64,6 +69,7 @@ const PINS: &[Pin] = &[
     },
     Pin {
         platform: "windows-x86_64",
+        backend: Backend::Cpu,
         asset: "llama-b13358-bin-win-cpu-x64.zip",
         size: 27351433,
         sha256: "ac4bc027dd63c53e43baf0f9eedaeeedafc0e4abe71e482c0443bbc22fc500c6",
@@ -71,23 +77,50 @@ const PINS: &[Pin] = &[
     },
     Pin {
         platform: "windows-aarch64",
+        backend: Backend::Cpu,
         asset: "llama-b13358-bin-win-cpu-arm64.zip",
         size: 15281225,
         sha256: "2ae89b88ed8dc5b41885d27dcbc32ee8b208f777073fa7f6022b0dadc4403088",
         tree_sha256: "dda21415fdfe9372dcc83de104e4c36526ff083ad3f2008a58274c0a7c300f12",
     },
+    // The same server and CPU code plus libggml-vulkan.so. No CUDA engine is
+    // pinned yet: its archives have not been checked.
+    Pin {
+        platform: "linux-x86_64",
+        backend: Backend::Vulkan,
+        asset: "llama-b13358-bin-ubuntu-vulkan-x64.tar.gz",
+        size: 28896804,
+        sha256: "67ef18de98c8beb24753faa7fb3c1fc85b5023fff1d624ed745f7135c2855560",
+        tree_sha256: "1dcdd2e395421ccf0a994a38b3fb04c8687580a0e4ee79733b6fafbb26b4c751",
+    },
 ];
 
-pub(crate) fn pin() -> Result<&'static Pin> {
+pub(crate) fn pin(backend: Backend) -> Result<&'static Pin> {
     let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
-    PINS.iter().find(|pin| pin.platform == platform).with_context(|| {
-        format!("There is no pinned engine for this platform ({platform}). See mistl releases for supported platforms.")
+    let mut pins = PINS
+        .iter()
+        .filter(|pin| pin.platform == platform)
+        .peekable();
+    ensure!(
+        pins.peek().is_some(),
+        "There is no pinned engine for this platform ({platform}). See mistl releases for supported platforms."
+    );
+    pins.find(|pin| pin.backend == backend).with_context(|| {
+        format!("This mistl version has no pinned {backend} engine for {platform}.")
     })
 }
 
 impl Pin {
     pub fn dir(&self, cache: &Cache) -> PathBuf {
-        cache.engines.join(format!("{BUILD}-{}", self.platform))
+        let cpu = format!("{BUILD}-{}", self.platform);
+        cache.engines.join(match self.backend {
+            Backend::Cpu => cpu,
+            gpu => format!("{cpu}-{gpu}"),
+        })
+    }
+
+    pub fn installed(&self, cache: &Cache) -> bool {
+        cache::metadata(&self.dir(cache)).is_ok_and(|info| info.is_some())
     }
 
     pub fn verify(&self, cache: &Cache) -> Result<()> {
@@ -117,7 +150,9 @@ impl Pin {
         if let Err(error) = self.verify(cache) {
             if downloads.offline {
                 bail!(
-                    "The pinned llama.cpp engine is missing or failed verification ({error:#}). Run `mistl lm pull {alias}` online."
+                    "The pinned llama.cpp engine for {} is missing or failed verification ({error:#}). Run `mistl lm pull {alias} --device {}` online.",
+                    self.backend,
+                    self.backend
                 );
             }
             // Left by a killed install; the caller holds the cache lock.
@@ -192,7 +227,9 @@ pub(crate) fn remove_installs(cache: &Cache, keep_current: bool) -> Result<()> {
             && platform.split_once('-').is_some_and(|(os, arch)| {
                 matches!(os, "linux" | "macos" | "windows")
                     && !arch.is_empty()
-                    && arch.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && arch
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
             })
             && (!keep_current || build != BUILD)
         {
@@ -448,6 +485,7 @@ fn server_command(
     alias: &str,
     key: &str,
     options: &EngineArgs,
+    gpu: Option<&Device>,
 ) -> Command {
     let mut command = command(dir, Some(key));
     command.arg("-m").arg(model).args([
@@ -464,10 +502,6 @@ fn server_command(
         "1",
         "-c",
         &options.ctx.to_string(),
-        "--device",
-        "none",
-        "-ngl",
-        "0",
         "-a",
         alias,
         "--log-colors",
@@ -478,6 +512,12 @@ fn server_command(
         r#"{"enable_thinking":false}"#,
     ]);
     command.args(["-t", &options.threads().to_string()]);
+    match gpu {
+        None => command.args(["--device", "none", "-ngl", "0"]),
+        // As many layers as fit (the engine's default). Level 4 adds where the
+        // layers went, but no text from prompts or answers.
+        Some(device) => command.args(["--device", &device.id, "-lv", "4"]),
+    };
     command
 }
 
@@ -570,16 +610,22 @@ fn attach_job(mut child: Child) -> Result<(Child, windows_sys::Win32::Foundation
     }
 }
 
+/// With a GPU, succeeds only if the engine reports layers on it.
 pub(crate) async fn start(
     dir: &Path,
     model: &Path,
     record: &Record,
     cache: &Cache,
     options: &EngineArgs,
+    gpu: Option<&Device>,
     client: &Client,
-) -> Result<(Process, Endpoint)> {
-    let log = cache.logs.join(format!("{}.engine.log", record.id));
-    let command = server_command(dir, model, &record.model, &record.api_key, options);
+) -> Result<(Process, Endpoint, Option<Offload>)> {
+    let log = cache.logs.join(format!(
+        "{}.{}engine.log",
+        record.id,
+        if gpu.is_some() { "gpu-" } else { "" }
+    ));
+    let command = server_command(dir, model, &record.model, &record.api_key, options, gpu);
     let mut process = Process::spawn(command, log.clone(), Some(&record.api_key))?;
     let mut reader = BufReader::new(cache::open_file(&log, OpenOptions::new().read(true))?);
     let mut line = Vec::new();
@@ -611,7 +657,8 @@ pub(crate) async fn start(
             let remaining = deadline.saturating_duration_since(Instant::now());
             if ready(client, &endpoint, remaining).await {
                 process.check()?;
-                return Ok((process, endpoint));
+                let offload = gpu.map(|device| offloaded(&log, device)).transpose()?;
+                return Ok((process, endpoint, offload));
             }
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -621,6 +668,26 @@ pub(crate) async fn start(
         "llama-server did not become ready within 300 seconds. Run `mistl lm doctor` or try a smaller --ctx.\nRecent engine log\n{}",
         redacted_tail(&log, Some(&record.api_key))
     );
+}
+
+fn offloaded(log: &Path, device: &Device) -> Result<Offload> {
+    let offload = gpu::parse_offload(&head(log)?, device)
+        .context("The engine did not report whether it uses the GPU")?;
+    ensure!(
+        offload.layers > 0,
+        "No layer of the model fits on {} ({}).",
+        device.name,
+        device.describe()
+    );
+    Ok(offload)
+}
+
+fn head(log: &Path) -> Result<String> {
+    let mut bytes = Vec::new();
+    cache::open_file(log, OpenOptions::new().read(true))?
+        .take(4 << 20)
+        .read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn listening_port(line: &str) -> Option<u16> {
@@ -646,22 +713,36 @@ async fn ready(client: &Client, endpoint: &Endpoint, remaining: Duration) -> boo
 }
 
 pub(crate) async fn version(dir: &Path, cache: &Cache) -> Result<()> {
+    probe(dir, cache, &["--version"]).await.map(drop)
+}
+
+/// The GPUs the installed engine can use.
+pub(crate) async fn devices(dir: &Path, cache: &Cache) -> Result<Vec<Device>> {
+    let text = probe(dir, cache, &["-lv", "5", "--list-devices"]).await?;
+    Ok(gpu::parse_devices(&text))
+}
+
+/// Runs the engine for its output only.
+async fn probe(dir: &Path, cache: &Cache, args: &[&str]) -> Result<String> {
     let scratch = Scratch::new(&cache.logs)?;
-    let log = scratch.0.join("version.log");
+    let log = scratch.0.join("probe.log");
     let mut command = command(dir, None);
-    command.arg("--version");
+    command.args(args);
     let mut process = Process::spawn(command, log.clone(), None)?;
-    for _ in 0..40 {
+    for _ in 0..80 {
         if let Some(status) = process.child.try_wait()? {
             return if status.success() {
-                Ok(())
+                head(&log)
             } else {
                 Err(exit_error(status, &log, None))
             };
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    bail!("llama-server --version timed out. Run `mistl lm pull qwen3` to check the installation.");
+    bail!(
+        "llama-server {} timed out. Run `mistl lm doctor` to check the installation.",
+        args.join(" ")
+    );
 }
 
 pub(crate) fn tail(path: &Path) -> String {
@@ -795,7 +876,9 @@ mod tests {
             &EngineArgs {
                 ctx: 8192,
                 threads: Some(4),
+                device: gpu::Choice::Cpu,
             },
+            None,
         );
         assert_eq!(command.get_current_dir(), Some(dir.0.as_path()));
         let env: BTreeMap<_, _> = command.get_envs().collect();
@@ -845,7 +928,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the five pinned archives in MISTLM_TEST_ARCHIVES"]
+    #[ignore = "requires the pinned archives in MISTLM_TEST_ARCHIVES"]
     fn pinned_archives_match_tree_digests() {
         let base = PathBuf::from(
             std::env::var_os("MISTLM_TEST_ARCHIVES").expect("Set MISTLM_TEST_ARCHIVES"),
@@ -854,6 +937,76 @@ mod tests {
             let dir = cache::test_dir();
             pin.extract(&base.join(pin.asset), &dir.0)
                 .unwrap_or_else(|error| panic!("{}: {error:#}", pin.asset));
+        }
+    }
+
+    /// Stands in for a GPU machine: a script that prints what the pinned
+    /// llama-server prints, and a listener that answers its readiness check.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn starts_on_a_gpu_only_if_layers_are_there() {
+        use std::os::unix::fs::PermissionsExt;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let root = cache::test_dir();
+        let cache = Cache::open(&root.0).unwrap();
+        let dir = cache.engines.join("fake");
+        cache::make_dir(&dir, false).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let _ = socket.read(&mut [0; 4096]).await;
+                let body = r#"{"data":[{"id":"qwen3:0.6b"}]}"#;
+                let _ = socket.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes()).await;
+            }
+        });
+        let script = |layers: &str| {
+            let list = gpu::tests::LIST;
+            let text = format!(
+                "#!/bin/sh\ncase \"$*\" in *--list-devices*) cat <<'END'\n{list}END\nexit;; *'--device Vulkan2 -lv 4'*) ;; *) exit 3;; esac\necho 'load_tensors: offloaded {layers}/37 layers to GPU'\necho 'load_tensors: Vulkan2 model buffer size = 2000.00 MiB'\necho 'srv: listening on http://127.0.0.1:{port}'\nexec /bin/sleep 60\n"
+            );
+            let path = dir.join(SERVER);
+            fs::write(&path, text).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        let options = EngineArgs {
+            ctx: 8192,
+            threads: None,
+            device: gpu::Choice::Vulkan,
+        };
+        let client = local_client().unwrap();
+        for (layers, works) in [("37", true), ("0", false)] {
+            script(layers);
+            let device = gpu::best(devices(&dir, &cache).await.unwrap()).unwrap();
+            let record = Record {
+                id: cache::random_id(),
+                model: "qwen3:0.6b".into(),
+                kind: crate::session::Kind::Chat,
+                port: 0,
+                api_key: cache::random_id(),
+                started: 0,
+                device: Backend::Vulkan,
+                offload: None,
+                note: None,
+            };
+            let file = Path::new("test.gguf");
+            let result = start(
+                &dir,
+                file,
+                &record,
+                &cache,
+                &options,
+                Some(&device),
+                &client,
+            )
+            .await;
+            if works {
+                let offload = result.unwrap().2.unwrap();
+                assert_eq!((offload.layers, offload.vram_mib), (37, 2000));
+            } else {
+                let error = result.err().unwrap().to_string();
+                assert!(error.contains("No layer"), "{error}");
+            }
         }
     }
 }

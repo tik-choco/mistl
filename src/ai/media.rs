@@ -590,7 +590,7 @@ async fn save_content(dir: &Path, relay: RelayFn, path: String, cap: u64) -> Res
 }
 
 fn metered(service: &super::AiService, room: Option<&str>, model: &str) -> bool {
-    let config = service.state.effective_config();
+    let config = service.state.routable_config();
     let room_metered = |room: &str| {
         service
             .rooms

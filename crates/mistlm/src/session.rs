@@ -2,6 +2,7 @@ use crate::{
     Endpoint,
     cache::{self, Cache},
     catalog,
+    gpu::{Backend, Offload},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -38,9 +39,24 @@ pub(crate) struct Record {
     pub port: u16,
     pub api_key: String,
     pub started: u64,
+    // Missing in records of older versions, which only used the CPU.
+    #[serde(default)]
+    pub device: Backend,
+    #[serde(default)]
+    pub offload: Option<Offload>,
+    /// Why `auto` did not use a GPU.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 impl Record {
+    pub fn device_text(&self) -> String {
+        match &self.offload {
+            Some(offload) => format!("{}: {offload}", self.device),
+            None => self.device.to_string(),
+        }
+    }
+
     pub fn endpoint(&self) -> Endpoint {
         Endpoint {
             base_url: format!("http://127.0.0.1:{}/v1", self.port),
@@ -83,6 +99,9 @@ impl Owner {
                 port: 0,
                 api_key: cache::random_id(),
                 started: catalog::now(),
+                device: Backend::Cpu,
+                offload: None,
+                note: None,
             },
             files,
             lock: Some(lock),
@@ -100,15 +119,33 @@ impl Owner {
     pub fn stopping(&self) -> bool {
         self.files.stop.is_file()
     }
+
+    /// Does not borrow the owner, which changes while the engine starts.
+    pub fn wait_for_stop(&self) -> impl Future<Output = ()> + use<> {
+        let stop = self.files.stop.clone();
+        async move {
+            while !stop.is_file() {
+                tokio::time::sleep(POLL).await;
+            }
+        }
+    }
 }
 
 impl Drop for Owner {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.files.record);
         let _ = fs::remove_file(&self.files.stop);
-        drop(self.lock.take());
+        if let Some(lock) = self.lock.take() {
+            release(lock);
+        }
         let _ = fs::remove_file(&self.files.lock);
     }
+}
+
+/// Closing the file is not enough: a child process that is just being started
+/// holds a copy of it until its exec, and the lock with it.
+fn release(lock: File) {
+    let _ = lock.unlock();
 }
 
 struct Files {
@@ -206,7 +243,10 @@ pub(crate) fn running(cache: &Cache, id: &str) -> Result<bool> {
         return Ok(false);
     };
     match lock.try_lock() {
-        Ok(()) => Ok(false),
+        Ok(()) => {
+            release(lock);
+            Ok(false)
+        }
         Err(TryLockError::WouldBlock) => Ok(true),
         Err(error) => Err(error).context("Checking session lock"),
     }
@@ -235,7 +275,9 @@ pub(crate) fn scan(cache: &Cache) -> Result<(Vec<Record>, usize)> {
             Some(Ok(())) | None => {
                 stale += 1;
                 files.clear()?;
-                drop(lock);
+                if let Some(lock) = lock {
+                    release(lock);
+                }
                 remove_if_present(&files.lock)?;
             }
         }
@@ -393,7 +435,7 @@ mod tests {
         let id = owner.record.id.clone();
         let files = Files::new(&cache.run, &id);
         request_stop(&cache, &id).unwrap();
-        drop(owner.lock.take());
+        release(owner.lock.take().unwrap());
         let orphan = Files::new(&cache.run, &cache::random_id());
         fs::write(&orphan.record, b"stale, unreadable data").unwrap();
         let (items, stale) = scan(&cache).unwrap();

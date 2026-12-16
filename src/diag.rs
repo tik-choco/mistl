@@ -86,11 +86,15 @@ async fn storage(state: &Arc<AppState>) -> Result<Value, Failure> {
 }
 
 async fn ai(state: &Arc<AppState>, model: Option<String>) -> Result<Value, Failure> {
-    state
-        .network
-        .require_online()
-        .map_err(|error| Failure::new("offline", error))?;
-    if model.is_none() && crate::config::resolve_ref(&state.effective_config().ai, None).is_none() {
+    let ai = state.routable_config().ai;
+    let unresolved = model.is_none() && crate::config::resolve_ref(&ai, None).is_none();
+    if unresolved || ai.providers.is_empty() {
+        state
+            .network
+            .require_online()
+            .map_err(|error| Failure::new("offline", error))?;
+    }
+    if unresolved {
         return Err(Failure::new(
             "not_configured",
             anyhow::anyhow!("no usable ai.default_ref configured"),

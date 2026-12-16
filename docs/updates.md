@@ -127,6 +127,18 @@ checkout stamped `0.4.0-beta.0` updated itself from GitHub to the published
 | Copy damaged after staging | No automatic restart. After a restart by hand the old version is back and running |
 | Old version cannot be put back (directory not writable) | Old version started from `update-backup/` |
 
+With real `mistl lm` inference, on the same day and without internet access: two
+builds of this checkout, `0.9.0` updating itself to `0.9.1` from a stand-in for
+GitHub (`just test-lm-update-e2e`, Qwen3 0.6B on one CPU thread).
+
+| Case | Result |
+| --- | --- |
+| Streamed API answer running when the restart was due, then an `ai chat` | Both complete (86 s and 24 s), `waits for ai: 1 running` shown |
+| Idle afterwards, model still served, `GET /v1/models` every 2 s | Restarted 69 s after the last answer |
+| `mistl lm run` during that restart | Complete. It talks to the engine directly, so it does not hold the restart either |
+| After the restart | Same engine process, model usable from the new version, model and engine files untouched |
+| API client and `ai chat` killed during an answer | Restarted, but the killed `ai chat` counted as work for another 462 s: the daemon finishes its answer (limit 600 s) |
+
 Unit tests cover broken, truncated, oversized and swapped archives, a wrong or
 missing signature, a candidate that crashes, hangs or reports another version,
 and a full disk. The ones for the candidate check and the swap use Unix scripts,

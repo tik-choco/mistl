@@ -59,6 +59,21 @@ impl AppState {
             .merge(config)
     }
 
+    /// [`Self::effective_config`] reduced to what AI requests may use now.
+    /// While external connections are OFF that is only the model `mistl lm
+    /// serve` runs on this machine: no room and no other endpoint, not even a
+    /// loopback one, since mistl cannot tell whether that forwards elsewhere.
+    /// Everything that routes an AI request must start from this.
+    pub fn routable_config(&self) -> Config {
+        let mut config = self.effective_config();
+        if !self.network.permitted() {
+            config.ai.providers.retain(crate::lm::is_local_engine);
+            config.ai.tts = None;
+            config.ai.stt = None;
+        }
+        config
+    }
+
     /// Snapshot of the current config (cheap; Config is small and cloned).
     pub fn config(&self) -> Config {
         self.config.read().expect("config lock poisoned").clone()
@@ -872,8 +887,11 @@ async fn dispatch_routed(
     // simply report that nothing was sent.
     if !state.network.permitted()
         && (!crate::network::offline_command_allowed(cmd)
-            // The offline self-test is for this machine, not remote sessions.
-            || (caller == (Caller::Http { remote: true }) && cmd == "stream.selftest.start"))
+            // The offline self-test and the local model are for this machine,
+            // not remote sessions.
+            || (caller == (Caller::Http { remote: true })
+                && (cmd == "stream.selftest.start"
+                    || crate::network::offline_ai_command(cmd))))
         && !cmd.starts_with("authz.")
         // Stored locally; the parts that need peers or a model check again.
         && !cmd.starts_with("board.")

@@ -253,6 +253,8 @@ async fn complete(
     think: bool,
     verbose: bool,
 ) -> Result<String> {
+    let sent = std::time::Instant::now();
+    let mut first = None;
     let mut response = client
         .post(format!("{}/chat/completions", endpoint.base_url))
         .bearer_auth(&endpoint.api_key)
@@ -287,6 +289,12 @@ async fn complete(
             return Err(server_error(error, "chat stream error"));
         }
         let delta = &value["choices"][0]["delta"];
+        if ["content", "reasoning_content"]
+            .iter()
+            .any(|key| delta[key].as_str().is_some_and(|text| !text.is_empty()))
+        {
+            first.get_or_insert_with(|| sent.elapsed());
+        }
         if think
             && let Some(text) = delta["reasoning_content"]
                 .as_str()
@@ -340,6 +348,9 @@ async fn complete(
         let mut stdout = io::stdout().lock();
         writeln!(stdout)?;
         stdout.flush()?;
+    }
+    if verbose && let Some(first) = first {
+        eprintln!("First token  {} ms after the request", first.as_millis());
     }
     if let Some(timings) = timings {
         for (label, count, ms, rate) in [

@@ -49,11 +49,16 @@ The Windows tray and dashboard expose the same control. It applies to the
 selected instance, including P2P, external AI requests, synchronization, webhooks,
 updates, external listeners, and automatic jobs. Local dashboard/IPC and local
 storage remain available. This is not a system-wide firewall and does not control
-other applications or proxies. AI/stream/tunnel services are paused while OFF;
-this initial implementation also pauses local AI and local stream services. The
-one exception is `mistl stream selftest`, which joins no room and runs while OFF
-when `stream.rtsp_url` listens on loopback (the default); no other stream
-starts until ON. `mistl stream status` and `mistl stream stop` work while OFF.
+other applications or proxies. AI/stream/tunnel services are paused while OFF,
+including local ones, with two exceptions:
+
+- A model started with [`mistl lm serve`](lm.md#using-it-from-mistl) can be used
+  through `mistl ai chat` and the local API on `127.0.0.1`. No other provider is
+  used, and nothing is provided to peers.
+- `mistl stream selftest` joins no room and runs when `stream.rtsp_url` listens
+  on loopback (the default). No other stream starts until ON.
+
+`mistl stream status` and `mistl stream stop` work while OFF.
 
 The choice is saved immediately to `network-state.json`. Applying a change
 briefly restarts **only that instance** to terminate native network threads and

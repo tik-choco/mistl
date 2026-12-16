@@ -93,8 +93,28 @@ fn build_client() -> Result<reqwest::Client> {
         // ceiling so a trickling upstream cannot hold a request forever.
         .read_timeout(READ_TIMEOUT)
         .timeout(TOTAL_TIMEOUT)
+        // An endpoint on this machine must not send a request elsewhere.
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let from = attempt.previous().first();
+            if from.is_some_and(is_loopback) && !is_loopback(attempt.url()) {
+                attempt.error("a local endpoint redirected to another machine")
+            } else if attempt.previous().len() >= 10 {
+                attempt.error("too many redirects")
+            } else {
+                attempt.follow()
+            }
+        }))
         .build()
         .context("ai: building upstream HTTP client")
+}
+
+fn is_loopback(url: &reqwest::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        None => false,
+    }
 }
 
 fn strip_trailing_slash(base_url: &str) -> &str {

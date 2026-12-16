@@ -26,16 +26,51 @@ with the default 8192-token context. Thinking is off unless `--think` is given.
 
 | Command | |
 | --- | --- |
-| `run MODEL [PROMPT]` | Chat, or answer one prompt (argument, stdin or both). `--system`, `--think`, `--ctx`, `--threads`, `--verbose` |
+| `run MODEL [PROMPT]` | Chat, or answer one prompt (argument, stdin or both). `--system`, `--think`, `--ctx`, `--threads`, `--device`, `--verbose` |
 | `serve MODEL` | Keep a model loaded in the background and list it in mistl's AI settings |
 | `ps`, `stop [MODEL]` | Running sessions |
 | `search [TEXT]`, `show MODEL` | The models this version knows, with source, revision, hash and license |
 | `pull MODEL`, `ls`, `rm MODEL`, `rm --engine` | The cache |
 | `update` | Bring the cache in line with this mistl version. New pins arrive with a mistl update |
-| `doctor` | Check platform, disk, engine, models (full hash), libraries, network. Exits non-zero on a failure |
+| `doctor` | Check platform, disk, GPUs, engine, models (full hash), libraries, network. Exits non-zero on a failure |
 
 `--offline` never uses the network. Once a model is there, `run` does not need
 it either. `--json` gives machine-readable output.
+
+## GPU
+
+`run`, `serve` and `pull` take `--device`:
+
+| Value | |
+| --- | --- |
+| `auto` (default) | A GPU if one works, otherwise the CPU. If there is a GPU it cannot use, it says why |
+| `vulkan`, `cuda` | Only that. If it does not work, the command fails with the reason and runs nothing on the CPU |
+| `cpu` | Only the CPU |
+
+```console
+$ mistl lm run qwen3:4b --verbose          # names the device, layers and VRAM in use
+$ mistl lm run qwen3:4b --device vulkan
+$ mistl lm doctor                          # GPUs, VRAM, and why one is not used
+```
+
+- The Vulkan engine (28 MiB) is downloaded only when it is going to be used, with
+  the same checks as the CPU engine. Models are shared by all devices.
+- mistl first looks at what the system reports, so nothing is downloaded for a
+  GPU that cannot work. Then the engine lists the GPUs it can use. mistl takes the
+  one with memory of its own and the most of it free, and puts as many layers
+  there as fit. If the engine does not report at least one layer on the GPU, that
+  counts as a failure.
+- `doctor` tells dedicated VRAM, memory shared with the system RAM and an unknown
+  size apart. On Windows and macOS it can only name NVIDIA GPUs.
+- A failure in the middle of an answer ends the session; `auto` does not switch
+  then.
+
+| Backend | State |
+| --- | --- |
+| Vulkan, Linux x86_64 | Pinned. **Never run on a GPU yet**: tested with a stand-in for the engine only |
+| Vulkan on Linux arm64 and Windows | No pin yet |
+| CUDA | No pin yet, so `--device cuda` always fails. An NVIDIA GPU is tried through Vulkan on Linux x86_64 |
+| Metal | Not used |
 
 ## What is downloaded, and what may run
 
@@ -49,7 +84,7 @@ it either. `--json` gives machine-readable output.
 - A model is hashed after download. Later runs compare size and modification
   time, and hash it again if they differ. `doctor` always hashes.
 - Interrupted downloads resume. A finished file with a wrong hash is deleted.
-- Only `llama-server` and its libraries are unpacked. It runs on the CPU with an
+- Only `llama-server` and its libraries are unpacked. It runs with an
   empty environment, listens on a random `127.0.0.1` port and requires a random
   key for each session. Its own web page and network access are turned off.
 
@@ -70,9 +105,15 @@ removes it.
   It is shared only if you choose it yourself, either in a room's shared models
   or as the default model while a room without a shared list is provided.
   mistl never distributes model files.
-- These features need `mistl network on`: while external connections are OFF,
-  mistl's AI API is closed even for models on this machine. `mistl lm run` works
-  either way.
+- This also works while external connections are OFF (`mistl network off`). Then
+  it is the **only** model mistl uses: every other provider, rooms and providing
+  stay off, even an endpoint on `127.0.0.1` such as Ollama, because mistl cannot
+  tell whether that one passes requests on to the internet. The API listens on
+  `127.0.0.1` whatever `ai.api_listen` says. Tokens and origin checks apply as
+  usual. Name the model (`--model qwen3:0.6b`) unless it is your default.
+- An answer through mistl's API is cut off after `ai.request_timeout_secs`
+  (120 s by default). Raise it for long answers on a slow machine.
+- The model keeps running while the daemon restarts, for example for an update.
 - After a crash or power loss the entry can stay behind without a model. Run
   `mistl lm stop` or `serve` again to clear it.
 
@@ -83,7 +124,7 @@ removes it.
 | Linux x86_64 | yes | Yes: Ubuntu, Ryzen 9 7950X, 2026-12-16 |
 | Linux arm64, macOS arm64, Windows x86_64 / arm64 | yes, archive hashes checked | **No** |
 | macOS x86_64 | no (no official build in this release) | — |
-| GPU | not used, on any platform | — |
+| GPU | see [GPU](#gpu) | **No** |
 
 Linux needs glibc 2.34 or newer, OpenSSL 3, libstdc++ and libgomp. `doctor` names
 the package if one is missing (`sudo apt install libgomp1`). Windows needs the
@@ -99,11 +140,13 @@ Speed on that Linux machine while it was busy with other work (load average
 ## Checking it
 
 ```console
-$ just test-lm-e2e              # empty home, real downloads, failures; Linux
+$ just test-lm-e2e              # empty home, real downloads, OFF, failures; Linux
+$ just test-lm-e2e --gpu        # qwen3:4b on the CPU and on your GPU, with speeds
+$ just test-lm-update-e2e ...   # mistl updates itself during real answers; Linux
 $ cargo test -p mistlm
 ```
 
 To move a pin: take size and hash of the new files from a trusted download,
-update the tables, put the five archives in a directory and run
+update the tables, put the archives in a directory and run
 `MISTLM_TEST_ARCHIVES=DIR cargo test -p mistlm -- --ignored`. It fails until the
 tree hashes match the unpacked files.

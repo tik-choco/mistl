@@ -1,13 +1,16 @@
 // Live `mistl lm` check in an empty home: nothing but the mistl binary is
 // provided, so it must fetch, verify and run the engine and the model itself.
 // Linux. Needs network access unless --cache points at a filled cache.
-//   node scripts/test-lm-e2e.mjs [--bin PATH] [--cache DIR] [--log FILE]
+//   node scripts/test-lm-e2e.mjs [--bin PATH] [--cache DIR] [--log FILE] [--gpu]
+// --gpu only compares the devices with qwen3:4b (2.4 GB) and prints layers,
+// VRAM, time to the first token and tokens/s; everything else uses the CPU.
 // --cache keeps DIR (it is created and filled when empty); without it a
 // temporary cache is used and removed. The mistl daemon runs in an isolated
 // state directory, and external connections stay OFF.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -27,6 +30,8 @@ const log = msg => { console.log(msg); if (logFile) appendFileSync(logFile, `${m
 if (logFile) writeFileSync(logFile, '');
 
 function mistl(args, { extra = {}, input = '', timeout = 1800000 } = {}) {
+  // The same engine on every machine, whatever GPU it has.
+  if (args.some(a => ['run', 'serve', 'pull'].includes(a)) && args.includes('lm') && !args.includes('--device')) args = [...args, '--device', 'cpu'];
   const t = Date.now();
   const r = spawnSync(bin, [...global, ...args], { env: { ...env, ...extra }, encoding: 'utf8', input, timeout });
   log(`$ mistl ${args.join(' ').slice(0, 160)}   [exit ${r.status}, ${((Date.now() - t) / 1000).toFixed(1)}s]`);
@@ -70,11 +75,37 @@ async function killedDownload() {
   assert.equal(partial(), size, 'a network error keeps the partial download');
 }
 
+// What the GPU does here depends on the machine; what must hold is that a
+// named device is never replaced, and that `auto` always answers.
+function devices(model, prompt) {
+  step(`devices with ${model}`);
+  ok(['lm', 'doctor']);
+  const run = device => mistl(['lm', 'run', model, prompt, '--device', device, '--verbose']);
+  const cpu = run('cpu');
+  assert.equal(cpu.status, 0, cpu.stderr);
+  assert.match(cpu.stderr, /Engine ready in .* on cpu\./);
+  const onGpu = r => r.status === 0 && Number(r.stderr.match(/Engine ready in .* on (?:cuda|vulkan): .* (\d+)\/\d+ layers/)?.[1]) > 0;
+  const gpus = ['cuda', 'vulkan'].filter(device => {
+    const r = run(device);
+    if (r.status === 0) assert(onGpu(r), r.stderr);
+    else assert.match(r.stderr, /cannot be used: .+\nNothing was run on the CPU instead/);
+    return r.status === 0;
+  });
+  const auto = run('auto');
+  assert.equal(auto.status, 0, auto.stderr);
+  assert.equal(onGpu(auto), gpus.length > 0, auto.stderr);
+  log(gpus.length ? `GPU used: ${gpus.join(', ')}` : 'NO GPU WAS USED on this machine; the reasons are above');
+}
+
 try {
   log(`mistl ${spawnSync(bin, ['--version'], { encoding: 'utf8' }).stdout.trim()}, ${process.platform}-${process.arch}`);
+  if (process.argv.includes('--gpu')) {
+    devices('qwen3:4b', 'Explain in about 150 words why the sky is blue.');
+    log('\nPASS');
+  } else {
   if (!existsSync(path.join(cache, 'models', 'qwen3-0.6b', 'verified.json'))) {
     step('nothing installed');
-    fails(['lm', '--offline', 'run', 'qwen3', 'hi'], /Run `mistl lm pull qwen3:0\.6b` online/);
+    fails(['lm', '--offline', 'run', 'qwen3', 'hi'], /Run `mistl lm pull qwen3:0\.6b --device cpu` online/);
     ok(['lm', 'doctor']);
     await killedDownload();
   }
@@ -143,6 +174,61 @@ try {
   const status = JSON.parse(spawnSync(bin, [...global, 'ai', 'status'], { env, encoding: 'utf8' }).stdout);
   assert.equal(status.providing, false);
   assert.match(ok([...ask, '--verbose']).stderr, /Using the running serve session/);
+
+  step("connections OFF: mistl's AI commands and local API reach this model and nothing else");
+  assert.equal(JSON.parse(ok(['network', 'status']).stdout).state, 'off');
+  // A remote-style endpoint and a room, both selected; contact is counted.
+  let contacts = 0;
+  const remote = createServer((_, res) => { contacts++; res.end('{"data":[{"id":"remote-model"}]}'); });
+  await new Promise(r => remote.listen(0, '127.0.0.1', r));
+  const apiPort = await new Promise(r => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
+  const providers = [
+    { id: 'remote', label: 'remote', base_url: `http://127.0.0.1:${remote.address().port}/v1`, api_key: '', enabled: true, models: ['remote-model'] },
+    { id: 'room', label: 'room', base_url: 'mist-network://lm-e2e-dummy', api_key: '', enabled: true, models: ['peer-model'], provide: true,
+      shared: [{ provider_id: 'remote', model: 'remote-model' }, { provider_id: 'ext:mistlm:local', model: 'qwen3:0.6b' }] },
+  ];
+  ok(['config', 'set', 'ai.providers', JSON.stringify(providers)]);
+  ok(['config', 'set', 'ai.api_listen', `0.0.0.0:${apiPort}`]);
+  const sum = 'What is 17 + 26? Answer with the number only.';
+  assert.deepEqual(JSON.parse(ok(['ai', 'models']).stdout).models, ['qwen3:0.6b']);
+  assert.match(ok(['ai', 'chat', sum, '--model', 'qwen3:0.6b']).stdout, /43/);
+  ok(['diag', 'ai', '--model', 'qwen3:0.6b']);
+  for (const model of ['remote-model', 'peer-model']) fails(['ai', 'chat', 'hi', '--model', model], /connections are OFF/);
+  fails(['ai', 'chat', 'hi'], /connections are OFF/);
+  fails(['ai', 'provide', 'start'], /connections are OFF/);
+  const { listen } = JSON.parse(ok(['ai', 'serve', 'start']).stdout);
+  assert.equal(listen, `127.0.0.1:${apiPort}`, 'only loopback while OFF, whatever ai.api_listen says');
+  const api = `http://127.0.0.1:${apiPort}/v1`;
+  const post = (route, body, headers = {}) => fetch(`${api}${route}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const messages = [{ role: 'user', content: sum }];
+  assert.deepEqual((await (await fetch(`${api}/models`)).json()).data.map(m => m.id), ['qwen3:0.6b']);
+  assert.match(await (await post('/chat/completions', { model: 'qwen3:0.6b', messages })).text(), /43/);
+  const sse = await (await post('/chat/completions', { model: 'qwen3:0.6b', messages, stream: true })).text();
+  assert.match(sse, /\[DONE\]/);
+  for (const model of ['remote-model', 'peer-model']) {
+    const r = await post('/chat/completions', { model, messages });
+    assert.equal(r.status, 404);
+    assert.match(await r.text(), /connections are OFF/);
+  }
+  assert.equal((await post('/rooms/lm-e2e-dummy/chat/completions', { model: 'peer-model', messages })).status, 404);
+  for (const [route, body] of [['/images/generations', { model: 'remote-model', prompt: 'x' }], ['/embeddings', { model: 'remote-model', input: 'x' }], ['/audio/speech', { model: 'remote-model', input: 'x', voice: 'x' }]]) {
+    assert((await post(route, body)).status >= 400, route);
+  }
+  // The existing guards of the API stay in force.
+  assert.equal((await post('/chat/completions', { model: 'qwen3:0.6b', messages }, { authorization: 'Bearer mst_dummy-invalid' })).status, 401);
+  assert.equal((await post('/chat/completions', { model: 'qwen3:0.6b', messages }, { origin: 'https://example.com' })).status, 403);
+  const off = JSON.parse(ok(['ai', 'status']).stdout);
+  assert.deepEqual([off.external.state, off.providing, off.rooms.some(r => r.joined)], ['off', false, false]);
+  assert.equal(contacts, 0, 'the other endpoint was never contacted');
+  ok(['daemon', 'restart']);
+  for (let i = 0; ; i++) {
+    try { assert.match(await (await post('/chat/completions', { model: 'qwen3:0.6b', messages })).text(), /43/); break; }
+    catch (error) { if (i > 40) throw error; await sleep(250); }
+  }
+  log('after a daemon restart the local API and the model are back by themselves');
+  assert.equal(contacts, 0);
+  ok(['ai', 'serve', 'stop']);
+  remote.close();
   fails(['lm', 'rm', 'qwen3'], /is using/);
   fails(['lm', 'rm', '--engine'], /is using/);
   ok(['lm', 'stop']);
@@ -169,12 +255,15 @@ try {
   assert.equal(await new Promise(r => child.once('exit', r)), 1);
   assert(!engineRunning());
 
+  devices('qwen3', 'What is 17 + 26? Answer with the number only.');
+
   if (!opt('--cache')) {
     step('rm');
     ok(['lm', 'rm', 'qwen3', '--engine']);
     ok(['lm', 'ls']);
   }
   log('\nPASS');
+  }
 } finally {
   spawnSync(bin, [...global, 'lm', 'stop'], { env });
   spawnSync(bin, [...global, 'daemon', 'stop'], { env });

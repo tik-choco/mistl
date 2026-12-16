@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::api_server::RelayRequest;
 use super::endpoints;
 use super::oai_tunnel::{self, TunnelResponse};
-use super::{AiRoom, AiService, DISCOVERY_TIMEOUT, ProtocolMessage, protocol, resolve_api_ref};
+use super::{AiRoom, AiService, DISCOVERY_TIMEOUT, ProtocolMessage, protocol};
 use crate::config::AiProviderConfig;
 
 const JOB_LIMIT: usize = 1024;
@@ -300,8 +300,8 @@ async fn list_replies(
 
 impl AiService {
     fn generation_route(&self, model: Option<&str>) -> Result<(Route, String)> {
-        let config = self.state.effective_config();
-        let reference = resolve_api_ref(&config.ai, model, &self.live_models())?;
+        let config = self.state.routable_config();
+        let reference = self.resolve(&config.ai, model)?;
         let resolved = crate::config::resolve_ref(&config.ai, Some(&reference))
             .context("ai: model reference unavailable")?;
         let route = match resolved.base_url.strip_prefix("mist-network://") {
@@ -333,7 +333,7 @@ impl AiService {
                 (routes.relay)(request).await
             }
             Route::Http { provider_id } => {
-                let config = self.state.effective_config();
+                let config = self.state.routable_config();
                 let provider = config
                     .ai
                     .providers
@@ -409,10 +409,10 @@ impl AiService {
             return Ok(path_not_found(&path));
         }
         if matches!(path.as_str(), "/health" | "/api/ps") {
-            return lifecycle(&self.state.effective_config().ai.providers, &request).await;
+            return lifecycle(&self.state.routable_config().ai.providers, &request).await;
         }
         if path == "/audio/voices" {
-            let config = self.state.effective_config();
+            let config = self.state.routable_config();
             let Some(resolved) = crate::config::resolve_voice(&config.ai, config.ai.tts.as_ref())
             else {
                 return Ok(error(404, "No TTS provider configured", "not_found", None));

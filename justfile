@@ -106,9 +106,16 @@ test-update-e2e *args:
 
 # Live `mistl lm` flow in an empty home: first download, chat, offline reuse,
 # damaged files, background serving, kill -9. Needs network access (700 MB) the
-# first time: [--bin PATH] [--cache DIR to reuse] [--log FILE]
+# first time: [--bin PATH] [--cache DIR to reuse] [--log FILE]. --gpu instead
+# measures qwen3:4b on the CPU and on the GPU
 test-lm-e2e *args:
     node scripts/test-lm-e2e.mjs {{args}}
+
+# Self-update during real `mistl lm` inference, without internet access: needs
+# bwrap, openssl, cc, two stable-channel builds and a filled cache, see the header of the
+# script. <old-binary> <new-binary> --cache DIR
+test-lm-update-e2e *args:
+    node scripts/test-lm-update-e2e.mjs {{args}}
 
 # Needs the mistsign CLI (--mistsign PATH, $MISTL_MISTSIGN or PATH).
 # Offline mistl <-> mistsign file signatures: link, sign, verify, revoke

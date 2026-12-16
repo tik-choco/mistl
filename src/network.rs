@@ -169,10 +169,20 @@ fn read_saved(path: &Path) -> Result<bool> {
     Ok(saved.enabled)
 }
 
-pub fn offline_command_allowed(cmd: &str) -> bool {
+/// AI commands that work while OFF, limited to the model on this machine by
+/// `AppState::routable_config`.
+pub fn offline_ai_command(cmd: &str) -> bool {
     matches!(
         cmd,
-        "daemon.status"
+        "ai.chat" | "ai.models" | "ai.upstream_models" | "ai.serve.start" | "ai.serve.stop"
+    )
+}
+
+pub fn offline_command_allowed(cmd: &str) -> bool {
+    offline_ai_command(cmd)
+        || matches!(
+            cmd,
+            "daemon.status"
             | "daemon.stop"
             | "daemon.restart"
             | "network.status"
@@ -204,7 +214,7 @@ pub fn offline_command_allowed(cmd: &str) -> bool {
             | "ai.external.apply"
             | "ai.external.remove"
             | "ai.external.get"
-            // Storage is local; the AI check itself reports that it needs ON.
+            // Storage is local; the AI check itself reports when it needs ON.
             | "diag.storage"
             | "diag.ai"
             | "stream.status"
@@ -252,7 +262,7 @@ pub fn offline_command_allowed(cmd: &str) -> bool {
             | "web.trust"
             | "web.untrust"
             | "web.publish"
-    )
+        )
 }
 
 #[cfg(test)]
@@ -331,7 +341,10 @@ mod tests {
     fn offline_blocks_side_effects() {
         for cmd in [
             "key.pair.start",
-            "ai.chat",
+            "ai.provide.start",
+            "ai.media.generate",
+            "ai.tts",
+            "ai.stt",
             "sched.run",
             "update.check",
             "update.apply",
@@ -350,6 +363,8 @@ mod tests {
             assert!(!offline_command_allowed(cmd));
         }
         for cmd in [
+            "ai.chat",
+            "ai.serve.start",
             "stream.selftest.start",
             "stream.stop",
             "diag.storage",

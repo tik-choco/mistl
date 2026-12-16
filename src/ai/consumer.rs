@@ -440,7 +440,11 @@ impl Consumer {
             return Ok(());
         }
         if available().any(|p| p.models_known) {
-            return Err(super::ModelNotFound(model.to_string()).into());
+            return Err(super::ModelNotFound {
+                model: model.to_string(),
+                offline: false,
+            }
+            .into());
         }
         Ok(())
     }
@@ -559,7 +563,11 @@ impl Consumer {
                     if let Some(model) = model
                         && (modern_known || legacy_known)
                     {
-                        return Err(super::ModelNotFound(model.to_string()).into());
+                        return Err(super::ModelNotFound {
+                            model: model.to_string(),
+                            offline: false,
+                        }
+                        .into());
                     }
                 }
                 notified.await;
@@ -646,7 +654,11 @@ impl Consumer {
                         .filter(|p| modern(p) || legacy(p))
                         .any(|p| p.models_known)
                     {
-                        return Err(super::ModelNotFound(model.to_string()).into());
+                        return Err(super::ModelNotFound {
+                            model: model.to_string(),
+                            offline: false,
+                        }
+                        .into());
                     }
                     // Unknown model lists retain the legacy discovery rule,
                     // but cannot take priority over an explicit model match.

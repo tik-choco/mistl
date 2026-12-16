@@ -29,11 +29,14 @@ pub(super) fn spawn(state: Arc<AppState>) {
     // Static web sites: served from local pinned blocks offline too; joins
     // `mistl-web-v1` only when the network is permitted.
     crate::web_host::spawn_background(state.clone());
+    // Model lists and the local OpenAI-compatible API (restored when it was
+    // left running). Offline both are limited to this machine's own model.
+    crate::ai::spawn_http_refresh(state.clone(), None);
+    crate::ai::spawn_serve_autoresume(state.clone());
     if !state.network.permitted() {
         return;
     }
     crate::mcp::secure::spawn_background(state.clone());
-    crate::ai::spawn_http_refresh(state.clone(), None);
     // Background self-update: periodically check GitHub Releases and, if
     // enabled, stage a newer binary (applied on the next daemon start).
     crate::update::spawn_auto_update(state.clone());
@@ -67,10 +70,6 @@ pub(super) fn spawn(state: Arc<AppState>) {
 
     // Join referenced rooms and provide according to enabled Room flags.
     crate::ai::spawn_room_connections(state.clone());
-
-    // Restore the local OpenAI-compatible API listener when it was left
-    // running. Its bind address still comes from the current config.
-    crate::ai::spawn_serve_autoresume(state.clone());
 
     // WebRTC P2P tunnel (ported from the standalone `p2p` tool): joins
     // `[tunnel] room_id` and restores persisted forwards only if `[tunnel]

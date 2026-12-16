@@ -2,7 +2,9 @@ use crate::{
     cache::{self, Cache, Scratch},
     catalog::MODELS,
     download::Downloader,
-    engine, output, output_json, session,
+    engine,
+    gpu::{self, Backend},
+    output, output_json, session,
 };
 use anyhow::{Result, bail};
 use serde::Serialize;
@@ -64,7 +66,7 @@ pub(crate) async fn run(path: &Path, downloads: &Downloader, machine: bool) -> R
         checks: Vec::new(),
         machine,
     };
-    match engine::pin() {
+    match engine::pin(Backend::Cpu) {
         Ok(pin) => report.add("ok", "Platform", format!("{} has a pin for llama.cpp {}.", pin.platform, engine::BUILD)),
         Err(error) => report.error("fail", "Platform", "There is no pinned engine for this platform. See mistl releases for supported platforms.", &error),
     }
@@ -167,7 +169,9 @@ async fn check_cache(cache: &Cache, report: &mut Report) {
         return;
     }
 
-    if let Ok(pin) = engine::pin() {
+    check_gpus(cache, report).await;
+
+    if let Ok(pin) = engine::pin(Backend::Cpu) {
         let dir = pin.dir(cache);
         match cache::metadata(&dir) {
             Ok(None) => report.add(
@@ -262,6 +266,95 @@ async fn check_cache(cache: &Cache, report: &mut Report) {
             &error,
         ),
     }
+}
+
+/// A machine without a usable GPU is fine, so nothing here is a failure.
+async fn check_gpus(cache: &Cache, report: &mut Report) {
+    let adapters = gpu::adapters();
+    if adapters.is_empty() {
+        report.add(
+            "ok",
+            "GPU",
+            if cfg!(target_os = "linux") {
+                "None found."
+            } else {
+                "No NVIDIA GPU found. mistl does not look for others on this system."
+            },
+        );
+    }
+    for adapter in &adapters {
+        match &adapter.blocked {
+            None => report.add(
+                "ok",
+                "GPU",
+                format!("{}: {}.", adapter.name, adapter.describe()),
+            ),
+            Some(reason) => report.add(
+                "warn",
+                "GPU",
+                format!(
+                    "{}: {}. Not usable: {reason}.",
+                    adapter.name,
+                    adapter.describe()
+                ),
+            ),
+        }
+    }
+    let mut auto = None;
+    for backend in [Backend::Cuda, Backend::Vulkan] {
+        let label = format!("Backend {backend}");
+        let pin = match gpu::blocked(backend, &adapters).and_then(|()| engine::pin(backend)) {
+            Ok(pin) => pin,
+            Err(error) => {
+                let status = if adapters.is_empty() { "ok" } else { "warn" };
+                report.add(status, label, format!("Not used. {error:#}"));
+                continue;
+            }
+        };
+        if !pin.installed(cache) {
+            report.add(
+                "ok",
+                label,
+                format!(
+                    "Not downloaded yet ({}). The first run fetches it and then checks the GPU.",
+                    cache::mib(pin.size)
+                ),
+            );
+            auto.get_or_insert(format!("{backend}, if its engine finds the GPU; else cpu."));
+            continue;
+        }
+        let devices = match pin.verify(cache) {
+            Ok(()) => engine::devices(&pin.dir(cache), cache).await,
+            Err(error) => Err(error),
+        };
+        match devices {
+            Ok(devices) if devices.is_empty() => {
+                report.add(
+                    "warn",
+                    label,
+                    "Not used. Its engine found no GPU it can use.",
+                );
+            }
+            Ok(devices) => {
+                for device in &devices {
+                    report.add(
+                        "ok",
+                        &label,
+                        format!("{} = {}: {}.", device.id, device.name, device.describe()),
+                    );
+                }
+                if let Some(device) = gpu::best(devices) {
+                    auto.get_or_insert(format!("{backend} on {} ({}).", device.name, device.id));
+                }
+            }
+            Err(error) => report.error("warn", label, "Not used. Its engine failed.", &error),
+        }
+    }
+    report.add(
+        "ok",
+        "--device auto",
+        auto.unwrap_or_else(|| "cpu, for the reasons above.".into()),
+    );
 }
 
 fn total_ram() -> Option<u64> {

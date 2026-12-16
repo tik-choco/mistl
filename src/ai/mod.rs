@@ -92,18 +92,28 @@ impl std::fmt::Display for ToolsUnsupported {
 
 impl std::error::Error for ToolsUnsupported {}
 
+const OFFLINE_HINT: &str = "External connections are OFF, so only a model started with `mistl lm serve` can be used; name it explicitly, or use `mistl network on`.";
+
 /// A local API model name cannot be resolved from enabled providers.
 /// This is distinct from a remote provider refusing an unshared model.
 #[derive(Debug)]
-pub struct ModelNotFound(pub String);
+pub struct ModelNotFound {
+    pub model: String,
+    /// External connections are OFF, which may be the reason.
+    pub offline: bool,
+}
 
 impl std::fmt::Display for ModelNotFound {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
             "The model `{}` does not exist or is not available from enabled providers.",
-            self.0
-        )
+            self.model
+        )?;
+        if self.offline {
+            write!(f, " {OFFLINE_HINT}")?;
+        }
+        Ok(())
     }
 }
 
@@ -434,12 +444,12 @@ impl AiService {
     }
 
     async fn api_room(self: Arc<Self>, room: String) -> Result<Option<api_server::RoomRoutes>> {
-        if !enabled_api_room(&self.state.effective_config().ai, &room) {
+        if !enabled_api_room(&self.state.routable_config().ai, &room) {
             return Ok(None);
         }
         let session = self.room(&room).await?;
         let timeout =
-            Duration::from_secs(self.state.effective_config().ai.request_timeout_secs.max(1));
+            Duration::from_secs(self.state.routable_config().ai.request_timeout_secs.max(1));
         let models: ModelsFn = {
             let session = session.clone();
             Arc::new(move || {
@@ -459,7 +469,7 @@ impl AiService {
             let room = room.clone();
             Arc::new(move |messages, mut tools, model, delta_tx| {
                 let session = session.clone();
-                let ai = state.effective_config().ai;
+                let ai = state.routable_config().ai;
                 tools.reasoning_effort =
                     room_api_effort(&ai, &room, model.as_deref(), tools.reasoning_effort);
                 Box::pin(async move {
@@ -486,7 +496,7 @@ impl AiService {
                 let session = session.clone();
                 params.speed = params
                     .speed
-                    .or_else(|| state.effective_config().ai.tts.and_then(|v| v.speed));
+                    .or_else(|| state.routable_config().ai.tts.and_then(|v| v.speed));
                 Box::pin(async move {
                     session
                         .consumer
@@ -572,7 +582,7 @@ impl AiService {
                 Box::pin(async move {
                     let body: Value = serde_json::from_slice(&raw)?;
                     let effort = room_api_effort(
-                        &state.effective_config().ai,
+                        &state.routable_config().ai,
                         &room,
                         body["model"].as_str(),
                         None,
@@ -587,7 +597,7 @@ impl AiService {
         let oai: api_server::OaiFn = Arc::new(move |mut body| {
             let session = session.clone();
             let effort = room_api_effort(
-                &state.effective_config().ai,
+                &state.routable_config().ai,
                 &room,
                 body.get("model").and_then(Value::as_str),
                 body.get("reasoning_effort")
@@ -647,7 +657,7 @@ impl AiService {
         let models = session.consumer.models();
         for provider in self
             .state
-            .effective_config()
+            .routable_config()
             .ai
             .providers
             .iter()
@@ -708,7 +718,7 @@ impl AiService {
         });
         session
             .consumer
-            .set_trusted_providers(self.state.effective_config().ai.trusted_providers);
+            .set_trusted_providers(self.state.routable_config().ai.trusted_providers);
         session.consumer.set_room(room.to_string());
         self.rooms
             .write()
@@ -729,7 +739,7 @@ impl AiService {
 
     async fn reconcile(&self, reload: bool) -> Result<()> {
         let _guard = self.sync.lock().await;
-        let config = self.state.effective_config();
+        let config = self.state.routable_config();
         let sessions = self.rooms.read().expect("ai rooms lock").clone();
         let mut withdrawn = Vec::new();
         // Withdraw before joins or upstream discovery can fail. Consumer references
@@ -833,11 +843,10 @@ impl AiService {
     }
 
     fn model_list(&self) -> Vec<String> {
-        Self::models_for(&self.state, Some(self))
+        Self::models_for(&self.state.routable_config(), Some(self))
     }
 
-    fn models_for(state: &AppState, service: Option<&Self>) -> Vec<String> {
-        let config = state.effective_config();
+    fn models_for(config: &crate::config::Config, service: Option<&Self>) -> Vec<String> {
         let rooms = service.map(|s| s.rooms.read().expect("ai rooms lock"));
         let mut models = Vec::new();
         for provider in config.ai.providers.iter().filter(|p| p.enabled) {
@@ -866,7 +875,7 @@ impl AiService {
     /// provider that knows the model (a room's catalog or an HTTP
     /// provider's `model_info`) wins.
     fn model_list_with_info(&self) -> Vec<(String, protocol::ModelInfo)> {
-        let config = self.state.effective_config();
+        let config = self.state.routable_config();
         let rooms = self.rooms.read().expect("ai rooms lock");
         let known: Vec<BTreeMap<String, protocol::ModelInfo>> = config
             .ai
@@ -908,8 +917,8 @@ impl AiService {
         model: Option<String>,
         delta_tx: Option<UnboundedSender<String>>,
     ) -> Result<(ChatOutput, &'static str, Option<String>)> {
-        let config = self.state.effective_config();
-        let reference = resolve_api_ref(&config.ai, model.as_deref(), &self.live_models())?;
+        let config = self.state.routable_config();
+        let reference = self.resolve(&config.ai, model.as_deref())?;
         tools.reasoning_effort =
             default_api_effort(&config.ai, Some(&reference), tools.reasoning_effort);
         if let Some(model) = network_model(model)
@@ -940,12 +949,8 @@ impl AiService {
     /// `/systemone`, or over the Room provider's tunnel.
     async fn decide(self: Arc<Self>, raw: Vec<u8>) -> Result<oai_tunnel::TunnelResponse> {
         let requested: Value = serde_json::from_slice(&raw).context("invalid decision body")?;
-        let config = self.state.effective_config();
-        let reference = resolve_api_ref(
-            &config.ai,
-            requested.get("model").and_then(Value::as_str),
-            &self.live_models(),
-        )?;
+        let config = self.state.routable_config();
+        let reference = self.resolve(&config.ai, requested.get("model").and_then(Value::as_str))?;
         let resolved = crate::config::resolve_ref(&config.ai, Some(&reference))
             .context("ai: model reference is unavailable; check ai.providers and ai.default_ref")?;
         let body = oai_tunnel::rewrite_object(&raw, &[("model", json!(resolved.model))], &[])?;
@@ -969,8 +974,8 @@ impl AiService {
 
     async fn proxy_chat(self: Arc<Self>, raw: Vec<u8>) -> Result<Option<chat_proxy::Reply>> {
         let body: Value = serde_json::from_slice(&raw)?;
-        let config = self.state.effective_config();
-        let reference = resolve_api_ref(&config.ai, body["model"].as_str(), &self.live_models())?;
+        let config = self.state.routable_config();
+        let reference = self.resolve(&config.ai, body["model"].as_str())?;
         let target = crate::config::resolve_ref(&config.ai, Some(&reference))
             .context("ai: model reference is unavailable; check ai.providers and ai.default_ref")?;
         let effort = default_api_effort(&config.ai, Some(&reference), None);
@@ -1005,6 +1010,26 @@ impl AiService {
         self.relay_request(request).await
     }
 
+    /// [`resolve_api_ref`], saying so when only local models are available.
+    fn resolve(
+        &self,
+        ai: &crate::config::AiConfig,
+        model: Option<&str>,
+    ) -> Result<crate::config::ModelRef> {
+        let result = resolve_api_ref(ai, model, &self.live_models());
+        if self.state.network.permitted() {
+            return result;
+        }
+        result.map_err(|error| match error.downcast::<ModelNotFound>() {
+            Ok(missing) => ModelNotFound {
+                offline: true,
+                ..missing
+            }
+            .into(),
+            Err(error) => anyhow::anyhow!("{error:#}. {OFFLINE_HINT}"),
+        })
+    }
+
     fn live_models(&self) -> HashMap<String, Vec<String>> {
         self.rooms
             .read()
@@ -1023,7 +1048,7 @@ impl AiService {
         delta_tx: Option<UnboundedSender<String>>,
     ) -> Result<(ChatOutput, &'static str, Option<String>)> {
         tools.reasoning_effort = effort.clone().or(tools.reasoning_effort);
-        let config = self.state.effective_config();
+        let config = self.state.routable_config();
         let resolved = crate::config::resolve_ref(&config.ai, Some(reference))
             .context("ai: model reference is unavailable; check ai.providers and ai.default_ref")?;
         if let Some(room) = resolved.base_url.strip_prefix("mist-network://") {
@@ -1070,7 +1095,7 @@ impl AiService {
         mut req: tts::TtsParams,
         lang: Option<String>,
     ) -> Result<tts::TtsAudio> {
-        let cfg = state.effective_config().ai;
+        let cfg = state.routable_config().ai;
         req.speed = req.speed.or_else(|| cfg.tts.as_ref().and_then(|v| v.speed));
         let resolved_ref = crate::config::resolve_voice(&cfg, cfg.tts.as_ref())
             .context("ai: no usable ai.tts configured")?;
@@ -1148,7 +1173,7 @@ impl AiService {
         state: &Arc<AppState>,
         req: stt::SttParams,
     ) -> Result<stt::SttOutput> {
-        let cfg = state.effective_config().ai;
+        let cfg = state.routable_config().ai;
         let resolved_ref = cfg
             .stt
             .as_ref()
@@ -1227,7 +1252,11 @@ fn resolve_api_ref(
             model: model.to_string(),
         });
     }
-    Err(ModelNotFound(model.to_string()).into())
+    Err(ModelNotFound {
+        model: model.to_string(),
+        offline: false,
+    }
+    .into())
 }
 
 /// Only the default task inherits the configured effort. Explicit values,
@@ -1323,7 +1352,11 @@ fn validate_voice_api_model(
     if known_api_ref(ai, model, live).is_some() {
         return Ok(());
     }
-    Err(ModelNotFound(model.to_string()).into())
+    Err(ModelNotFound {
+        model: model.to_string(),
+        offline: false,
+    }
+    .into())
 }
 
 fn enabled_api_room(ai: &crate::config::AiConfig, room: &str) -> bool {
@@ -1354,7 +1387,7 @@ pub(crate) async fn chat_model(
     messages: Vec<ChatMessage>,
 ) -> Result<String> {
     let service = ensure_started(state).await?;
-    let config = state.effective_config();
+    let config = state.routable_config();
     let reference = reference
         .or(config.ai.default_ref.as_ref())
         .context("ai.default_ref is not set")?;
@@ -1371,7 +1404,7 @@ pub(crate) async fn synthesize_model(
     mut req: tts::TtsParams,
 ) -> Result<tts::TtsAudio> {
     let service = ensure_started(state).await?;
-    let cfg = state.effective_config().ai;
+    let cfg = state.routable_config().ai;
     req.speed = req.speed.or_else(|| cfg.tts.as_ref().and_then(|v| v.speed));
     let resolved = crate::config::resolve_ref(&cfg, Some(reference))
         .context("ai: TTS model reference unavailable")?;
@@ -1402,8 +1435,9 @@ pub(crate) async fn synthesize_model(
 }
 
 /// Inspect the live catalog without starting the service or joining rooms.
+/// Lists what is configured, so it does not shrink while connections are OFF.
 pub(crate) fn available_models(state: &AppState) -> Vec<String> {
-    AiService::models_for(state, SERVICE.get().map(Arc::as_ref))
+    AiService::models_for(&state.effective_config(), SERVICE.get().map(Arc::as_ref))
 }
 
 pub(crate) async fn api_addr() -> Option<std::net::SocketAddr> {
@@ -1448,6 +1482,10 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             .get("provider_id")
             .and_then(Value::as_str)
             .context("ai.upstream_models requires provider_id")?;
+        let known = |config: crate::config::Config| config.ai.providers.iter().any(|p| p.id == id);
+        if known(state.effective_config()) && !known(state.routable_config()) {
+            state.network.require_online()?;
+        }
         return state.ai_model_discovery.fetch(state, id).await;
     }
     if matches!(cmd, "ai.provide.start" | "ai.provide.stop") {
@@ -1571,7 +1609,7 @@ async fn handle_external(cmd: &str, args: Value, state: &Arc<AppState>) -> Resul
                 status["rooms"].as_array().unwrap(),
             );
     }
-    let previous = state.effective_config().ai;
+    let previous = state.routable_config().ai;
     let owner = args
         .get("owner")
         .and_then(Value::as_str)
@@ -1590,9 +1628,11 @@ async fn handle_external(cmd: &str, args: Value, state: &Arc<AppState>) -> Resul
             .remove(&owner)?,
         _ => bail!("unknown command: {cmd}"),
     };
-    if changed && state.network.permitted() {
+    if changed {
         spawn_http_refresh(state.clone(), Some(&previous));
-        reload_provider_if_running(state).await?;
+        if state.network.permitted() {
+            reload_provider_if_running(state).await?;
+        }
     }
     if cmd == "ai.external.remove" {
         Ok(json!({"owner":owner,"removed":changed}))
@@ -1695,7 +1735,7 @@ pub fn apply_trusted_providers(state: &Arc<AppState>) {
                 .clear();
             session
                 .consumer
-                .set_trusted_providers(state.effective_config().ai.trusted_providers.clone());
+                .set_trusted_providers(state.routable_config().ai.trusted_providers.clone());
         }
     }
 }
@@ -2236,7 +2276,11 @@ async fn serve_start(
         Arc::new(move |request| Box::pin(service.clone().relay(request)))
     };
 
-    let mut api_listen = state.effective_config().ai.api_listen;
+    let mut api_listen = state.routable_config().ai.api_listen;
+    if !state.network.permitted() {
+        // Turning connections on restarts the daemon, which binds it as set.
+        api_listen = crate::runtime::offline_listen(&api_listen);
+    }
     if loopback_only {
         api_listen = loopback_api_listen(&api_listen)
             .context("set ai.api_listen to a loopback address before starting the API")?
@@ -2248,7 +2292,7 @@ async fn serve_start(
     };
     let origins: api_server::OriginsFn = {
         let state = state.clone();
-        Arc::new(move || state.effective_config().ai.api_allowed_origins)
+        Arc::new(move || state.routable_config().ai.api_allowed_origins)
     };
     let chat_proxy: api_server::ChatProxyFn = {
         let service = service.clone();
@@ -2326,6 +2370,101 @@ mod tests {
                 assert!(body.get("temperature").is_none());
             }
         }
+    }
+
+    /// External connections OFF: a room, a remote endpoint and another app's
+    /// loopback endpoint are all configured and selected, and none is used.
+    #[tokio::test]
+    async fn offline_routes_only_to_the_local_engine() {
+        let dir = std::env::temp_dir().join(format!("mistl-ai-off-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = AppState::for_test();
+        Arc::get_mut(&mut state).unwrap().network = crate::network::NetworkControl::load(&dir);
+        let blocked = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let blocked_url = format!("http://{}/v1", blocked.local_addr().unwrap());
+        let mut config = state.config();
+        config.ai = sample_config();
+        config.ai.providers[0].base_url = blocked_url.clone();
+        config.ai.providers[0].models = vec!["raw".into()];
+        config.ai.providers[1].provide = true;
+        config.ai.default_ref = Some(ModelRef {
+            provider_id: "http".into(),
+            model: "raw".into(),
+        });
+        config.ai.stt = config.ai.default_ref.clone();
+        state.set_config(config);
+        let (url, captured) = mock_chat_server_capture("local reply").await;
+        for (owner, base_url, model) in [
+            ("mistlm", url.as_str(), "qwen3:0.6b"),
+            ("other", blocked_url.as_str(), "other-model"),
+        ] {
+            let registration = json!({"owner": owner, "rooms": [], "providers": [{
+                "id": "local", "label": owner, "base_url": base_url, "api_key": "dummy", "enabled": true}]});
+            let mut external = state.ai_external.lock().unwrap();
+            external
+                .apply(serde_json::from_value(registration).unwrap())
+                .unwrap();
+            let provider = external
+                .merge(Default::default())
+                .ai
+                .providers
+                .into_iter()
+                .find(|p| p.id == format!("ext:{owner}:local"))
+                .unwrap();
+            external.cache_models(&provider, &[model.into()]);
+        }
+        let service = Arc::new(AiService {
+            state: state.clone(),
+            rooms: RwLock::new(HashMap::new()),
+            on_demand: RwLock::new(HashSet::new()),
+            sync: Mutex::new(()),
+            api_server: Mutex::new(None),
+            relay_jobs: Default::default(),
+        });
+        service.reconcile(true).await.unwrap();
+        assert!(service.rooms.read().unwrap().is_empty());
+        assert_eq!(service.model_list(), ["qwen3:0.6b"]);
+        assert!(
+            service
+                .clone()
+                .api_room("test".into())
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let ask = |model: Option<&str>| {
+            service.chat(
+                vec![ChatMessage::new("user", "hi")],
+                ToolOptions::default(),
+                model.map(String::from),
+                None,
+            )
+        };
+        for model in [None, Some("raw"), Some("other-model"), Some("unknown")] {
+            let error = ask(model).await.unwrap_err();
+            assert!(error.to_string().contains("connections are OFF"), "{error}");
+            assert_eq!(error.is::<ModelNotFound>(), model.is_some());
+            let raw = json!({"model": model.unwrap_or_default(), "messages": []});
+            let raw = serde_json::to_vec(&raw).unwrap();
+            assert!(service.clone().proxy_chat(raw.clone()).await.is_err());
+            assert!(service.clone().decide(raw).await.is_err());
+        }
+        assert!(state.routable_config().ai.stt.is_none());
+        for id in ["http", "room", "ext:other:local"] {
+            let args = json!({"provider_id": id});
+            let error = handle("ai.upstream_models", args, &state)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("OFF"), "{id}: {error}");
+        }
+        let (output, via, _) = ask(Some("qwen3:0.6b")).await.unwrap();
+        assert_eq!((output.content.as_str(), via), ("local reply", "local"));
+        assert_eq!(captured.await.unwrap()["model"], "qwen3:0.6b");
+        // Nothing even connected to the other endpoints.
+        let contact = tokio::time::timeout(Duration::from_millis(50), blocked.accept()).await;
+        assert!(contact.is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     async fn network_api_fixture() -> (

@@ -4,6 +4,7 @@ mod chat;
 mod doctor;
 mod download;
 mod engine;
+mod gpu;
 mod session;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -11,12 +12,13 @@ use cache::Cache;
 use catalog::{MODELS, Model, State, resolve};
 use clap::{Args, Subcommand};
 use download::{Downloader, Network};
+use gpu::{Adapter, Backend, Choice, Device};
 use serde::Serialize;
 use serde_json::json;
 use session::{Kind, Owner, Signals};
 use std::{
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Instant,
 };
@@ -48,8 +50,12 @@ enum LmCommand {
     Stop { model: Option<String> },
     /// Search the pinned model catalog.
     Search { query: Option<String> },
-    /// Download a model and its engine.
-    Pull { model: String },
+    /// Download a model and the engine for the device it would run on.
+    Pull {
+        model: String,
+        #[arg(long, value_enum, default_value_t, value_name = "DEVICE")]
+        device: Choice,
+    },
     /// List cached models.
     Ls,
     /// Show a model's pin, installation status, and engine pin.
@@ -82,6 +88,9 @@ struct EngineArgs {
     /// Set the number of CPU threads used by the engine (default: half of the CPU threads, at most 8).
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..), value_name = "N")]
     threads: Option<u32>,
+    /// Where to run. `auto` uses a GPU if one works and the CPU otherwise; the others never switch by themselves.
+    #[arg(long, value_enum, default_value_t, value_name = "DEVICE")]
+    device: Choice,
 }
 
 impl EngineArgs {
@@ -100,7 +109,12 @@ impl EngineArgs {
     }
 
     fn append(&self, command: &mut Command) {
-        command.args(["--ctx", &self.ctx.to_string()]);
+        command.args([
+            "--ctx",
+            &self.ctx.to_string(),
+            "--device",
+            self.device.name(),
+        ]);
         if let Some(threads) = self.threads {
             command.args(["--threads", &threads.to_string()]);
         }
@@ -189,7 +203,7 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
         }
         LmCommand::Supervise { serve, session_id } => {
             let model = resolve(&serve.model)?;
-            let downloads = Downloader::new(true, Network::default())?;
+            let downloads = Downloader::new(offline, Network::default())?;
             supervise(serve, model, &cache, &downloads, host, session_id).await
         }
         LmCommand::Ps => ps(&cache, machine),
@@ -213,15 +227,19 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
             }
             Ok(())
         }
-        LmCommand::Pull { model } => {
+        LmCommand::Pull { model, device } => {
             let model = resolve(&model)?;
             let downloads = Downloader::new(offline, Network::default())?;
             let _lock = cache.lock().await?;
-            prepare(&cache, &downloads, model).await?;
+            let (plan, _) = prepare(&cache, &downloads, model, device).await?;
+            if let Some(note) = &plan.note {
+                eprintln!("Prepared for the CPU. {note}");
+            }
             output(&format!(
-                "{} and llama.cpp {} are verified and ready.",
+                "{} and llama.cpp {} ({}) are verified and ready.",
                 model.alias(),
-                engine::BUILD
+                engine::BUILD,
+                plan.backend
             ))
         }
         LmCommand::Ls => ls(&cache, machine),
@@ -238,20 +256,143 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
     }
 }
 
+/// The engine to start, and on which GPU.
+struct Plan {
+    backend: Backend,
+    dir: PathBuf,
+    gpu: Option<Device>,
+    /// Why `auto` uses the CPU although there is a GPU.
+    note: Option<String>,
+}
+
+async fn plan(cache: &Cache, downloads: &Downloader, alias: &str, choice: Choice) -> Result<Plan> {
+    let mut note = None;
+    match choice.fixed() {
+        Some(Backend::Cpu) => {}
+        Some(backend) => {
+            return gpu_plan(cache, downloads, alias, backend, &gpu::adapters())
+                .await
+                .map_err(|error| refused(backend, &error));
+        }
+        None => {
+            let adapters = gpu::adapters();
+            match gpu_plan(cache, downloads, alias, auto_backend(), &adapters).await {
+                Ok(plan) => return Ok(plan),
+                // Nothing to explain on a machine without a GPU.
+                Err(error) => note = (!adapters.is_empty()).then(|| format!("{error:#}")),
+            }
+        }
+    }
+    let dir = engine::pin(Backend::Cpu)?
+        .ensure(cache, downloads, alias)
+        .await?;
+    Ok(Plan {
+        backend: Backend::Cpu,
+        dir,
+        gpu: None,
+        note,
+    })
+}
+
+/// The GPU backend `auto` tries: the first one with a pinned engine here.
+pub(crate) fn auto_backend() -> Backend {
+    if engine::pin(Backend::Cuda).is_ok() && gpu::blocked(Backend::Cuda, &gpu::adapters()).is_ok() {
+        Backend::Cuda
+    } else {
+        Backend::Vulkan
+    }
+}
+
+fn refused(backend: Backend, error: &anyhow::Error) -> anyhow::Error {
+    anyhow::anyhow!(
+        "--device {backend} cannot be used: {error:#}\nNothing was run on the CPU instead. Use `--device auto` or `--device cpu` for that; `mistl lm doctor` lists the GPUs."
+    )
+}
+
+async fn gpu_plan(
+    cache: &Cache,
+    downloads: &Downloader,
+    alias: &str,
+    backend: Backend,
+    adapters: &[Adapter],
+) -> Result<Plan> {
+    // Both before the download: it would be of no use.
+    gpu::blocked(backend, adapters)?;
+    let dir = engine::pin(backend)?
+        .ensure(cache, downloads, alias)
+        .await?;
+    let devices = engine::devices(&dir, cache).await?;
+    let gpu = gpu::best(devices)
+        .with_context(|| format!("The {backend} engine found no GPU it can use."))?;
+    Ok(Plan {
+        backend,
+        dir,
+        gpu: Some(gpu),
+        note: None,
+    })
+}
+
 async fn prepare(
     cache: &Cache,
     downloads: &Downloader,
     model: &Model,
-) -> Result<(PathBuf, PathBuf)> {
-    let dir = engine::pin()?
-        .ensure(cache, downloads, &model.alias())
-        .await?;
+    choice: Choice,
+) -> Result<(Plan, PathBuf)> {
+    let plan = plan(cache, downloads, &model.alias(), choice).await?;
     let new = model.state(cache)? == State::Missing;
     let file = model.ensure(cache, downloads, false).await?;
     if new {
         eprintln!("{}: {}", model.alias(), model.note);
     }
-    Ok((dir, file))
+    Ok((plan, file))
+}
+
+/// Starts the planned engine and notes in the session what it runs on. Only
+/// `auto` moves on to the CPU if the GPU fails.
+async fn start(
+    plan: Plan,
+    file: &Path,
+    owner: &mut Owner,
+    cache: &Cache,
+    downloads: &Downloader,
+    args: &EngineArgs,
+    client: &reqwest::Client,
+) -> Result<(engine::Process, Endpoint)> {
+    let mut plan = plan;
+    let result = engine::start(
+        &plan.dir,
+        file,
+        &owner.record,
+        cache,
+        args,
+        plan.gpu.as_ref(),
+        client,
+    )
+    .await;
+    let (process, endpoint, offload) = match result {
+        Err(error) if plan.gpu.is_some() => {
+            if args.device != Choice::Auto {
+                return Err(refused(plan.backend, &error));
+            }
+            let alias = owner.record.model.clone();
+            plan = Plan {
+                backend: Backend::Cpu,
+                dir: engine::pin(Backend::Cpu)?
+                    .ensure(cache, downloads, &alias)
+                    .await?,
+                gpu: None,
+                note: Some(format!("{error:#}")),
+            };
+            engine::start(&plan.dir, file, &owner.record, cache, args, None, client).await?
+        }
+        result => result?,
+    };
+    owner.record.device = plan.backend;
+    owner.record.offload = offload;
+    owner.record.note = plan
+        .note
+        .map(|note| clean(&note).chars().take(600).collect());
+    Ok((process, endpoint))
 }
 
 async fn run_chat(
@@ -273,8 +414,19 @@ async fn run_chat(
         .find(|record| record.kind == Kind::Serve && record.model == alias)
     {
         drop(lock);
+        if let Some(wanted) = args.engine.device.fixed()
+            && wanted != record.device
+        {
+            bail!(
+                "{alias} is already served on {}. Run `mistl lm stop {alias}` first, or leave out --device {wanted}.",
+                record.device_text()
+            );
+        }
         if args.verbose {
-            eprintln!("Using the running serve session for {alias}.");
+            eprintln!(
+                "Using the running serve session for {alias} ({}).",
+                record.device_text()
+            );
         }
         let watch = chat::Watch::Reused {
             cache,
@@ -283,20 +435,27 @@ async fn run_chat(
         return chat::run(args, &client, &record.endpoint(), watch, &mut signals).await;
     }
 
-    let (dir, file) = tokio::select! {
-        result = prepare(cache, downloads, model) => result?,
+    let (plan, file) = tokio::select! {
+        result = prepare(cache, downloads, model, args.engine.device) => result?,
         _ = signals.next() => bail!("Interrupted."),
     };
     let mut owner = Owner::new(cache, cache::random_id(), alias, Kind::Chat)?;
     let now = Instant::now();
     let (mut process, endpoint) = tokio::select! {
-        result = engine::start(&dir, &file, &owner.record, cache, &args.engine, &client) => result?,
+        result = start(plan, &file, &mut owner, cache, downloads, &args.engine, &client) => result?,
         _ = signals.next() => bail!("Interrupted."),
     };
     owner.publish(&endpoint)?;
     drop(lock);
+    if let Some(note) = &owner.record.note {
+        eprintln!("Using the CPU. {note}");
+    }
     if args.verbose {
-        eprintln!("Engine ready in {:.2} s.", now.elapsed().as_secs_f64());
+        eprintln!(
+            "Engine ready in {:.2} s on {}.",
+            now.elapsed().as_secs_f64(),
+            owner.record.device_text()
+        );
     }
     let watch = chat::Watch::Owned {
         owner: &owner,
@@ -330,7 +489,7 @@ async fn serve(
     let prepared = async {
         let _lock = cache.lock().await?;
         ensure_no_serve(cache)?;
-        prepare(cache, downloads, model).await
+        prepare(cache, downloads, model, args.engine.device).await
     };
     tokio::select! {
         result = prepared => { result?; }
@@ -386,9 +545,16 @@ async fn serve(
             );
         }
         if let Some(record) = session::read(cache, &id)? {
+            if let Some(note) = &record.note {
+                eprintln!("Using the CPU. {note}");
+            }
             return output(&format!(
-                "Serving {} on 127.0.0.1:{}, for this machine only; it is not shared over P2P.\nChat with `mistl lm run {}`. It is also listed in mistl's AI settings and API, which work while `mistl network on` is set.\nStop it with `mistl lm stop {}`.",
-                record.model, record.port, record.model, record.model
+                "Serving {} on 127.0.0.1:{}, for this machine only; it is not shared over P2P.\nRunning on {}.\nChat with `mistl lm run {}`. mistl's AI settings, `mistl ai chat` and local API can use it too, also while external connections are OFF.\nStop it with `mistl lm stop {}`.",
+                record.model,
+                record.port,
+                record.device_text(),
+                record.model,
+                record.model
             ));
         }
         tokio::select! {
@@ -424,12 +590,13 @@ async fn supervise(
     if owner.stopping() {
         return Ok(());
     }
-    let (dir, file) = prepare(cache, downloads, model).await?;
+    let (plan, file) = prepare(cache, downloads, model, args.engine.device).await?;
     let client = engine::local_client()?;
+    let stop = owner.wait_for_stop();
     let (mut process, endpoint) = tokio::select! {
-        result = engine::start(&dir, &file, &owner.record, cache, &args.engine, &client) => result?,
+        result = start(plan, &file, &mut owner, cache, downloads, &args.engine, &client) => result?,
         _ = signals.next() => bail!("Interrupted."),
-        _ = wait_for_stop(&owner) => return Ok(()),
+        _ = stop => return Ok(()),
     };
     host.register(&endpoint).map_err(|error| {
         anyhow::anyhow!(
@@ -460,12 +627,6 @@ async fn supervise(
     match (result, unregister) {
         (Err(error), Err(cleanup)) => bail!("{error:#}\n{cleanup:#}"),
         (result, cleanup) => result.and(cleanup),
-    }
-}
-
-async fn wait_for_stop(owner: &Owner) {
-    while !owner.stopping() {
-        tokio::time::sleep(session::POLL).await;
     }
 }
 
@@ -549,13 +710,14 @@ fn ls(cache: &Cache, machine: bool) -> Result<()> {
 
 fn show(cache: &Cache, model: &Model, machine: bool) -> Result<()> {
     let state = model.state(cache)?;
-    let pinned = engine::pin().ok();
+    let pinned = engine::pin(Backend::Cpu).ok();
+    let vulkan = engine::pin(Backend::Vulkan).ok();
     let file = model.relative_path(cache);
     if machine {
         return output_json(&json!({
             "alias": model.alias(), "model": model, "cache_dir": cache.root.to_string_lossy(),
             "installed_path": file, "state": state,
-            "engine": {"build": engine::BUILD, "commit": engine::COMMIT, "license": engine::LICENSE, "pin": pinned}
+            "engine": {"build": engine::BUILD, "commit": engine::COMMIT, "license": engine::LICENSE, "pin": pinned, "vulkan_pin": vulkan}
         }));
     }
     output(&format!(
@@ -574,13 +736,14 @@ fn show(cache: &Cache, model: &Model, machine: bool) -> Result<()> {
         engine::COMMIT,
         engine::LICENSE
     ))?;
-    if let Some(pin) = pinned {
-        output(&format!(
-            "Asset  {}\nArchive SHA-256  {}\nTree SHA-256  {}",
-            pin.asset, pin.sha256, pin.tree_sha256
-        ))?;
-    } else {
+    if pinned.is_none() {
         output("There is no pinned engine for this platform.")?;
+    }
+    for pin in [pinned, vulkan].into_iter().flatten() {
+        output(&format!(
+            "Asset ({})  {}\nArchive SHA-256  {}\nTree SHA-256  {}",
+            pin.backend, pin.asset, pin.sha256, pin.tree_sha256
+        ))?;
     }
     Ok(())
 }
@@ -592,6 +755,9 @@ struct SessionInfo<'a> {
     kind: Kind,
     port: u16,
     started: u64,
+    device: Backend,
+    offload: Option<&'a gpu::Offload>,
+    note: Option<&'a str>,
 }
 
 fn ps(cache: &Cache, machine: bool) -> Result<()> {
@@ -604,6 +770,9 @@ fn ps(cache: &Cache, machine: bool) -> Result<()> {
             kind: record.kind,
             port: record.port,
             started: record.started,
+            device: record.device,
+            offload: record.offload.as_ref(),
+            note: record.note.as_deref(),
         })
         .collect();
     if machine {
@@ -612,10 +781,14 @@ fn ps(cache: &Cache, machine: bool) -> Result<()> {
     if list.is_empty() {
         return output("No active mistlm sessions.");
     }
-    for item in list {
+    for item in records {
         output(&format!(
-            "{}  {}  {}  127.0.0.1:{}",
-            item.id, item.model, item.kind, item.port
+            "{}  {}  {}  127.0.0.1:{}  {}",
+            item.id,
+            item.model,
+            item.kind,
+            item.port,
+            item.device_text()
         ))?;
     }
     Ok(())
@@ -654,9 +827,15 @@ async fn update(cache: &Cache, downloads: &Downloader) -> Result<()> {
         records.is_empty(),
         "Stop active mistlm sessions with `mistl lm stop` before updating the cache."
     );
-    engine::pin()?
-        .ensure(cache, downloads, &MODELS[0].alias())
-        .await?;
+    for backend in [Backend::Cpu, Backend::Cuda, Backend::Vulkan] {
+        match engine::pin(backend) {
+            Ok(pin) if backend == Backend::Cpu || pin.installed(cache) => {
+                pin.ensure(cache, downloads, &MODELS[0].alias()).await?;
+            }
+            Err(error) if backend == Backend::Cpu => return Err(error),
+            _ => {}
+        }
+    }
     for model in MODELS {
         if model.has_cached_files(cache)? {
             model.ensure(cache, downloads, true).await?;
@@ -743,6 +922,7 @@ mod tests {
         assert_eq!(run.prompt, ["hello", "world"]);
         assert_eq!(run.engine.ctx, 4096);
         assert_eq!(run.engine.threads, Some(3));
+        assert_eq!(run.engine.device, Choice::Auto);
         assert!(run.think && run.verbose);
         assert_eq!(run.system.as_deref(), Some("rules"));
     }
@@ -759,6 +939,14 @@ mod tests {
         assert!(parse(&["rm"]).is_err());
         assert!(parse(&["run", "qwen3", "--ctx", "0"]).is_err());
         assert!(parse(&["serve", "qwen3", "--threads", "0"]).is_err());
+        assert!(parse(&["run", "qwen3", "--device", "gpu"]).is_err());
+        let LmCommand::Run(run) = parse(&["run", "qwen3:4b", "--device", "vulkan"])
+            .unwrap()
+            .command
+        else {
+            panic!("expected run")
+        };
+        assert_eq!(run.engine.device, Choice::Vulkan);
         assert!(parse(&["__supervise", "qwen3"]).is_err());
         let LmCommand::Serve(serve) = parse(&["serve", "qwen3"]).unwrap().command else {
             panic!("expected serve")
