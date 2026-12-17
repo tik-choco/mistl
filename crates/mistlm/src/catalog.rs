@@ -38,7 +38,7 @@ pub(crate) const MODELS: &[Model] = &[
         sha256: "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
         license: "Apache-2.0",
         publisher: "Qwen",
-        note: "Smallest and fastest. Often wrong about facts; qwen3:4b is more reliable.",
+        note: "The smallest download of these. Answer quality is not evaluated; check facts.",
         published: "2025-05-05",
     },
     Model {
@@ -51,7 +51,7 @@ pub(crate) const MODELS: &[Model] = &[
         sha256: "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
         license: "Apache-2.0",
         publisher: "Qwen",
-        note: "Between 0.6b and 4b in speed and accuracy.",
+        note: "Between 0.6b and 4b in size. Answer quality is not evaluated; check facts.",
         published: "2025-05-05",
     },
     Model {
@@ -64,7 +64,7 @@ pub(crate) const MODELS: &[Model] = &[
         sha256: "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
         license: "Apache-2.0",
         publisher: "Qwen",
-        note: "Most reliable of these on facts and arithmetic. Needs about 5.5 GB of RAM.",
+        note: "The largest of these. Needs about 5.5 GB of RAM. Answer quality is not evaluated; check facts.",
         published: "2025-05-05",
     },
 ];

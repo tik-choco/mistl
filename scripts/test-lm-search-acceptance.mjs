@@ -165,7 +165,31 @@ function options(report) {
   check('--fit', () => assert.deepEqual(names(search(['--fit'])).sort(), rows(report).filter(fits).map(r => r.model).sort()));
   check('--installed', () => assert.deepEqual(names(search(['--installed'])), [], 'an empty cache has installed models'));
   check('--all', () => assert(subset(base, names(search(['--all']))), 'models disappeared'));
-  check('--best', () => assert(rows(search(['--best'])).every(r => base.includes(r.model))));
+  check('search --best, recommend and run auto:quality choose the same model for the same reason', () => {
+    const lm = (args, cache = missing) => {
+      const command = [...wrap, bin, 'lm', '--cache-dir', cache, ...args];
+      return spawnSync(command[0], command.slice(1), { env, encoding: 'utf8', timeout: 60000 });
+    };
+    const best = search(['--best']).recommendation;
+    const also = JSON.parse(lm(['recommend', '--mode', 'best', '--json']).stdout);
+    assert.deepEqual(also.candidates.map(r => r.model), best.candidates.map(r => r.model));
+    for (const key of ['selected', 'selected_by', 'quality', 'reason']) assert.deepEqual(also[key], best[key], key);
+    assert.equal(best.quality, 'not_evaluated');
+    if (best.selected === null) skip('no model fits');
+    assert.equal(best.selected_by, 'largest_fitting');
+    const largest = best.candidates.filter(fits).reduce((a, b) => b.model_bytes > a.model_bytes ? b : a);
+    assert.equal(best.selected, largest.model);
+    const why = `${best.reason} Answer quality: not evaluated.`;
+    for (const args of [['search', '--best'], ['recommend', '--mode', 'best']]) {
+      assert(lm(args).stdout.includes(`Recommended: ${best.selected}. ${why}`), args.join(' '));
+    }
+    if (!hasBwrap) return `${best.selected}; run was not tried, it could download`;
+    for (const args of [['auto:quality'], ['--best']]) { // stops at the first download
+      const r = lm(['run', ...args, ...(args[0] === '--best' ? ['auto'] : []), 'hi'], path.join(root, 'run-cache'));
+      assert(r.stderr.includes(`Selected ${best.selected} (estimated fit). ${why}`), `run ${args}: ${r.stderr}`);
+    }
+    return best.selected;
+  });
   check('--fastest only claims speed it knows', () => {
     const r = search(['--fastest']);
     const known = rows(r).filter(x => fits(x) && speed(x) != null);
@@ -232,6 +256,15 @@ async function dashboard(report) {
     return shown;
   };
   const shown = Window && await text(report);
+  const best = search(['--best']);
+  const bestShown = Window && await text(best);
+  check('Dashboard gives the same choice, reason and missing quality rating as the CLI', () => {
+    if (!Window) skip('happy-dom is missing; run npm ci');
+    for (const [{ recommendation: r }, html] of [[report, shown], [best, bestShown]]) {
+      if (r.selected === null) skip('no model fits');
+      assert(html.includes(`Recommended: ${r.selected}. ${r.reason} Answer quality: not evaluated.`), r.reason);
+    }
+  });
   check('Dashboard shows the same models and GPUs from the same JSON', () => {
     if (!Window) skip('happy-dom is missing; run npm ci');
     for (const r of rows(report)) assert(shown.includes(r.model), `${r.model} is missing`);

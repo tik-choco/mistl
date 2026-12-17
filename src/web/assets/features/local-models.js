@@ -17,12 +17,18 @@
       engine_unavailable:"No compatible engine was found.",
       not_cached:"Model is not cached.",
       fits_estimate:"Estimated requirements fit available RAM and disk.",
-      offload:"Estimated GPU fit", yes:"Yes", no:"No", fitOnly:"Fits only", best:"Best", fastest:"Fastest",
+      offload:"Estimated GPU fit", yes:"Yes", no:"No", fitOnly:"Fits only", best:"Largest model", fastest:"Fastest",
       catalogOnly:"Local catalog", all:"Include cached discovery", discoveryTitle:"Cached model metadata", discoveryNote:"Unverified information. These models are not available for execution.", uncensored:"Explicitly uncensored", task:"Task", installedOnly:"Installed only", latestOnly:"Release recency when known", latestUnknown:"Release recency unknown", ranking:"Selection preference", balanced:"Balanced", filter:"Filter models", catalog:"Curated catalog of pinned versions.", uncensoredUnknown:"No model is explicitly classified as uncensored in this catalog.", taskUnknown:"No validated task-specific ranking is available.",
       target:"Runs on", targetCpu:"CPU", targetGpu:"GPU if its engine finds one, otherwise the CPU", targetNone:"Cannot be used",
       published:"Published", no_name_match:"No model in the catalog matches this name.", no_uncensored:"No curated model is classified as uncensored.", not_installed:"No matching model is installed.", nothing_fits:"No model passed the fit checks.", device_unavailable:"The selected device cannot be used.",
       taskUnrecognized:"This task is not known and did not affect the result. Use coding, agent, creative or japanese.",
-      provisional:"Fit is an estimate. Ranking uses model size, not task quality; only “Fastest” compares speeds. A model measured while the machine was busy may be faster than shown."
+      not_evaluated:"Answer quality: not evaluated.",
+      largest_fitting:"Chosen by size: the largest model file among the candidates that fit.",
+      smallest_fitting:"Chosen by size: the smallest model file among the candidates that fit; not measured speed.",
+      default_model:"Chosen as the default: the mid-size model, because it fits.",
+      measured_speed:"Fastest by saved speeds on this CPU, not by the speed right now; models without one may be faster.",
+      estimated_speed:"Fastest by a low-load estimate from another model measured earlier on this CPU, not by the speed right now; not measured itself.",
+      provisional:"Fit is an estimate. A model measured while the machine was busy may be faster than shown."
     },
     ja: {
       query:"モデル名", search:"端末を確認して検索", hint:"この端末の性能とローカルカタログを照合します。モデルの取得や実行は行いません。",
@@ -39,12 +45,18 @@
       engine_unavailable:"利用できる推論エンジンが見つかりません。",
       not_cached:"モデルがキャッシュにありません。",
       fits_estimate:"推定必要量はRAMとディスクの空き容量内です。",
-      offload:"GPU適合の目安", yes:"あり", no:"なし", fitOnly:"動作見込みありのみ", best:"品質重視", fastest:"速度重視",
+      offload:"GPU適合の目安", yes:"あり", no:"なし", fitOnly:"動作見込みありのみ", best:"大きいモデル優先", fastest:"速度重視",
       catalogOnly:"ローカルカタログ", all:"キャッシュされた検索結果も含める", discoveryTitle:"キャッシュされたモデル情報", discoveryNote:"未検証の情報です。これらのモデルは実行できません。", uncensored:"無検閲と明示されたモデルのみ", task:"用途", installedOnly:"導入済みのみ", latestOnly:"公開時期（確認済みの情報のみ）", latestUnknown:"公開時期不明", ranking:"選び方", balanced:"バランス", filter:"絞り込み", catalog:"固定版のカタログです。", uncensoredUnknown:"このカタログに無検閲と明示されたモデルはありません。", taskUnknown:"用途別の順位は検証されていません。",
       target:"実行に使うデバイス", targetCpu:"CPU", targetGpu:"GPU（エンジンが検出できない場合はCPU）", targetNone:"利用できません",
       published:"公開日", no_name_match:"この名前に一致するモデルはカタログにありません。", no_uncensored:"無検閲と明示されたモデルはカタログにありません。", not_installed:"該当する導入済みモデルはありません。", nothing_fits:"動作条件を満たすモデルはありません。", device_unavailable:"選択したデバイスは利用できません。",
       taskUnrecognized:"この用途名は未対応のため、結果に反映していません。coding、agent、creative、japanese を指定できます。",
-      provisional:"動作可否は推定です。候補の順位はモデルの大きさに基づき、用途別の品質を示すものではありません。「速度重視」のときだけ速度で並べます。高負荷時に測ったモデルは、表示より速い可能性があります。"
+      not_evaluated:"回答の品質: 未評価。",
+      largest_fitting:"容量で選択: 動作条件を満たす候補のうち、モデルファイルが最も大きいもの。",
+      smallest_fitting:"容量で選択: 動作条件を満たす候補のうち、モデルファイルが最も小さいもの。速度の実測ではありません。",
+      default_model:"既定のモデルを選択: 中間サイズのモデルが動作条件を満たすため。",
+      measured_speed:"このCPUで保存した速度が最も速いもの。現在の速度ではありません。速度が不明なモデルの方が速い可能性があります。",
+      estimated_speed:"このCPUで以前に測った別のモデルから推定した、低負荷時の速度が最も速いもの。現在の速度ではなく、このモデル自体は測っていません。",
+      provisional:"動作可否は推定です。高負荷時に測ったモデルは、表示より速い可能性があります。"
     }
   };
   function showNumber(value) { return typeof value === "number" && Number.isFinite(value) && value >= 0; }
@@ -163,6 +175,14 @@
       if (reason) cell.append(node("div", reason, {class:"muted"}));
       return cell;
     }
+    // The same facts as the CLI's "Recommended: …" line, from the same codes.
+    function choice(recommendation) {
+      var text = recommendation.selected ? [w("recommendation") + ": " + recommendation.selected + "."] : [];
+      [recommendation.selected ? recommendation.selected_by : recommendation.no_selection, recommendation.quality].forEach(function (code) {
+        if (code && w(code)) text.push(w(code));
+      });
+      return node("p", text.join(" "));
+    }
     function results(value) {
       var recommendation = value.recommendation || {};
       var rows = recommendation.candidates;
@@ -189,7 +209,9 @@
       });
       table.append(head, body);
       wrap.append(table);
-      return wrap;
+      var box = node("div");
+      box.append(choice(recommendation), wrap);
+      return box;
     }
     function discovery(snapshot) {
       if (!snapshot || !Array.isArray(snapshot.candidates) || !snapshot.candidates.length) return null;

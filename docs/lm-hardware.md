@@ -20,12 +20,21 @@ mistl lm run auto:fast
 ```
 
 - The default preference is the 1.7B variant if it fits, then the smallest
-  fitting variant. `--best` / `auto:quality` prefer a larger variant;
-  `--fast` / `auto:fast` prefer a smaller variant. Those are size policies,
-  not measured speed or quality. The coding, agent, creative, and Japanese
+  fitting variant. `--best` / `auto:quality` take the largest fitting file;
+  `--fast` / `auto:fast` the smallest. Those are size policies, not measured speed
+  or quality. The coding, agent, creative, and Japanese
   profiles use those same curated models and say task benchmarks are absent.
   `search --task coding` chooses like `run auto:coding`; an unknown task is named
   as such and changes nothing.
+- **Answer quality is not evaluated.** Every report says so, and by what the
+  model was chosen instead: in JSON `quality` (`not_evaluated`) and `selected_by`
+  (`largest_fitting`, `smallest_fitting`, `default_model`, `measured_speed`,
+  `estimated_speed`, or `null` without a recommendation). The text of `search`,
+  `recommend` and `run auto`, and the dashboard, are written from the same values.
+  Quality may only rank models once one evaluation for a stated use has run
+  the exact pinned files (GGUF hash and quantization), with the same engine, prompts,
+  context, sampling and scoring. Published scores of the unquantized models do not
+  count: the catalog mixes Q8_0 and Q4_K_M.
 - The report names the device the run would use. `Runs on: CPU` means that no GPU
   can be tried, with the reason if there is one. If a GPU may be used, the engine
   still has to find it. A `--device` that cannot be used says why.

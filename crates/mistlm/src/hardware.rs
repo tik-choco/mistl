@@ -23,7 +23,7 @@ pub(crate) enum Mode {
     Fast,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct Hardware {
     platform: String,
     cpu_model: Option<String>,
@@ -248,13 +248,60 @@ enum NoSelection {
     NothingFits,
 }
 
+/// What the recommended model was chosen by, for readers that translate it.
+/// None of these is a comparison of answer quality.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SelectedBy {
+    LargestFitting,
+    SmallestFitting,
+    DefaultModel,
+    MeasuredSpeed,
+    EstimatedSpeed,
+}
+
+impl SelectedBy {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::LargestFitting => {
+                "Chosen by size: the largest model file among the candidates that fit."
+            }
+            Self::SmallestFitting => {
+                "Chosen by size: the smallest model file among the candidates that fit; not measured speed."
+            }
+            Self::DefaultModel => "Chosen as the default: the mid-size model, because it fits.",
+            Self::MeasuredSpeed => {
+                "Fastest by saved speeds on this CPU, not by the speed right now; models without one may be faster."
+            }
+            Self::EstimatedSpeed => {
+                "Fastest by a low-load estimate from another model measured earlier on this CPU, not by the speed right now; not measured itself."
+            }
+        }
+    }
+}
+
+/// There is no evaluation that compares the catalog's exact files, with their
+/// different quantizations, under equal conditions for a use. Add a variant only
+/// together with such evidence (docs/lm-hardware.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Quality {
+    NotEvaluated,
+}
+
+const NOTHING_FITS: &str = "No candidate passed the local RAM, disk and offline checks. Check the listed limits. If RAM is tight, try --ctx 4096, or choose an explicit model.";
+const DEVICE_UNAVAILABLE: &str = "The selected device cannot be used.";
+
 #[derive(Serialize)]
 pub(crate) struct Report {
     mode: Mode,
     context_tokens: u32,
     pub(crate) device: Target,
     pub(crate) selected: Option<String>,
-    pub(crate) reason: String,
+    reason: String,
+    /// `null`: no model is recommended; see `no_selection`.
+    selected_by: Option<SelectedBy>,
+    quality: Quality,
     no_selection: Option<NoSelection>,
     pub(crate) candidates: Vec<Candidate>,
     estimate_note: &'static str,
@@ -296,10 +343,24 @@ impl Report {
             })
     }
 
+    /// Why this model, in the same words for every command.
+    pub(crate) fn why(&self) -> String {
+        let Quality::NotEvaluated = self.quality;
+        format!("{} Answer quality: not evaluated.", self.reason)
+    }
+
+    fn select(&mut self, choice: Option<(String, SelectedBy)>) {
+        self.selected_by = choice.as_ref().map(|(_, by)| *by);
+        if let Some(by) = self.selected_by {
+            self.reason = by.reason().into();
+        }
+        self.selected = choice.map(|(model, _)| model);
+    }
+
     pub(crate) fn human(&self) -> String {
         let mut s = match &self.selected {
-            Some(name) => format!("Recommended: {name}. {}", self.reason),
-            None => format!("No automatic recommendation. {}", self.reason),
+            Some(name) => format!("Recommended: {name}. {}", self.why()),
+            None => format!("No automatic recommendation. {}", self.why()),
         };
         s.push_str(&format!(" Context: {} tokens.", self.context_tokens));
         s.push_str(&format!("\n{}", self.device.human()));
@@ -436,15 +497,23 @@ fn candidate(
     }
 }
 
-fn pick(candidates: &[Candidate], mode: Mode) -> Option<&Candidate> {
+fn pick(candidates: &[Candidate], mode: Mode) -> Option<(String, SelectedBy)> {
     let fitting = || candidates.iter().filter(|c| c.status == "fits_estimate");
-    match mode {
-        Mode::Fast => fitting().min_by_key(|c| c.model_bytes),
-        Mode::Best => fitting().max_by_key(|c| c.model_bytes),
+    let smallest = || {
+        let c = fitting().min_by_key(|c| c.model_bytes)?;
+        Some((c, SelectedBy::SmallestFitting))
+    };
+    let (c, by) = match mode {
+        Mode::Fast => smallest(),
+        Mode::Best => fitting()
+            .max_by_key(|c| c.model_bytes)
+            .map(|c| (c, SelectedBy::LargestFitting)),
         Mode::Balanced => fitting()
             .find(|c| c.model == "qwen3:1.7b")
-            .or_else(|| fitting().min_by_key(|c| c.model_bytes)),
-    }
+            .map(|c| (c, SelectedBy::DefaultModel))
+            .or_else(smallest),
+    }?;
+    Some((c.model.clone(), by))
 }
 
 fn rank(candidates: &mut [Candidate], mode: Mode, selected: Option<&str>) {
@@ -544,13 +613,13 @@ fn rank_fastest(report: &mut Report) {
     else {
         return;
     };
-    report.selected = Some(c.model.clone());
-    report.reason = if c.measured_tokens_per_second.is_some() {
-        "Fastest by saved speeds on this CPU, not by the speed right now; models without one may be faster."
+    let by = if c.measured_tokens_per_second.is_some() {
+        SelectedBy::MeasuredSpeed
     } else {
-        "Fastest by a low-load estimate from another model measured earlier on this CPU, not by the speed right now; not measured itself."
-    }
-    .into();
+        SelectedBy::EstimatedSpeed
+    };
+    let choice = Some((c.model.clone(), by));
+    report.select(choice);
     for c in &mut report.candidates {
         c.recommended = Some(c.model.as_str()) == report.selected.as_deref();
     }
@@ -600,7 +669,7 @@ pub(crate) fn filter(report: &mut Report, query: Option<&str>, flags: &crate::Lo
     if flags.fit {
         rows.retain(|c| c.status == "fits_estimate");
     }
-    report.selected = pick(&report.candidates, report.mode).map(|c| c.model.clone());
+    report.select(pick(&report.candidates, report.mode));
     rank(
         &mut report.candidates,
         report.mode,
@@ -632,8 +701,8 @@ pub(crate) fn filter(report: &mut Report, query: Option<&str>, flags: &crate::Lo
         }
         NoSelection::NoUncensored => "No curated model is classified as uncensored.".into(),
         NoSelection::NotInstalled => "No matching model is installed.".into(),
-        NoSelection::DeviceUnavailable => "The selected device cannot be used.".into(),
-        NoSelection::NothingFits => "No displayed model passed the fit checks.".into(),
+        NoSelection::DeviceUnavailable => DEVICE_UNAVAILABLE.into(),
+        NoSelection::NothingFits => NOTHING_FITS.into(),
     };
 }
 
@@ -691,38 +760,37 @@ pub(crate) fn recommend_for(
             candidate(model, hw, &device, ctx, cached, engine_bytes, offline)
         })
         .collect();
-    let selected = pick(&candidates, mode).map(|c| c.model.clone());
-    rank(&mut candidates, mode, selected.as_deref());
-    let reason = match (selected.as_ref(), mode) {
-        (None, _) => {
-            "No pinned model passed the local RAM, disk and offline checks. Check the listed limits. If RAM is tight, try --ctx 4096, or choose an explicit model."
-        }
-        (Some(_), Mode::Best) => {
-            "Largest fitting model in the pinned catalog; not a measured quality ranking."
-        }
-        (Some(_), Mode::Fast) => {
-            "Smallest fitting model in the pinned catalog; not measured speed."
-        }
-        (Some(_), Mode::Balanced) => {
-            "Prefers the mid-size model when it fits; otherwise uses the smallest fitting model."
-        }
-    };
-    Report {
+    let choice = pick(&candidates, mode);
+    rank(
+        &mut candidates,
+        mode,
+        choice.as_ref().map(|(model, _)| model.as_str()),
+    );
+    let no_selection = choice
+        .is_none()
+        .then_some(if device.status == Certainty::Unavailable {
+            NoSelection::DeviceUnavailable
+        } else {
+            NoSelection::NothingFits
+        });
+    let mut report = Report {
         mode,
         context_tokens: ctx,
-        no_selection: selected
-            .is_none()
-            .then_some(if device.status == Certainty::Unavailable {
-                NoSelection::DeviceUnavailable
-            } else {
-                NoSelection::NothingFits
-            }),
+        reason: match no_selection {
+            Some(NoSelection::DeviceUnavailable) => DEVICE_UNAVAILABLE,
+            _ => NOTHING_FITS,
+        }
+        .into(),
+        no_selection,
         device,
-        selected,
-        reason: reason.into(),
+        selected: None,
+        selected_by: None,
+        quality: Quality::NotEvaluated,
         candidates,
         estimate_note: "Estimates only; full CPU fallback must fit RAM. Reported GPU memory does not guarantee runtime offload. Models are limited to the built-in curated catalog.",
-    }
+    };
+    report.select(choice);
+    report
 }
 
 fn cpu_model() -> Option<String> {
@@ -1105,13 +1173,172 @@ mod tests {
             .iter()
             .map(|m| candidate(m, &hw, &cpu(), 8192, false, Some(200 * MIB), false))
             .collect();
-        assert_eq!(
-            pick(&candidates, Mode::Balanced).unwrap().model,
-            "qwen3:1.7b"
-        );
-        assert_eq!(pick(&candidates, Mode::Best).unwrap().model, "qwen3:4b");
-        assert_eq!(pick(&candidates, Mode::Fast).unwrap().model, "qwen3:0.6b");
+        for (mode, model, by) in [
+            (Mode::Balanced, "qwen3:1.7b", SelectedBy::DefaultModel),
+            (Mode::Best, "qwen3:4b", SelectedBy::LargestFitting),
+            (Mode::Fast, "qwen3:0.6b", SelectedBy::SmallestFitting),
+        ] {
+            assert_eq!(pick(&candidates, mode), Some((model.into(), by)));
+        }
         assert!(estimates(&MODELS[0], 32768).0 > estimates(&MODELS[0], 8192).0);
+    }
+
+    /// The same wish on the same machine gives the same model, order and reason,
+    /// whichever command it is made with.
+    #[test]
+    fn every_way_to_ask_gives_the_same_choice_and_reason() {
+        use crate::{EngineArgs, LmCommand, LocalSearchFilters, tests::parse};
+        use serde_json::{Value, json};
+
+        let root = cache::test_dir();
+        let by_args = |hw: &Hardware, args: &[&str]| -> Value {
+            let args = [args, &["--device", "cpu"]].concat();
+            let recommended = |mode, engine: &EngineArgs| {
+                let r = recommend_for(hw, &root.0, mode, engine.ctx, engine.device, false);
+                (serde_json::to_value(&r).unwrap(), r.why())
+            };
+            let (report, why) = match parse(&args).unwrap().command {
+                LmCommand::Run(a) => recommended(crate::auto_mode(&a).unwrap().unwrap(), &a.engine),
+                LmCommand::Recommend(a) => recommended(a.mode, &a.engine),
+                LmCommand::Search(a) => {
+                    let r = crate::search_report(
+                        hw.clone(),
+                        &root.0,
+                        a.query.as_deref(),
+                        &a.engine,
+                        false,
+                        &a.filters,
+                    );
+                    (
+                        serde_json::to_value(&r.recommendation).unwrap(),
+                        r.recommendation.why(),
+                    )
+                }
+                _ => panic!("{args:?} chooses no model"),
+            };
+            assert_eq!(report["quality"], "not_evaluated");
+            assert!(why.ends_with("Answer quality: not evaluated."));
+            assert!(why.starts_with(report["reason"].as_str().unwrap()));
+            report
+        };
+        // What the Dashboard sends.
+        let by_dashboard = |hw: &Hardware, filters: Value| {
+            let filters: LocalSearchFilters = serde_json::from_value(filters).unwrap();
+            let engine = EngineArgs {
+                ctx: crate::DEFAULT_CONTEXT_TOKENS,
+                threads: None,
+                device: Choice::Cpu,
+            };
+            let r = crate::search_report(hw.clone(), &root.0, None, &engine, false, &filters);
+            serde_json::to_value(&r.recommendation).unwrap()
+        };
+        let disk = Some(64 << 30);
+        // Free RAM, then the model and basis of each group below.
+        type Expected = Option<(&'static str, &'static str)>;
+        let machines: [(Option<u64>, [Expected; 3]); 4] = [
+            (
+                Some(16 << 30),
+                [
+                    Some(("qwen3:4b", "largest_fitting")),
+                    Some(("qwen3:0.6b", "smallest_fitting")),
+                    Some(("qwen3:1.7b", "default_model")),
+                ],
+            ),
+            (
+                Some(4 << 30),
+                [
+                    Some(("qwen3:1.7b", "largest_fitting")),
+                    Some(("qwen3:0.6b", "smallest_fitting")),
+                    Some(("qwen3:1.7b", "default_model")),
+                ],
+            ),
+            (
+                Some(5 << 29),
+                [
+                    Some(("qwen3:0.6b", "largest_fitting")),
+                    Some(("qwen3:0.6b", "smallest_fitting")),
+                    Some(("qwen3:0.6b", "smallest_fitting")),
+                ],
+            ),
+            (None, [None; 3]),
+        ];
+        let groups: [(&[&[&str]], Value); 3] = [
+            (
+                &[
+                    &["search", "--best"],
+                    &["search", "--task", "coding"],
+                    &["recommend", "--mode", "best"],
+                    &["run", "--best"],
+                    &["run", "auto:quality"],
+                    &["run", "auto:coding"],
+                ],
+                json!({"best": true}),
+            ),
+            (
+                &[
+                    &["search", "--fastest"],
+                    &["recommend", "--mode", "fast"],
+                    &["run", "--fast"],
+                    &["run", "auto:fast"],
+                ],
+                json!({"fastest": true}),
+            ),
+            (
+                &[
+                    &["search"],
+                    &["search", "--task", "japanese"],
+                    &["recommend"],
+                    &["run"],
+                    &["run", "auto:japanese"],
+                ],
+                json!({}),
+            ),
+        ];
+        for (ram, expected) in machines {
+            let hw = hw(ram, disk);
+            for ((commands, filters), expected) in groups.iter().zip(expected) {
+                let first = by_dashboard(&hw, filters.clone());
+                assert_eq!(first["selected"], json!(expected.map(|(model, _)| model)));
+                assert_eq!(first["selected_by"], json!(expected.map(|(_, by)| by)));
+                assert_eq!(first["no_selection"].is_null(), expected.is_some());
+                for args in *commands {
+                    let other = by_args(&hw, args);
+                    assert_eq!(other, first, "{args:?} with {ram:?} bytes of RAM");
+                }
+            }
+        }
+        // A filter narrows the candidates, and the reason speaks only of those.
+        let one = by_args(
+            &hw(Some(16 << 30), disk),
+            &["search", "qwen3:0.6b", "--best"],
+        );
+        assert_eq!(one["selected"], "qwen3:0.6b");
+        assert!(
+            one["reason"]
+                .as_str()
+                .unwrap()
+                .contains("among the candidates")
+        );
+    }
+
+    #[test]
+    fn the_dashboard_words_every_basis_like_the_cli() {
+        let page = include_str!("../../../src/web/assets/features/local-models.js");
+        for by in [
+            SelectedBy::LargestFitting,
+            SelectedBy::SmallestFitting,
+            SelectedBy::DefaultModel,
+            SelectedBy::MeasuredSpeed,
+            SelectedBy::EstimatedSpeed,
+        ] {
+            let code = serde_json::to_value(by).unwrap();
+            let code = code.as_str().unwrap();
+            assert!(
+                page.contains(&format!("{code}:\"{}\"", by.reason())),
+                "{code}"
+            );
+            assert_eq!(page.matches(&format!(" {code}:")).count(), 2, "{code}");
+        }
     }
 
     #[test]

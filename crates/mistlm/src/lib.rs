@@ -166,7 +166,7 @@ pub struct LocalSearchFilters {
     /// Newest first, by the publisher's repository date; a pin is not a release date.
     #[arg(long)]
     pub latest: bool,
-    /// Prefer larger fitting models; not a measured quality ranking.
+    /// Prefer the largest fitting model file, like `run auto:quality`. Answer quality is not evaluated.
     #[arg(long, conflicts_with = "fastest")]
     pub best: bool,
     /// Prefer measured models by speed, then smaller fitting models without data.
@@ -234,7 +234,24 @@ fn build_local_search_report<'a>(
     offline: bool,
     filters: &'a LocalSearchFilters,
 ) -> LocalSearchReport<'a> {
-    let snapshot = hardware::Hardware::probe(path);
+    search_report(
+        hardware::Hardware::probe(path),
+        path,
+        query,
+        engine_args,
+        offline,
+        filters,
+    )
+}
+
+fn search_report<'a>(
+    snapshot: hardware::Hardware,
+    path: &Path,
+    query: Option<&'a str>,
+    engine_args: &EngineArgs,
+    offline: bool,
+    filters: &'a LocalSearchFilters,
+) -> LocalSearchReport<'a> {
     let mut report = hardware::recommend_for(
         &snapshot,
         path,
@@ -281,7 +298,7 @@ fn build_local_search_report<'a>(
     });
     match &task {
         Some(task) if task.known => note.push_str(&format!(
-            " No validated ranking for the task {:?} is available; the order follows model size, not task accuracy.",
+            " No validated ranking for the task {:?} is available; neither the choice nor the order says anything about task accuracy.",
             task.requested
         )),
         Some(task) => note.push_str(&format!(
@@ -379,7 +396,7 @@ struct RunArgs {
     /// Model name, or auto to select a model for this machine.
     #[arg(default_value = "auto")]
     model: String,
-    /// Prefer model size when automatically selecting a model.
+    /// Prefer the largest fitting model file, like `auto:quality`. Answer quality is not evaluated.
     #[arg(long, conflicts_with = "fast")]
     best: bool,
     /// Prefer the smallest fitting model when automatically selecting a model.
@@ -404,6 +421,32 @@ struct ServeArgs {
     model: String,
     #[command(flatten)]
     engine: EngineArgs,
+}
+
+/// How `run` chooses its model; `None` if the user named one.
+fn auto_mode(args: &RunArgs) -> Result<Option<hardware::Mode>> {
+    if args.model != "auto" && !args.model.starts_with("auto:") {
+        ensure!(
+            !args.fast && !args.best,
+            "Use --fast or --best with an automatic model, or give a model name without a preset."
+        );
+        return Ok(None);
+    }
+    let mode = match args.model.as_str() {
+        "auto" if args.best => hardware::Mode::Best,
+        "auto" if args.fast => hardware::Mode::Fast,
+        "auto" => hardware::Mode::Balanced,
+        "auto:fast" => hardware::Mode::Fast,
+        "auto:quality" => hardware::Mode::Best,
+        name => name.strip_prefix("auto:").and_then(task_mode).context(
+            "Unknown automatic model profile. Use auto:fast, auto:quality, auto:coding, auto:agent, auto:creative, or auto:japanese.",
+        )?,
+    };
+    ensure!(
+        args.model == "auto" || !(args.best || args.fast),
+        "Choose either an auto profile or a --best/--fast flag."
+    );
+    Ok(Some(mode))
 }
 
 pub struct Endpoint {
@@ -526,39 +569,20 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
     })?;
     match command {
         LmCommand::Run(mut args) => {
-            if args.model == "auto" || args.model.starts_with("auto:") {
-                let mode = match args.model.as_str() {
-                    "auto" if args.best => hardware::Mode::Best,
-                    "auto" if args.fast => hardware::Mode::Fast,
-                    "auto" => hardware::Mode::Balanced,
-                    "auto:fast" => hardware::Mode::Fast,
-                    "auto:quality" => hardware::Mode::Best,
-                    name => name.strip_prefix("auto:").and_then(task_mode).context(
-                        "Unknown automatic model profile. Use auto:fast, auto:quality, auto:coding, auto:agent, auto:creative, or auto:japanese.",
-                    )?,
-                };
-                ensure!(
-                    args.model == "auto" || !(args.best || args.fast),
-                    "Choose either an auto profile or a --best/--fast flag."
-                );
+            if let Some(mode) = auto_mode(&args)? {
                 if matches!(
                     args.model.as_str(),
                     "auto:coding" | "auto:agent" | "auto:creative" | "auto:japanese"
                 ) {
                     eprintln!(
-                        "No comparable task benchmark is available; using the curated size policy for {}.",
+                        "No comparable task benchmark is available for {}.",
                         args.model
                     );
                 }
                 let report =
                     hardware::recommend(&path, mode, args.engine.ctx, args.engine.device, offline);
                 args.model = report.selected.clone().with_context(|| report.human())?;
-                eprintln!("Selected {} (estimated fit). {}", args.model, report.reason);
-            } else {
-                ensure!(
-                    !args.fast && !args.best,
-                    "Use --fast or --best with an automatic model, or give a model name without a preset."
-                );
+                eprintln!("Selected {} (estimated fit). {}", args.model, report.why());
             }
             let model = resolve(&args.model)?;
             let downloads = Downloader::new(offline, Network::default())?;
@@ -1261,7 +1285,7 @@ fn broken_pipe(error: &anyhow::Error) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use clap::Parser;
 
@@ -1276,7 +1300,7 @@ mod tests {
         Lm(LmArgs),
     }
 
-    fn parse(args: &[&str]) -> Result<LmArgs, clap::Error> {
+    pub(crate) fn parse(args: &[&str]) -> Result<LmArgs, clap::Error> {
         let Root::Lm(args) =
             Cli::try_parse_from(["mistl", "lm"].into_iter().chain(args.iter().copied()))?.root;
         Ok(args)

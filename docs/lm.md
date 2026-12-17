@@ -22,12 +22,14 @@ Use [hardware-aware search and automatic selection](lm-hardware.md) with
 
 | Name | Download | RAM used | Notes |
 | --- | --- | --- | --- |
-| `qwen3` = `qwen3:0.6b` | 610 MiB | 1.6 GB | Fast and small. Often wrong about facts, including simple ones |
+| `qwen3` = `qwen3:0.6b` | 610 MiB | 1.6 GB | The smallest |
 | `qwen3:1.7b` | 1749 MiB | 2.8 GB | In between |
-| `qwen3:4b` | 2382 MiB | up to 5.4 GB | The most reliable of the three |
+| `qwen3:4b` | 2382 MiB | up to 5.4 GB | The largest |
 
 All are GGUF files published by Qwen under Apache-2.0. RAM is the peak measured
-with the default 8192-token context. Thinking is off unless `--think` is given.
+with the default 8192-token context. Their answer quality has not been evaluated
+under equal conditions: a larger file is no proof of better answers, and any of
+them can be wrong about simple facts. Thinking is off unless `--think` is given.
 
 ## Commands
 
