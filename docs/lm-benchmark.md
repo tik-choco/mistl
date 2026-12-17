@@ -1,0 +1,77 @@
+# MISTL LM versus Ollama: local comparison
+
+This `develop` tool measures local OpenAI-compatible streaming APIs. It does
+not download a model, start a network service, contact remote nodes, or claim a
+speed advantage from an unrelated model. Use Node.js 22+ and a dedicated test
+machine or environment, not a running application server.
+
+## Match the workload
+
+1. Prepare the engine and model using `mistl lm pull MODEL`. For example:
+   `qwen3:0.6b` uses `models/qwen3-0.6b/Qwen3-0.6B-Q8_0.gguf` under the
+   MISTL LM cache. In a separate Ollama test instance, import **that same
+   file**, not an Ollama tag of the same name. See the [Ollama GGUF import
+   guide](https://docs.ollama.com/import). Check the Ollama instance actually
+   imports that file, and retain its GGUF blob path for the capture.
+2. Fix the CPU/GPU device, effective context **per request**, thread count,
+   chat template, reasoning mode and KV-cache precision where supported. Use
+   the same physical host and driver. Check server logs for effective settings
+   and GPU offload; an equal configured context value is not proof of equal
+   effective context. For eight simultaneous requests set
+   `OLLAMA_NUM_PARALLEL=8` before running Ollama, and record whether MISTL
+   schedules them or queues them. Do not silently compare CPU fallback and
+   GPU inference. The harness cannot inspect effective server settings via the
+   common API. Record them under the shared environment label in a separate
+   lab note, including GPU, power profile, and CPU affinity if applicable.
+3. Run **one engine at a time** so a second resident model does not consume
+   RAM, VRAM or CPU. Use only a loopback listener, with MISTL external
+   connections OFF (`mistl network off`) in the test instance and remote
+   models disabled. After assets are prepared, keep the host offline and
+   avoid using production profiles. For MISTL, start the already cached model
+   with `mistl lm --offline serve MODEL --ctx N --threads N --device cpu`,
+   then `mistl ai serve start` on a free loopback port. The URL below is an
+   example; use the returned listen address. If a local API requires auth,
+   supply its token in `MISTL_BENCH_TOKEN` (not on the command line).
+
+```sh
+node scripts/bench-lm-ollama.mjs capture --engine mistl \
+  --url http://127.0.0.1:11435/v1 --model qwen3:0.6b \
+  --gguf /absolute/path/to/mistl-cached.gguf --context 4096 --threads 8 \
+  --device cpu --backend llama.cpp --environment test-host-01 --version MISTL_VERSION \
+  > mistl-bench.json
+
+# Stop the isolated MISTL API and LM session before starting the Ollama sample.
+node scripts/bench-lm-ollama.mjs capture --engine ollama \
+  --url http://127.0.0.1:11434/v1 --model bench:imported \
+  --gguf /absolute/path/to/ollama-gguf-blob --context 4096 --threads 8 \
+  --device cpu --backend ollama-runner --environment test-host-01 --version OLLAMA_VERSION \
+  > ollama-bench.json
+
+node scripts/bench-lm-ollama.mjs compare mistl-bench.json ollama-bench.json
+npm run test:lm-benchmark
+```
+
+The client hashes both GGUF files and rejects comparator runs with different
+hashes or declared settings. It sends equivalent requests (temperature 0,
+seed 42, fixed output budget), checks usage/termination, and omits any speedup
+ratio unless token counts, termination, and exact visible outputs agree for
+every paired request. Exact agreement on this workload is a conservative
+comparability check, not a broad model-quality evaluation. Alternate engine
+order in repeated captures to check thermal and cache effects.
+
+## Recorded and not recorded
+
+- `firstRequest` separates the first API request from steady-state rounds;
+  it is **not** a cold OS-cache, engine start, fresh install, or model load
+  benchmark. The two APIs have different preloading behavior. Don't compare
+  their first-request timings as model load time.
+- `ttftMs` measures the first visible text chunk (not HTTP headers, role or
+  hidden reasoning). `wallMs` is the whole batch; `tokensPerSec` divides
+  completion tokens by that wall time, including request overhead.
+- Engine-reported prompt and decode rates are separate; unsupported timings
+  and unavailable usage appear as `null`. Timing data from another backend
+  must not be substituted. Raw per-request rows retain token counts and output
+  hashes, not answer text or tokens. Small-sample p95 is descriptive only.
+- Automated cold startup, model loading, process RAM/VRAM/power sampling,
+  stability soak, and independent quality checks are not covered yet. No
+  hardware performance results are implied by the loopback protocol tests.
