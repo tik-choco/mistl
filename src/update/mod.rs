@@ -499,6 +499,31 @@ fn vm_blocker(state: Result<Option<String>>) -> Option<Blocker> {
     Some(Blocker { kind: "vm", detail })
 }
 
+#[derive(Debug, PartialEq)]
+enum RestartDecision {
+    Disabled,
+    Wait(Vec<Blocker>),
+    Ready,
+}
+
+/// Reconfirm the inputs after securing rollback. Preparing the copy can
+/// await file I/O and execute a version check while users start new work.
+async fn restart_after_backup(
+    backup: impl std::future::Future<Output = Result<()>>,
+    blockers: impl std::future::Future<Output = Vec<Blocker>>,
+    enabled: impl FnOnce() -> bool,
+) -> Result<RestartDecision> {
+    backup.await?;
+    let blockers = blockers.await;
+    Ok(if !enabled() {
+        RestartDecision::Disabled
+    } else if !blockers.is_empty() {
+        RestartDecision::Wait(blockers)
+    } else {
+        RestartDecision::Ready
+    })
+}
+
 /// Wait for an idle daemon before restarting into an automatically staged release.
 fn spawn_restart_waiter(state: Arc<AppState>) {
     if RESTART_WAITER_RUNNING.swap(true, Ordering::AcqRel) {
@@ -520,12 +545,28 @@ fn spawn_restart_waiter(state: Arc<AppState>) {
             if !update.auto_restart || !update.auto_apply {
                 break;
             }
-            let blockers = restart_blockers().await;
+            let Some(version) = staged_version() else {
+                break;
+            };
+            let mut blockers = restart_blockers().await;
             if blockers.is_empty() {
-                if let Some(version) = staged_version() {
-                    // It may have been staged by hand without a rollback, or
-                    // the copy was damaged since. The next check tries again.
-                    if let Err(error) = secure_rollback().await {
+                let decision = restart_after_backup(secure_rollback(), restart_blockers(), || {
+                    let update = state.config().update;
+                    update.auto_restart && update.auto_apply
+                })
+                .await;
+                match decision {
+                    Ok(RestartDecision::Disabled) => break,
+                    Ok(RestartDecision::Wait(new_blockers)) => blockers = new_blockers,
+                    Ok(RestartDecision::Ready) => {
+                        info!(from = CURRENT_VERSION, to = %version, "update: restarting into staged version");
+                        record_check(format!("restarting into v{version}"));
+                        state.request_restart();
+                        break;
+                    }
+                    Err(error) => {
+                        // The update was staged by hand without a working copy,
+                        // or the copy was damaged. The next check tries again.
                         warn!("update: not restarting into v{version}: {error:#}");
                         record_check(format!(
                             "v{version} staged; not restarted automatically, the running \
@@ -533,23 +574,17 @@ fn spawn_restart_waiter(state: Arc<AppState>) {
                         ));
                         break;
                     }
-                    info!(from = CURRENT_VERSION, to = %version, "update: restarting into staged version");
-                    record_check(format!("restarting into v{version}"));
-                    state.request_restart();
                 }
-                break;
             }
-            if let Some(version) = staged_version() {
-                let reasons: Vec<_> = blockers.iter().map(Blocker::to_string).collect();
-                let waiting = format!(
-                    "v{version} staged; restart waits for {}",
-                    reasons.join("; ")
-                );
-                if last_check().1.as_ref() != Some(&waiting) {
-                    info!("update: {waiting}");
-                }
-                record_check(waiting);
+            let reasons: Vec<_> = blockers.iter().map(Blocker::to_string).collect();
+            let waiting = format!(
+                "v{version} staged; restart waits for {}",
+                reasons.join("; ")
+            );
+            if last_check().1.as_ref() != Some(&waiting) {
+                info!("update: {waiting}");
             }
+            record_check(waiting);
             drop(guard);
             tokio::time::sleep(IDLE_POLL).await;
         }
@@ -1628,6 +1663,74 @@ y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+b
         assert!(rollback_or(false, unusable()).is_ok());
         assert!(rollback_or(false, unwritable()).is_err());
         assert!(rollback_or(true, Ok(())).is_ok());
+    }
+
+    #[tokio::test]
+    async fn automatic_restart_rechecks_work_and_policy_after_backup() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::sync::oneshot;
+
+        let new_work = AtomicBool::new(false);
+        let enabled = AtomicBool::new(true);
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (continue_tx, continue_rx) = oneshot::channel();
+        let read_blockers = || async {
+            if new_work.load(Ordering::Relaxed) {
+                vec![work_blocker(("transfer", 1))]
+            } else {
+                vec![]
+            }
+        };
+        assert!(read_blockers().await.is_empty());
+        let (decision, ()) = tokio::join!(
+            restart_after_backup(
+                async {
+                    entered_tx.send(()).unwrap();
+                    continue_rx.await.unwrap();
+                    Ok(())
+                },
+                read_blockers(),
+                || enabled.load(Ordering::Relaxed)
+            ),
+            async {
+                entered_rx.await.unwrap();
+                new_work.store(true, Ordering::Relaxed);
+                continue_tx.send(()).unwrap();
+            }
+        );
+        assert_eq!(
+            decision.unwrap(),
+            RestartDecision::Wait(vec![work_blocker(("transfer", 1))])
+        );
+
+        assert_eq!(
+            restart_after_backup(
+                async {
+                    enabled.store(false, Ordering::Relaxed);
+                    Ok(())
+                },
+                read_blockers(),
+                || enabled.load(Ordering::Relaxed)
+            )
+            .await
+            .unwrap(),
+            RestartDecision::Disabled
+        );
+        assert_eq!(
+            restart_after_backup(async { Ok(()) }, async { vec![] }, || true)
+                .await
+                .unwrap(),
+            RestartDecision::Ready
+        );
+        assert!(
+            restart_after_backup(
+                async { Err(anyhow::anyhow!("rollback copy failed")) },
+                async { panic!("must not recheck if rollback failed") },
+                || true
+            )
+            .await
+            .is_err()
+        );
     }
 
     #[test]

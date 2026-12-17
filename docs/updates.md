@@ -51,8 +51,9 @@ them too while an update is staged.
   wait: a host whose VM never stops keeps the old version until someone restarts
   it. `mistl daemon restart`, or `mistl update apply --restart`, restarts at once
   and **shuts running VMs down**.
-- Work that starts in the instant between the last check and the restart is cut
-  off.
+- After preparing the rollback copy, the daemon rechecks active work
+  and automatic update policy before asking to restart. Work arriving in the
+  remaining gap after the final check can still be cut off.
 - A restart caused by saving a setting waits only for streams and tunnel
   connections, not for VMs.
 
