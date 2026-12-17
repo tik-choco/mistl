@@ -178,6 +178,7 @@ Speed on that Linux machine while it was busy with other work (load average
 ```console
 $ just test-lm-e2e              # empty home, real downloads, OFF, failures; Linux
 $ just test-lm-e2e --gpu        # qwen3:4b on the CPU and on your GPU, with speeds
+$ just test-lm-search           # what `search` shows on this machine; add --simulate on Linux
 $ just test-lm-update-e2e ...   # mistl updates itself during real answers; Linux
 $ cargo test -p mistlm
 ```

@@ -124,6 +124,13 @@ test-migration-e2e *args:
 test-lm-e2e *args:
     node scripts/test-lm-e2e.mjs {{args}}
 
+# Hardware, fit, speed, order and every option; downloads and runs nothing.
+# [--bin PATH] [--cache DIR] [--simulate: CPU-only, two NVIDIA GPUs, low RAM;
+# Linux with bwrap]. Exits 1 while a requirement is not met
+# Acceptance check of `mistl lm search` on this machine
+test-lm-search *args:
+    node scripts/test-lm-search-acceptance.mjs {{args}}
+
 # Self-update during real `mistl lm` inference, without internet access: needs
 # bwrap, openssl, cc, two stable-channel builds and a filled cache, see the header of the
 # script. <old-binary> <new-binary> --cache DIR
