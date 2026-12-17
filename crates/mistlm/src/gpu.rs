@@ -297,7 +297,36 @@ fn vulkan_blocked(adapters: &[Adapter]) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn vulkan_blocked(_: &[Adapter]) -> Result<()> {
+    use windows_sys::Win32::{
+        Foundation::FreeLibrary,
+        System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+    };
+    // Probe only the Windows System32 loader, never a DLL from the working
+    // directory or the user's PATH. The pinned engine still has to enumerate
+    // a Vulkan adapter before a model is downloaded or loaded.
+    let name: Vec<u16> = "vulkan-1.dll"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let loader = unsafe {
+        LoadLibraryExW(
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    };
+    if loader.is_null() {
+        bail!(
+            "The Windows Vulkan loader is unavailable. Install or update your GPU vendor's Vulkan-capable driver."
+        );
+    }
+    unsafe { FreeLibrary(loader) };
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn vulkan_blocked(_: &[Adapter]) -> Result<()> {
     Ok(())
 }
@@ -400,13 +429,17 @@ fn linux_adapters(drm: &Path, dev: &Path) -> Vec<Adapter> {
     nodes.sort();
     nodes
         .iter()
-        .filter_map(|node| {
+        .map(|node| {
             let device = drm.join(node).join("device");
             let read = |name: &str| fs::read_to_string(device.join(name)).ok();
             let hex = |name: &str| {
                 Some(read(name)?.trim().strip_prefix("0x")?.to_owned()).filter(|id| id.len() == 4)
             };
-            let (vendor, model) = (hex("vendor")?, hex("device")?);
+            // ARM SoC GPUs are often platform devices without PCI vendor/device
+            // attributes. The usable DRM node is sufficient for the preflight;
+            // llama.cpp still verifies that it can enumerate a Vulkan device.
+            let vendor = hex("vendor").unwrap_or_default();
+            let model = hex("device").unwrap_or_default();
             let number = |name: &str| read(name)?.trim().parse::<u64>().ok();
             let total = number("mem_info_vram_total");
             let used = number("mem_info_vram_used");
@@ -416,7 +449,7 @@ fn linux_adapters(drm: &Path, dev: &Path) -> Vec<Adapter> {
                 "1002" if read("mem_info_vram_vendor").is_some() => Memory::Dedicated,
                 "1002" if total.is_some() => Memory::Shared,
                 // Intel's integrated GPU always sits at 00:02.0.
-                "8086" if read("uevent")?.contains("PCI_SLOT_NAME=0000:00:02.0") => Memory::Shared,
+                "8086" if read("uevent").is_some_and(|s| s.contains("PCI_SLOT_NAME=0000:00:02.0")) => Memory::Shared,
                 _ => Memory::Unknown,
             };
             let path = dev.join(node);
@@ -432,9 +465,13 @@ fn linux_adapters(drm: &Path, dev: &Path) -> Vec<Adapter> {
                     ),
                     _ => format!("{} cannot be opened ({error})", path.display()),
                 });
-            Some(Adapter {
-                name: pci_name(&vendor, &model)
-                    .unwrap_or_else(|| format!("GPU {vendor}:{model}")),
+            let name = if vendor.is_empty() || model.is_empty() {
+                format!("GPU ({node})")
+            } else {
+                pci_name(&vendor, &model).unwrap_or_else(|| format!("GPU {vendor}:{model}"))
+            };
+            Adapter {
+                name,
                 nvidia: vendor == "10de",
                 // The carve-out of an integrated GPU says little about what it
                 // can use.
@@ -445,7 +482,7 @@ fn linux_adapters(drm: &Path, dev: &Path) -> Vec<Adapter> {
                     .map(|(total, used)| total.saturating_sub(used)),
                 memory,
                 blocked,
-            })
+            }
         })
         .collect()
 }
@@ -513,6 +550,23 @@ Available devices:
         assert_eq!(device[0].memory, Memory::Unknown);
         assert!(device[0].describe().contains("unknown"));
         assert!(parse_devices("Available devices:\n  RPC0: X (10 MiB, 5 MiB free)\n").is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_drm_accepts_platform_gpus_without_pci_identifiers() {
+        let root = cache::test_dir();
+        let drm = root.0.join("drm");
+        let dev = root.0.join("dev");
+        let node = "renderD128";
+        fs::create_dir_all(drm.join(node).join("device")).unwrap();
+        fs::create_dir_all(&dev).unwrap();
+        fs::write(dev.join(node), []).unwrap();
+        let devices = linux_adapters(&drm, &dev);
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].name, "GPU (renderD128)");
+        assert!(devices[0].blocked.is_none());
+        assert_eq!(devices[0].memory, Memory::Unknown);
     }
 
     #[test]

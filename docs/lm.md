@@ -63,7 +63,8 @@ $ mistl lm doctor                          # GPUs, VRAM, and why one is not used
   for CPU and Metal, so switching does not download a second engine. Models
   are shared by all devices.
 - mistl first looks at what the system reports, so nothing is downloaded for a
-  GPU that cannot work. Then the engine lists the GPUs it can use. mistl takes the
+  GPU whose prerequisites are already known to be missing. Then the engine lists
+  the GPUs it can use. mistl takes the
   one with memory of its own and the most of it free, and puts as many layers
   there as fit. If the engine does not report at least one layer on the GPU, that
   counts as a failure.
@@ -77,8 +78,9 @@ $ mistl lm doctor                          # GPUs, VRAM, and why one is not used
 | Backend | State |
 | --- | --- |
 | Vulkan, Linux x86_64 | Pinned. **Never run on a GPU yet**: tested with a stand-in for the engine only |
-| Vulkan on Linux arm64 and Windows | No pin yet |
-| CUDA | No pin yet, so `--device cuda` always fails. An NVIDIA GPU is tried through Vulkan on Linux x86_64 |
+| Vulkan on Linux arm64 and Windows x86_64 | Official archives pinned and hash/tree checked; GPU inference on these platforms is **not yet verified**. Windows first checks for the System32 Vulkan loader; the engine then checks for an actual usable GPU |
+| Vulkan on Windows arm64 | No pin yet |
+| CUDA | No pin yet, so `--device cuda` always fails. An NVIDIA GPU is tried through Vulkan when installed and usable |
 | Metal, Apple Silicon macOS | Uses the same verified engine archive and cache as CPU. Selection and offload parsing tested with fixtures; **not yet tested on Apple hardware** |
 
 ## What is downloaded, and what may run

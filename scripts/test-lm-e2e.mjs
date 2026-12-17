@@ -1,6 +1,6 @@
 // Live `mistl lm` check in an empty home: nothing but the mistl binary is
 // provided, so it must fetch, verify and run the engine and the model itself.
-// Full flow: Linux. --gpu: Linux or Apple Silicon macOS. Needs network access unless --cache points at a filled cache.
+// Full flow: Linux. --gpu: Linux, Windows x86_64, or Apple Silicon macOS. Needs network access unless --cache points at a filled cache.
 //   node scripts/test-lm-e2e.mjs [--bin PATH] [--cache DIR] [--log FILE] [--gpu]
 // --gpu only compares the devices with qwen3:4b (2.4 GB) and prints layers,
 // GPU memory (shared on Apple Silicon), time to the first token and tokens/s; everything else uses the CPU.
@@ -23,6 +23,11 @@ const home = path.join(root, 'home');
 mkdirSync(home);
 // No PATH: an installed ollama, python or docker cannot help.
 const env = { HOME: home, MISTLM_CACHE_DIR: cache, PATH: '/nonexistent' };
+if (process.platform === 'win32') {
+  for (const name of ['SystemRoot', 'TEMP', 'TMP']) {
+    if (process.env[name]) env[name] = process.env[name];
+  }
+}
 const global = ['--instance', 'lm-e2e', '--state-dir', path.join(root, 'state'), '--no-tray'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const scrub = text => text.replaceAll(cache, '<cache>').replaceAll(root, '<tmp>');

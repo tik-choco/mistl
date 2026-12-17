@@ -103,6 +103,22 @@ const PINS: &[Pin] = &[
         sha256: "67ef18de98c8beb24753faa7fb3c1fc85b5023fff1d624ed745f7135c2855560",
         tree_sha256: "1dcdd2e395421ccf0a994a38b3fb04c8687580a0e4ee79733b6fafbb26b4c751",
     },
+    Pin {
+        platform: "linux-aarch64",
+        backend: Backend::Vulkan,
+        asset: "llama-b13358-bin-ubuntu-vulkan-arm64.tar.gz",
+        size: 24344121,
+        sha256: "5a50922249ba9a91e8e3a655391dc9d500c0a0e64a7bd9ba4954d209138afcdc",
+        tree_sha256: "1dec6eead1456feedacd4b9557858e05c920e7274117442136d9b755d13d556f",
+    },
+    Pin {
+        platform: "windows-x86_64",
+        backend: Backend::Vulkan,
+        asset: "llama-b13358-bin-win-vulkan-x64.zip",
+        size: 30596960,
+        sha256: "08af870f7cb0737cbf145788b9729a9685e4712ef1579928b710ee9ca75af2b8",
+        tree_sha256: "708317bb55b97c2599ac3f3f5dd9e52ec5b52a3e176caa4c7b59084a318e306c",
+    },
 ];
 
 pub(crate) fn pin(backend: Backend) -> Result<&'static Pin> {
@@ -964,6 +980,30 @@ mod tests {
             let dir = cache::test_dir();
             pin.extract(&base.join(pin.asset), &dir.0)
                 .unwrap_or_else(|error| panic!("{}: {error:#}", pin.asset));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires the added archives in MISTLM_TEST_VULKAN_ARCHIVES"]
+    fn additional_vulkan_archives_match_tree_digests() {
+        let base = PathBuf::from(
+            std::env::var_os("MISTLM_TEST_VULKAN_ARCHIVES")
+                .expect("Set MISTLM_TEST_VULKAN_ARCHIVES"),
+        );
+        for platform in ["linux-aarch64", "windows-x86_64"] {
+            let pin = PINS
+                .iter()
+                .find(|p| p.platform == platform && p.backend == Backend::Vulkan)
+                .unwrap();
+            let dir = cache::test_dir();
+            pin.extract(&base.join(pin.asset), &dir.0)
+                .unwrap_or_else(|error| panic!("{}: {error:#}", pin.asset));
+            let backend_lib = match platform {
+                "linux-aarch64" => "libggml-vulkan.so",
+                _ => "ggml-vulkan.dll",
+            };
+            assert!(dir.0.join(backend_lib).is_file());
         }
     }
 
