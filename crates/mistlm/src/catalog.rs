@@ -22,6 +22,9 @@ pub(crate) struct Model {
     pub license: &'static str,
     pub publisher: &'static str,
     pub note: &'static str,
+    /// Day the publisher created the Hugging Face repository (`createdAt` of
+    /// its API), as YYYY-MM-DD. Not the day of the pin.
+    pub published: &'static str,
 }
 
 pub(crate) const MODELS: &[Model] = &[
@@ -36,6 +39,7 @@ pub(crate) const MODELS: &[Model] = &[
         license: "Apache-2.0",
         publisher: "Qwen",
         note: "Smallest and fastest. Often wrong about facts; qwen3:4b is more reliable.",
+        published: "2025-05-05",
     },
     Model {
         name: "qwen3",
@@ -48,6 +52,7 @@ pub(crate) const MODELS: &[Model] = &[
         license: "Apache-2.0",
         publisher: "Qwen",
         note: "Between 0.6b and 4b in speed and accuracy.",
+        published: "2025-05-05",
     },
     Model {
         name: "qwen3",
@@ -60,6 +65,7 @@ pub(crate) const MODELS: &[Model] = &[
         license: "Apache-2.0",
         publisher: "Qwen",
         note: "Most reliable of these on facts and arithmetic. Needs about 5.5 GB of RAM.",
+        published: "2025-05-05",
     },
 ];
 
@@ -105,7 +111,29 @@ struct Stamp {
     mtime: i128,
 }
 
+/// How long after its publication a model counts as new.
+const NEW_DAYS: i64 = 90;
+
+/// Days since 1970-01-01 of a YYYY-MM-DD date.
+fn days(date: &str) -> Option<i64> {
+    let mut parts = date.splitn(3, '-').map(|part| part.parse::<i64>().ok());
+    let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+    // Years start in March, so that a leap day is the last one.
+    let (year, month) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year - 1, month + 9)
+    };
+    Some(365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + day - 719_469)
+}
+
 impl Model {
+    /// Published recently; `None` if the clock is before the publication.
+    pub fn is_new(&self, now: u64) -> Option<bool> {
+        let age = (now / 86_400) as i64 - days(self.published)?;
+        (age >= 0).then_some(age <= NEW_DAYS)
+    }
+
     pub fn alias(&self) -> String {
         format!("{}:{}", self.name, self.tag)
     }
@@ -253,6 +281,22 @@ pub(crate) fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn newness_comes_from_the_publication_date() {
+        assert_eq!(days("1970-01-01"), Some(0));
+        assert_eq!(days("2000-02-29"), Some(11_016));
+        assert_eq!(days("2000-03-01"), Some(11_017));
+        assert_eq!(days("unknown"), None);
+        for model in MODELS {
+            let day = days(model.published).unwrap();
+            let at = |age: i64| model.is_new(((day + age) * 86_400) as u64);
+            assert_eq!(at(-1), None);
+            assert_eq!(at(0), Some(true));
+            assert_eq!(at(NEW_DAYS), Some(true));
+            assert_eq!(at(NEW_DAYS + 1), Some(false));
+        }
+    }
 
     #[test]
     fn resolves_pinned_names() {

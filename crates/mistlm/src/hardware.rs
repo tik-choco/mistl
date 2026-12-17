@@ -1,8 +1,8 @@
 use crate::{
     cache::{self, Cache},
-    catalog::{MODELS, Model, State},
+    catalog::{self, MODELS, Model, State},
     engine, gpu,
-    gpu::{Adapter, Backend, Choice, Memory},
+    gpu::{Adapter, Backend, Choice},
 };
 use clap::ValueEnum;
 use serde::Serialize;
@@ -91,7 +91,9 @@ pub(crate) struct Candidate {
     estimated_tokens_per_second: Option<f64>,
     measured_tokens_per_second: Option<f64>,
     speed_source: &'static str,
+    /// Published within the last 90 days, judged from `published`.
     latest: Option<bool>,
+    published: &'static str,
     recommended: bool,
     quantization: &'static str,
     license: &'static str,
@@ -99,45 +101,169 @@ pub(crate) struct Candidate {
     ram_estimate_bytes: u64,
     gpu_memory_estimate_bytes: u64,
     additional_disk_estimate_bytes: u64,
-    // `null` means the device did not report enough information.
+    // Only for a GPU of the selected backend. `null`: the CPU is selected, or
+    // the device did not report enough information.
     dedicated_gpu_fit_estimate: Option<bool>,
     // Advisory metadata check, not a replacement for normal verification at run.
     pub(crate) cached_hint: bool,
     pub(crate) status: &'static str,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Certainty {
+    /// Nothing else can be used.
+    Confirmed,
+    /// The engine still has to find a GPU; `auto` falls back to the CPU.
+    Expected,
+    Unavailable,
+}
+
+/// The device a run with the same options would use, decided in the order of
+/// `crate::plan`. Speed and VRAM fit are judged for this device only.
+#[derive(Debug, Serialize)]
+pub(crate) struct Target {
+    requested: &'static str,
+    backend: Backend,
+    status: Certainty,
+    /// Why this device cannot be used, or why `auto` uses no GPU.
+    reason: Option<String>,
+}
+
+impl Target {
+    fn new(choice: Choice, adapters: &[Adapter], cache: &Cache, offline: bool) -> Self {
+        let target = |backend, status, reason| Self {
+            requested: choice.name(),
+            backend,
+            status,
+            reason,
+        };
+        let mut notes = Vec::new();
+        if choice == Choice::Auto {
+            let mut failure = None;
+            for pin in Backend::GPU_ORDER
+                .into_iter()
+                .filter_map(|backend| engine::pin(backend).ok())
+            {
+                if let Err(error) = gpu::blocked(pin.backend, adapters) {
+                    failure = Some(error);
+                } else if pin.auto_allowed(cache, offline) {
+                    return target(pin.backend, Certainty::Expected, None);
+                } else if pin.requires_explicit_install() {
+                    notes.push(pin.download_note(offline));
+                }
+            }
+            if let Some(error) = failure.filter(|_| !adapters.is_empty()) {
+                notes.push(format!("{error:#}"));
+            }
+        }
+        let backend = choice.fixed().unwrap_or(Backend::Cpu);
+        let problem = match gpu::blocked(backend, adapters).and_then(|_| engine::pin(backend)) {
+            Err(error) => Some(format!("{error:#}")),
+            Ok(pin) if offline && pin.verify(cache).is_err() => Some(format!(
+                "The {backend} engine is not in the cache, and --offline does not download it."
+            )),
+            Ok(_) => None,
+        };
+        match problem {
+            Some(problem) => target(backend, Certainty::Unavailable, Some(problem)),
+            None if backend == Backend::Cpu => target(
+                backend,
+                Certainty::Confirmed,
+                (!notes.is_empty()).then(|| notes.join(" ")),
+            ),
+            None => target(backend, Certainty::Expected, None),
+        }
+    }
+
+    pub(crate) fn is_cpu(&self) -> bool {
+        self.backend == Backend::Cpu && self.status == Certainty::Confirmed
+    }
+
+    fn vram_fit(&self, adapters: &[Adapter], need: u64) -> Option<bool> {
+        (self.status == Certainty::Expected)
+            .then(|| gpu::vram_fit(self.backend, adapters, need))
+            .flatten()
+    }
+
+    fn human(&self) -> String {
+        let reason = self.reason.as_deref().unwrap_or_default();
+        match self.status {
+            Certainty::Confirmed => format!("Runs on: CPU. {reason}").trim_end().into(),
+            Certainty::Expected if self.requested == "auto" => format!(
+                "Runs on: GPU ({}) if its engine finds one it can use, otherwise the CPU.",
+                self.backend
+            ),
+            Certainty::Expected => {
+                format!("Runs on: GPU ({}) if its engine finds one.", self.backend)
+            }
+            Certainty::Unavailable => format!("{} cannot be used: {reason}", self.backend),
+        }
+    }
+}
+
+/// Why no model is recommended, for readers that translate it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum NoSelection {
+    NoNameMatch,
+    NoUncensored,
+    NotInstalled,
+    DeviceUnavailable,
+    NothingFits,
+}
+
 #[derive(Serialize)]
 pub(crate) struct Report {
     mode: Mode,
     context_tokens: u32,
+    pub(crate) device: Target,
     pub(crate) selected: Option<String>,
-    pub(crate) reason: &'static str,
+    pub(crate) reason: String,
+    no_selection: Option<NoSelection>,
     pub(crate) candidates: Vec<Candidate>,
     estimate_note: &'static str,
 }
 
 impl Report {
+    /// Whether `benchmark --record` could replace an Unknown speed here.
+    pub(crate) fn can_be_measured(&self) -> bool {
+        cfg!(all(target_os = "linux", target_arch = "x86_64"))
+            && self.device.is_cpu()
+            && self
+                .candidates
+                .iter()
+                .any(|c| c.cached_hint && c.measured_tokens_per_second.is_none())
+    }
+
     pub(crate) fn human(&self) -> String {
         let mut s = match &self.selected {
             Some(name) => format!("Recommended: {name}. {}", self.reason),
             None => format!("No automatic recommendation. {}", self.reason),
         };
         s.push_str(&format!(" Context: {} tokens.", self.context_tokens));
+        s.push_str(&format!("\n{}", self.device.human()));
         for c in &self.candidates {
             let installed = if c.cached_hint { " · Installed" } else { "" };
             let recommended = if c.recommended { " · Recommended" } else { "" };
+            let new = if c.latest == Some(true) {
+                " · New"
+            } else {
+                ""
+            };
             let gpu = match c.dedicated_gpu_fit_estimate {
                 Some(true) => "; dedicated GPU estimate: fits",
                 Some(false) => "; dedicated GPU estimate: insufficient for full offload",
-                None => "; dedicated GPU fit: unknown",
+                None if self.device.status == Certainty::Expected => "; dedicated GPU fit: unknown",
+                None => "",
             };
             let speed = c.measured_tokens_per_second.map_or_else(
                 || "Unknown".into(),
                 |rate| format!("{rate:.2} tok/s (measured local CPU)"),
             );
             s.push_str(&format!(
-                "\n{} ({} parameters, {}, {}){installed}{recommended} — speed: {speed}; fit: {} ({} estimated RAM, {} additional cache disk){gpu}",
-                c.model, c.parameters, c.quantization, cache::mib(c.model_bytes),
+                "\n{} ({} parameters, {}, {}, published {}){installed}{new}{recommended} — speed: {speed}; fit: {} ({} estimated RAM, {} additional cache disk){gpu}",
+                c.model, c.parameters, c.quantization, cache::mib(c.model_bytes), c.published,
                 c.status.replace('_', " "), cache::mib(c.ram_estimate_bytes),
                 cache::mib(c.additional_disk_estimate_bytes),
             ));
@@ -188,18 +314,13 @@ fn inspector(path: &Path) -> Cache {
 fn candidate(
     model: &Model,
     hw: &Hardware,
+    target: &Target,
     ctx: u32,
     cached: bool,
     engine_bytes: Option<u64>,
     offline: bool,
 ) -> Candidate {
     let (ram, gpu) = estimates(model, ctx);
-    let dedicated_gpu_free = hw
-        .gpus
-        .iter()
-        .filter(|a| a.memory == Memory::Dedicated && a.blocked.is_none())
-        .filter_map(|a| a.free)
-        .max();
     let disk = (if cached { 0 } else { model.size }) + engine_bytes.unwrap_or_default();
     let disk = disk + if disk == 0 { 0 } else { DISK_RESERVE };
     let status = match (
@@ -223,7 +344,8 @@ fn candidate(
         estimated_tokens_per_second: None,
         measured_tokens_per_second: None,
         speed_source: "unknown",
-        latest: None,
+        latest: model.is_new(catalog::now()),
+        published: model.published,
         recommended: false,
         quantization: match model.tag {
             "4b" => "Q4_K_M",
@@ -234,7 +356,7 @@ fn candidate(
         ram_estimate_bytes: ram,
         gpu_memory_estimate_bytes: gpu,
         additional_disk_estimate_bytes: disk,
-        dedicated_gpu_fit_estimate: dedicated_gpu_free.map(|free| free >= gpu),
+        dedicated_gpu_fit_estimate: target.vram_fit(&hw.gpus, gpu),
         cached_hint: cached,
         status,
     }
@@ -303,7 +425,7 @@ pub(crate) fn apply_cpu_speed(
             .filter(|c| c.status == "fits_estimate" && c.measured_tokens_per_second.is_some())
         {
             report.selected = Some(c.model.clone());
-            report.reason = "Fastest measured local CPU result among fitting models with comparable evidence; unmeasured models may be faster.";
+            report.reason = "Fastest measured local CPU result among fitting models with comparable evidence; unmeasured models may be faster.".into();
             for c in &mut report.candidates {
                 c.recommended = Some(c.model.as_str()) == report.selected.as_deref();
             }
@@ -312,30 +434,72 @@ pub(crate) fn apply_cpu_speed(
 }
 
 pub(crate) fn filter(report: &mut Report, query: Option<&str>, flags: &crate::LocalSearchFilters) {
-    let query = query.unwrap_or_default().to_ascii_lowercase();
-    report.candidates.retain(|c| {
-        !flags.uncensored
-            && [
-                c.model.as_str(),
-                c.repository,
-                c.publisher,
-                c.license,
-                c.quantization,
-            ]
-            .iter()
-            .any(|text| text.to_ascii_lowercase().contains(&query))
-            && (!flags.fit || c.status == "fits_estimate")
-            && (!flags.installed || c.cached_hint)
+    let text = query.unwrap_or_default();
+    let query = text.to_ascii_lowercase();
+    let rows = &mut report.candidates;
+    let mut empty = None;
+    rows.retain(|c| {
+        [
+            c.model.as_str(),
+            c.repository,
+            c.publisher,
+            c.license,
+            c.quantization,
+        ]
+        .iter()
+        .any(|text| text.to_ascii_lowercase().contains(&query))
     });
+    if rows.is_empty() {
+        empty = Some(NoSelection::NoNameMatch);
+    }
+    if flags.uncensored {
+        rows.clear();
+        empty = empty.or(Some(NoSelection::NoUncensored));
+    }
+    if flags.installed {
+        rows.retain(|c| c.cached_hint);
+        if rows.is_empty() {
+            empty = empty.or(Some(NoSelection::NotInstalled));
+        }
+    }
+    if flags.fit {
+        rows.retain(|c| c.status == "fits_estimate");
+    }
     report.selected = pick(&report.candidates, report.mode).map(|c| c.model.clone());
     rank(
         &mut report.candidates,
         report.mode,
         report.selected.as_deref(),
     );
-    if report.selected.is_none() {
-        report.reason = "No displayed model passed the fit checks.";
+    if flags.latest && !flags.best && !flags.fastest {
+        // Stable: models published on the same day keep their order.
+        report.candidates.sort_by(|a, b| {
+            (b.status == "fits_estimate")
+                .cmp(&(a.status == "fits_estimate"))
+                .then_with(|| b.published.cmp(a.published))
+        });
     }
+    if report.selected.is_some() {
+        return;
+    }
+    let cause = empty.unwrap_or(if report.device.status == Certainty::Unavailable {
+        NoSelection::DeviceUnavailable
+    } else {
+        NoSelection::NothingFits
+    });
+    report.no_selection = Some(cause);
+    report.reason = match cause {
+        NoSelection::NoNameMatch => {
+            format!(
+                "No model in the curated catalog matches {:?}.",
+                crate::clean(text)
+            )
+        }
+        NoSelection::NoUncensored => "No curated model is classified as uncensored.".into(),
+        NoSelection::NotInstalled => "No matching model is installed.".into(),
+        NoSelection::DeviceUnavailable => "The selected device cannot be used.".into(),
+        NoSelection::NothingFits => "No displayed model passed the fit checks.".into(),
+    };
 }
 
 pub(crate) fn recommend(
@@ -357,9 +521,10 @@ pub(crate) fn recommend_for(
     offline: bool,
 ) -> Report {
     let cache = inspector(path);
+    let device = Target::new(choice, &hw.gpus, &cache, offline);
     let required = choice.fixed().unwrap_or(Backend::Cpu);
     let engine_bytes = engine::pin(required).ok().and_then(|pin| {
-        if required != Backend::Cpu && gpu::blocked(required, &hw.gpus).is_err() {
+        if device.status == Certainty::Unavailable {
             return None;
         }
         if pin.installed(&cache) && pin.verify(&cache).is_ok() {
@@ -388,7 +553,7 @@ pub(crate) fn recommend_for(
         .map(|model| {
             let cached = matches!(model.state(&cache), Ok(State::Verified))
                 || (offline && matches!(model.verify(&cache), Ok(true)));
-            candidate(model, hw, ctx, cached, engine_bytes, offline)
+            candidate(model, hw, &device, ctx, cached, engine_bytes, offline)
         })
         .collect();
     let selected = pick(&candidates, mode).map(|c| c.model.clone());
@@ -410,8 +575,16 @@ pub(crate) fn recommend_for(
     Report {
         mode,
         context_tokens: ctx,
+        no_selection: selected
+            .is_none()
+            .then_some(if device.status == Certainty::Unavailable {
+                NoSelection::DeviceUnavailable
+            } else {
+                NoSelection::NothingFits
+            }),
+        device,
         selected,
-        reason,
+        reason: reason.into(),
         candidates,
         estimate_note: "Estimates only; full CPU fallback must fit RAM. Reported GPU memory does not guarantee runtime offload. Models are limited to the built-in curated catalog.",
     }
@@ -596,12 +769,112 @@ mod tests {
         }
     }
 
+    fn cpu() -> Target {
+        Target {
+            requested: "cpu",
+            backend: Backend::Cpu,
+            status: Certainty::Confirmed,
+            reason: None,
+        }
+    }
+
+    fn big_gpu(blocked: bool) -> Adapter {
+        Adapter {
+            name: "Example Card".into(),
+            nvidia: true,
+            driver_version: Some("580.10".into()),
+            gfx: None,
+            total: Some(64 << 30),
+            free: Some(64 << 30),
+            memory: gpu::Memory::Dedicated,
+            blocked: blocked.then(|| "closed".into()),
+        }
+    }
+
+    #[test]
+    fn a_gpu_that_is_not_selected_does_not_affect_the_report() {
+        let root = cache::test_dir();
+        let mut hw = hw(Some(8 << 30), Some(64 << 30));
+        hw.gpus = vec![big_gpu(false)];
+        let report = recommend_for(&hw, &root.0, Mode::Balanced, 8192, Choice::Cpu, false);
+        assert!(report.device.is_cpu());
+        assert!(
+            report
+                .candidates
+                .iter()
+                .all(|c| c.dedicated_gpu_fit_estimate.is_none())
+        );
+        assert!(!report.human().contains("GPU estimate"));
+        // ROCm cannot use an NVIDIA card.
+        let report = recommend_for(&hw, &root.0, Mode::Balanced, 8192, Choice::Rocm, false);
+        assert_eq!(report.device.status, Certainty::Unavailable);
+        assert_eq!(report.no_selection, Some(NoSelection::DeviceUnavailable));
+        assert!(report.selected.is_none());
+        assert!(
+            report
+                .candidates
+                .iter()
+                .all(|c| c.dedicated_gpu_fit_estimate.is_none())
+        );
+        assert!(report.human().contains("rocm cannot be used: "));
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn auto_confirms_the_cpu_only_if_no_gpu_can_be_tried() {
+        let root = cache::test_dir();
+        let cache = inspector(&root.0);
+        assert!(Target::new(Choice::Auto, &[], &cache, false).is_cpu());
+        let closed = Target::new(Choice::Auto, &[big_gpu(true)], &cache, false);
+        assert!(closed.is_cpu());
+        assert!(closed.reason.unwrap().contains("closed"));
+        // Whether this machine has a Vulkan loader decides the open one.
+        let open = [big_gpu(false)];
+        let target = Target::new(Choice::Auto, &open, &cache, false);
+        assert_eq!(
+            target.is_cpu(),
+            gpu::blocked(Backend::Vulkan, &open).is_err()
+        );
+    }
+
+    #[test]
+    fn an_empty_result_names_the_filter_and_not_the_hardware() {
+        let root = cache::test_dir();
+        let hw = hw(Some(8 << 30), Some(64 << 30));
+        let search = |query, flags: &crate::LocalSearchFilters, ctx| {
+            let mut r = recommend_for(&hw, &root.0, Mode::Balanced, ctx, Choice::Cpu, false);
+            filter(&mut r, query, flags);
+            r
+        };
+        let none = crate::LocalSearchFilters::default();
+        let flags = |installed, uncensored| crate::LocalSearchFilters {
+            installed,
+            uncensored,
+            ..Default::default()
+        };
+        let report = search(Some("no-such-model"), &none, 8192);
+        assert_eq!(report.no_selection, Some(NoSelection::NoNameMatch));
+        assert!(report.reason.contains("no-such-model"));
+        for (flags, ctx, cause) in [
+            (flags(true, false), 8192, Some(NoSelection::NotInstalled)),
+            (flags(false, true), 8192, Some(NoSelection::NoUncensored)),
+            (
+                flags(false, false),
+                4_000_000,
+                Some(NoSelection::NothingFits),
+            ),
+            (flags(false, false), 8192, None),
+        ] {
+            assert_eq!(search(Some("qwen"), &flags, ctx).no_selection, cause);
+        }
+    }
+
     #[test]
     fn presets_are_deterministic_and_each_candidate_fits() {
         let hw = hw(Some(8 << 30), Some(10 << 30));
         let candidates: Vec<_> = MODELS
             .iter()
-            .map(|m| candidate(m, &hw, 8192, false, Some(200 * MIB), false))
+            .map(|m| candidate(m, &hw, &cpu(), 8192, false, Some(200 * MIB), false))
             .collect();
         assert_eq!(
             pick(&candidates, Mode::Balanced).unwrap().model,
@@ -620,6 +893,7 @@ mod tests {
             candidate(
                 model,
                 &hw(None, Some(10 << 30)),
+                &cpu(),
                 8192,
                 false,
                 Some(0),
@@ -632,6 +906,7 @@ mod tests {
             candidate(
                 model,
                 &hw(Some(8 << 30), Some(0)),
+                &cpu(),
                 8192,
                 false,
                 Some(200 * MIB),
@@ -641,15 +916,16 @@ mod tests {
             "insufficient_cache_disk"
         );
         assert_eq!(
-            candidate(model, &enough, 8192, false, Some(0), true).status,
+            candidate(model, &enough, &cpu(), 8192, false, Some(0), true).status,
             "not_cached"
         );
         assert_eq!(
-            candidate(model, &enough, 8192, true, None, true).status,
+            candidate(model, &enough, &cpu(), 8192, true, None, true).status,
             "engine_unavailable"
         );
         assert_eq!(
-            candidate(model, &enough, 8192, true, Some(0), true).additional_disk_estimate_bytes,
+            candidate(model, &enough, &cpu(), 8192, true, Some(0), true)
+                .additional_disk_estimate_bytes,
             0
         );
     }

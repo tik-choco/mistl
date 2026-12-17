@@ -24,6 +24,11 @@ mistl lm run auto:fast
   `--fast` / `auto:fast` prefer a smaller variant. Those are size policies,
   not measured speed or quality. The coding, agent, creative, and Japanese
   profiles use those same curated models and say task benchmarks are absent.
+  `search --task coding` chooses like `run auto:coding`; an unknown task is named
+  as such and changes nothing.
+- The report names the device the run would use. `Runs on: CPU` means that no GPU
+  can be tried, with the reason if there is one. If a GPU may be used, the engine
+  still has to find it. A `--device` that cannot be used says why.
 - Report commands are read-only and do not download. `run auto` can download
   only an exact pinned variant, using the normal download verification. Under
   `--offline`, it requires the relevant cached model and engine. Explicit
@@ -32,13 +37,17 @@ mistl lm run auto:fast
   KV cache estimate (based on the official Qwen3 layer and head counts and the
   llama.cpp default FP16 key/value caches) and reserve. Default auto requires a full CPU fallback fit;
   dedicated GPU free-memory fit is reported separately, never assumed from
-  total VRAM or from adding multiple GPUs together. The actual engine chooses
+  total VRAM or from adding multiple GPUs together. It only looks at GPUs the
+  selected backend can use: an NVIDIA card does not count for `--device rocm`, and
+  no card counts when the CPU is selected. The actual engine chooses
   offload for the selected device. Do not compare estimates with measured RSS.
 - Unreported RAM or disk space can prevent automatic selection. With little RAM
   available, try reducing context (e.g. `--ctx 4096`). No cache
   cleaning or deletion is triggered. `--all` includes non-fitting variants
   (the default), and `--installed` uses a matching local cache record.
-- `--latest` cannot assert that a build pin is the latest release. Speed is
+- `--latest` sorts by the day the publisher created the Hugging Face repository
+  and marks models younger than 90 days as new. It cannot assert that a build pin
+  is the latest release. Speed is
   explicitly unknown without comparable measurements for the model digest,
   backend, hardware and context. `--task` does not invent task benchmarks.
   There are no explicitly classified uncensored models in the curated catalog.

@@ -24,8 +24,8 @@ impl Drop for RemoveLog {
 pub(crate) struct BenchmarkArgs {
     /// Cached curated model to measure. No model or engine is downloaded.
     model: String,
-    /// Effective context requested from the local CPU runner.
-    #[arg(long, default_value_t = 4096, value_parser = clap::value_parser!(u32).range(256..=32768))]
+    /// Effective context requested from the local CPU runner. The default is that of search and run.
+    #[arg(long, default_value_t = crate::DEFAULT_CONTEXT_TOKENS, value_parser = clap::value_parser!(u32).range(256..=32768))]
     ctx: u32,
     /// Number of CPU threads. Uses the usual LM default if unspecified.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=64))]

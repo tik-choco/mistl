@@ -117,6 +117,33 @@ mod linux {
         meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0
     }
 
+    /// What the cgroup lets this process use of the CPU. Not the path: every
+    /// terminal tab and the Dashboard's daemon have their own cgroup, with the
+    /// same speed unless a quota differs. With cgroup v1 the path stands in.
+    fn cpu_quota(cgroup: &str, mount: &Path) -> String {
+        let Some(path) = cgroup
+            .trim()
+            .strip_prefix("0::/")
+            .filter(|path| !path.contains('\n') && !path.split('/').any(|part| part == ".."))
+        else {
+            return cgroup.trim().to_owned();
+        };
+        let dir = mount.join(path);
+        if !dir.is_dir() {
+            return cgroup.trim().to_owned();
+        }
+        let share = dir
+            .ancestors()
+            .take_while(|dir| dir.starts_with(mount))
+            .filter_map(|dir| {
+                let text = fs::read_to_string(dir.join("cpu.max")).ok()?;
+                let (quota, period) = text.trim().split_once(' ')?;
+                Some(quota.parse::<f64>().ok()? / period.parse::<f64>().ok()?)
+            })
+            .min_by(f64::total_cmp);
+        share.map_or_else(|| "no quota".into(), |cpus| format!("{cpus:.3} CPUs"))
+    }
+
     fn host_key(root: &Metadata, run: &Metadata) -> Result<String> {
         let machine = fs::read_to_string("/etc/machine-id")?;
         let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
@@ -158,12 +185,12 @@ mod linux {
         // Boot ID is deliberately included: no stale claims after a reboot,
         // OS upgrade or moved cache. Only the digest stays in the private cache.
         Ok(hex::encode(Sha256::digest(serde_json::to_vec(&(
-            "mistlm-local-cpu-v1",
+            "mistlm-local-cpu-v2",
             machine.trim(),
             boot.trim(),
             affinity,
             cpu_placement,
-            cgroup.trim(),
+            cpu_quota(&cgroup, Path::new("/sys/fs/cgroup")),
             hardware,
             (root.dev(), root.ino()),
             (run.dev(), run.ino()),
@@ -287,6 +314,27 @@ mod linux {
                 profile: PROFILE.into(),
                 warm_samples: WARM_SAMPLES,
             }
+        }
+
+        #[test]
+        fn another_cgroup_matches_unless_its_cpu_quota_differs() {
+            let root = cache::test_dir();
+            for (dir, max) in [
+                ("tab-1", "max 100000"),
+                ("daemon", "max 100000"),
+                ("half", "50000 100000"),
+                ("half/inner", "max 100000"),
+            ] {
+                fs::create_dir_all(root.0.join(dir)).unwrap();
+                fs::write(root.0.join(dir).join("cpu.max"), max).unwrap();
+            }
+            let quota = |path: &str| cpu_quota(&format!("0::/{path}\n"), &root.0);
+            assert_eq!(quota("tab-1"), quota("daemon"));
+            assert_ne!(quota("tab-1"), quota("half"));
+            assert_eq!(quota("half"), quota("half/inner"));
+            // Without readable limits only the same path matches.
+            assert_eq!(quota("gone"), "0::/gone");
+            assert_eq!(cpu_quota("4:cpu:/a\n0::/b\n", &root.0), "4:cpu:/a\n0::/b");
         }
 
         #[test]

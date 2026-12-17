@@ -339,6 +339,8 @@ pub(crate) fn cached_search(
             filters
                 .task
                 .as_deref()
+                // The profiles of `auto:` are uses of text generation, not Hub labels.
+                .map(|task| crate::task_mode(task).map_or(task, |_| "text-generation"))
                 .is_none_or(|task| c.task.as_deref() == Some(task))
         })
         .map(|metadata| SearchCandidate {

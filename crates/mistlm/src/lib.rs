@@ -162,7 +162,7 @@ pub struct LocalSearchFilters {
     /// Show only models estimated to fit.
     #[arg(long)]
     pub fit: bool,
-    /// Include release recency if known; a pin is not a release date.
+    /// Newest first, by the publisher's repository date; a pin is not a release date.
     #[arg(long)]
     pub latest: bool,
     /// Prefer larger fitting models; not a measured quality ranking.
@@ -174,7 +174,7 @@ pub struct LocalSearchFilters {
     /// Only explicitly classified uncensored models; none are executable by default.
     #[arg(long)]
     pub uncensored: bool,
-    /// Display task-specific recommendations where evidence exists.
+    /// coding, agent, creative or japanese: the same choice as `run auto:TASK`. No task benchmark exists yet.
     #[arg(long)]
     pub task: Option<String>,
     /// Show only models with a matching local cache record.
@@ -184,6 +184,25 @@ pub struct LocalSearchFilters {
     #[arg(long, conflicts_with = "fit")]
     pub all: bool,
 }
+/// How `--task TASK` and `run auto:TASK` choose: by size only, because no
+/// comparable task benchmark exists.
+pub(crate) fn task_mode(task: &str) -> Option<hardware::Mode> {
+    match task {
+        "coding" | "agent" | "creative" => Some(hardware::Mode::Best),
+        // The label Hugging Face gives every model in the catalog.
+        "japanese" | "text-generation" => Some(hardware::Mode::Balanced),
+        _ => None,
+    }
+}
+
+#[derive(Serialize)]
+struct TaskReport<'a> {
+    requested: &'a str,
+    known: bool,
+    /// Always false until a validated ranking exists.
+    ranked: bool,
+}
+
 impl LocalSearchFilters {
     fn mode(&self) -> hardware::Mode {
         if self.best {
@@ -191,7 +210,7 @@ impl LocalSearchFilters {
         } else if self.fastest {
             hardware::Mode::Fast
         } else {
-            hardware::Mode::Balanced
+            self.task.as_deref().and_then(task_mode).unwrap_or_default()
         }
     }
 }
@@ -201,6 +220,7 @@ struct LocalSearchReport<'a> {
     hardware: hardware::Hardware,
     recommendation: hardware::Report,
     query: Option<&'a str>,
+    task: Option<TaskReport<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     discovery: Option<discovery::CachedSearch>,
     note: String,
@@ -211,7 +231,7 @@ fn build_local_search_report<'a>(
     query: Option<&'a str>,
     engine_args: &EngineArgs,
     offline: bool,
-    filters: &LocalSearchFilters,
+    filters: &'a LocalSearchFilters,
 ) -> LocalSearchReport<'a> {
     let snapshot = hardware::Hardware::probe(path);
     let mut report = hardware::recommend_for(
@@ -223,7 +243,8 @@ fn build_local_search_report<'a>(
         offline,
     );
     hardware::filter(&mut report, query, filters);
-    if engine_args.device == Choice::Cpu {
+    // A CPU measurement says nothing about a run that may use a GPU.
+    if report.device.is_cpu() {
         hardware::apply_cpu_speed(
             &mut report,
             path,
@@ -251,13 +272,34 @@ fn build_local_search_report<'a>(
     if filters.uncensored {
         note.push_str(" No curated model is classified as uncensored; publisher-tagged results, if present, are metadata only.");
     }
-    if filters.task.is_some() {
-        note.push_str(" No task-specific validated rankings are available; size preference is not task accuracy.");
+    let task = filters.task.as_deref().map(|requested| TaskReport {
+        requested,
+        known: task_mode(requested).is_some(),
+        ranked: false,
+    });
+    match &task {
+        Some(task) if task.known => note.push_str(&format!(
+            " No validated ranking for the task {:?} is available; the order follows model size, not task accuracy.",
+            task.requested
+        )),
+        Some(task) => note.push_str(&format!(
+            " Unknown task {:?}; it did not affect the result. Use coding, agent, creative or japanese.",
+            clean(task.requested)
+        )),
+        None => {}
+    }
+    if report.can_be_measured() {
+        note.push_str(&format!(
+            " To see the speed of an installed model here, run mistl lm benchmark MODEL --ctx {} --threads {} --record.",
+            engine_args.ctx,
+            engine_args.threads()
+        ));
     }
     LocalSearchReport {
         hardware: snapshot,
         recommendation: report,
         query,
+        task,
         discovery,
         note,
     }
@@ -477,14 +519,12 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
                 let mode = match args.model.as_str() {
                     "auto" if args.best => hardware::Mode::Best,
                     "auto" if args.fast => hardware::Mode::Fast,
-                    "auto" | "auto:japanese" => hardware::Mode::Balanced,
+                    "auto" => hardware::Mode::Balanced,
                     "auto:fast" => hardware::Mode::Fast,
-                    "auto:quality" | "auto:coding" | "auto:agent" | "auto:creative" => {
-                        hardware::Mode::Best
-                    }
-                    _ => bail!(
-                        "Unknown automatic model profile. Use auto:fast, auto:quality, auto:coding, auto:agent, auto:creative, or auto:japanese."
-                    ),
+                    "auto:quality" => hardware::Mode::Best,
+                    name => name.strip_prefix("auto:").and_then(task_mode).context(
+                        "Unknown automatic model profile. Use auto:fast, auto:quality, auto:coding, auto:agent, auto:creative, or auto:japanese.",
+                    )?,
                 };
                 ensure!(
                     args.model == "auto" || !(args.best || args.fast),

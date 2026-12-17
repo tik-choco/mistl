@@ -1,7 +1,7 @@
 # Measure a cached model on this machine
 
 ```sh
-mistl lm benchmark qwen3:0.6b --ctx 4096 --threads 4
+mistl lm benchmark qwen3:0.6b
 mistl lm --json benchmark qwen3:0.6b --ctx 4096 --threads 4
 ```
 
@@ -24,18 +24,26 @@ a result and retrieve it with the same context and effective CPU thread
 count:
 
 ```sh
-mistl lm benchmark qwen3:0.6b --ctx 4096 --threads 4 --record
-mistl lm search --device cpu --ctx 4096 --threads 4 --fastest
+mistl lm benchmark qwen3:0.6b --record
+mistl lm search
+mistl lm search --fastest
 ```
+
+The defaults of both commands match (8192 tokens, the usual thread count), and
+the Dashboard uses them too. With other values, pass the same `--ctx` and
+`--threads` to both. Search shows the result if the run would use the CPU: with
+`--device cpu`, or with `auto` when no GPU can be tried. If `auto` may use a GPU,
+the speed stays **Unknown**, because a CPU result does not describe that run.
 
 The private record is local to this machine, cache and boot. It contains
 the pinned model and engine-tree hashes and a local hashed machine
 binding that is never emitted. Search checks the current pinned engine
 tree and the identity/timestamps of the unchanged, fully verified GGUF
 file, without rehashing the multi-GB model. Model, engine, settings or
-CPU environment changes can invalidate a record. Copied cache trees,
-other boots, different profiles, auto/GPU, and unsupported platforms
-show **Unknown**. Search does not create records, fetch data, import
+CPU environment changes can invalidate a record. The CPU quota of the cgroup
+counts, its path does not (cgroup v2), so another terminal and the Dashboard see
+the same record; CPU weights are not compared. Copied cache trees, other boots,
+different profiles, GPU runs, and unsupported platforms show **Unknown**. Search does not create records, fetch data, import
 benchmark JSON, or start inference. Root and the same local OS user are
 outside this record's trust boundary; it is not a signed performance
 attestation.

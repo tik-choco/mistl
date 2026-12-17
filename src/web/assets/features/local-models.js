@@ -7,9 +7,9 @@
       unknown:"Unknown", running:"Checking the device…", error:"Could not check this device. Use the dashboard on the host and retry.",
       none:"No matching models.", device:"This machine", cpu:"CPU", cores:"logical CPUs", ram:"Memory (RAM)", disk:"Free cache disk",
       gpu:"GPU", noGpu:"No GPU reported", shared:"Shared system memory", dedicated:"Dedicated VRAM", memoryUnknown:"GPU memory type unknown",
-      available:"available", total:"total", recommendation:"Recommended", installed:"Installed", latest:"Latest", cached:"Cached (not verified)",
+      available:"available", total:"total", recommendation:"Recommended", installed:"Installed", latest:"New", cached:"Cached (not verified)",
       model:"Model", parameters:"Parameters", quant:"Quantization", download:"Download size", speed:"Generation speed", fit:"Fit and reason",
-      estimated:"Estimate", measured:"Measured", incompatible:"Does not fit", likely:"Likely fits", unknownFit:"Fit unknown",
+      estimated:"Estimate", measured_local_cpu:"Measured on this CPU", incompatible:"Does not fit", likely:"Likely fits", unknownFit:"Fit unknown",
       insufficient_ram_estimate:"Estimated RAM requirement exceeds available RAM.",
       insufficient_cache_disk:"Not enough cache disk space.",
       ram_unknown:"Available RAM could not be measured.",
@@ -18,17 +18,20 @@
       not_cached:"Model is not cached.",
       fits_estimate:"Estimated requirements fit available RAM and disk.",
       offload:"Estimated GPU fit", yes:"Yes", no:"No", fitOnly:"Fits only", best:"Best", fastest:"Fastest",
-      catalogOnly:"Local catalog", all:"Include cached discovery", discoveryTitle:"Cached model metadata", discoveryNote:"Unverified information. These models are not available for execution.", uncensored:"Explicitly uncensored", task:"Task", installedOnly:"Installed only", latestOnly:"Release recency when known", latestUnknown:"Release recency unknown", ranking:"Selection preference", balanced:"Balanced", filter:"Filter models", catalog:"Curated catalog. Release recency is unknown unless independently checked.", uncensoredUnknown:"No model is explicitly classified as uncensored in this catalog.", taskUnknown:"No validated task-specific ranking is available.",
-      provisional:"Fit is an estimate. Ranking uses model size, not measured speed or task quality."
+      catalogOnly:"Local catalog", all:"Include cached discovery", discoveryTitle:"Cached model metadata", discoveryNote:"Unverified information. These models are not available for execution.", uncensored:"Explicitly uncensored", task:"Task", installedOnly:"Installed only", latestOnly:"Release recency when known", latestUnknown:"Release recency unknown", ranking:"Selection preference", balanced:"Balanced", filter:"Filter models", catalog:"Curated catalog of pinned versions.", uncensoredUnknown:"No model is explicitly classified as uncensored in this catalog.", taskUnknown:"No validated task-specific ranking is available.",
+      target:"Runs on", targetCpu:"CPU", targetGpu:"GPU if its engine finds one, otherwise the CPU", targetNone:"Cannot be used",
+      published:"Published", no_name_match:"No model in the catalog matches this name.", no_uncensored:"No curated model is classified as uncensored.", not_installed:"No matching model is installed.", nothing_fits:"No model passed the fit checks.", device_unavailable:"The selected device cannot be used.",
+      taskUnrecognized:"This task is not known and did not affect the result. Use coding, agent, creative or japanese.",
+      provisional:"Fit is an estimate. Ranking uses model size, not task quality; only “Fastest” uses measured speeds, where there are any."
     },
     ja: {
       query:"モデル名", search:"端末を確認して検索", hint:"この端末の性能とローカルカタログを照合します。モデルの取得や実行は行いません。",
       unknown:"不明", running:"端末を確認中…", error:"端末を確認できませんでした。ホスト上の管理画面から再試行してください。",
       none:"該当するモデルはありません。", device:"この端末", cpu:"CPU", cores:"論理CPU", ram:"メモリ（RAM）", disk:"キャッシュの空き容量",
       gpu:"GPU", noGpu:"GPUは検出されませんでした", shared:"システムメモリと共有", dedicated:"専用VRAM", memoryUnknown:"GPUメモリの種類は不明",
-      available:"空き", total:"総量", recommendation:"おすすめ", installed:"導入済み", latest:"最新版", cached:"キャッシュあり（整合性未確認）",
+      available:"空き", total:"総量", recommendation:"おすすめ", installed:"導入済み", latest:"新着", cached:"キャッシュあり（整合性未確認）",
       model:"モデル", parameters:"パラメータ数", quant:"量子化", download:"ダウンロード容量", speed:"生成速度", fit:"動作の目安と理由",
-      estimated:"推定", measured:"実測", incompatible:"動作条件を満たさない", likely:"動作条件を満たす見込み", unknownFit:"判定できません",
+      estimated:"推定", measured_local_cpu:"実測（このCPU）", incompatible:"動作条件を満たさない", likely:"動作条件を満たす見込み", unknownFit:"判定できません",
       insufficient_ram_estimate:"推定必要メモリが空きRAMを上回ります。",
       insufficient_cache_disk:"キャッシュの空き容量が不足しています。",
       ram_unknown:"空きRAMを取得できませんでした。",
@@ -37,8 +40,11 @@
       not_cached:"モデルがキャッシュにありません。",
       fits_estimate:"推定必要量はRAMとディスクの空き容量内です。",
       offload:"GPU適合の目安", yes:"あり", no:"なし", fitOnly:"動作見込みありのみ", best:"品質重視", fastest:"速度重視",
-      catalogOnly:"ローカルカタログ", all:"キャッシュされた検索結果も含める", discoveryTitle:"キャッシュされたモデル情報", discoveryNote:"未検証の情報です。これらのモデルは実行できません。", uncensored:"無検閲と明示されたモデルのみ", task:"用途", installedOnly:"導入済みのみ", latestOnly:"公開時期（確認済みの情報のみ）", latestUnknown:"公開時期不明", ranking:"選び方", balanced:"バランス", filter:"絞り込み", catalog:"固定版のカタログです。公開時期は裏付けがない限り不明です。", uncensoredUnknown:"このカタログに無検閲と明示されたモデルはありません。", taskUnknown:"用途別の順位は検証されていません。",
-      provisional:"動作可否は推定です。候補の順位はモデルの大きさに基づき、実測速度や用途別の品質を示すものではありません。"
+      catalogOnly:"ローカルカタログ", all:"キャッシュされた検索結果も含める", discoveryTitle:"キャッシュされたモデル情報", discoveryNote:"未検証の情報です。これらのモデルは実行できません。", uncensored:"無検閲と明示されたモデルのみ", task:"用途", installedOnly:"導入済みのみ", latestOnly:"公開時期（確認済みの情報のみ）", latestUnknown:"公開時期不明", ranking:"選び方", balanced:"バランス", filter:"絞り込み", catalog:"固定版のカタログです。", uncensoredUnknown:"このカタログに無検閲と明示されたモデルはありません。", taskUnknown:"用途別の順位は検証されていません。",
+      target:"実行に使うデバイス", targetCpu:"CPU", targetGpu:"GPU（エンジンが検出できない場合はCPU）", targetNone:"利用できません",
+      published:"公開日", no_name_match:"この名前に一致するモデルはカタログにありません。", no_uncensored:"無検閲と明示されたモデルはカタログにありません。", not_installed:"該当する導入済みモデルはありません。", nothing_fits:"動作条件を満たすモデルはありません。", device_unavailable:"選択したデバイスは利用できません。",
+      taskUnrecognized:"この用途名は未対応のため、結果に反映していません。coding、agent、creative、japanese を指定できます。",
+      provisional:"動作可否は推定です。候補の順位はモデルの大きさに基づき、用途別の品質を示すものではありません。実測速度を順位に使うのは「速度重視」のときだけです。"
     }
   };
   function showNumber(value) { return typeof value === "number" && Number.isFinite(value) && value >= 0; }
@@ -100,7 +106,11 @@
       return value.toFixed(index > 0 && value < 100 ? 1 : 0) + " " + units[index];
     }
     function amount(free, total) { return bytes(free) + " " + w("available") + " / " + bytes(total) + " " + w("total"); }
-    function hardware(h) {
+    function target(device) {
+      var text = device.status === "confirmed" ? w("targetCpu") : device.status === "expected" ? w("targetGpu") : w("targetNone");
+      return device.reason ? text + " · " + device.reason : text;
+    }
+    function hardware(h, device) {
       var box = node("div", undefined, {class:"lm-local__device"});
       box.append(node("h3", w("device")));
       var list = node("dl");
@@ -120,13 +130,14 @@
         if (gpu.blocked) label += " · " + gpu.blocked;
         fact(w("gpu") + (gpus.length > 1 ? " " + (index + 1) : ""), label);
       });
+      if (device) fact(w("target"), target(device));
       box.append(list);
       return box;
     }
     function throughput(model) {
       var basis = model.speed_source;
-      var value = basis === "measured" ? model.measured_tokens_per_second : model.estimated_tokens_per_second;
-      if (!showNumber(value) || (basis !== "measured" && basis !== "estimated")) return w("unknown");
+      var value = basis === "measured_local_cpu" ? model.measured_tokens_per_second : model.estimated_tokens_per_second;
+      if (!showNumber(value) || (basis !== "measured_local_cpu" && basis !== "estimated")) return w("unknown");
       return (basis === "estimated" ? "~" : "") + value.toFixed(1) + " tokens/s · " + w(basis);
     }
     function fit(model) {
@@ -145,7 +156,7 @@
       var recommendation = value.recommendation || {};
       var rows = recommendation.candidates;
       var headings = ["model", "parameters", "quant", "download", "speed", "fit"];
-      if (!Array.isArray(rows) || rows.length === 0) return node("p", w("none"), {class:"muted"});
+      if (!Array.isArray(rows) || rows.length === 0) return node("p", w(recommendation.no_selection) || w("none"), {class:"muted"});
       var wrap = node("div", undefined, {class:"lm-local__table", tabindex:"0", role:"region", "aria-label":w("fit")});
       var table = node("table"), head = node("thead"), heading = node("tr"), body = node("tbody");
       headings.forEach(function (key) { heading.append(node("th", w(key), {scope:"col"})); });
@@ -158,6 +169,7 @@
         else if (model.cached_hint === true) badges.push(w("cached"));
         if (model.latest === true) badges.push(w("latest"));
         else if (optionsUsed.latest && model.latest == null) badges.push(w("latestUnknown"));
+        if (optionsUsed.latest && typeof model.published === "string") badges.push(w("published") + " " + model.published);
         if (badges.length) label.append(node("div", badges.join(" · "), {class:"muted"}));
         var count = typeof model.parameters === "string" ? unknownString(model.parameters) : showNumber(model.parameters) ? Intl.NumberFormat(options.lang(), {notation:"compact", maximumFractionDigits:1}).format(model.parameters) : w("unknown");
         row.append(label, node("td",count), node("td",unknownString(model.quantization)), node("td",bytes(model.model_bytes)),
@@ -202,8 +214,8 @@
       if (phase === "ok") {
         var caveats = [w("catalog"), w("provisional")];
         if (optionsUsed.uncensored) caveats.push(w("uncensoredUnknown"));
-        if (optionsUsed.task) caveats.push(w("taskUnknown"));
-        out.append(hardware(report.hardware || {}), results(report), node("p", caveats.join(" "), {class:"muted"}));
+        if (optionsUsed.task) caveats.push(w(report.task && report.task.known === false ? "taskUnrecognized" : "taskUnknown"));
+        out.append(hardware(report.hardware || {}, (report.recommendation || {}).device), results(report), node("p", caveats.join(" "), {class:"muted"}));
         var cachedDiscovery = discovery(report.discovery);
         if (cachedDiscovery) out.append(cachedDiscovery);
       }

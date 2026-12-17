@@ -305,6 +305,42 @@ pub(crate) struct RocmRuntime {
     pub version: String,
 }
 
+/// Architectures the pinned ROCm engine was built for.
+const ROCM_GFX: &[&str] = &[
+    "gfx908", "gfx90a", "gfx942", "gfx950", "gfx1010", "gfx1011", "gfx1012", "gfx1030", "gfx1031",
+    "gfx1032", "gfx1033", "gfx1034", "gfx1035", "gfx1036", "gfx1100", "gfx1101", "gfx1102",
+    "gfx1103", "gfx1150", "gfx1151", "gfx1152", "gfx1200", "gfx1201",
+];
+
+/// Whether `need` bytes fit the dedicated memory of one GPU that `backend` can
+/// use. Another vendor's card never counts, and neither does the sum of two.
+/// `None` if the system does not say enough.
+pub(crate) fn vram_fit(backend: Backend, adapters: &[Adapter], need: u64) -> Option<bool> {
+    let usable: Vec<_> = adapters
+        .iter()
+        .filter(|a| a.blocked.is_none())
+        .filter(|a| match backend {
+            Backend::Cpu | Backend::Metal => false,
+            Backend::Cuda => a.nvidia,
+            Backend::Rocm => a.gfx.as_deref().is_some_and(|gfx| ROCM_GFX.contains(&gfx)),
+            Backend::Vulkan => true,
+        })
+        .collect();
+    let mut dedicated = usable.iter().filter(|a| a.memory == Memory::Dedicated);
+    // The engine takes the dedicated GPU with the most free memory (`best`).
+    if dedicated.any(|a| a.free.is_some_and(|free| free >= need)) {
+        return Some(true);
+    }
+    // Windows lists only NVIDIA cards here, while Vulkan may find others.
+    let incomplete = backend == Backend::Vulkan && !cfg!(target_os = "linux");
+    let unsure = incomplete
+        || usable.iter().any(|a| {
+            a.memory == Memory::Unknown || (a.memory == Memory::Dedicated && a.free.is_none())
+        });
+    let known = usable.iter().any(|a| a.memory == Memory::Dedicated);
+    (known && !unsure).then_some(false)
+}
+
 /// Why the system cannot run `backend`, checked without downloading anything.
 pub(crate) fn blocked(backend: Backend, adapters: &[Adapter]) -> Result<Option<RocmRuntime>> {
     engine::pin(backend)?;
@@ -387,11 +423,6 @@ fn cuda_driver(adapters: &[Adapter]) -> Result<()> {
 
 #[cfg(target_os = "linux")]
 fn rocm_adapter(adapters: &[Adapter]) -> Result<()> {
-    const SUPPORTED: &[&str] = &[
-        "gfx908", "gfx90a", "gfx942", "gfx950", "gfx1010", "gfx1011", "gfx1012", "gfx1030",
-        "gfx1031", "gfx1032", "gfx1033", "gfx1034", "gfx1035", "gfx1036", "gfx1100", "gfx1101",
-        "gfx1102", "gfx1103", "gfx1150", "gfx1151", "gfx1152", "gfx1200", "gfx1201",
-    ];
     let mut kfd = adapters
         .iter()
         .filter_map(|adapter| Some((adapter, adapter.gfx.as_deref()?)));
@@ -401,7 +432,7 @@ fn rocm_adapter(adapters: &[Adapter]) -> Result<()> {
     let mut reason = None;
     for (adapter, _) in std::iter::once(first)
         .chain(kfd)
-        .filter(|(_, gfx)| SUPPORTED.contains(gfx))
+        .filter(|(_, gfx)| ROCM_GFX.contains(gfx))
     {
         match &adapter.blocked {
             None => return Ok(()),
@@ -864,6 +895,45 @@ Available devices:
         assert_eq!(devices[0].name, "GPU (renderD128)");
         assert!(devices[0].blocked.is_none());
         assert_eq!(devices[0].memory, Memory::Unknown);
+    }
+
+    #[test]
+    fn vram_of_another_gpu_never_counts_for_the_selected_backend() {
+        let gpu = |nvidia, gfx: Option<&str>, memory, free: Option<u64>| Adapter {
+            name: "Example".into(),
+            nvidia,
+            driver_version: None,
+            gfx: gfx.map(Into::into),
+            total: free,
+            free,
+            memory,
+            blocked: None,
+        };
+        let nvidia = gpu(true, None, Memory::Dedicated, Some(100));
+        let amd = gpu(false, Some("gfx1201"), Memory::Dedicated, Some(10));
+        let mixed = [nvidia.clone(), amd.clone()];
+        assert_eq!(vram_fit(Backend::Cuda, &mixed, 50), Some(true));
+        assert_eq!(vram_fit(Backend::Rocm, &mixed, 50), Some(false));
+        assert_eq!(vram_fit(Backend::Vulkan, &mixed, 50), Some(true));
+        assert_eq!(vram_fit(Backend::Cpu, &mixed, 5), None);
+        assert_eq!(vram_fit(Backend::Metal, &mixed, 5), None);
+        assert_eq!(vram_fit(Backend::Cuda, std::slice::from_ref(&amd), 5), None);
+        // Not the sum of two cards.
+        let two = [nvidia.clone(), nvidia.clone()];
+        assert_eq!(vram_fit(Backend::Cuda, &two, 150), Some(false));
+        // An unsupported or closed card is not a candidate.
+        let old = gpu(false, Some("gfx906"), Memory::Dedicated, Some(100));
+        assert_eq!(vram_fit(Backend::Rocm, &[old], 5), None);
+        let mut closed = nvidia.clone();
+        closed.blocked = Some("closed".into());
+        assert_eq!(vram_fit(Backend::Cuda, &[closed], 5), None);
+        // Unknown and shared memory are not turned into a verdict.
+        let unknown = gpu(true, None, Memory::Unknown, None);
+        assert_eq!(vram_fit(Backend::Cuda, &[unknown], 5), None);
+        let no_free = gpu(true, None, Memory::Dedicated, None);
+        assert_eq!(vram_fit(Backend::Cuda, &[no_free], 5), None);
+        let shared = gpu(false, Some("gfx1036"), Memory::Shared, None);
+        assert_eq!(vram_fit(Backend::Rocm, &[shared], 5), None);
     }
 
     #[test]

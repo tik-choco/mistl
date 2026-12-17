@@ -5,7 +5,7 @@
 // Runs on Linux, macOS and Windows. Every requirement is reported as PASS,
 // FAIL or SKIP; the exit code is 1 while any requirement fails.
 // --cache    a filled cache, to check installed models and recorded speeds
-//            (`mistl lm benchmark MODEL --ctx 8192 --record`). Never changed.
+//            (`mistl lm benchmark MODEL --record`). Never changed.
 // --simulate also repeat the checks for a CPU-only PC, two NVIDIA GPUs and low
 //            RAM. Linux with bwrap. Only detection and judgement are simulated:
 //            this says nothing about inference on such a machine.
@@ -154,7 +154,10 @@ function options(report) {
     assert.deepEqual(names(search(['no-such-model'])), []);
   });
   check('a search without matches does not blame the hardware', () => {
-    assert.doesNotMatch(search(['no-such-model']).recommendation.reason, /fit check/i, 'says that no model passed the fit checks');
+    const r = search(['no-such-model']).recommendation;
+    assert.doesNotMatch(r.reason, /fit check/i, 'says that no model passed the fit checks');
+    assert.equal(r.no_selection, 'no_name_match');
+    assert.match(search(['no-such-model'], { json: false }), /no-such-model/);
   });
   check('--fit', () => assert.deepEqual(names(search(['--fit'])).sort(), rows(report).filter(fits).map(r => r.model).sort()));
   check('--installed', () => assert.deepEqual(names(search(['--installed'])), [], 'an empty cache has installed models'));
@@ -166,14 +169,25 @@ function options(report) {
     if (!known.length) assert.match(r.recommendation.reason, /not measured speed/i);
     else assert.equal(speed(rows(r)[0]), Math.max(...known.map(speed)));
   });
-  check('--latest knows which models are new', () => {
-    assert(rows(search(['--latest'])).some(r => r.latest !== null), 'recency is unknown for every model');
+  check('--latest knows which models are new, from a date it shows', () => {
+    const list = rows(search(['--latest']));
+    const text = search(['--latest'], { json: false });
+    assert(list.some(r => r.latest !== null), 'recency is unknown for every model');
+    for (const r of list.filter(r => r.latest !== null)) {
+      const age = (Date.now() - Date.parse(r.published)) / 86400e3;
+      assert.equal(r.latest, age < 91, `${r.model}: published ${r.published}, latest ${r.latest}`);
+      assert(text.includes(r.published), 'the date is not in the text output');
+    }
+    const dates = list.filter(fits).map(r => r.published);
+    assert.deepEqual(dates, [...dates].sort().reverse(), 'not sorted by date');
+    return list.map(r => `${r.model} ${r.published}${r.latest ? ' new' : ''}`).join(', ');
   });
   check('--task coding changes or explains the choice', () => {
     const r = search(['--task', 'coding']);
     const text = search(['--task', 'coding'], { json: false });
     assert(/task/i.test(text), 'the output does not mention the task');
     assert(r.recommendation.selected !== null || !rows(report).some(fits));
+    assert.equal(r.task.ranked, false, 'claims a task ranking without evidence');
   });
   check('--task with an unknown name is refused or said to be unknown', () => {
     const r = spawnSync(bin, ['lm', '--cache-dir', missing, 'search', '--task', 'no-such-task'], { env, encoding: 'utf8' });
@@ -183,6 +197,11 @@ function options(report) {
     const args = ['--device', 'cuda'];
     if (rows(search(args)).some(r => r.status !== 'engine_unavailable')) skip('CUDA can be used');
     assert.match(search(args, { json: false }), /NVIDIA|only on|driver|glibc/i, 'only says "engine unavailable"');
+  });
+  check('--device cpu ignores the VRAM of every GPU', () => {
+    const r = search(['--device', 'cpu']);
+    assert.equal(r.recommendation.device.status, 'confirmed');
+    assert(rows(r).every(x => x.dedicated_gpu_fit_estimate === null), 'VRAM is part of the judgement');
   });
   check('uncensored models: only on request, never recommended', () => {
     const tagged = r => r.uncensored === true || /uncensored|abliterated/i.test(r.model);
@@ -254,13 +273,23 @@ try {
     });
     check('a recorded speed also appears in the search without options', () => {
       needRecord();
-      if (plain.hardware.gpus.some(g => !g.blocked)) skip('the default device may be a GPU');
-      assert(rows(plain).some(r => speed(r) != null), 'every speed is Unknown although the CPU is the only usable device');
+      const { backend, status } = plain.recommendation.device;
+      if (backend !== 'cpu' || status !== 'confirmed') {
+        assert(rows(plain).every(r => speed(r) == null), 'a CPU measurement is shown for a possible GPU run');
+        skip('the default device may be a GPU; the CPU speed is not shown');
+      }
+      for (const m of measured) assert.equal(speed(rows(plain).find(r => r.model === m.model)), speed(m));
+    });
+    check('a recorded speed is not shown for other conditions', () => {
+      needRecord();
+      for (const args of [['--ctx', '4096'], ['--threads', '1']]) {
+        assert(rows(search(['--device', 'cpu', ...args], { cache: filled })).every(r => speed(r) == null), args.join(' '));
+      }
     });
     check('Dashboard shows a recorded speed', () => {
       needRecord();
       if (!cpuShown) skip('happy-dom is missing; run npm ci');
-      assert.match(cpuShown, /tokens\/s/, `speed_source "${measured[0].speed_source}" is shown as Unknown`);
+      for (const m of measured) assert(cpuShown.includes(`${speed(m).toFixed(1)} tokens/s · Measured`), `${m.model}: speed_source "${m.speed_source}" is shown as Unknown`);
     });
     check('searching changes nothing in the cache', () => assert.deepEqual(tree(filled), before));
   }
@@ -285,7 +314,7 @@ try {
     };
     simulate('CPU only', noGpu, { gpus: 0 }, r => check('no GPU claim without a GPU', () =>
       assert(rows(r).every(x => x.dedicated_gpu_fit_estimate == null))));
-    simulate('two NVIDIA GPUs', [...noGpu, ...nvidia], { gpus: 2, gpuMemory: 'dedicated' }, r => check('VRAM of two GPUs is not added up', () => {
+    simulate('two NVIDIA GPUs', [...noGpu, ...nvidia], { gpus: 2, gpuMemory: 'dedicated' }, r => check('VRAM of two GPUs is not added up, nor used for another device', () => {
       // A context for which the largest model needs more than GPU A has free
       // (20000 MiB), but less than both GPUs together (21000 MiB).
       const need = ctx => Math.max(...rows(search(['--ctx', String(ctx)])).map(x => x.gpu_memory_estimate_bytes));
@@ -294,6 +323,14 @@ try {
       const big = rows(search(['--ctx', String(ctx)])).reduce((m, x) => x.gpu_memory_estimate_bytes > m.gpu_memory_estimate_bytes ? x : m);
       assert.equal(big.dedicated_gpu_fit_estimate, false);
       assert(rows(r).every(x => x.dedicated_gpu_fit_estimate === true));
+      for (const device of ['cpu', 'rocm']) {
+        assert(rows(search(['--device', device])).every(x => x.dedicated_gpu_fit_estimate === null), `NVIDIA memory counts for --device ${device}`);
+      }
+      if (filled) {
+        const usable = search([], { cache: filled });
+        assert.equal(usable.recommendation.device.status, 'expected');
+        assert(rows(usable).every(x => speed(x) == null), 'a CPU measurement is shown for a possible GPU run');
+      }
       return `${big.model} at --ctx ${ctx}`;
     }));
     simulate('low RAM', [...noGpu, ...low], { gpus: 0 }, r => check('smaller models are still offered', () => {
