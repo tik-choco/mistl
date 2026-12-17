@@ -131,8 +131,12 @@ impl Report {
                 Some(false) => "; dedicated GPU estimate: insufficient for full offload",
                 None => "; dedicated GPU fit: unknown",
             };
+            let speed = c.measured_tokens_per_second.map_or_else(
+                || "Unknown".into(),
+                |rate| format!("{rate:.2} tok/s (measured local CPU)"),
+            );
             s.push_str(&format!(
-                "\n{} ({} parameters, {}, {}){installed}{recommended} — speed: Unknown; fit: {} ({} estimated RAM, {} additional cache disk){gpu}",
+                "\n{} ({} parameters, {}, {}){installed}{recommended} — speed: {speed}; fit: {} ({} estimated RAM, {} additional cache disk){gpu}",
                 c.model, c.parameters, c.quantization, cache::mib(c.model_bytes),
                 c.status.replace('_', " "), cache::mib(c.ram_estimate_bytes),
                 cache::mib(c.additional_disk_estimate_bytes),
@@ -264,6 +268,47 @@ fn rank(candidates: &mut [Candidate], mode: Mode, selected: Option<&str>) {
             })
             .then_with(|| a.model.cmp(&b.model))
     });
+}
+
+pub(crate) fn apply_cpu_speed(
+    report: &mut Report,
+    path: &Path,
+    ctx: u32,
+    threads: u32,
+    fastest: bool,
+) {
+    let cache = inspector(path);
+    for c in &mut report.candidates {
+        if let Ok(model) = crate::resolve(&c.model)
+            && let Some(rate) = crate::benchmark_record::measured(&cache, model, ctx, threads)
+        {
+            c.measured_tokens_per_second = Some(rate);
+            c.speed_source = "measured_local_cpu";
+        }
+    }
+    if fastest {
+        // Stable sort preserves the existing size ordering for unmeasured ties.
+        report.candidates.sort_by(|a, b| {
+            (b.status == "fits_estimate")
+                .cmp(&(a.status == "fits_estimate"))
+                .then_with(|| {
+                    b.measured_tokens_per_second
+                        .unwrap_or(0.0)
+                        .total_cmp(&a.measured_tokens_per_second.unwrap_or(0.0))
+                })
+        });
+        if let Some(c) = report
+            .candidates
+            .first()
+            .filter(|c| c.status == "fits_estimate" && c.measured_tokens_per_second.is_some())
+        {
+            report.selected = Some(c.model.clone());
+            report.reason = "Fastest measured local CPU result among fitting models with comparable evidence; unmeasured models may be faster.";
+            for c in &mut report.candidates {
+                c.recommended = Some(c.model.as_str()) == report.selected.as_deref();
+            }
+        }
+    }
 }
 
 pub(crate) fn filter(report: &mut Report, query: Option<&str>, flags: &crate::LocalSearchFilters) {

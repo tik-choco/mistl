@@ -1,6 +1,7 @@
 use crate::{
-    Cache, Choice, Downloader, Endpoint, EngineArgs, Kind, Network, Owner, Signals, cache, chat,
-    engine, output, output_json, prepare, resolve, session, start,
+    Cache, Choice, Downloader, Endpoint, EngineArgs, Kind, Network, Owner, Signals,
+    benchmark_record::{Evidence, PROFILE, WARM_SAMPLES},
+    cache, chat, engine, output, output_json, prepare, resolve, session, start,
 };
 use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
@@ -11,8 +12,6 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-
-const WARM_SAMPLES: usize = 5;
 
 struct RemoveLog(PathBuf);
 impl Drop for RemoveLog {
@@ -31,6 +30,9 @@ pub(crate) struct BenchmarkArgs {
     /// Number of CPU threads. Uses the usual LM default if unspecified.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=64))]
     threads: Option<u32>,
+    /// Privately retain this local CPU measurement for matching future searches (Linux x86_64).
+    #[arg(long)]
+    record: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -79,6 +81,10 @@ pub(crate) async fn run(args: BenchmarkArgs, cache: &Cache, machine: bool) -> Re
             session::scan(cache)?.0.is_empty(),
             "Stop active LM sessions in this cache before measuring."
         );
+        let evidence = args
+            .record
+            .then(|| Evidence::observe(cache, model, engine_args.ctx, engine_args.threads()))
+            .transpose()?;
         ensure!(
             model
                 .verify(cache)
@@ -99,9 +105,9 @@ pub(crate) async fn run(args: BenchmarkArgs, cache: &Cache, machine: bool) -> Re
         )
         .await?;
         owner.publish(&endpoint)?;
-        Ok::<_, anyhow::Error>((remove_log, owner, process, endpoint))
+        Ok::<_, anyhow::Error>((remove_log, owner, process, endpoint, evidence))
     };
-    let (_remove_log, owner, mut process, endpoint) = tokio::select! {
+    let (_remove_log, owner, mut process, endpoint, evidence) = tokio::select! {
         result = tokio::time::timeout(Duration::from_secs(180), prepare) => result.context("Preparing the CPU benchmark exceeded 180 seconds")??,
         _ = signals.next() => bail!("Benchmark interrupted."),
     };
@@ -124,6 +130,14 @@ pub(crate) async fn run(args: BenchmarkArgs, cache: &Cache, machine: bool) -> Re
         r = watch.finished() => { r?; bail!("CPU benchmark engine stopped."); },
         _ = signals.next() => bail!("Benchmark interrupted."),
     };
+    let decode_rate = median(samples.iter().map(|x| x.decode_tokens_per_second).collect());
+    if let Some(evidence) = &evidence {
+        let _lock = tokio::time::timeout(Duration::from_secs(10), cache.lock())
+            .await
+            .context("Timed out waiting to record the local CPU benchmark")??;
+        let after = Evidence::observe(cache, model, engine_args.ctx, engine_args.threads())?;
+        evidence.store(&after, cache, decode_rate)?;
+    }
     let report = Report {
         model: alias,
         model_sha256: model.sha256,
@@ -132,24 +146,27 @@ pub(crate) async fn run(args: BenchmarkArgs, cache: &Cache, machine: bool) -> Re
         backend: "cpu",
         context_tokens: engine_args.ctx,
         threads: engine_args.threads(),
-        profile: "mistlm-cpu-serial-warm-v1",
+        profile: PROFILE,
         warm_samples: samples.len(),
         median_first_visible_ms: median(samples.iter().map(|x| x.first_visible_ms).collect()),
-        median_decode_tokens_per_second: median(
-            samples.iter().map(|x| x.decode_tokens_per_second).collect(),
-        ),
+        median_decode_tokens_per_second: decode_rate,
         provenance: "measured_during_this_local_run",
-        retained_for_search: false,
+        retained_for_search: args.record,
     };
     if machine {
         output_json(&report)
     } else {
         output(&format!(
-            "{} · CPU · Measured now ({} warm requests)\nFirst visible text: {:.1} ms · Decode: {:.2} tok/s\nNot retained for future search.",
+            "{} · CPU · Measured now ({} warm requests)\nFirst visible text: {:.1} ms · Decode: {:.2} tok/s\n{}",
             report.model,
             report.warm_samples,
             report.median_first_visible_ms,
-            report.median_decode_tokens_per_second
+            report.median_decode_tokens_per_second,
+            if args.record {
+                "Retained privately for comparable local CPU searches."
+            } else {
+                "Not retained for future search."
+            }
         ))
     }
 }

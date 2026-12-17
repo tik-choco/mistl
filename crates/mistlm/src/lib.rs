@@ -1,4 +1,5 @@
 mod benchmark;
+mod benchmark_record;
 mod cache;
 mod catalog;
 mod chat;
@@ -167,7 +168,7 @@ pub struct LocalSearchFilters {
     /// Prefer larger fitting models; not a measured quality ranking.
     #[arg(long, conflicts_with = "fastest")]
     pub best: bool,
-    /// Prefer smaller fitting models; no speed is invented.
+    /// Prefer measured models by speed, then smaller fitting models without data.
     #[arg(long)]
     pub fastest: bool,
     /// Only explicitly classified uncensored models; none are executable by default.
@@ -208,16 +209,31 @@ struct LocalSearchReport<'a> {
 fn build_local_search_report<'a>(
     path: &Path,
     query: Option<&'a str>,
-    ctx: u32,
-    choice: Choice,
+    engine_args: &EngineArgs,
     offline: bool,
     filters: &LocalSearchFilters,
 ) -> LocalSearchReport<'a> {
     let snapshot = hardware::Hardware::probe(path);
-    let mut report = hardware::recommend_for(&snapshot, path, filters.mode(), ctx, choice, offline);
+    let mut report = hardware::recommend_for(
+        &snapshot,
+        path,
+        filters.mode(),
+        engine_args.ctx,
+        engine_args.device,
+        offline,
+    );
     hardware::filter(&mut report, query, filters);
+    if engine_args.device == Choice::Cpu {
+        hardware::apply_cpu_speed(
+            &mut report,
+            path,
+            engine_args.ctx,
+            engine_args.threads(),
+            filters.fastest,
+        );
+    }
     let mut note = String::from(
-        "Curated pinned models only. Latest and speed are unknown without comparable evidence.",
+        "Curated pinned models only. Unknown speed means no comparable local measurement.",
     );
     let discovery = if (filters.latest || filters.uncensored || filters.all)
         && !(filters.fit || filters.installed)
@@ -280,8 +296,11 @@ pub fn local_search_report_filtered(
     Ok(serde_json::to_value(build_local_search_report(
         &Cache::path(cache_dir)?,
         query,
-        context_tokens,
-        Choice::Auto,
+        &EngineArgs {
+            ctx: context_tokens,
+            threads: None,
+            device: Choice::Auto,
+        },
         false,
         filters,
     ))?)
@@ -373,8 +392,7 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
         let result = build_local_search_report(
             &path,
             args.query.as_deref(),
-            args.engine.ctx,
-            args.engine.device,
+            &args.engine,
             offline,
             &args.filters,
         );
