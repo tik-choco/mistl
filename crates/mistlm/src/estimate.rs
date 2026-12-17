@@ -39,6 +39,15 @@ pub(crate) struct Measured {
     pub rate: f64,
     /// Load average when the benchmark started.
     pub load: Option<f64>,
+    /// When the record was written, in seconds since 1970.
+    pub at: Option<u64>,
+}
+
+/// Whether a measurement started on a quiet machine: the load per CPU thread of
+/// the checked measurements (`MAX_LOAD` on 32). `None` if that is not known.
+/// This only labels and orders saved speeds; `speed` has its own conditions.
+pub(crate) fn low_load(load: Option<f64>, logical_cpus: Option<usize>) -> Option<bool> {
+    Some(load? <= MAX_LOAD * logical_cpus? as f64 / 32.0)
 }
 
 /// The estimate and the model it is based on.
@@ -81,6 +90,7 @@ mod tests {
     const IDLE: Measured = Measured {
         rate: 24.0,
         load: Some(2.0),
+        at: None,
     };
 
     #[test]
@@ -128,6 +138,15 @@ mod tests {
             ..MODELS[2]
         };
         assert!(speed(HERE, &other, &base).is_none());
+    }
+
+    #[test]
+    fn low_load_scales_with_the_cpu_and_is_not_guessed() {
+        assert_eq!(low_load(Some(10.0), Some(32)), Some(true));
+        assert_eq!(low_load(Some(10.1), Some(32)), Some(false));
+        assert_eq!(low_load(Some(10.0), Some(8)), Some(false));
+        assert_eq!(low_load(None, Some(32)), None);
+        assert_eq!(low_load(Some(1.0), None), None);
     }
 
     #[test]

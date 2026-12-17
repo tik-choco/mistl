@@ -35,8 +35,16 @@ the Dashboard uses them too. With other values, pass the same `--ctx` and
 `--device cpu`, or with `auto` when no GPU can be tried. If `auto` may use a GPU,
 the speed stays **Unknown**, because a CPU result does not describe that run.
 
-Other models can then show an estimate, such as `~21.7 tok/s (estimated from
-qwen3:0.6b measured on this CPU)`, before they are downloaded. This happens only
+A saved speed is not the speed at the moment of the search: search neither
+measures nor looks at the current load, and a busy machine is slower. Each speed
+says so, and whether it was measured at low load. In JSON, `speed_conditions`
+has the measured model, time, load average at the start, `low_load`, context,
+threads and workload; `reflects_current_load` is always false. Low load means at
+most 10 on 32 CPU threads, and the same share on other CPUs. `low_load` is null
+if the record does not contain the load.
+
+Other models can then show a low-load guide, such as `~21.7 tok/s at low load
+(estimated from qwen3:0.6b measured earlier on this CPU)`, before they are downloaded. This happens only
 on the CPU, engine, models and settings where the estimate was
 [checked against measurements](lm-speed-estimate-2026-12-17.ja.md), and only from
 a record made while the machine was not busy. Everything else stays **Unknown**.
@@ -54,7 +62,8 @@ benchmark JSON, or start inference. Root and the same local OS user are
 outside this record's trust boundary; it is not a signed performance
 attestation.
 
-`--fastest` compares measured and estimated speeds and says which one the
-recommended model has; models without either may still be faster. The measured rate is decode
+`--fastest` orders by saved speeds and estimates, and says which one the
+recommended model has. It names models that were not measured at low load, because
+they may be faster than shown; models without either may still be faster. The measured rate is decode
 tokens/s for this short, warm serial workload, not a cold-start,
 concurrency, quality or GPU score.

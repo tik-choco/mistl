@@ -23,11 +23,13 @@ const fixtures = {
         {name:'Shared Test GP',memory:'shared'}]},
     recommendation:{selected:'Example <img src=x>',candidates:[
       {model:'Example <img src=x>',parameters:'4B',quantization:'Q4_K_M',model_bytes:2*2**30,
-        status:'fits_estimate',recommended:true,cached_hint:true,estimated_tokens_per_second:42,estimate_from:'Measured',estimate_error_percent:16,speed_source:'estimated'},
+        status:'fits_estimate',recommended:true,cached_hint:true,estimated_tokens_per_second:42,estimate_from:'Measured',estimate_error_percent:16,speed_source:'estimated',
+        speed_conditions:{measured_model:'Measured',measured_at_unix:1789999200,load_average_at_start:2,low_load:true,reflects_current_load:false}},
       {model:'Unsupported',parameters:'8B',quantization:'Q4_K_M',model_bytes:3*2**30,
         status:'insufficient_ram_estimate',speed_source:'unknown',latest:null},
       {model:'Measured',parameters:'1B',quantization:'Q8_0',model_bytes:2**30,status:'fits_estimate',
-        measured_tokens_per_second:23.1,speed_source:'measured_local_cpu',latest:true},
+        measured_tokens_per_second:23.1,speed_source:'measured_local_cpu',latest:true,
+        speed_conditions:{measured_model:'Measured',measured_at_unix:1789999200,load_average_at_start:35.12,low_load:false,reflects_current_load:false}},
     ]}
   },
   'daemon.status': {pid:123, version:'0.1.0', uptime_secs:10, build, network:{enabled:false, state:'off', saved:true}},
@@ -1523,14 +1525,17 @@ try {
   assert.match(models.textContent, /空き.*総量/);
   assert.match(models.textContent, /システムメモリと共有/);
   assert.match(models.textContent, /専用VRAM/);
-  assert.match(models.textContent, /~42\.0 tokens\/s · 推定 （このCPUでのMeasuredの実測から） 検証の9割で誤差16%以内/);
-  assert.match(models.textContent, /23\.1 tokens\/s · 実測（このCPU）/);
+  assert.match(models.textContent, /~42\.0 tokens\/s · 低負荷時の目安 （このCPUで以前に測ったMeasuredの実測から推定） 検証の9割で誤差16%以内 · 測定日時 2026/);
+  assert.match(models.textContent, /23\.1 tokens\/s · 以前の実測（このCPU） · 高負荷時（負荷35\.1） · 測定日時 2026/);
+  assert.match(models.textContent, /検索した瞬間の速度ではありません/);
   assert.match(models.textContent, /推定必要メモリが空きRAMを上回ります/);
   assert.match(models.textContent, /キャッシュあり（整合性未確認）/);
   assert.equal(models.querySelectorAll('img').length, 0, 'model strings render as text');
   q('#lang-en-btn').click();await flush();
   assert.match(models.textContent, /Unknown/);
   assert.match(models.textContent, /No validated task-specific ranking/);
+  assert.match(models.textContent, /~42\.0 tokens\/s · Low-load guide/);
+  assert.match(models.textContent, /not from this moment/);
   assert.equal(count('lm.search'), 1, 'language changes do not probe the machine again');
   fixtures['lm.search'] = {hardware:{gpus:[]},recommendation:{candidates:[]}};
   models.querySelector('form').dispatchEvent(new window.Event('submit', {cancelable:true}));

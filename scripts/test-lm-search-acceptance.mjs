@@ -9,9 +9,12 @@
 // --simulate also repeat the checks for a CPU-only PC, two NVIDIA GPUs and low
 //            RAM. Linux with bwrap. Only detection and judgement are simulated:
 //            this says nothing about inference on such a machine.
+// --busy     with --cache: search again while other threads load this machine, to
+//            check that saved speeds, their order and wording stay the same.
+//            Takes all CPU threads for up to two minutes.
 // --out      write the results as JSON (hardware names, no paths or host name).
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os, { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -270,8 +273,14 @@ try {
     const needRecord = () => { if (!measured.length) skip('no recorded speed; see the header'); };
     check('--device cpu --fastest puts the fastest known model first', () => {
       needRecord();
-      const best = Math.max(...rows(cpu).filter(r => fits(r) && speed(r) != null).map(speed));
-      assert.equal(speed(rows(cpu)[0]), best);
+      const reason = cpu.recommendation.reason;
+      const known = rows(cpu).filter(r => fits(r) && speed(r) != null);
+      assert.equal(speed(rows(cpu)[0]), Math.max(...known.map(speed)));
+      assert.match(reason, /not by the speed right now/);
+      for (const r of known) {
+        const uncertain = r.speed_conditions.low_load !== true;
+        assert.equal(reason.split('than shown:')[1]?.includes(r.model) ?? false, uncertain, `${r.model}: load of its measurement`);
+      }
       return measured.map(r => `${r.model} ${speed(r).toFixed(1)} tok/s`).join(', ');
     });
     check('a recorded speed also appears in the search without options', () => {
@@ -301,15 +310,51 @@ try {
         assert(measured.some(m => m.model === r.estimate_from), `${r.model}: its basis is not measured`);
         assert(r.estimate_error_percent > 0);
         const value = speed(r).toFixed(1);
-        assert(text.includes(`~${value} tok/s (estimated from ${r.estimate_from}`), `${r.model}: text output`);
-        if (cpuShown) assert(cpuShown.includes(`~${value} tokens/s · Estimate from ${r.estimate_from}`), `${r.model}: Dashboard`);
+        assert(text.includes(`~${value} tok/s at low load (estimated from ${r.estimate_from}`), `${r.model}: text output`);
+        if (cpuShown) assert(cpuShown.includes(`~${value} tokens/s · Low-load guide estimated from ${r.estimate_from}`), `${r.model}: Dashboard`);
       }
       return estimated.map(r => `${r.model} ~${speed(r).toFixed(1)} from ${r.estimate_from}`).join(', ');
     });
+    check('every speed names the saved measurement and its conditions', () => {
+      needRecord();
+      for (const r of rows(cpu)) {
+        const on = r.speed_conditions;
+        if (speed(r) == null) { assert.equal(on, null, r.model); continue; }
+        assert.equal(on.measured_model, r.estimate_from ?? r.model);
+        assert.equal(on.reflects_current_load, false);
+        assert(on.measured_at_unix > 0 && on.threads > 0 && on.context_tokens === 8192 && on.backend === 'cpu' && on.workload, r.model);
+        if (r.speed_source === 'estimated') assert.equal(on.low_load, true, 'estimated from a busy measurement');
+      }
+      for (const shown of [search([], { cache: filled, json: false }), cpuShown].filter(Boolean)) {
+        if (/tok(ens)?\/s/.test(shown)) assert.match(shown, /not from this moment/);
+      }
+    });
+    if (process.argv.includes('--busy')) {
+      const orders = [['--device', 'cpu'], ['--device', 'cpu', '--fastest'], ['--device', 'cpu', '--best']];
+      // Free RAM changes by itself; everything said about speed must not.
+      const said = () => orders.map(args => {
+        const r = search(args, { cache: filled });
+        return { order: names(r), selected: r.recommendation.selected, reason: r.recommendation.reason, note: r.note,
+          speeds: rows(r).map(x => [x.model, x.speed_source, speed(x), x.speed_conditions]) };
+      });
+      const quiet = said(), from = os.loadavg()[0];
+      const burners = os.cpus().map(() => spawn(process.execPath, ['-e', 'for(;;);'], { stdio: 'ignore' }));
+      let load = from;
+      try {
+        const limit = os.cpus().length * 10 / 32 + 2;
+        for (let i = 0; i < 120 && (load = os.loadavg()[0]) < limit; i++) await new Promise(r => setTimeout(r, 1000));
+        check('a busy machine changes neither the saved speeds nor their order and wording', () => {
+          needRecord();
+          if (load < limit) skip(`the load only reached ${load.toFixed(1)}`);
+          assert.deepEqual(said(), quiet);
+          return `load ${from.toFixed(1)} -> ${load.toFixed(1)}`;
+        });
+      } finally { for (const child of burners) child.kill(); }
+    }
     check('Dashboard shows a recorded speed', () => {
       needRecord();
       if (!cpuShown) skip('happy-dom is missing; run npm ci');
-      for (const m of measured) assert(cpuShown.includes(`${speed(m).toFixed(1)} tokens/s · Measured`), `${m.model}: speed_source "${m.speed_source}" is shown as Unknown`);
+      for (const m of measured) assert(cpuShown.includes(`${speed(m).toFixed(1)} tokens/s · Measured earlier`), `${m.model}: speed_source "${m.speed_source}" is shown as Unknown`);
     });
     check('searching changes nothing in the cache', () => assert.deepEqual(tree(filled), before));
   }

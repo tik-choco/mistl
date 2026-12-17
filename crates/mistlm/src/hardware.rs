@@ -1,7 +1,9 @@
 use crate::{
     cache::{self, Cache},
     catalog::{self, MODELS, Model, State},
-    engine, estimate, gpu,
+    engine,
+    estimate::{self, Measured},
+    gpu,
     gpu::{Adapter, Backend, Choice},
 };
 use clap::ValueEnum;
@@ -82,6 +84,35 @@ impl Hardware {
     }
 }
 
+/// The saved benchmark a speed comes from. Search starts no benchmark and does
+/// not look at the load of the machine, so a speed never describes this moment.
+#[derive(Clone, Serialize)]
+struct SpeedConditions {
+    /// The model that was measured; another one than the row if estimated.
+    measured_model: String,
+    measured_at_unix: Option<u64>,
+    /// 1-minute load average when the benchmark started.
+    load_average_at_start: Option<f64>,
+    /// `null`: the load was not recorded.
+    low_load: Option<bool>,
+    /// Always false.
+    reflects_current_load: bool,
+    backend: Backend,
+    context_tokens: u32,
+    threads: u32,
+    workload: &'static str,
+}
+
+impl SpeedConditions {
+    fn load_text(&self) -> String {
+        match (self.low_load, self.load_average_at_start) {
+            (Some(true), _) => "at low load".into(),
+            (Some(false), Some(load)) => format!("while the machine was busy, load {load:.1}"),
+            _ => "at an unknown load".into(),
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(crate) struct Candidate {
     pub(crate) model: String,
@@ -94,6 +125,7 @@ pub(crate) struct Candidate {
     estimate_error_percent: Option<u32>,
     measured_tokens_per_second: Option<f64>,
     speed_source: &'static str,
+    speed_conditions: Option<SpeedConditions>,
     /// Published within the last 90 days, judged from `published`.
     latest: Option<bool>,
     published: &'static str,
@@ -228,21 +260,40 @@ pub(crate) struct Report {
     estimate_note: &'static str,
 }
 
+impl Candidate {
+    fn speed(&self) -> Option<f64> {
+        self.measured_tokens_per_second
+            .or(self.estimated_tokens_per_second)
+    }
+
+    /// Measured on a busy machine or at an unknown load: the model may be faster
+    /// than its saved speed, never an argument that it is slow.
+    fn may_be_faster(&self) -> bool {
+        self.speed_conditions
+            .as_ref()
+            .is_some_and(|on| on.low_load != Some(true))
+    }
+}
+
 impl Report {
+    pub(crate) fn has_speed(&self) -> bool {
+        self.candidates.iter().any(|c| c.speed().is_some())
+    }
+
     pub(crate) fn has_estimate(&self) -> bool {
         self.candidates
             .iter()
             .any(|c| c.estimated_tokens_per_second.is_some())
     }
 
-    /// Whether `benchmark --record` could replace an Unknown speed here.
+    /// Whether `benchmark --record` could replace an Unknown speed here, or one
+    /// measured on a busy machine.
     pub(crate) fn can_be_measured(&self) -> bool {
         cfg!(all(target_os = "linux", target_arch = "x86_64"))
             && self.device.is_cpu()
-            && self
-                .candidates
-                .iter()
-                .any(|c| c.cached_hint && c.measured_tokens_per_second.is_none())
+            && self.candidates.iter().any(|c| {
+                c.cached_hint && (c.measured_tokens_per_second.is_none() || c.may_be_faster())
+            })
     }
 
     pub(crate) fn human(&self) -> String {
@@ -266,13 +317,20 @@ impl Report {
                 None if self.device.status == Certainty::Expected => "; dedicated GPU fit: unknown",
                 None => "",
             };
-            let speed = match (c.measured_tokens_per_second, c.estimated_tokens_per_second) {
-                (Some(rate), _) => format!("{rate:.2} tok/s (measured local CPU)"),
-                (None, Some(rate)) => format!(
-                    "~{rate:.1} tok/s (estimated from {} measured on this CPU)",
-                    c.estimate_from.as_deref().unwrap_or("another model")
+            let speed = match (
+                &c.speed_conditions,
+                c.measured_tokens_per_second,
+                c.estimated_tokens_per_second,
+            ) {
+                (Some(on), Some(rate), _) => format!(
+                    "{rate:.2} tok/s (measured earlier on this CPU {})",
+                    on.load_text()
                 ),
-                (None, None) => "Unknown".into(),
+                (Some(on), None, Some(rate)) => format!(
+                    "~{rate:.1} tok/s at low load (estimated from {} measured earlier on this CPU)",
+                    on.measured_model
+                ),
+                _ => "Unknown".into(),
             };
             s.push_str(&format!(
                 "\n{} ({} parameters, {}, {}, published {}){installed}{new}{recommended} — speed: {speed}; fit: {} ({} estimated RAM, {} additional cache disk){gpu}",
@@ -359,6 +417,7 @@ fn candidate(
         estimate_error_percent: None,
         measured_tokens_per_second: None,
         speed_source: "unknown",
+        speed_conditions: None,
         latest: model.is_new(catalog::now()),
         published: model.published,
         recommended: false,
@@ -431,47 +490,81 @@ pub(crate) fn apply_cpu_speed(
         ctx,
         threads,
     };
+    fill_speeds(report, conditions, &measured);
+    if fastest {
+        rank_fastest(report);
+    }
+}
+
+fn fill_speeds(report: &mut Report, on: estimate::Conditions, measured: &[(&Model, Measured)]) {
+    let saved = |model: &Model, found: &Measured| SpeedConditions {
+        measured_model: model.alias(),
+        measured_at_unix: found.at,
+        load_average_at_start: found.load,
+        low_load: estimate::low_load(found.load, on.logical_cpus),
+        reflects_current_load: false,
+        backend: Backend::Cpu,
+        context_tokens: on.ctx,
+        threads: on.threads,
+        workload: crate::benchmark_record::PROFILE,
+    };
+    let record = |model: &Model| measured.iter().find(|(m, _)| m.sha256 == model.sha256);
     for c in &mut report.candidates {
         let Ok(model) = crate::resolve(&c.model) else {
             continue;
         };
-        if let Some((_, found)) = measured.iter().find(|(m, _)| m.sha256 == model.sha256) {
+        if let Some((_, found)) = record(model) {
+            c.speed_conditions = Some(saved(model, found));
             c.measured_tokens_per_second = Some(found.rate);
             c.speed_source = "measured_local_cpu";
-        } else if let Some((rate, from)) = estimate::speed(conditions, model, &measured) {
+        } else if let Some((rate, from)) = estimate::speed(on, model, measured) {
+            c.speed_conditions = record(from).map(|(_, found)| saved(from, found));
             c.estimated_tokens_per_second = Some(rate);
             c.estimate_from = Some(from.alias());
             c.estimate_error_percent = Some(estimate::ERROR_PERCENT);
             c.speed_source = "estimated";
         }
     }
-    if fastest {
-        let speed = |c: &Candidate| {
-            c.measured_tokens_per_second
-                .or(c.estimated_tokens_per_second)
-        };
-        // Stable sort preserves the existing size ordering for unknown ties.
-        report.candidates.sort_by(|a, b| {
-            (b.status == "fits_estimate")
-                .cmp(&(a.status == "fits_estimate"))
-                .then_with(|| speed(b).unwrap_or(0.0).total_cmp(&speed(a).unwrap_or(0.0)))
-        });
-        if let Some(c) = report
-            .candidates
-            .first()
-            .filter(|c| c.status == "fits_estimate" && speed(c).is_some())
-        {
-            report.selected = Some(c.model.clone());
-            report.reason = if c.measured_tokens_per_second.is_some() {
-                "Fastest measured local CPU result among fitting models with comparable evidence; unmeasured models may be faster."
-            } else {
-                "Fastest by an estimate from another model measured on this CPU; not measured itself."
-            }
-            .into();
-            for c in &mut report.candidates {
-                c.recommended = Some(c.model.as_str()) == report.selected.as_deref();
-            }
-        }
+}
+
+/// Orders by saved speeds. The load during the search plays no part.
+fn rank_fastest(report: &mut Report) {
+    let fits = |c: &Candidate| c.status == "fits_estimate";
+    // Stable sort preserves the existing size ordering for the others.
+    report.candidates.sort_by(|a, b| {
+        fits(b).cmp(&fits(a)).then_with(|| {
+            let speed = |c: &Candidate| c.speed().unwrap_or(0.0);
+            speed(b).total_cmp(&speed(a))
+        })
+    });
+    let Some(c) = report
+        .candidates
+        .first()
+        .filter(|c| fits(c) && c.speed().is_some())
+    else {
+        return;
+    };
+    report.selected = Some(c.model.clone());
+    report.reason = if c.measured_tokens_per_second.is_some() {
+        "Fastest by saved speeds on this CPU, not by the speed right now; models without one may be faster."
+    } else {
+        "Fastest by a low-load estimate from another model measured earlier on this CPU, not by the speed right now; not measured itself."
+    }
+    .into();
+    for c in &mut report.candidates {
+        c.recommended = Some(c.model.as_str()) == report.selected.as_deref();
+    }
+    let busy: Vec<_> = report
+        .candidates
+        .iter()
+        .filter(|c| fits(c) && c.may_be_faster())
+        .map(|c| c.model.as_str())
+        .collect();
+    if !busy.is_empty() {
+        report.reason.push_str(&format!(
+            " Not measured at low load, so possibly faster than shown: {}.",
+            busy.join(", ")
+        ));
     }
 }
 
@@ -909,6 +1002,100 @@ mod tests {
         ] {
             assert_eq!(search(Some("qwen"), &flags, ctx).no_selection, cause);
         }
+    }
+
+    #[test]
+    fn saved_speeds_keep_their_conditions_and_the_order_says_what_is_uncertain() {
+        let root = cache::test_dir();
+        let hw = hw(Some(8 << 30), Some(64 << 30));
+        let on = estimate::Conditions {
+            cpu: Some("AMD Ryzen 9 7950X 16-Core Processor"),
+            logical_cpus: Some(32),
+            engine: engine::BUILD,
+            ctx: 8192,
+            threads: 8,
+        };
+        let saved = |rate, load| Measured {
+            rate,
+            load,
+            at: Some(42),
+        };
+        let fastest = |measured: &[(&Model, Measured)]| {
+            let mut r = recommend_for(&hw, &root.0, Mode::Fast, 8192, Choice::Cpu, false);
+            fill_speeds(&mut r, on, measured);
+            rank_fastest(&mut r);
+            r
+        };
+        let [small, middle, large] = MODELS else {
+            panic!("three models")
+        };
+        let row = |r: &Report, model: &Model| {
+            let rows = serde_json::to_value(&r.candidates).unwrap();
+            let rows = rows.as_array().unwrap().clone();
+            rows.into_iter()
+                .find(|c| c["model"] == model.alias())
+                .unwrap()
+        };
+
+        // The small model was measured on a busy machine, the middle one was not.
+        let r = fastest(&[
+            (small, saved(14.0, Some(35.0))),
+            (middle, saved(24.0, Some(2.0))),
+        ]);
+        assert_eq!(r.selected.as_deref(), Some("qwen3:1.7b"));
+        assert!(r.reason.contains("not by the speed right now"));
+        assert!(
+            r.reason
+                .ends_with("possibly faster than shown: qwen3:0.6b.")
+        );
+        let order: Vec<_> = r.candidates.iter().map(|c| c.model.as_str()).collect();
+        assert_eq!(order, ["qwen3:1.7b", "qwen3:4b", "qwen3:0.6b"]);
+        let busy = row(&r, small);
+        assert_eq!(busy["measured_tokens_per_second"], 14.0);
+        assert_eq!(busy["speed_conditions"]["low_load"], false);
+        let estimated = row(&r, large);
+        assert_eq!(estimated["speed_source"], "estimated");
+        let conditions = &estimated["speed_conditions"];
+        assert_eq!(conditions["measured_model"], "qwen3:1.7b");
+        assert_eq!(conditions["measured_at_unix"], 42);
+        assert_eq!(conditions["load_average_at_start"], 2.0);
+        assert_eq!(conditions["low_load"], true);
+        assert_eq!(conditions["reflects_current_load"], false);
+        assert_eq!(conditions["backend"], "cpu");
+        assert_eq!(conditions["context_tokens"], 8192);
+        assert_eq!(conditions["threads"], 8);
+        let text = r.human();
+        assert!(text.contains(
+            "14.00 tok/s (measured earlier on this CPU while the machine was busy, load 35.0)"
+        ));
+        assert!(text.contains("24.00 tok/s (measured earlier on this CPU at low load)"));
+        assert!(text.contains("tok/s at low load (estimated from qwen3:1.7b measured earlier"));
+
+        // Being measured on a busy machine does not push a faster model down.
+        let r = fastest(&[
+            (small, saved(65.0, Some(12.6))),
+            (middle, saved(25.0, Some(2.0))),
+        ]);
+        assert_eq!(r.selected.as_deref(), Some("qwen3:0.6b"));
+        assert!(
+            r.reason
+                .ends_with("possibly faster than shown: qwen3:0.6b.")
+        );
+
+        // An unlabeled record is no basis for an estimate, and is named.
+        for load in [Some(35.0), None] {
+            let r = fastest(&[(large, saved(9.0, load))]);
+            assert_eq!(r.selected.as_deref(), Some("qwen3:4b"));
+            assert!(r.reason.contains("models without one may be faster"));
+            assert!(r.reason.ends_with("possibly faster than shown: qwen3:4b."));
+            assert!(row(&r, small)["speed_conditions"].is_null());
+        }
+
+        // All at low load: an estimate may win, and the reason says so.
+        let r = fastest(&[(large, saved(18.0, Some(2.0)))]);
+        assert_eq!(r.selected.as_deref(), Some("qwen3:0.6b"));
+        assert!(r.reason.contains("low-load estimate"));
+        assert!(!r.reason.contains("than shown"));
     }
 
     #[test]

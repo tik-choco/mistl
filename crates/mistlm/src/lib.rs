@@ -290,15 +290,18 @@ fn build_local_search_report<'a>(
         )),
         None => {}
     }
+    if report.has_speed() {
+        note.push_str(" Speeds come from saved benchmarks, not from this moment: search does not measure, and a busy machine is slower.");
+    }
     if report.has_estimate() {
         note.push_str(&format!(
-            " ~ is an estimate for a machine that is not busy, from the measured speed of another model here; 9 of 10 checks were within {}%.",
+            " ~ is a guide for low load, estimated from the saved low-load measurement of another model here; 9 of 10 checks were within {}%.",
             estimate::ERROR_PERCENT
         ));
     }
     if report.can_be_measured() {
         note.push_str(&format!(
-            " To see the speed of an installed model here, run mistl lm benchmark MODEL --ctx {} --threads {} --record.",
+            " To see the speed of an installed model here, run mistl lm benchmark MODEL --ctx {} --threads {} --record while it is not busy.",
             engine_args.ctx,
             engine_args.threads()
         ));

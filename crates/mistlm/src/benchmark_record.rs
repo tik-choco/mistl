@@ -314,6 +314,11 @@ mod linux {
         Ok(Measured {
             rate: record.decode_rate,
             load: record.load,
+            at: meta
+                .modified()
+                .ok()
+                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|at| at.as_secs()),
         })
     }
 
