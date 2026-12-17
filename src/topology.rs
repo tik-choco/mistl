@@ -75,6 +75,9 @@ pub async fn handle(cmd: &str, _args: Value, state: &Arc<AppState>) -> Result<Va
 ///   `features` is the sorted list of holding feature ids (`net::room_uses`),
 ///   or `[]` for a mistlib-only room. A room with no reported peers has an
 ///   empty `peers` array. Sorted by room id.
+/// - Every room object also has `join_state`/`join_error`
+///   (`net::add_join_state`): whether the session really started. `joined`
+///   and `rooms` only tell which rooms this process asked for.
 /// - `activity`: `[{room, node_id, tx, rx}]` -- send/receive activity
 ///   tracked by `net` itself at its send/receive choke points
 ///   (`net::activity_snapshot`), *not* by mistlib. `node_id` is `null` for a
@@ -206,7 +209,11 @@ fn build_status(
         }
         let rooms_status: Vec<Value> = configured
             .iter()
-            .map(|room| json!({ "room": room, "joined": rooms.contains(room) }))
+            .map(|room| {
+                let mut value = json!({ "room": room, "joined": rooms.contains(room) });
+                crate::net::add_join_state(&mut value, room);
+                value
+            })
             .collect();
         json!({ "rooms": rooms_status })
     };
@@ -215,8 +222,10 @@ fn build_status(
     // and reports `null` when it is disabled or has no rooms configured.
     let chat_relay = multi_room_status(&module_rooms.chat_relay);
     let ai_joined = rooms.contains(&module_rooms.ai);
+    let mut ai = json!({ "room": module_rooms.ai, "joined": ai_joined });
+    crate::net::add_join_state(&mut ai, &module_rooms.ai);
     let modules = json!({
-        "ai": { "room": module_rooms.ai, "joined": ai_joined },
+        "ai": ai,
         "chat_relay": chat_relay,
         "store": store,
     });
@@ -279,7 +288,9 @@ fn build_room_peers(
                 })
                 .collect();
             let features = features_by_room.get(room).copied().unwrap_or_default();
-            json!({ "room": room, "features": features, "peers": peers_json })
+            let mut value = json!({ "room": room, "features": features, "peers": peers_json });
+            crate::net::add_join_state(&mut value, room);
+            value
         })
         .collect()
 }

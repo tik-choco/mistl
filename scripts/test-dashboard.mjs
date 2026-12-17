@@ -296,6 +296,41 @@ try {
     assert.equal(document.querySelectorAll('.store-tile-open').length, 2);
     assert.ok(!document.querySelector('[data-store-toolbar]').textContent.includes('store.browser.'));
   }
+  // A room that was asked for but has no relay yet is not shown as joined, and
+  // every view returns to normal when the relay comes back.
+  {
+    const strip = () => document.querySelector('#topo-strip-chat-relay .topo-strip-room-chip');
+    const aiRoom = () => document.querySelector('.ai-provider-status[data-connection-state] .ai-room-status');
+    const chatRoom = fixtures['chat.rooms'].rooms[0], stripRoom = fixtures['topology.status'].modules.chat_relay.rooms[0];
+    const homeRoom = fixtures['ai.status'].rooms[0];
+    const tunnelBefore = fixtures['tunnel.status'];
+    fixtures['tunnel.status'] = {...tunnelBefore, running:true, self_id:'self', room:'t'};
+    const look = async (join_state, join_error, joined) => {
+      for (const target of [chatRoom, stripRoom, homeRoom, fixtures['tunnel.status']]) Object.assign(target, {join_state, join_error});
+      fixtures['daemon.status'].rooms = {total:2, joined};
+      window.__mistlViewSwitchUntil = 0;
+      for (const timer of intervals) if ([1000, 5000].includes(timer.ms)) timer.callback();
+      await flush();
+      return {
+        chat: document.querySelector('.mc-room-status').textContent.split(' ·')[0],
+        green: document.querySelectorAll('#chat-relay-app .is-connected').length,
+        strip: strip().className.includes('not-joined'),
+        tunnel: [document.getElementById('tunnel-state-pill').className, document.getElementById('tunnel-state-label').textContent],
+        ai: aiRoom().textContent.split(' ·')[0],
+        daemon: [document.getElementById('daemon-pill').className, document.getElementById('daemon-pill').textContent],
+      };
+    };
+    const waiting = {chat:'接続待ち', green:0, strip:true, tunnel:['pill warn','接続待ち'], ai:'接続待ち', daemon:['pill warn','接続待ち（参加済みルーム 0/2）']};
+    const joined = {chat:'参加済み', green:2, strip:false, tunnel:['pill ok','稼働中'], ai:'参加済み', daemon:['pill ok','接続中']};
+    assert.deepEqual(await look('connecting', null, 0), waiting);
+    assert.deepEqual(await look('waiting', 'no relay', 0), waiting);
+    assert.ok(document.getElementById('tunnel-state-pill').title.includes('no relay'), 'the reason is available');
+    assert.deepEqual(await look('joined', null, 2), joined);
+    assert.deepEqual(await look(undefined, undefined, 2), joined, 'a daemon without join_state looks as before');
+    fixtures['tunnel.status'] = tunnelBefore;
+    for (const timer of intervals) if ([1000, 5000].includes(timer.ms)) timer.callback();
+    await flush();
+  }
   const toggle = document.getElementById('settings-scheduler-enabled');
   toggle.checked = true; toggle.dispatchEvent(new window.Event('change'));
   await flush();

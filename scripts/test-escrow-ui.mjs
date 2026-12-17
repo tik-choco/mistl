@@ -198,6 +198,11 @@ try {
   assert.equal(archives.at(-1).options.headers['x-mistl-ui'],'1');
   assert.equal(archives.at(-1).options.headers['x-mistl-instance'],build.instance_id+'/'+build.build_id);
   assert.equal(archives.at(-1).options.body,file);
+  const vaultRoom=fixtures['escrow.status'].rooms[0];
+  for(const [join_state,shown] of [['waiting',/Waiting|接続待ち|等待/],['joined',/Yes|はい|是/]]) {
+    Object.assign(vaultRoom,{joined:true,join_state});page.querySelector('[data-escrow-refresh]').click();await flush();
+    assert.match(meshRow.cells[2].textContent,shown,'a vault room waiting for a relay is not shown as joined');
+  }
   const auto=fixtures['escrow.status'].rooms[0].auto;
   for(const [changes,state] of [[{healthy:2,replicating:0,degraded:0,conflicts:0},'healthy'],[{healthy:1,replicating:1},'replicating'],[{degraded:1},'degraded'],[{conflicts:1},'conflict']]) {
     Object.assign(auto,changes);page.querySelector('[data-escrow-refresh]').click();await flush();

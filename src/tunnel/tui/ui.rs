@@ -92,7 +92,11 @@ fn draw_header(f: &mut Frame, area: Rect, app: &App) {
         .filter(|s| s.direction == "serve")
         .count();
     let conn = snap.forwards.len() - serve;
-    let status = if snap.running {
+    // Daemons older than `join_state` do not send it.
+    let waiting = snap.join_state.as_deref().is_some_and(|s| s != "joined");
+    let status = if snap.running && waiting {
+        "running, room not joined yet"
+    } else if snap.running {
         "running"
     } else if snap.enabled {
         "enabled/stopped"

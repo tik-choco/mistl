@@ -11,7 +11,8 @@
 //   restart:S   linked, then the relay is down for S seconds and "b" restarts meanwhile
 //   switch:S    like late, but both switch the tunnel to another room before the relay
 // Where possible the tunnel forward is set up while the relay is absent. A trial passes
-// when TCP through it and a DM each way work. A trial that does not recover in
+// when TCP through it and a DM each way work, and when every status output tells a
+// room that is not joined (`join_state`, see `stated`) from one that is. A trial that does not recover in
 // --wait seconds restarts both daemons, to see whether that helps.
 // Exit status is nonzero when a trial fails or a TCP connection leaves this host.
 import { spawn, execFile } from 'node:child_process';
@@ -173,14 +174,21 @@ rooms = ["${this.chatRoom}"]
     const [tunnel, chat, brief, topology] = await Promise.all([
       this.json('tunnel', 'status'), this.json('chat', 'rooms'), this.json('status', '--brief'), this.call('topology.status')]);
     return {
-      'tunnel status': { running: tunnel.running, peers: tunnel.peers.length },
-      'chat rooms': chat.rooms.map(r => r.joined),
-      'status --brief': brief.daemon.network,
-      'topology.status': { rooms: topology.room_peers.length, joined: topology.modules.chat_relay.rooms.map(r => r.joined),
+      'tunnel status': { running: tunnel.running, join_state: tunnel.join_state, peers: tunnel.peers.length },
+      'chat rooms': chat.rooms.map(r => ({ joined: r.joined, join_state: r.join_state, join_error: r.join_error })),
+      'status --brief': { network: brief.daemon.network, rooms: brief.daemon.rooms },
+      'topology.status': { rooms: topology.room_peers.length, join_states: topology.room_peers.map(r => r.join_state),
         connected: topology.room_peers.map(r => r.peers.filter(p => p.state.toLowerCase() === 'connected').length) },
     };
   }
 }
+
+/** Whether every output says that all rooms are joined (`true`) or that none is (`false`). */
+const stated = (shown, joined) => {
+  const states = [shown['tunnel status'].join_state, ...shown['chat rooms'].map(r => r.join_state), ...shown['topology.status'].join_states];
+  const { rooms } = shown['status --brief'];
+  return states.every(s => joined ? s === 'joined' : s === 'waiting' || s === 'connecting') && rooms?.total > 0 && rooms.joined === (joined ? rooms.total : 0);
+};
 
 const hostAddresses = new Set(Object.values(networkInterfaces()).flat().map(a => a.address.toLowerCase().replace(/%.*$/, '')));
 /** Established or connecting sockets of `nodes` whose peer is not an address of this machine. */
@@ -299,8 +307,13 @@ async function trial(name, number) {
       zero = await relayUp();
     }
     row.recovery = await recovery(a, b, forwardPort, zero, WAIT);
-    row.ok = worked(row.recovery);
-    row.shown_after = await b.shown();
+    // Rooms retry on their own schedules, so the last one may join later. Looked at
+    // only once the traffic checks are over, so the time is an upper bound.
+    const look = async key => stated(row[key] = await b.shown(), true);
+    const all = await look('shown_after') || await until(() => look('shown_after'), zero + WAIT, 500);
+    row.all_joined_shown_s = all ? secs(zero) : null;
+    row.stated = all === true && (!row.shown_before || stated(row.shown_before, false));
+    row.ok = worked(row.recovery) && row.stated;
     if (page) row.page_after = await page.look('after');
     const codes = { 9: 'ALL_CONNECTIONS_LOST', 10: 'ROOM_JOINED', 11: 'ROOM_JOIN_FAILED', 12: 'ROOM_LEFT' };
     row.events = Object.fromEntries([a, b].map(n => [n.name, n.events().map(e =>
@@ -311,6 +324,7 @@ async function trial(name, number) {
       const again = Date.now();
       await Promise.all([a.start(), b.start()]);
       row.after_daemon_restart = await recovery(a, b, forwardPort, again, 60000);
+      await until(async () => stated(row.shown_after_restart = await b.shown(), true), Date.now() + 10000, 500);
     }
   } catch (e) {
     row.ok = false;
@@ -333,7 +347,7 @@ await Promise.all(Array.from({ length: Number(opt.jobs) }, async () => {
   for (let next; (next = queue.shift());) {
     const row = await trial(...next);
     rows.push(row);
-    console.error(`${row.build} ${row.case} #${row.trial} ${row.ok ? 'ok' : 'FAIL'} ${JSON.stringify(row.recovery ?? row.error)}`);
+    console.error(`${row.build} ${row.case} #${row.trial} ${row.ok ? 'ok' : 'FAIL'} stated=${row.stated} ${JSON.stringify(row.recovery ?? row.error)}`);
   }
 }));
 rows.sort((x, y) => x.case.localeCompare(y.case) || x.trial - y.trial);

@@ -971,6 +971,7 @@ async fn dispatch_routed(
         "daemon.status" => Ok(json!({
             "build": crate::runtime::build_info(),
             "network": state.network.status(),
+            "rooms": crate::net::room_counts(),
             "pid": std::process::id(),
             "uptime_secs": state.started_at.elapsed().as_secs(),
             "version": env!("CARGO_PKG_VERSION"),

@@ -1669,11 +1669,13 @@ async fn status_with_service(
             .find(|(r, _)| r == room)
             .map(|(_, peers)| peers.len())
             .unwrap_or(0);
-        rooms.push(json!({ "provider_id": provider.id, "room": room, "enabled": provider.enabled,
+        let mut status = json!({ "provider_id": provider.id, "room": room, "enabled": provider.enabled,
             "owners": state.ai_external.lock().expect("external registrations lock").owners(room),
             "models": catalog.map(|s| s.consumer.models()),
             "model_info": catalog.map(|s| s.consumer.model_info()),
-            "joined": provider.enabled && session.is_some(), "providing": provider.enabled && provider.provide && session.is_some_and(|s| s.local_provider().is_some()), "peers": peers }));
+            "joined": provider.enabled && session.is_some(), "providing": provider.enabled && provider.provide && session.is_some_and(|s| s.local_provider().is_some()), "peers": peers });
+        crate::net::add_join_state(&mut status, room);
+        rooms.push(status);
     }
     let first = config
         .ai
@@ -3927,7 +3929,8 @@ mod tests {
         assert_eq!(
             status["rooms"],
             json!([{ "provider_id": "disabled-room", "room": "disabled-test", "enabled": false,
-            "joined": false, "providing": false, "peers": 0, "models": null, "model_info": null, "owners": [] }])
+            "joined": false, "join_state": null, "join_error": null, "providing": false, "peers": 0,
+            "models": null, "model_info": null, "owners": [] }])
         );
     }
 

@@ -3267,6 +3267,9 @@ fn status_overview(brief: bool) -> Result<()> {
     if let Some(note) = network_off_note(&daemon) {
         eprintln!("{note}");
     }
+    if let Some(note) = rooms_waiting_note(&daemon) {
+        eprintln!("{note}");
+    }
     Ok(())
 }
 
@@ -3277,6 +3280,20 @@ fn network_off_note(daemon: &Value) -> Option<&'static str> {
         "note: external connections are OFF; chat, tunnels, the AI network and sharing with \
          other PCs need them. Turn them on with `mistl network on`",
     )
+}
+
+/// Held rooms whose session has not started, typically because no signaling
+/// relay is reachable. Silent for daemons that do not report `rooms`.
+fn rooms_waiting_note(daemon: &Value) -> Option<String> {
+    let total = daemon["rooms"]["total"].as_u64()?;
+    let joined = daemon["rooms"]["joined"].as_u64()?;
+    (joined < total).then(|| {
+        format!(
+            "note: {joined} of {total} rooms joined; the others are waiting for a connection to \
+             a signaling relay and have no peers until then. If this does not change, check the \
+             network and run `mistl daemon restart`"
+        )
+    })
 }
 
 /// Human-readable explanation for an `ai.status` response whose external
@@ -3342,6 +3359,7 @@ fn status_brief(daemon: &Value, stream: &Value, ai: &Value, update: &Value) -> V
             json!({
                 "room": room["room"],
                 "joined": room["joined"],
+                "join_state": room["join_state"],
                 "peers": room["peers"],
                 "models": model_count(&room["models"]),
             })
@@ -3359,6 +3377,7 @@ fn status_brief(daemon: &Value, stream: &Value, ai: &Value, update: &Value) -> V
             "pid": daemon["pid"],
             "uptime_secs": daemon["uptime_secs"],
             "network": daemon["network"]["state"],
+            "rooms": daemon["rooms"],
         },
         "update": update,
         "ai": {
@@ -3432,6 +3451,7 @@ mod status_cli_tests {
             "build": { "version": "1.0.0", "build_id": "old" },
             "uptime_secs": 60,
             "network": { "state": "on" },
+            "rooms": { "total": 3, "joined": 1 },
             "dashboard": "http://127.0.0.1:1/",
         });
         let stream = json!({ "running": true, "share": { "active": true } });
@@ -3443,7 +3463,7 @@ mod status_cli_tests {
             "models": ["local"],
             "remote_provider": { "node_id": "peer", "models": ["a", "b"], "services": [] },
             "rooms": [
-                { "room": "joined", "joined": true, "peers": 2, "models": ["a"], "owners": [] },
+                { "room": "joined", "joined": true, "join_state": "waiting", "peers": 2, "models": ["a"], "owners": [] },
                 { "room": "offline", "joined": false, "peers": 0, "models": null },
             ],
             "recent_requests": [{ "status": "error" }, { "status": "done" }, { "status": "error" }],
@@ -3456,7 +3476,7 @@ mod status_cli_tests {
         assert_eq!(
             status_brief(&daemon, &stream, &ai, &update),
             json!({
-                "daemon": { "version": "1.0.0", "pid": 42, "uptime_secs": 60, "network": "on" },
+                "daemon": { "version": "1.0.0", "pid": 42, "uptime_secs": 60, "network": "on", "rooms": { "total": 3, "joined": 1 } },
                 "update": update,
                 "ai": {
                     "serving": "127.0.0.1:9000", "providing": true, "connected_peers": 2,
@@ -3464,8 +3484,8 @@ mod status_cli_tests {
                     "models": ["local"],
                     "remote_provider": { "node_id": "peer", "models": 2 },
                     "rooms": [
-                        { "room": "joined", "joined": true, "peers": 2, "models": 1 },
-                        { "room": "offline", "joined": false, "peers": 0, "models": 0 },
+                        { "room": "joined", "joined": true, "join_state": "waiting", "peers": 2, "models": 1 },
+                        { "room": "offline", "joined": false, "join_state": null, "peers": 0, "models": 0 },
                     ],
                     "recent_errors": 2,
                 },
@@ -3474,6 +3494,16 @@ mod status_cli_tests {
         );
         ai["remote_provider"] = Value::Null;
         assert!(status_brief(&daemon, &stream, &ai, &update)["ai"]["remote_provider"].is_null());
+    }
+
+    #[test]
+    fn status_notes_rooms_that_are_not_joined_yet() {
+        let rooms = |total, joined| json!({ "rooms": { "total": total, "joined": joined } });
+        let note = rooms_waiting_note(&rooms(3, 1)).unwrap();
+        assert!(note.contains("1 of 3 rooms joined"), "{note}");
+        assert!(rooms_waiting_note(&rooms(3, 3)).is_none());
+        assert!(rooms_waiting_note(&rooms(0, 0)).is_none());
+        assert!(rooms_waiting_note(&json!({ "pid": 1 })).is_none());
     }
 
     #[test]

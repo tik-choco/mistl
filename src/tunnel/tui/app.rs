@@ -163,6 +163,7 @@ pub(super) struct Snapshot {
     pub(super) notices: Vec<NoticeRow>,
     pub(super) enabled: bool,
     pub(super) running: bool,
+    pub(super) join_state: Option<String>,
 }
 
 // ---------------------------------------------------------------------

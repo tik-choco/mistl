@@ -84,6 +84,13 @@ assert.equal(search.placeholder, '搜索对话');
 app.setLocale('en');
 await app.view.setRooms(status);
 assert.equal(search.placeholder, 'Search this conversation');
+const statusLine = async join_state => {
+  await app.view.setRooms({ enabled: true, rooms: [{ room: 'general', joined: true, join_state }, status.rooms[1]] });
+  const line = app.root.querySelector('.mc-room-status');
+  return [line.textContent.split(' ·')[0], line.classList.contains('is-connected')];
+};
+assert.deepEqual(await statusLine('waiting'), ['Waiting to connect', false], 'A requested room is not joined without a relay');
+assert.deepEqual(await statusLine('joined'), ['Joined', true]);
 app.setLocale('unknown');
 await app.view.setRooms(status);
 assert.equal(search.placeholder, 'Search this conversation', 'Unsupported locale falls back to English');

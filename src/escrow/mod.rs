@@ -683,6 +683,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             let rooms: Vec<_> = rooms.iter().map(|room| {
                 let (slots, bytes) = service.repo.status(room);
                 let mut status = json!({"room":room,"configured":cfg.rooms.contains(room),"joined":joined.contains(room),"slots":slots,"bytes":bytes});
+                crate::net::add_join_state(&mut status, room);
                 if let Some(cluster) = service.cluster(room) {
                     let replication = cluster.status();
                     status["slots"] = replication["slots"].clone();

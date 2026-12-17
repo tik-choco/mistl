@@ -23,12 +23,12 @@
 //! with `v: 1` + `type`; mistl web uses `"mweb": 1` + `op`). This is unchanged by multi-room support, since
 //! the raw handler fan-out is still global across every joined room.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::{Mutex, OnceCell};
 use tracing::warn;
 
@@ -172,6 +172,73 @@ static ENGINE: OnceCell<Arc<Engine>> = OnceCell::const_new();
 /// sequences in [`ensure_started`]/[`leave_room`] span an `.await`.
 static ROOMS: LazyLock<Mutex<HashMap<String, RoomHolds>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+/// What mistlib last reported about a room in [`ROOMS`]. Holding a room only
+/// means that joining it was requested: with no reachable signaling relay the
+/// session does not start, and features keep their hold meanwhile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum JoinState {
+    /// Requested, no outcome yet.
+    Connecting,
+    /// The last reported outcome is this failure. Whether mistlib tries again
+    /// on its own depends on its version, so this does not promise a retry.
+    Waiting(String),
+    /// The session started. Losing the relay later does not change this.
+    Joined,
+}
+
+/// Keyed by room, exactly the rooms being joined or held. Written from
+/// mistlib's dispatch thread, so separate from the async [`ROOMS`] lock.
+static JOIN_STATES: RwLock<BTreeMap<String, JoinState>> = RwLock::new(BTreeMap::new());
+
+/// Records a room event. Rooms we no longer hold are ignored: a pending join
+/// that is left still reports its cancellation. `EVENT_ROOM_LEFT` is not used
+/// because it may arrive after the same room was joined again.
+fn record_join_event(
+    states: &mut BTreeMap<String, JoinState>,
+    event_type: u32,
+    room: &str,
+    data: &[u8],
+) {
+    let state = match event_type {
+        mistlib::EVENT_ROOM_JOINED => JoinState::Joined,
+        mistlib::EVENT_ROOM_JOIN_FAILED => {
+            JoinState::Waiting(String::from_utf8_lossy(data).into_owned())
+        }
+        _ => return,
+    };
+    if let Some(entry) = states.get_mut(room) {
+        *entry = state;
+    }
+}
+
+fn join_state_fields(state: Option<&JoinState>) -> (Value, Value) {
+    match state {
+        None => (Value::Null, Value::Null),
+        Some(JoinState::Connecting) => (json!("connecting"), Value::Null),
+        Some(JoinState::Waiting(error)) => (json!("waiting"), json!(error)),
+        Some(JoinState::Joined) => (json!("joined"), Value::Null),
+    }
+}
+
+/// Adds `join_state` and `join_error` for `room` to a status object:
+/// `"connecting"` (no outcome yet), `"waiting"` (the last attempt failed with
+/// `join_error`), `"joined"`, or `null` for a room this process does not hold.
+/// The `joined` flag next to it, where there is one, only tells whether the
+/// feature asked for the room.
+pub fn add_join_state(value: &mut Value, room: &str) {
+    let states = JOIN_STATES.read().expect("net join states poisoned");
+    let (state, error) = join_state_fields(states.get(room));
+    value["join_state"] = state;
+    value["join_error"] = error;
+}
+
+/// `{total, joined}` over the rooms this process holds.
+pub fn room_counts() -> Value {
+    let states = JOIN_STATES.read().expect("net join states poisoned");
+    let joined = states.values().filter(|s| **s == JoinState::Joined).count();
+    json!({ "total": states.len(), "joined": joined })
+}
+
 static HANDLERS: RwLock<Vec<EventHandler>> = RwLock::new(Vec::new());
 
 /// Ensure the shared transport is up and `room` is joined, then return a
@@ -196,19 +263,18 @@ pub async fn ensure_started(
     {
         let mut rooms = ROOMS.lock().await;
         if !rooms.contains_key(&room) {
-            let to_join = room.clone();
-            tokio::task::spawn_blocking(move || mistlib::app::join_room(to_join))
-                .await
-                .context("net: joining room")?;
-            // join_room only schedules creation on mistlib's runtime. Do not
-            // publish a joined transport or send hellos before it exists.
-            wait_for_join(&room, NET_TIMEOUT, || async {
-                mistlib::app::get_room_connections_async()
-                    .await
-                    .iter()
-                    .any(|(joined, _)| joined == &room)
-            })
-            .await?;
+            // Before the join: its outcome may be reported at any time after.
+            JOIN_STATES
+                .write()
+                .expect("net join states poisoned")
+                .insert(room.clone(), JoinState::Connecting);
+            if let Err(error) = start_join(&room).await {
+                JOIN_STATES
+                    .write()
+                    .expect("net join states poisoned")
+                    .remove(&room);
+                return Err(error);
+            }
         }
         rooms.entry(room.clone()).or_default().acquire(use_);
     }
@@ -217,6 +283,22 @@ pub async fn ensure_started(
         node_id: engine.node_id.clone(),
         room,
     }))
+}
+
+async fn start_join(room: &str) -> Result<()> {
+    let to_join = room.to_string();
+    tokio::task::spawn_blocking(move || mistlib::app::join_room(to_join))
+        .await
+        .context("net: joining room")?;
+    // join_room only schedules creation on mistlib's runtime. Do not
+    // publish a joined transport or send hellos before it exists.
+    wait_for_join(room, NET_TIMEOUT, || async {
+        mistlib::app::get_room_connections_async()
+            .await
+            .iter()
+            .any(|(joined, _)| joined == room)
+    })
+    .await
 }
 
 async fn wait_for_join<F, Fut>(room: &str, timeout: Duration, mut ready: F) -> Result<()>
@@ -258,6 +340,10 @@ pub async fn leave_room(use_: RoomUse, room: &str) -> Result<()> {
         .release(use_);
     if last {
         rooms.remove(room);
+        JOIN_STATES
+            .write()
+            .expect("net join states poisoned")
+            .remove(room);
         // Verifications and activity are per room; drop both once we've left.
         peer_auth::forget_room(room);
         forget_room_activity(room);
@@ -498,6 +584,13 @@ unsafe extern "C" fn dispatch_room_event(
     let room = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(room_ptr, room_len) });
     let from = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(from_ptr, from_len) });
     let data = unsafe { std::slice::from_raw_parts(data_ptr, data_len) };
+    if matches!(
+        event_type,
+        mistlib::EVENT_ROOM_JOINED | mistlib::EVENT_ROOM_JOIN_FAILED
+    ) {
+        let mut states = JOIN_STATES.write().expect("net join states poisoned");
+        record_join_event(&mut states, event_type, &room, data);
+    }
     if event_type == EVENT_RAW {
         record_rx(&room, &from, data.len());
     } else if event_type == EVENT_PEER_DISCONNECTED {
@@ -834,6 +927,29 @@ pub async fn send_broadcast(room: &str, bytes: Vec<u8>) -> Result<()> {
 #[cfg(test)]
 mod room_tests {
     use super::*;
+
+    #[test]
+    fn join_state_follows_the_reported_outcome_of_held_rooms() {
+        let mut states = BTreeMap::from([("held".to_string(), JoinState::Connecting)]);
+        let shown = |states: &BTreeMap<_, _>| join_state_fields(states.get("held"));
+        assert_eq!(shown(&states), (json!("connecting"), Value::Null));
+
+        let failed = mistlib::EVENT_ROOM_JOIN_FAILED;
+        record_join_event(&mut states, failed, "held", b"no relay");
+        assert_eq!(shown(&states), (json!("waiting"), json!("no relay")));
+
+        // A late relay: the failure is not terminal.
+        record_join_event(&mut states, mistlib::EVENT_ROOM_JOINED, "held", b"");
+        assert_eq!(shown(&states), (json!("joined"), Value::Null));
+
+        // ROOM_LEFT of an earlier session must not hide the current one.
+        record_join_event(&mut states, mistlib::EVENT_ROOM_LEFT, "held", b"");
+        assert_eq!(shown(&states), (json!("joined"), Value::Null));
+
+        record_join_event(&mut states, failed, "left", b"join cancelled by leave");
+        assert_eq!(states.len(), 1);
+        assert_eq!(join_state_fields(None), (Value::Null, Value::Null));
+    }
 
     #[test]
     fn partial_engine_config_preserves_ice_quic_opt_out() {

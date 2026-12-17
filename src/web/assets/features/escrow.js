@@ -98,6 +98,9 @@
       dt.textContent = label; dd.textContent = value;
       summary.appendChild(dt); summary.appendChild(dd);
     }
+    // `joined` means the vault asked for the room; `join_state` (absent in
+    // older daemons) whether its session started.
+    function waiting(room) { return !!(room.joined && room.join_state && room.join_state !== "joined"); }
     function render(data) {
       last = data;
       if (!data) return;
@@ -106,7 +109,7 @@
       count(t("escrow.enabled"), t(data.enabled ? "update.on" : "update.off"));
       count(t("escrow.running"), t(data.running ? "update.yes" : "update.no"));
       count(t("escrow.configuredRooms"), rooms.filter(function (r) { return r.configured; }).length);
-      count(t("escrow.joinedRooms"), rooms.filter(function (r) { return r.joined; }).length);
+      count(t("escrow.joinedRooms"), rooms.filter(function (r) { return r.joined && !waiting(r); }).length);
       count(t("escrow.totalSlots"), rooms.reduce(function (n, r) { return n + (Number(r.slots) || 0); }, 0));
       count(t("escrow.totalBytes"), formatBytes(data.bytes));
       var kept = new Set();
@@ -136,7 +139,8 @@
         kept.add(key);
         row.cells[0].textContent = key; row.cells[0].title = key;
         row.cells[1].textContent = t(room.configured ? "update.yes" : "update.no");
-        row.cells[2].textContent = t(room.joined ? "update.yes" : "update.no");
+        row.cells[2].textContent = t(waiting(room) ? "roomJoin.waiting" : room.joined ? "update.yes" : "update.no");
+        row.cells[2].title = waiting(room) ? t("roomJoin.hint") : "";
         row.cells[3].textContent = Number(room.slots) || 0;
         row.cells[4].textContent = formatBytes(room.bytes);
         var copies = row.cells[5], auto = room.auto;

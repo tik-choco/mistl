@@ -6,7 +6,7 @@
   var copy = {
     en: {
       rooms: "Rooms", findRoom: "Find a room", search: "Search this conversation", history: "Conversation history",
-      joined: "Connected", waiting: "Connecting", roomCount: "rooms", noRooms: "Your conversations start here",
+      joined: "Joined", waiting: "Waiting to connect", roomCount: "rooms", noRooms: "Your conversations start here",
       configure: "Set up rooms", noRoomsHint: "Add a tc-chat room in settings to see its conversation here.",
       disabled: "Turn on tc-chat in settings to see your conversations.", empty: "No messages yet",
       emptyHint: "Messages will appear here as they arrive in this room.", noMatches: "No matching messages",
@@ -23,7 +23,7 @@
     },
     ja: {
       rooms: "ルーム", findRoom: "ルームを検索", search: "会話を検索", history: "会話履歴",
-      joined: "接続中", waiting: "接続待ち", roomCount: "ルーム", noRooms: "ここから会話をつなげましょう",
+      joined: "参加済み", waiting: "接続待ち", roomCount: "ルーム", noRooms: "ここから会話をつなげましょう",
       configure: "ルームを設定", noRoomsHint: "設定でtc-chatのルームを追加すると、ここに会話が表示されます。",
       disabled: "設定でtc-chatを有効にすると、会話を確認できます。", empty: "まだメッセージはありません",
       emptyHint: "このルームに届いたメッセージが、ここに表示されます。", noMatches: "一致するメッセージはありません",
@@ -40,7 +40,7 @@
     },
     zh: {
       rooms: "房间", findRoom: "搜索房间", search: "搜索对话", history: "对话记录",
-      joined: "已连接", waiting: "连接中", roomCount: "个房间", noRooms: "从这里开始对话",
+      joined: "已加入", waiting: "等待连接", roomCount: "个房间", noRooms: "从这里开始对话",
       configure: "设置房间", noRoomsHint: "在设置中添加 tc-chat 房间，即可在这里查看对话。",
       disabled: "在设置中启用 tc-chat，即可查看对话。", empty: "暂无消息",
       emptyHint: "此房间收到的消息将显示在这里。", noMatches: "没有匹配的消息",
@@ -197,12 +197,16 @@
       detailTitle.textContent = t("details"); attr(close, "aria-label", t("close")); close.title = t("close");
       openLink.textContent = t("open");
     }
+    // `joined` means the relay asked for the room; `join_state` (absent in
+    // older daemons) whether its session started.
+    function isJoined(room) { return !!(room.joined && (!room.join_state || room.join_state === "joined")); }
     function renderHeader() {
       roomName.textContent = selected ? "# " + selected : "tc-chat";
       roomName.title = selected;
       var room = rooms.find(function (entry) { return entry.room === selected; });
-      roomStatus.textContent = room ? t(room.joined ? "joined" : "waiting") + " · " + t("count").replace("{count}", items.length) : t("history");
-      roomStatus.classList.toggle("is-connected", !!(enabled && room && room.joined));
+      roomStatus.textContent = room ? t(isJoined(room) ? "joined" : "waiting") + " · " + t("count").replace("{count}", items.length) : t("history");
+      roomStatus.title = room && room.join_error || "";
+      roomStatus.classList.toggle("is-connected", !!(enabled && room && isJoined(room)));
       var url = selected && ports.roomUrl ? safeRoomUrl(ports.roomUrl(selected)) : null;
       openLink.hidden = !url;
       if (url) openLink.href = url; else openLink.removeAttribute("href");
@@ -220,8 +224,8 @@
         row.title = room.room; attr(row, "aria-pressed", String(room.room === selected));
         var hash = el("span", "mc-room-hash", "#"); attr(hash, "aria-hidden", "true");
         var label = el("span", "mc-room-label", room.room);
-        var dot = el("span", "mc-room-dot" + (enabled && room.joined ? " is-connected" : ""));
-        dot.title = t(enabled && room.joined ? "joined" : "waiting"); attr(dot, "aria-label", dot.title);
+        var dot = el("span", "mc-room-dot" + (enabled && isJoined(room) ? " is-connected" : ""));
+        dot.title = t(enabled && isJoined(room) ? "joined" : "waiting"); attr(dot, "aria-label", dot.title);
         row.append(hash, label, dot); roomList.appendChild(row);
       });
       if (!visible.length && roomQuery) roomList.appendChild(el("p", "mc-room-empty", t("noRoomMatches")));

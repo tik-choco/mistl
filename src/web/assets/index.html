@@ -3057,7 +3057,6 @@
       "ai.room.id": "Room ID",
       "ai.room.shared": "Shared HTTP models",
       "ai.room.provide": "Provide to this room",
-      "ai.room.joined": "Connected",
       "ai.room.idle": "Not connected",
       "ai.room.peers": "{count} peers",
       "ai.task.default_ref": "Default model",
@@ -3556,6 +3555,10 @@
       "topology.aria": "Topology: {peers} connected peers across {rooms} joined rooms",
       "topoStrip.room": "room",
       "topoStrip.notJoined": "not joined yet",
+      "roomJoin.joined": "Joined",
+      "roomJoin.waiting": "Waiting to connect",
+      "roomJoin.hint": "Not in this room yet. It becomes usable once a signaling relay is reachable.",
+      "daemon.roomsWaiting": "Waiting to connect ({joined}/{total} rooms joined)",
       "topoStrip.peersCount": "{count} peers",
       "topoStrip.processWide": "Peers shown are process-wide (all joined rooms) — mistlib doesn't expose per-room membership.",
       "topoStrip.storeLocal": "local content store — no room",
@@ -4365,7 +4368,6 @@
       "ai.room.id": "ルームID",
       "ai.room.shared": "共有するHTTPモデル",
       "ai.room.provide": "このルームに提供",
-      "ai.room.joined": "接続中",
       "ai.room.idle": "未接続",
       "ai.room.peers": "ピア {count}",
       "ai.task.default_ref": "既定モデル",
@@ -4864,6 +4866,10 @@
       "topology.aria": "トポロジー: {rooms} ルームで {peers} 件のピアと接続中",
       "topoStrip.room": "ルーム",
       "topoStrip.notJoined": "未参加",
+      "roomJoin.joined": "参加済み",
+      "roomJoin.waiting": "接続待ち",
+      "roomJoin.hint": "まだこのルームに参加できていません。シグナリングリレーに接続できると使えるようになります。",
+      "daemon.roomsWaiting": "接続待ち（参加済みルーム {joined}/{total}）",
       "topoStrip.peersCount": "ピア {count} 件",
       "topoStrip.processWide": "表示されるピアはプロセス全体（参加中の全ルーム）の集計です — mistlib はルーム別の内訳を公開していません。",
       "topoStrip.storeLocal": "ローカルのコンテンツストア — ルームなし",
@@ -5596,7 +5602,6 @@
       "ai.task.providerDefault": "提供方默认（未指定）",
       "ai.room.peers": "{count}个节点",
       "ai.room.idle": "未连接",
-      "ai.room.joined": "已连接",
       "ai.room.provide": "向此房间提供",
       "ai.room.shared": "共享的HTTP模型",
       "ai.room.id": "房间ID",
@@ -6144,6 +6149,10 @@
       "topology.aria": "拓扑：在 {rooms} 个房间中与 {peers} 个节点相连",
       "topoStrip.room": "房间",
       "topoStrip.notJoined": "尚未加入",
+      "roomJoin.joined": "已加入",
+      "roomJoin.waiting": "等待连接",
+      "roomJoin.hint": "尚未加入此房间。能够连接信令中继后即可使用。",
+      "daemon.roomsWaiting": "等待连接（已加入房间 {joined}/{total}）",
       "topoStrip.peersCount": "{count} 个节点",
       "topoStrip.processWide": "所示节点为进程级统计（所有已加入的房间）— mistlib 不提供按房间的成员列表。",
       "topoStrip.storeLocal": "本地内容存储 — 无房间",
@@ -6824,6 +6833,10 @@
     "agentnet.updated": "更新時間",
     "agentnet.active": "運作中",
     "agentnet.joined": "已加入",
+    "roomJoin.joined": "已加入",
+    "roomJoin.waiting": "等待連線",
+    "roomJoin.hint": "尚未加入此房間。能夠連線到信令中繼後即可使用。",
+    "daemon.roomsWaiting": "等待連線（已加入房間 {joined}/{total}）",
     "agentnet.offline": "離線",
     "agentnet.accepted": "已接受",
     "agentnet.result": "完成",
@@ -7234,7 +7247,11 @@
          daemon performs itself once idle (daemon::restart). */
       var pending = state.daemon.restart_pending;
       if (pending) daemonPill.className = "pill warn";
-      label = el("span", { text: t(!pending ? "daemon.connected" : pending.waiting_idle ? "daemon.applyWaiting" : "daemon.applying") });
+      var rooms = state.daemon.rooms;
+      var waiting = !pending && rooms && rooms.joined < rooms.total;
+      if (waiting) daemonPill.className = "pill warn";
+      label = el("span", { text: waiting ? t("daemon.roomsWaiting", rooms)
+        : t(!pending ? "daemon.connected" : pending.waiting_idle ? "daemon.applyWaiting" : "daemon.applying") });
       daemonPill.title = t("daemon.running", { pid: state.daemon.pid, version: state.daemon.version, uptime: fmtUptime(uptime) });
     } else {
       daemonPill.className = "pill err";
@@ -7695,10 +7712,11 @@
     var mediaMs = mediaAges.length ? Math.max(0, FLOW_STALL_MS - Math.min.apply(null, mediaAges)) : 0;
     var rooms = Array.from(new Set((data.rooms || []).concat((data.room_peers || []).map(function (r) { return r.room; }))));
     var roomFeatures = new Map(), featureRooms = new Map();
-    var membership = new Map(), peers = new Map(), nodes = [], edges = [];
+    var membership = new Map(), peers = new Map(), nodes = [], edges = [], joinStates = new Map();
     rooms.forEach(function (room) { roomFeatures.set(room, []); });
     (data.peers || []).forEach(function (p) { if (p.node_id !== self.node_id) peers.set(p.node_id, p); });
     (data.room_peers || []).forEach(function (r) {
+      joinStates.set(r.room, r.join_state);
       roomFeatures.set(r.room, Array.from(new Set((roomFeatures.get(r.room) || []).concat(r.features || []))).sort());
       (r.peers || []).forEach(function (p) {
         if (p.node_id === self.node_id) return;
@@ -7737,6 +7755,7 @@
       var features = roomFeatures.get(room);
       var peerCount = Array.from(membership.values()).filter(function (joined) { return joined.indexOf(room) >= 0; }).length;
       nodes.push({ key: key, label: room, kind: "room", role: t("topology.node.room"),
+        state: joinStates.get(room) ? t(joinStates.get(room) === "joined" ? "roomJoin.joined" : "roomJoin.waiting") : null,
         features: features.map(featureLabel), peers: String(peerCount) });
       if (features.length) features.forEach(function (feature) { edge("feature:" + feature, key); });
       else edge(selfKey, key);
@@ -7876,11 +7895,12 @@
     } else {
       noteEl.hidden = true;
       rooms.forEach(function (r) {
+        var waiting = r.joined && roomWaiting(r);
         var chip = el("span", {
-          class: "badge mono topo-strip-room-chip" + (r.joined ? "" : " not-joined"),
-          title: t("common.clickToCopy")
+          class: "badge mono topo-strip-room-chip" + (r.joined && !waiting ? "" : " not-joined"),
+          title: (waiting ? roomWaitingTitle(r) + "\n" : "") + t("common.clickToCopy")
         });
-        chip.textContent = r.joined ? r.room : r.room + " (" + t("topoStrip.notJoined") + ")";
+        chip.textContent = r.joined && !waiting ? r.room : r.room + " (" + t(waiting ? "roomJoin.waiting" : "topoStrip.notJoined") + ")";
         chip.addEventListener("click", function () { copyToClipboard(r.room); });
         roomEl.appendChild(chip);
       });
@@ -7907,6 +7927,15 @@
   }
 
 
+  /* `joined` only says that a feature asked for the room. `join_state` says
+     whether its session started; daemons older than the field omit it. */
+  function roomWaiting(room) {
+    return !!(room && room.join_state && room.join_state !== "joined");
+  }
+  function roomWaitingTitle(room) {
+    return t("roomJoin.hint") + (room.join_error ? "\n" + room.join_error : "");
+  }
+
   function renderTopology() {
     var data = state.topology;
     var graph = buildTopologyGraph(data);
@@ -7922,8 +7951,15 @@
     return graph;
   }
 
+  /* The strips show the same data, also while the graph is off screen. */
+  function topoStripVisible() {
+    return ["topo-strip-chat-relay", "topo-strip-store"].some(function (id) {
+      return document.getElementById(id).getClientRects().length > 0;
+    });
+  }
+
   function pollTopology() {
-    if (topologyRequest || !topologyPresentation.isVisible()) return topologyRequest;
+    if (topologyRequest || !topologyPresentation.isVisible() && !topoStripVisible()) return topologyRequest;
     topologyRequest = api("topology.status", {}).then(function (data) {
       state.topology = data;
       updateTopologyActivity(data, renderTopology());
@@ -11190,10 +11226,12 @@
     var network = state.daemon && state.daemon.network;
     tunnelNetworkHint.hidden = !network || network.state === "on";
     var running = !!(data && data.running);
-    tunnelStatePill.className = "pill " + (running ? "ok" : "err");
+    var waiting = running && roomWaiting(data);
+    tunnelStatePill.className = "pill " + (waiting ? "warn" : running ? "ok" : "err");
+    tunnelStatePill.title = waiting ? roomWaitingTitle(data) : "";
     tunnelStateLabel.textContent = !data
       ? t("tunnel.state.unknown")
-      : running ? t("tunnel.state.running") : t("tunnel.state.stopped");
+      : waiting ? t("roomJoin.waiting") : running ? t("tunnel.state.running") : t("tunnel.state.stopped");
     tunnelRoomChipBtn.hidden = !running;
     tunnelNodeChipBtn.hidden = !running;
     tunnelPeerCountEl.hidden = !running;
@@ -12434,7 +12472,7 @@
       var peers = status ? (Array.isArray(status.peers) ? status.peers.length : status.peers || 0) : 0;
       var disabled = p.enabled === false, providing = !disabled && !!(status && status.providing);
       var error = !disabled && (fetch && fetch.error || status && status.error);
-      var connection = disabled ? "offline" : error ? "error" : room ? status && status.joined ? peers ? "connected" : "searching" : "offline" :
+      var connection = disabled ? "offline" : error ? "error" : room ? status && status.joined ? peers && !roomWaiting(status) ? "connected" : "searching" : "offline" :
         fetch && fetch.state === "fetching" ? "searching" : fetch && fetch.state === "ok" ? "connected" : "offline";
       var label = room ? aiConnectionRoomStatus(p) : aiModelFetchLabel(p);
       text.textContent = !room && error ? t("ai.provider.error") : label;
@@ -12446,6 +12484,7 @@
       var updated = Math.max(Date.parse(p.models_fetched_at) || 0, fetch && fetch.succeededAt || 0);
       if (updated) details.push(t("profile.updatedAt") + ": " + new Date(updated).toLocaleString());
       if (error) details.push(String(error));
+      if (room && !disabled && roomWaiting(status)) details.push(roomWaitingTitle(status));
       text.title = error || details.join("\n");
       button.setAttribute("aria-label", (p.label || p.id) + ": " + details.join("; "));
       popover.setAttribute("aria-label", p.label || p.id);
@@ -12500,11 +12539,11 @@
   function aiConnectionRoomStatus(p) {
     var status = ((state.ai && state.ai.rooms) || []).filter(function (r) { return r.provider_id === p.id; })[0];
     return p.enabled === false ? t("ai.model.disabled") :
-      t(status && status.joined ? "ai.room.joined" : "ai.room.idle") + " \u00b7 " + t("ai.room.peers", { count: status ? (Array.isArray(status.peers) ? status.peers.length : status.peers || 0) : 0 });
+      t(status && status.joined ? roomWaiting(status) ? "roomJoin.waiting" : "roomJoin.joined" : "ai.room.idle") + " \u00b7 " + t("ai.room.peers", { count: status ? (Array.isArray(status.peers) ? status.peers.length : status.peers || 0) : 0 });
   }
   function aiSharingRoomStatus(p) {
     var status = ((state.ai && state.ai.rooms) || []).filter(function (r) { return r.provider_id === p.id; })[0];
-    return t(status && status.providing ? "ai.providing" : status && status.joined ? "ai.sharing.paused" : "ai.room.idle") + " \u00b7 " +
+    return t(roomWaiting(status) ? "roomJoin.waiting" : status && status.providing ? "ai.providing" : status && status.joined ? "ai.sharing.paused" : "ai.room.idle") + " \u00b7 " +
       t("ai.room.peers", { count: status ? (Array.isArray(status.peers) ? status.peers.length : status.peers || 0) : 0 });
   }
   function aiRefreshRoomStatuses() {
@@ -12884,7 +12923,7 @@
           card.appendChild(el("span", { class: "ai-provider-kind", text: t("ai.connection.room") }));
           card.appendChild(el("strong", { class: "ai-provider-name", text: r.room }));
           card.appendChild(el("span", { class: "desc", text: t("ai.external.readonly") }));
-          card.appendChild(el("span", { class: "desc", text: t(status.providing ? "ai.providing" : status.joined ? "ai.sharing.paused" : "ai.room.idle") }));
+          card.appendChild(el("span", { class: "desc", text: t(roomWaiting(status) ? "roomJoin.waiting" : status.providing ? "ai.providing" : status.joined ? "ai.sharing.paused" : "ai.room.idle") }));
           group.appendChild(card);
           if (r.shared.length) group.appendChild(el("div", { class: "desc", text: r.shared.map(function (ref) {
             var p = reg.providers.find(function (p) { return p.id === ref.provider_id; });
@@ -13905,6 +13944,7 @@
     pollAiStatus();
     if (mcpVisible()) pollMcp();
     pollChatRelayRooms();
+    if (!topologyTimer) pollTopology();
     // Start escrow polling when first opened, then keep its last-known state fresh.
     if (escrowRequested) pollEscrow().catch(function () { /* retain last-known state */ });
     if (nostrVisible()) pollNostr();

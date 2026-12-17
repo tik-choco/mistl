@@ -91,7 +91,8 @@ use crate::daemon::AppState;
 use crate::net::RoomUse;
 
 /// Handle `chat.*` IPC commands:
-/// - `chat.rooms` `{}` -> `{enabled, rooms: [{room, joined}]}` (relay status)
+/// - `chat.rooms` `{}` -> `{enabled, rooms: [{room, joined, join_state, join_error}]}`
+///   (relay status; see `net::add_join_state`)
 /// - `chat.log` `{room, limit?}` -> `[{id, type, fromId, senderId, delegated, ...}]`
 ///   (relayed tc-chat wires for `room`, oldest first; `root` is present only
 ///   for a valid delegation; see [`chat_log`])
@@ -746,7 +747,11 @@ async fn rooms_status(state: &Arc<AppState>) -> Result<Value> {
     let items: Vec<Value> = cfg
         .rooms
         .iter()
-        .map(|room| json!({ "room": room, "joined": joined.contains(room) }))
+        .map(|room| {
+            let mut value = json!({ "room": room, "joined": joined.contains(room) });
+            crate::net::add_join_state(&mut value, room);
+            value
+        })
         .collect();
     Ok(json!({ "enabled": cfg.enabled, "rooms": items }))
 }

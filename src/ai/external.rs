@@ -345,7 +345,7 @@ impl Store {
             }
             value["warnings"] = json!(self.warnings(&stored.registration.owner, ai));
             let rooms: Vec<_> = stored.registration.rooms.iter().map(|r| {
-                    statuses.iter().find(|s| s["room"] == r.room).map(|s| json!({"room":r.room,"joined":s["joined"],"providing":s["providing"],"peers":s["peers"],"models":s["models"].as_array().cloned().unwrap_or_default()})).unwrap_or_else(|| json!({"room":r.room,"joined":false,"providing":false,"peers":0,"models":[]}))
+                    statuses.iter().find(|s| s["room"] == r.room).map(|s| json!({"room":r.room,"joined":s["joined"],"join_state":s["join_state"],"join_error":s["join_error"],"providing":s["providing"],"peers":s["peers"],"models":s["models"].as_array().cloned().unwrap_or_default()})).unwrap_or_else(|| json!({"room":r.room,"joined":false,"providing":false,"peers":0,"models":[]}))
             }).collect();
             value["status"] = json!({"rooms":rooms});
             registrations.push(value);

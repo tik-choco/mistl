@@ -392,7 +392,9 @@ fn empty_snapshot_json(room_id: &str) -> Value {
     })
 }
 
-/// `tunnel.status {} -> Snapshot::to_json() + {"enabled":bool,"running":bool}`
+/// `tunnel.status {} -> Snapshot::to_json() + {"enabled":bool,"running":bool,
+/// "join_state":..,"join_error":..}`. `running` is the session; whether its
+/// room was really joined is `join_state` (see `net::add_join_state`).
 ///
 /// Never starts a session as a side effect (see [`SESSION`]'s doc comment):
 /// while nothing is running this returns [`empty_snapshot_json`] instead of
@@ -418,6 +420,8 @@ async fn status(state: &Arc<AppState>) -> Result<Value> {
     };
     value["enabled"] = json!(cfg.enabled);
     value["running"] = json!(guard.is_some());
+    let room = value["room"].as_str().unwrap_or_default().to_string();
+    crate::net::add_join_state(&mut value, &room);
     // A rules file that cannot be read must not take the whole status down.
     value["proposal_rules"] = match proposal_rules::store().await {
         Ok(store) => json!(store.list().await),

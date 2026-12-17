@@ -81,7 +81,7 @@ $ mistl stream status
 $ mistl stream stop
 
 # Chat relay
-$ mistl chat rooms            # rooms currently joined by the chat relay
+$ mistl chat rooms            # relay rooms and whether each is joined (`join_state`)
 $ mistl chat log <room>       # replay persisted history for a room
 $ mistl chat log <room> --limit 50
 
@@ -522,8 +522,31 @@ Replayed wires keep their original signature, so receivers re-verify them
 exactly like live traffic: the relay is never trusted, only present.
 
 `mistl chat rooms` shows the configured rooms and whether each is currently
-joined; `mistl chat log <room>` prints the tail of that room's stored wires
+joined ([`join_state`](#is-a-room-really-joined)); `mistl chat log <room>` prints the tail of that room's stored wires
 (the same view the dashboard's tc-chat Relay panel renders).
+
+#### Is a room really joined?
+
+A room needs a signaling relay before it has any peers. Every status output that
+lists rooms (`chat rooms`, `tunnel status`, `ai status`, `escrow status`, and
+`topology.status` over IPC) tells it with two fields:
+
+| `join_state` | Meaning |
+|---|---|
+| `"connecting"` | Asked to join, no outcome yet |
+| `"waiting"` | The last attempt failed; `join_error` says why (usually no relay is reachable) |
+| `"joined"` | The room was joined. Losing the relay later does not change this: existing connections keep working |
+| `null` | This daemon does not hold the room (disabled, or external connections are OFF) |
+
+`joined` is older and keeps its meaning: the feature asked for the room. It is
+`true` while the room still waits. `mistl status` counts the rooms under
+`daemon.rooms` (`{"total": 3, "joined": 1}`) and prints a note while some are
+waiting. The dashboard shows them as "Waiting to connect".
+
+With the pinned mistlib (0.8.0-beta.7) a room whose first attempt failed is not
+tried again, so it stays `waiting` until `mistl daemon restart`. Later mistlib
+versions retry in the background and the state then changes to `joined` by itself
+([measurements](relay-recovery-2026-12-17.ja.md)).
 
 These two settings used to live in the (now removed) `[mailbox]` section as
 `chat_rooms`/`chat_relay`; a config.toml still carrying them is migrated to
