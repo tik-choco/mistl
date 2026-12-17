@@ -1,3 +1,4 @@
+mod benchmark;
 mod cache;
 mod catalog;
 mod chat;
@@ -48,6 +49,8 @@ pub struct LmArgs {
 enum LmCommand {
     /// Chat with a model.
     Run(RunArgs),
+    /// Measure a cached model on this CPU without downloading or saving results.
+    Benchmark(benchmark::BenchmarkArgs),
     /// Run a model in the background and register it as a local provider.
     Serve(ServeArgs),
     /// List active sessions.
@@ -492,6 +495,7 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
             let downloads = Downloader::new(offline, Network::default())?;
             run_chat(args, model, &cache, &downloads).await
         }
+        LmCommand::Benchmark(args) => benchmark::run(args, &cache, machine).await,
         LmCommand::Serve(args) => {
             let model = resolve(&args.model)?;
             let downloads = Downloader::new(offline, Network::default())?;

@@ -375,15 +375,15 @@ async fn complete(
 }
 
 #[derive(Default)]
-struct Sse {
+pub(crate) struct Sse {
     line: Vec<u8>,
     data: Vec<u8>,
-    done: bool,
+    pub(crate) done: bool,
     after_cr: bool,
 }
 
 impl Sse {
-    fn push(
+    pub(crate) fn push(
         &mut self,
         mut bytes: &[u8],
         event: &mut impl FnMut(&[u8]) -> Result<()>,
@@ -431,7 +431,7 @@ impl Sse {
         Ok(())
     }
 
-    fn finish(&mut self, event: &mut impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+    pub(crate) fn finish(&mut self, event: &mut impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
         if !self.line.is_empty() {
             self.line(event)?;
         }
