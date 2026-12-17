@@ -7,6 +7,7 @@ import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
+const reasoningEffort = 'none';
 const sha = text => createHash('sha256').update(text).digest('hex');
 const timing = (n, ms) => n > 0 && ms > 0 ? n / ms * 1000 : null;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -22,7 +23,7 @@ export function localUrl(value) {
 }
 
 export async function completion(url, model, prompt, maxTokens, timeoutMs, token) {
-  let first = null, usage = null, times = null, reason = null, content = '', done = false;
+  let first = null, usage = null, times = null, reason = null, content = '', done = false, sawReasoning = false;
   const signal = AbortSignal.timeout(timeoutMs);
   const started = performance.now();
   const response = await fetch(localUrl(url), {
@@ -30,7 +31,7 @@ export async function completion(url, model, prompt, maxTokens, timeoutMs, token
     headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }],
       stream: true, stream_options: { include_usage: true }, temperature: 0,
-      seed: 42, max_tokens: maxTokens }),
+      seed: 42, reasoning_effort: reasoningEffort, max_tokens: maxTokens }),
   });
   if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
     await response.body?.cancel();
@@ -48,9 +49,11 @@ export async function completion(url, model, prompt, maxTokens, timeoutMs, token
     usage = obj.usage ?? usage;
     times = obj.timings ?? times;
     const c = obj.choices?.[0];
-    const t = c?.delta?.content;
+    const delta = c?.delta;
+    if ([delta?.reasoning_content, delta?.reasoning].some(t => typeof t === 'string' && t.trim())) sawReasoning = true;
+    const t = delta?.content;
     if (typeof t === 'string' && t.length) {
-      first ??= performance.now();
+      if (t.trim()) first ??= performance.now();
       content += t;
     }
     reason = c?.finish_reason ?? reason;
@@ -64,14 +67,18 @@ export async function completion(url, model, prompt, maxTokens, timeoutMs, token
   }
   buf += decoder.decode();
   if (buf) line(buf);
-  if (!done || !reason || first === null) throw new Error('Incomplete SSE stream or no visible answer.');
+  if (!done || !reason) throw new Error('Incomplete SSE stream: missing finish reason or [DONE].');
+  if (first === null) {
+    const suffix = sawReasoning ? ' (reasoning text was returned)' : '';
+    throw new Error(`Complete SSE stream contained no visible answer (finish: ${reason})${suffix}. Check that reasoning_effort=none is honored and the output budget is sufficient.`);
+  }
   const promptTokens = Number.isSafeInteger(usage?.prompt_tokens) ? usage.prompt_tokens : null;
   const completionTokens = Number.isSafeInteger(usage?.completion_tokens) ? usage.completion_tokens : null;
   return { ttftMs: first - started, totalMs: performance.now() - started, promptTokens, completionTokens,
     promptTokensPerSec: timing(times?.prompt_n, times?.prompt_ms),
     decodeTokensPerSec: timing(times?.predicted_n, times?.predicted_ms),
     cachedPromptTokens: usage?.prompt_tokens_details?.cached_tokens ?? times?.cache_n ?? null,
-    finishReason: reason, outputSha256: sha(content) };
+    finishReason: reason, sawReasoning, outputSha256: sha(content) };
 }
 
 function stats(list) {
@@ -82,8 +89,8 @@ function stats(list) {
 
 export function compare(a, b) {
   if (a.engine === b.engine || ![a.engine, b.engine].includes('mistl') || ![a.engine, b.engine].includes('ollama') ||
-      !a.protocol || !a.ggufSha256 || !a.environment ||
-      ['protocol', 'ggufSha256', 'context', 'device', 'threads', 'environment', 'concurrency', 'maxTokens', 'rounds', 'hardware']
+      a.protocol !== 2 || a.reasoningEffort !== reasoningEffort || !a.ggufSha256 || !a.environment ||
+      ['protocol', 'reasoningEffort', 'ggufSha256', 'context', 'device', 'threads', 'environment', 'concurrency', 'maxTokens', 'rounds', 'hardware']
         .some(k => JSON.stringify(a[k]) !== JSON.stringify(b[k]))) {
     throw new Error('Captures must be MISTL and Ollama with identical artifact, workload and shared settings.');
   }
@@ -100,12 +107,13 @@ export function compare(a, b) {
     const equalTokens = matches.length > 0 && matches.every(([q, r]) =>
       q.promptTokens > 0 && q.completionTokens > 0 && q.promptTokens === r.promptTokens &&
       q.completionTokens === r.completionTokens && q.finishReason === r.finishReason);
+    const reasoningObserved = matches.some(([q, r]) => q.sawReasoning !== false || r.sawReasoning !== false);
     const exactOutputs = matches.filter(([q, r]) => q.outputSha256 === r.outputSha256).length;
     const m = stats(trials.map(([x]) => x.tokensPerSec)), o = stats(trials.map(([, y]) => y.tokensPerSec));
-    return { width, pairs: matches.length, equalTokens, exactOutputs,
+    return { width, pairs: matches.length, equalTokens, exactOutputs, reasoningObserved,
       mistl: { ttftMs: stats(matches.map(([x]) => x.ttftMs)), tokensPerSec: m },
       ollama: { ttftMs: stats(matches.map(([, y]) => y.ttftMs)), tokensPerSec: o },
-      ...(equalTokens && exactOutputs === matches.length && m && o?.median > 0
+      ...(equalTokens && !reasoningObserved && exactOutputs === matches.length && m && o?.median > 0
         ? { mistlThroughputOverOllama: m.median / o.median } : {}),
     };
   });
@@ -152,7 +160,7 @@ async function main(argv) {
   await run(1, -1, true);
   for (let round = 0; round < rounds; round++) await run(1, round);
   if (concurrency > 1) for (let round = 0; round < rounds; round++) await run(concurrency, rounds + round);
-  return { protocol: 1, engine: v.engine, model: v.model, version: v.version, backend: v.backend,
+  return { protocol: 2, reasoningEffort, engine: v.engine, model: v.model, version: v.version, backend: v.backend,
     ggufSha256, context, device: v.device, threads, environment: v.environment,
     rounds, concurrency, maxTokens, hardware: { platform: platform(), arch: arch(), os: release(), cpu: cpus()[0]?.model,
       logicalCpus: cpus().length, ramBytes: totalmem() }, trials };

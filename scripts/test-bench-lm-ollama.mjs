@@ -34,8 +34,10 @@ test('streams visible answer, authenticates locally and preserves usage/timing',
   assert.equal(auth, 'Bearer test-only');
   assert.equal(body.max_tokens, 64);
   assert.equal(body.temperature, 0);
+  assert.equal(body.reasoning_effort, 'none');
   assert.ok(body.stream_options.include_usage);
   assert.deepEqual([r.promptTokens, r.completionTokens, r.promptTokensPerSec, r.decodeTokensPerSec], [20, 2, 500, 200]);
+  assert.equal(r.sawReasoning, false);
   assert.ok(r.totalMs >= r.ttftMs && r.ttftMs >= 0);
 });
 
@@ -56,10 +58,21 @@ test('rejects truncated streams and does not follow redirects', async t => {
   await assert.rejects(completion(url, 'm', 'q', 64, 2000, 'test-only'));
 });
 
+test('reports reasoning-only complete streams separately from broken SSE', async t => {
+  const s = createServer((_, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.end('data: {"choices":[{"delta":{"reasoning_content":"thinking"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n');
+  }).listen(0, '127.0.0.1');
+  t.after(() => s.close());
+  await once(s, 'listening');
+  await assert.rejects(completion(`http://127.0.0.1:${s.address().port}/v1`, 'm', 'q', 64, 2000),
+    /Complete SSE stream contained no visible answer.*reasoning text was returned.*reasoning_effort=none/);
+});
+
 test('withhold an advantage unless artifact, settings, requests and exact results align', () => {
-  const req = { promptSha256: 'prompt', outputSha256: 'answer', promptTokens: 20, completionTokens: 5, ttftMs: 20, finishReason: 'stop' };
+  const req = { promptSha256: 'prompt', outputSha256: 'answer', promptTokens: 20, completionTokens: 5, ttftMs: 20, finishReason: 'stop', sawReasoning: false };
   const cap = {
-    protocol: 1, ggufSha256: 'hash', hardware: { cpu: 'test' }, device: 'cpu',
+    protocol: 2, reasoningEffort: 'none', ggufSha256: 'hash', hardware: { cpu: 'test' }, device: 'cpu',
     threads: 8, context: 4096, environment: 'isolated', concurrency: 1, maxTokens: 128, rounds: 1,
     engine: 'mistl', trials: [{ width: 1, tokensPerSec: 40, requests: [req] }],
   };
@@ -72,6 +85,13 @@ test('withhold an advantage unless artifact, settings, requests and exact result
   other.trials[0].requests[0].completionTokens = 5;
   other.trials[0].requests[0].outputSha256 = 'different';
   assert.equal(compare(cap, other)[0].mistlThroughputOverOllama, undefined);
+  other.trials[0].requests[0].outputSha256 = 'answer';
+  other.trials[0].requests[0].sawReasoning = true;
+  assert.equal(compare(cap, other)[0].reasoningObserved, true);
+  assert.equal(compare(cap, other)[0].mistlThroughputOverOllama, undefined);
+  other.reasoningEffort = 'high';
+  assert.throws(() => compare(cap, other), /identical artifact/);
+  other.reasoningEffort = 'none';
   other.ggufSha256 = 'another';
   assert.throws(() => compare(cap, other), /identical artifact/);
 });
@@ -102,6 +122,8 @@ test('capture CLI runs paired 1-way and 8-way batches and writes machine-readabl
   const [code] = await once(child, 'close');
   assert.equal(code, 0, stderr);
   const json = JSON.parse(stdout);
+  assert.equal(json.protocol, 2);
+  assert.equal(json.reasoningEffort, 'none');
   assert.match(json.ggufSha256, /^[a-f0-9]{64}$/);
   assert.deepEqual(json.trials.map(x => [x.width, x.firstRequest]), [[1, true], [1, false], [8, false]]);
   assert.equal(requests, 10);

@@ -53,9 +53,12 @@ npm run test:lm-benchmark
 
 The client hashes both GGUF files and rejects comparator runs with different
 hashes or declared settings. It sends equivalent requests (temperature 0,
-seed 42, fixed output budget), checks usage/termination, and omits any speedup
-ratio unless token counts, termination, and exact visible outputs agree for
-every paired request. Exact agreement on this workload is a conservative
+seed 42, fixed output budget, `reasoning_effort: none`), records the protocol
+and reasoning setting, and checks usage/termination. It omits any speedup
+ratio if reasoning deltas are observed or unless token counts, termination, and exact visible outputs agree for
+every paired request. A complete stream without visible text is reported separately
+from truncated SSE; check the endpoint's reasoning support and output budget.
+Run both captures with the same current harness version. Exact agreement on this workload is a conservative
 comparability check, not a broad model-quality evaluation. Alternate engine
 order in repeated captures to check thermal and cache effects.
 
