@@ -1,9 +1,9 @@
 // Live `mistl lm` check in an empty home: nothing but the mistl binary is
 // provided, so it must fetch, verify and run the engine and the model itself.
-// Linux. Needs network access unless --cache points at a filled cache.
+// Full flow: Linux. --gpu: Linux or Apple Silicon macOS. Needs network access unless --cache points at a filled cache.
 //   node scripts/test-lm-e2e.mjs [--bin PATH] [--cache DIR] [--log FILE] [--gpu]
 // --gpu only compares the devices with qwen3:4b (2.4 GB) and prints layers,
-// VRAM, time to the first token and tokens/s; everything else uses the CPU.
+// GPU memory (shared on Apple Silicon), time to the first token and tokens/s; everything else uses the CPU.
 // --cache keeps DIR (it is created and filled when empty); without it a
 // temporary cache is used and removed. The mistl daemon runs in an isolated
 // state directory, and external connections stay OFF.
@@ -84,8 +84,8 @@ function devices(model, prompt) {
   const cpu = run('cpu');
   assert.equal(cpu.status, 0, cpu.stderr);
   assert.match(cpu.stderr, /Engine ready in .* on cpu\./);
-  const onGpu = r => r.status === 0 && Number(r.stderr.match(/Engine ready in .* on (?:cuda|vulkan): .* (\d+)\/\d+ layers/)?.[1]) > 0;
-  const gpus = ['cuda', 'vulkan'].filter(device => {
+  const onGpu = r => r.status === 0 && Number(r.stderr.match(/Engine ready in .* on (?:cuda|vulkan|metal): .* (\d+)\/\d+ layers/)?.[1]) > 0;
+  const gpus = ['cuda', 'vulkan', 'metal'].filter(device => {
     const r = run(device);
     if (r.status === 0) assert(onGpu(r), r.stderr);
     else assert.match(r.stderr, /cannot be used: .+\nNothing was run on the CPU instead/);

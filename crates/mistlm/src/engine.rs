@@ -83,6 +83,16 @@ const PINS: &[Pin] = &[
         sha256: "2ae89b88ed8dc5b41885d27dcbc32ee8b208f777073fa7f6022b0dadc4403088",
         tree_sha256: "dda21415fdfe9372dcc83de104e4c36526ff083ad3f2008a58274c0a7c300f12",
     },
+    // This release's Apple Silicon binary embeds the Metal shaders; CPU and
+    // Metal intentionally share the already-verified archive and install.
+    Pin {
+        platform: "macos-aarch64",
+        backend: Backend::Metal,
+        asset: "llama-b13358-bin-macos-arm64.tar.gz",
+        size: 17622588,
+        sha256: "284cb96e84cfe0102c3d47f0f28fca7098fb5c35aa320a63e8f349e44d2a332f",
+        tree_sha256: "5e6f7871c632abd12269d2b96552eeb42f11b0c9c0fbe6a3be5d55241be55827",
+    },
     // The same server and CPU code plus libggml-vulkan.so. No CUDA engine is
     // pinned yet: its archives have not been checked.
     Pin {
@@ -114,7 +124,7 @@ impl Pin {
     pub fn dir(&self, cache: &Cache) -> PathBuf {
         let cpu = format!("{BUILD}-{}", self.platform);
         cache.engines.join(match self.backend {
-            Backend::Cpu => cpu,
+            Backend::Cpu | Backend::Metal => cpu,
             gpu => format!("{cpu}-{gpu}"),
         })
     }
@@ -925,6 +935,23 @@ mod tests {
         assert_eq!(listening_port("http://127.0.0.1:44629"), None);
         assert_eq!(listening_port("listening on http://0.0.0.0:44629"), None);
         assert_eq!(listening_port("listening on http://127.0.0.1:0"), None);
+    }
+
+    #[test]
+    fn apple_silicon_cpu_and_metal_share_the_verified_install() {
+        let root = cache::test_dir();
+        let cache = Cache::open(&root.0).unwrap();
+        let lookup = |backend| {
+            PINS.iter()
+                .find(|p| p.platform == "macos-aarch64" && p.backend == backend)
+                .unwrap()
+        };
+        let (cpu, metal) = (lookup(Backend::Cpu), lookup(Backend::Metal));
+        assert_eq!(cpu.dir(&cache), metal.dir(&cache));
+        assert_eq!(
+            (cpu.asset, cpu.size, cpu.sha256, cpu.tree_sha256),
+            (metal.asset, metal.size, metal.sha256, metal.tree_sha256)
+        );
     }
 
     #[test]

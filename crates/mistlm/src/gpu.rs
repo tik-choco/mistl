@@ -19,6 +19,7 @@ pub(crate) enum Choice {
     Cpu,
     Cuda,
     Vulkan,
+    Metal,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,14 +29,27 @@ pub(crate) enum Backend {
     Cpu,
     Cuda,
     Vulkan,
+    Metal,
 }
 
 impl Backend {
+    pub const GPU_ORDER: [Self; 3] = [Self::Metal, Self::Cuda, Self::Vulkan];
+
+    pub fn matches_device(self, device: &Device) -> bool {
+        match self {
+            Self::Cpu => false,
+            Self::Cuda => device.id.starts_with("CUDA"),
+            Self::Vulkan => device.id.starts_with("Vulkan"),
+            Self::Metal => device.id.starts_with("MTL"),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Cpu => "cpu",
             Self::Cuda => "cuda",
             Self::Vulkan => "vulkan",
+            Self::Metal => "metal",
         }
     }
 }
@@ -54,6 +68,7 @@ impl Choice {
             Self::Cpu => Some(Backend::Cpu),
             Self::Cuda => Some(Backend::Cuda),
             Self::Vulkan => Some(Backend::Vulkan),
+            Self::Metal => Some(Backend::Metal),
         }
     }
 
@@ -156,7 +171,11 @@ pub(crate) fn parse_devices(text: &str) -> Vec<Device> {
     for device in &mut devices {
         // "ggml_vulkan: 0 = NAME (DRIVER) | uma: 1 | ...", at debug level.
         let Some(index) = device.id.strip_prefix("Vulkan") else {
-            device.memory = Memory::Dedicated;
+            device.memory = if Backend::Metal.matches_device(device) {
+                Memory::Shared
+            } else {
+                Memory::Dedicated
+            };
             continue;
         };
         let start = format!("ggml_vulkan: {index} = ");
@@ -179,7 +198,8 @@ fn parse_device(line: &str) -> Option<Device> {
     let (id, rest) = line.strip_prefix("  ")?.split_once(": ")?;
     let index = id
         .strip_prefix("Vulkan")
-        .or_else(|| id.strip_prefix("CUDA"))?;
+        .or_else(|| id.strip_prefix("CUDA"))
+        .or_else(|| id.strip_prefix("MTL"))?;
     if index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -220,9 +240,11 @@ pub(crate) fn parse_offload(log: &str, device: &Device) -> Option<Offload> {
             found = Some((n, total, 0.0));
         } else if let Some((_, _, mib)) = &mut found
             && let Some((before, size)) = line.split_once("buffer size =")
-            && before
-                .split_whitespace()
-                .any(|word| word == device.id.as_str())
+            && before.split_whitespace().any(|word| {
+                word == device.id.as_str()
+                    || (Backend::Metal.matches_device(device)
+                        && word.strip_prefix(&device.id) == Some("_Private"))
+            })
             && let Some(size) = size.split_whitespace().next()
             && let Ok(size) = size.parse::<f64>()
         {
@@ -246,6 +268,10 @@ pub(crate) fn blocked(backend: Backend, adapters: &[Adapter]) -> Result<()> {
         }
         Backend::Cuda => Ok(()),
         Backend::Vulkan => vulkan_blocked(adapters),
+        Backend::Metal if cfg!(all(target_os = "macos", target_arch = "aarch64")) => Ok(()),
+        Backend::Metal => {
+            bail!("Metal is available only on Apple Silicon macOS with this engine build.")
+        }
     }
 }
 
@@ -277,6 +303,7 @@ fn vulkan_blocked(_: &[Adapter]) -> Result<()> {
 }
 
 pub(crate) fn adapters() -> Vec<Adapter> {
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     let nvidia = nvidia_smi();
     #[cfg(target_os = "linux")]
     {
@@ -288,11 +315,23 @@ pub(crate) fn adapters() -> Vec<Adapter> {
         list.extend(nvidia);
         list
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        vec![Adapter {
+            name: "Apple Silicon GPU".into(),
+            nvidia: false,
+            total: None,
+            free: None,
+            memory: Memory::Shared,
+            blocked: None,
+        }]
+    }
+    #[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))))]
     nvidia
 }
 
 /// Asks the NVIDIA driver's own tool, from its fixed location.
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 fn nvidia_smi() -> Vec<Adapter> {
     #[cfg(windows)]
     let paths = [std::env::var_os("SystemRoot")
@@ -325,6 +364,7 @@ fn nvidia_smi() -> Vec<Adapter> {
     }
 }
 
+#[cfg(any(test, not(all(target_os = "macos", target_arch = "aarch64"))))]
 fn parse_nvidia_smi(text: &str) -> Vec<Adapter> {
     text.lines()
         .filter_map(|line| {
@@ -473,6 +513,27 @@ Available devices:
         assert_eq!(device[0].memory, Memory::Unknown);
         assert!(device[0].describe().contains("unknown"));
         assert!(parse_devices("Available devices:\n  RPC0: X (10 MiB, 5 MiB free)\n").is_empty());
+    }
+
+    #[test]
+    fn metal_devices_report_shared_memory_and_private_buffers() {
+        let mut devices = parse_devices(
+            "Available devices:\n  MTL0: Apple M4 (16384 MiB, 8192 MiB free)\n  Vulkan0: Other (32768 MiB, 32768 MiB free)\n",
+        );
+        devices.retain(|device| Backend::Metal.matches_device(device));
+        assert_eq!(devices.len(), 1);
+        let device = &devices[0];
+        assert_eq!(device.id, "MTL0");
+        assert_eq!(device.memory, Memory::Shared);
+        assert!(device.describe().contains("shared with the system RAM"));
+        let result = parse_offload(
+            "load_tensors: offloaded 35/37 layers to GPU\nload_tensors: MTL0 model buffer size = 1600.00 MiB\nllama_kv_cache: MTL0_Private KV buffer size = 180.00 MiB\nload_tensors: CPU_Mapped model buffer size = 100.00 MiB\n",
+            device,
+        ).unwrap();
+        assert_eq!(
+            (result.layers, result.total_layers, result.vram_mib),
+            (35, 37, 1780)
+        );
     }
 
     #[test]

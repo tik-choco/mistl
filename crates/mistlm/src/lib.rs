@@ -276,10 +276,15 @@ async fn plan(cache: &Cache, downloads: &Downloader, alias: &str, choice: Choice
         }
         None => {
             let adapters = gpu::adapters();
-            match gpu_plan(cache, downloads, alias, auto_backend(), &adapters).await {
-                Ok(plan) => return Ok(plan),
-                // Nothing to explain on a machine without a GPU.
-                Err(error) => note = (!adapters.is_empty()).then(|| format!("{error:#}")),
+            for backend in Backend::GPU_ORDER
+                .into_iter()
+                .filter(|&b| engine::pin(b).is_ok())
+            {
+                match gpu_plan(cache, downloads, alias, backend, &adapters).await {
+                    Ok(plan) => return Ok(plan),
+                    // Nothing to explain on a machine without a GPU.
+                    Err(error) => note = (!adapters.is_empty()).then(|| format!("{error:#}")),
+                }
             }
         }
     }
@@ -292,15 +297,6 @@ async fn plan(cache: &Cache, downloads: &Downloader, alias: &str, choice: Choice
         gpu: None,
         note,
     })
-}
-
-/// The GPU backend `auto` tries: the first one with a pinned engine here.
-pub(crate) fn auto_backend() -> Backend {
-    if engine::pin(Backend::Cuda).is_ok() && gpu::blocked(Backend::Cuda, &gpu::adapters()).is_ok() {
-        Backend::Cuda
-    } else {
-        Backend::Vulkan
-    }
 }
 
 fn refused(backend: Backend, error: &anyhow::Error) -> anyhow::Error {
@@ -321,7 +317,8 @@ async fn gpu_plan(
     let dir = engine::pin(backend)?
         .ensure(cache, downloads, alias)
         .await?;
-    let devices = engine::devices(&dir, cache).await?;
+    let mut devices = engine::devices(&dir, cache).await?;
+    devices.retain(|device| backend.matches_device(device));
     let gpu = gpu::best(devices)
         .with_context(|| format!("The {backend} engine found no GPU it can use."))?;
     Ok(Plan {
@@ -712,12 +709,13 @@ fn show(cache: &Cache, model: &Model, machine: bool) -> Result<()> {
     let state = model.state(cache)?;
     let pinned = engine::pin(Backend::Cpu).ok();
     let vulkan = engine::pin(Backend::Vulkan).ok();
+    let metal = engine::pin(Backend::Metal).ok();
     let file = model.relative_path(cache);
     if machine {
         return output_json(&json!({
             "alias": model.alias(), "model": model, "cache_dir": cache.root.to_string_lossy(),
             "installed_path": file, "state": state,
-            "engine": {"build": engine::BUILD, "commit": engine::COMMIT, "license": engine::LICENSE, "pin": pinned, "vulkan_pin": vulkan}
+            "engine": {"build": engine::BUILD, "commit": engine::COMMIT, "license": engine::LICENSE, "pin": pinned, "vulkan_pin": vulkan, "metal_pin": metal}
         }));
     }
     output(&format!(
@@ -739,7 +737,7 @@ fn show(cache: &Cache, model: &Model, machine: bool) -> Result<()> {
     if pinned.is_none() {
         output("There is no pinned engine for this platform.")?;
     }
-    for pin in [pinned, vulkan].into_iter().flatten() {
+    for pin in [pinned, vulkan, metal].into_iter().flatten() {
         output(&format!(
             "Asset ({})  {}\nArchive SHA-256  {}\nTree SHA-256  {}",
             pin.backend, pin.asset, pin.sha256, pin.tree_sha256
@@ -827,6 +825,7 @@ async fn update(cache: &Cache, downloads: &Downloader) -> Result<()> {
         records.is_empty(),
         "Stop active mistlm sessions with `mistl lm stop` before updating the cache."
     );
+    // The Metal engine shares the CPU install; do not verify it twice.
     for backend in [Backend::Cpu, Backend::Cuda, Backend::Vulkan] {
         match engine::pin(backend) {
             Ok(pin) if backend == Backend::Cpu || pin.installed(cache) => {
@@ -927,6 +926,44 @@ mod tests {
         assert_eq!(run.system.as_deref(), Some("rules"));
     }
 
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    #[test]
+    fn explicit_metal_never_prepares_cpu_or_downloads_a_model() {
+        struct UnusedHost;
+        impl Host for UnusedHost {
+            fn relaunch(&self) -> Result<Command> {
+                unreachable!()
+            }
+            fn register(&self, _endpoint: &Endpoint) -> Result<()> {
+                unreachable!()
+            }
+            fn unregister(&self) -> Result<()> {
+                unreachable!()
+            }
+        }
+
+        let root = cache::test_dir();
+        let args = parse(&[
+            "--offline",
+            "--cache-dir",
+            root.0.to_str().unwrap(),
+            "run",
+            "qwen3:4b",
+            "--device",
+            "metal",
+        ])
+        .unwrap();
+        let error = run(args, &UnusedHost).unwrap_err().to_string();
+        assert!(error.contains("--device metal cannot be used"), "{error}");
+        assert!(
+            error.contains("Nothing was run on the CPU instead."),
+            "{error}"
+        );
+        let cache = Cache::open(&root.0).unwrap();
+        assert_eq!(std::fs::read_dir(cache.engines).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(cache.models).unwrap().count(), 0);
+    }
+
     #[test]
     fn parses_engine_removal_and_checks_required_values() {
         assert!(matches!(
@@ -947,6 +984,13 @@ mod tests {
             panic!("expected run")
         };
         assert_eq!(run.engine.device, Choice::Vulkan);
+        let LmCommand::Run(run) = parse(&["run", "qwen3:4b", "--device", "metal"])
+            .unwrap()
+            .command
+        else {
+            panic!("expected run")
+        };
+        assert_eq!(run.engine.device.fixed(), Some(Backend::Metal));
         assert!(parse(&["__supervise", "qwen3"]).is_err());
         let LmCommand::Serve(serve) = parse(&["serve", "qwen3"]).unwrap().command else {
             panic!("expected serve")

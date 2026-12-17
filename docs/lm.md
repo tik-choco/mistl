@@ -48,24 +48,29 @@ it either. `--json` gives machine-readable output.
 | Value | |
 | --- | --- |
 | `auto` (default) | A GPU if one works, otherwise the CPU. If there is a GPU it cannot use, it says why |
-| `vulkan`, `cuda` | Only that. If it does not work, the command fails with the reason and runs nothing on the CPU |
+| `vulkan`, `cuda`, `metal` | Only that. If it does not work, the command fails with the reason and runs nothing on the CPU |
 | `cpu` | Only the CPU |
 
 ```console
 $ mistl lm run qwen3:4b --verbose          # names the device, layers and VRAM in use
 $ mistl lm run qwen3:4b --device vulkan
+$ mistl lm run qwen3:4b --device metal    # Apple Silicon macOS
 $ mistl lm doctor                          # GPUs, VRAM, and why one is not used
 ```
 
 - The Vulkan engine (28 MiB) is downloaded only when it is going to be used, with
-  the same checks as the CPU engine. Models are shared by all devices.
+  the same checks as the CPU engine. Apple Silicon uses one pinned archive
+  for CPU and Metal, so switching does not download a second engine. Models
+  are shared by all devices.
 - mistl first looks at what the system reports, so nothing is downloaded for a
   GPU that cannot work. Then the engine lists the GPUs it can use. mistl takes the
   one with memory of its own and the most of it free, and puts as many layers
   there as fit. If the engine does not report at least one layer on the GPU, that
   counts as a failure.
 - `doctor` tells dedicated VRAM, memory shared with the system RAM and an unknown
-  size apart. On Windows and macOS it can only name NVIDIA GPUs.
+  size apart. Apple Silicon GPU memory is shared with system RAM. A cached,
+  verified Metal engine can report the device name and memory; doctor does not
+  download it just to inspect the machine.
 - A failure in the middle of an answer ends the session; `auto` does not switch
   then.
 
@@ -74,7 +79,7 @@ $ mistl lm doctor                          # GPUs, VRAM, and why one is not used
 | Vulkan, Linux x86_64 | Pinned. **Never run on a GPU yet**: tested with a stand-in for the engine only |
 | Vulkan on Linux arm64 and Windows | No pin yet |
 | CUDA | No pin yet, so `--device cuda` always fails. An NVIDIA GPU is tried through Vulkan on Linux x86_64 |
-| Metal | Not used |
+| Metal, Apple Silicon macOS | Uses the same verified engine archive and cache as CPU. Selection and offload parsing tested with fixtures; **not yet tested on Apple hardware** |
 
 ## What is downloaded, and what may run
 

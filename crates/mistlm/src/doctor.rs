@@ -301,7 +301,7 @@ async fn check_gpus(cache: &Cache, report: &mut Report) {
         }
     }
     let mut auto = None;
-    for backend in [Backend::Cuda, Backend::Vulkan] {
+    for backend in Backend::GPU_ORDER {
         let label = format!("Backend {backend}");
         let pin = match gpu::blocked(backend, &adapters).and_then(|()| engine::pin(backend)) {
             Ok(pin) => pin,
@@ -324,7 +324,12 @@ async fn check_gpus(cache: &Cache, report: &mut Report) {
             continue;
         }
         let devices = match pin.verify(cache) {
-            Ok(()) => engine::devices(&pin.dir(cache), cache).await,
+            Ok(()) => engine::devices(&pin.dir(cache), cache)
+                .await
+                .map(|mut devices| {
+                    devices.retain(|device| backend.matches_device(device));
+                    devices
+                }),
             Err(error) => Err(error),
         };
         match devices {
