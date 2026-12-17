@@ -137,6 +137,12 @@ test-lm-e2e *args:
 test-lm-search *args:
     node scripts/test-lm-search-acceptance.mjs {{args}}
 
+# Needs a cache with all catalog models; see the header of the script and
+# docs/lm-speed-estimate-2026-12-17.ja.md. --cache DIR --out FILE | --report FILE...
+# Check CPU speed estimates of `mistl lm search` against measurements
+eval-lm-speed *args:
+    node scripts/eval-lm-speed-estimate.mjs {{args}}
+
 # Self-update during real `mistl lm` inference, without internet access: needs
 # bwrap, openssl, cc, two stable-channel builds and a filled cache, see the header of the
 # script. <old-binary> <new-binary> --cache DIR

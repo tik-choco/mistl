@@ -9,7 +9,7 @@
       gpu:"GPU", noGpu:"No GPU reported", shared:"Shared system memory", dedicated:"Dedicated VRAM", memoryUnknown:"GPU memory type unknown",
       available:"available", total:"total", recommendation:"Recommended", installed:"Installed", latest:"New", cached:"Cached (not verified)",
       model:"Model", parameters:"Parameters", quant:"Quantization", download:"Download size", speed:"Generation speed", fit:"Fit and reason",
-      estimated:"Estimate", measured_local_cpu:"Measured on this CPU", incompatible:"Does not fit", likely:"Likely fits", unknownFit:"Fit unknown",
+      estimated:"Estimate", measured_local_cpu:"Measured on this CPU", estimateFrom:"from {model} measured on this CPU", estimateError:"(9 of 10 checks within {percent}%, machine not busy)", incompatible:"Does not fit", likely:"Likely fits", unknownFit:"Fit unknown",
       insufficient_ram_estimate:"Estimated RAM requirement exceeds available RAM.",
       insufficient_cache_disk:"Not enough cache disk space.",
       ram_unknown:"Available RAM could not be measured.",
@@ -22,7 +22,7 @@
       target:"Runs on", targetCpu:"CPU", targetGpu:"GPU if its engine finds one, otherwise the CPU", targetNone:"Cannot be used",
       published:"Published", no_name_match:"No model in the catalog matches this name.", no_uncensored:"No curated model is classified as uncensored.", not_installed:"No matching model is installed.", nothing_fits:"No model passed the fit checks.", device_unavailable:"The selected device cannot be used.",
       taskUnrecognized:"This task is not known and did not affect the result. Use coding, agent, creative or japanese.",
-      provisional:"Fit is an estimate. Ranking uses model size, not task quality; only “Fastest” uses measured speeds, where there are any."
+      provisional:"Fit is an estimate. Ranking uses model size, not task quality; only “Fastest” uses measured or estimated speeds, where there are any."
     },
     ja: {
       query:"モデル名", search:"端末を確認して検索", hint:"この端末の性能とローカルカタログを照合します。モデルの取得や実行は行いません。",
@@ -31,7 +31,7 @@
       gpu:"GPU", noGpu:"GPUは検出されませんでした", shared:"システムメモリと共有", dedicated:"専用VRAM", memoryUnknown:"GPUメモリの種類は不明",
       available:"空き", total:"総量", recommendation:"おすすめ", installed:"導入済み", latest:"新着", cached:"キャッシュあり（整合性未確認）",
       model:"モデル", parameters:"パラメータ数", quant:"量子化", download:"ダウンロード容量", speed:"生成速度", fit:"動作の目安と理由",
-      estimated:"推定", measured_local_cpu:"実測（このCPU）", incompatible:"動作条件を満たさない", likely:"動作条件を満たす見込み", unknownFit:"判定できません",
+      estimated:"推定", measured_local_cpu:"実測（このCPU）", estimateFrom:"（このCPUでの{model}の実測から）", estimateError:"検証の9割で誤差{percent}%以内、ほかの負荷が低い場合", incompatible:"動作条件を満たさない", likely:"動作条件を満たす見込み", unknownFit:"判定できません",
       insufficient_ram_estimate:"推定必要メモリが空きRAMを上回ります。",
       insufficient_cache_disk:"キャッシュの空き容量が不足しています。",
       ram_unknown:"空きRAMを取得できませんでした。",
@@ -44,7 +44,7 @@
       target:"実行に使うデバイス", targetCpu:"CPU", targetGpu:"GPU（エンジンが検出できない場合はCPU）", targetNone:"利用できません",
       published:"公開日", no_name_match:"この名前に一致するモデルはカタログにありません。", no_uncensored:"無検閲と明示されたモデルはカタログにありません。", not_installed:"該当する導入済みモデルはありません。", nothing_fits:"動作条件を満たすモデルはありません。", device_unavailable:"選択したデバイスは利用できません。",
       taskUnrecognized:"この用途名は未対応のため、結果に反映していません。coding、agent、creative、japanese を指定できます。",
-      provisional:"動作可否は推定です。候補の順位はモデルの大きさに基づき、用途別の品質を示すものではありません。実測速度を順位に使うのは「速度重視」のときだけです。"
+      provisional:"動作可否は推定です。候補の順位はモデルの大きさに基づき、用途別の品質を示すものではありません。実測・推定の速度を順位に使うのは「速度重視」のときだけです。"
     }
   };
   function showNumber(value) { return typeof value === "number" && Number.isFinite(value) && value >= 0; }
@@ -138,7 +138,11 @@
       var basis = model.speed_source;
       var value = basis === "measured_local_cpu" ? model.measured_tokens_per_second : model.estimated_tokens_per_second;
       if (!showNumber(value) || (basis !== "measured_local_cpu" && basis !== "estimated")) return w("unknown");
-      return (basis === "estimated" ? "~" : "") + value.toFixed(1) + " tokens/s · " + w(basis);
+      var text = value.toFixed(1) + " tokens/s · " + w(basis);
+      if (basis !== "estimated") return text;
+      if (model.estimate_from) text += " " + w("estimateFrom").replace("{model}", model.estimate_from);
+      if (showNumber(model.estimate_error_percent)) text += " " + w("estimateError").replace("{percent}", model.estimate_error_percent);
+      return "~" + text;
     }
     function fit(model) {
       var code = model.status;

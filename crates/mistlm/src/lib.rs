@@ -7,6 +7,7 @@ mod discovery;
 mod doctor;
 mod download;
 mod engine;
+mod estimate;
 mod gpu;
 mod hardware;
 mod optimize;
@@ -247,6 +248,7 @@ fn build_local_search_report<'a>(
     if report.device.is_cpu() {
         hardware::apply_cpu_speed(
             &mut report,
+            &snapshot,
             path,
             engine_args.ctx,
             engine_args.threads(),
@@ -254,7 +256,7 @@ fn build_local_search_report<'a>(
         );
     }
     let mut note = String::from(
-        "Curated pinned models only. Unknown speed means no comparable local measurement.",
+        "Curated pinned models only. Unknown speed means no comparable local measurement and no checked way to estimate it.",
     );
     let discovery = if (filters.latest || filters.uncensored || filters.all)
         && !(filters.fit || filters.installed)
@@ -287,6 +289,12 @@ fn build_local_search_report<'a>(
             clean(task.requested)
         )),
         None => {}
+    }
+    if report.has_estimate() {
+        note.push_str(&format!(
+            " ~ is an estimate for a machine that is not busy, from the measured speed of another model here; 9 of 10 checks were within {}%.",
+            estimate::ERROR_PERCENT
+        ));
     }
     if report.can_be_measured() {
         note.push_str(&format!(

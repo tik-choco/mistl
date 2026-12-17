@@ -35,6 +35,12 @@ the Dashboard uses them too. With other values, pass the same `--ctx` and
 `--device cpu`, or with `auto` when no GPU can be tried. If `auto` may use a GPU,
 the speed stays **Unknown**, because a CPU result does not describe that run.
 
+Other models can then show an estimate, such as `~21.7 tok/s (estimated from
+qwen3:0.6b measured on this CPU)`, before they are downloaded. This happens only
+on the CPU, engine, models and settings where the estimate was
+[checked against measurements](lm-speed-estimate-2026-12-17.ja.md), and only from
+a record made while the machine was not busy. Everything else stays **Unknown**.
+
 The private record is local to this machine, cache and boot. It contains
 the pinned model and engine-tree hashes and a local hashed machine
 binding that is never emitted. Search checks the current pinned engine
@@ -48,7 +54,7 @@ benchmark JSON, or start inference. Root and the same local OS user are
 outside this record's trust boundary; it is not a signed performance
 attestation.
 
-Only fitting models with measurements can be marked fastest measured;
-unmeasured models may still be faster. The measured rate is decode
+`--fastest` compares measured and estimated speeds and says which one the
+recommended model has; models without either may still be faster. The measured rate is decode
 tokens/s for this short, warm serial workload, not a cold-start,
 concurrency, quality or GPU score.

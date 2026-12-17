@@ -244,6 +244,9 @@ try {
   const report = judge({ gpus: systemGpus(), gpuMemory: appleSilicon ? 'shared' : null });
   options(report);
   const shownBy = await dashboard(report);
+  check('without a measurement here, every speed is Unknown', () => {
+    for (const r of rows(report)) assert(speed(r) == null && r.speed_source === 'unknown', r.model);
+  });
   check('searching creates no cache', () => {
     assert.equal(tree(missing), null);
     assert.deepEqual(readdirSync(home), [], 'files appeared in the home directory');
@@ -265,9 +268,9 @@ try {
       return marked.join(', ');
     });
     const needRecord = () => { if (!measured.length) skip('no recorded speed; see the header'); };
-    check('--device cpu --fastest puts the fastest measured model first', () => {
+    check('--device cpu --fastest puts the fastest known model first', () => {
       needRecord();
-      const best = Math.max(...measured.filter(fits).map(speed));
+      const best = Math.max(...rows(cpu).filter(r => fits(r) && speed(r) != null).map(speed));
       assert.equal(speed(rows(cpu)[0]), best);
       return measured.map(r => `${r.model} ${speed(r).toFixed(1)} tok/s`).join(', ');
     });
@@ -285,6 +288,23 @@ try {
       for (const args of [['--ctx', '4096'], ['--threads', '1']]) {
         assert(rows(search(['--device', 'cpu', ...args], { cache: filled })).every(r => speed(r) == null), args.join(' '));
       }
+    });
+    check('an estimate says so, names its basis and looks the same everywhere', () => {
+      needRecord();
+      const estimated = rows(cpu).filter(r => r.speed_source === 'estimated');
+      const unknown = rows(cpu).filter(r => speed(r) == null);
+      assert(unknown.every(r => r.speed_source === 'unknown'));
+      assert(rows(cpu).every(r => r.measured_tokens_per_second == null || r.estimated_tokens_per_second == null), 'measured and estimated at once');
+      if (!estimated.length) skip('nothing to estimate: all models are measured, or the conditions were not checked');
+      const text = search(['--device', 'cpu'], { cache: filled, json: false });
+      for (const r of estimated) {
+        assert(measured.some(m => m.model === r.estimate_from), `${r.model}: its basis is not measured`);
+        assert(r.estimate_error_percent > 0);
+        const value = speed(r).toFixed(1);
+        assert(text.includes(`~${value} tok/s (estimated from ${r.estimate_from}`), `${r.model}: text output`);
+        if (cpuShown) assert(cpuShown.includes(`~${value} tokens/s · Estimate from ${r.estimate_from}`), `${r.model}: Dashboard`);
+      }
+      return estimated.map(r => `${r.model} ~${speed(r).toFixed(1)} from ${r.estimate_from}`).join(', ');
     });
     check('Dashboard shows a recorded speed', () => {
       needRecord();

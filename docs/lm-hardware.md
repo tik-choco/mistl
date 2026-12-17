@@ -48,6 +48,7 @@ mistl lm run auto:fast
 - `--latest` sorts by the day the publisher created the Hugging Face repository
   and marks models younger than 90 days as new. It cannot assert that a build pin
   is the latest release. Speed is
+  measured, estimated (`~`, see [the check](lm-speed-estimate-2026-12-17.ja.md)), or
   explicitly unknown without comparable measurements for the model digest,
   backend, hardware and context. `--task` does not invent task benchmarks.
   There are no explicitly classified uncensored models in the curated catalog.

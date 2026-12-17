@@ -1,7 +1,7 @@
 use crate::{
     cache::{self, Cache},
     catalog::{self, MODELS, Model, State},
-    engine, gpu,
+    engine, estimate, gpu,
     gpu::{Adapter, Backend, Choice},
 };
 use clap::ValueEnum;
@@ -88,7 +88,10 @@ pub(crate) struct Candidate {
     pub(crate) parameters: &'static str,
     publisher: &'static str,
     repository: &'static str,
+    /// Only under conditions where the estimate was checked (`estimate`).
     estimated_tokens_per_second: Option<f64>,
+    estimate_from: Option<String>,
+    estimate_error_percent: Option<u32>,
     measured_tokens_per_second: Option<f64>,
     speed_source: &'static str,
     /// Published within the last 90 days, judged from `published`.
@@ -226,6 +229,12 @@ pub(crate) struct Report {
 }
 
 impl Report {
+    pub(crate) fn has_estimate(&self) -> bool {
+        self.candidates
+            .iter()
+            .any(|c| c.estimated_tokens_per_second.is_some())
+    }
+
     /// Whether `benchmark --record` could replace an Unknown speed here.
     pub(crate) fn can_be_measured(&self) -> bool {
         cfg!(all(target_os = "linux", target_arch = "x86_64"))
@@ -257,10 +266,14 @@ impl Report {
                 None if self.device.status == Certainty::Expected => "; dedicated GPU fit: unknown",
                 None => "",
             };
-            let speed = c.measured_tokens_per_second.map_or_else(
-                || "Unknown".into(),
-                |rate| format!("{rate:.2} tok/s (measured local CPU)"),
-            );
+            let speed = match (c.measured_tokens_per_second, c.estimated_tokens_per_second) {
+                (Some(rate), _) => format!("{rate:.2} tok/s (measured local CPU)"),
+                (None, Some(rate)) => format!(
+                    "~{rate:.1} tok/s (estimated from {} measured on this CPU)",
+                    c.estimate_from.as_deref().unwrap_or("another model")
+                ),
+                (None, None) => "Unknown".into(),
+            };
             s.push_str(&format!(
                 "\n{} ({} parameters, {}, {}, published {}){installed}{new}{recommended} — speed: {speed}; fit: {} ({} estimated RAM, {} additional cache disk){gpu}",
                 c.model, c.parameters, c.quantization, cache::mib(c.model_bytes), c.published,
@@ -342,6 +355,8 @@ fn candidate(
         publisher: model.publisher,
         repository: model.repo,
         estimated_tokens_per_second: None,
+        estimate_from: None,
+        estimate_error_percent: None,
         measured_tokens_per_second: None,
         speed_source: "unknown",
         latest: model.is_new(catalog::now()),
@@ -394,38 +409,65 @@ fn rank(candidates: &mut [Candidate], mode: Mode, selected: Option<&str>) {
 
 pub(crate) fn apply_cpu_speed(
     report: &mut Report,
+    hw: &Hardware,
     path: &Path,
     ctx: u32,
     threads: u32,
     fastest: bool,
 ) {
     let cache = inspector(path);
+    // All models, because a filter may hide the one an estimate is based on.
+    let measured: Vec<_> = MODELS
+        .iter()
+        .filter_map(|model| {
+            let found = crate::benchmark_record::measured(&cache, model, ctx, threads)?;
+            Some((model, found))
+        })
+        .collect();
+    let conditions = estimate::Conditions {
+        cpu: hw.cpu_model.as_deref(),
+        logical_cpus: hw.logical_cpus,
+        engine: engine::BUILD,
+        ctx,
+        threads,
+    };
     for c in &mut report.candidates {
-        if let Ok(model) = crate::resolve(&c.model)
-            && let Some(rate) = crate::benchmark_record::measured(&cache, model, ctx, threads)
-        {
-            c.measured_tokens_per_second = Some(rate);
+        let Ok(model) = crate::resolve(&c.model) else {
+            continue;
+        };
+        if let Some((_, found)) = measured.iter().find(|(m, _)| m.sha256 == model.sha256) {
+            c.measured_tokens_per_second = Some(found.rate);
             c.speed_source = "measured_local_cpu";
+        } else if let Some((rate, from)) = estimate::speed(conditions, model, &measured) {
+            c.estimated_tokens_per_second = Some(rate);
+            c.estimate_from = Some(from.alias());
+            c.estimate_error_percent = Some(estimate::ERROR_PERCENT);
+            c.speed_source = "estimated";
         }
     }
     if fastest {
-        // Stable sort preserves the existing size ordering for unmeasured ties.
+        let speed = |c: &Candidate| {
+            c.measured_tokens_per_second
+                .or(c.estimated_tokens_per_second)
+        };
+        // Stable sort preserves the existing size ordering for unknown ties.
         report.candidates.sort_by(|a, b| {
             (b.status == "fits_estimate")
                 .cmp(&(a.status == "fits_estimate"))
-                .then_with(|| {
-                    b.measured_tokens_per_second
-                        .unwrap_or(0.0)
-                        .total_cmp(&a.measured_tokens_per_second.unwrap_or(0.0))
-                })
+                .then_with(|| speed(b).unwrap_or(0.0).total_cmp(&speed(a).unwrap_or(0.0)))
         });
         if let Some(c) = report
             .candidates
             .first()
-            .filter(|c| c.status == "fits_estimate" && c.measured_tokens_per_second.is_some())
+            .filter(|c| c.status == "fits_estimate" && speed(c).is_some())
         {
             report.selected = Some(c.model.clone());
-            report.reason = "Fastest measured local CPU result among fitting models with comparable evidence; unmeasured models may be faster.".into();
+            report.reason = if c.measured_tokens_per_second.is_some() {
+                "Fastest measured local CPU result among fitting models with comparable evidence; unmeasured models may be faster."
+            } else {
+                "Fastest by an estimate from another model measured on this CPU; not measured itself."
+            }
+            .into();
             for c in &mut report.candidates {
                 c.recommended = Some(c.model.as_str()) == report.selected.as_deref();
             }

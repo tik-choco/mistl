@@ -1,5 +1,5 @@
 //! Local, opt-in CPU evidence. No imported reports or network input.
-use crate::{Cache, Model};
+use crate::{Cache, Model, estimate::Measured};
 use anyhow::Result;
 
 pub(crate) const PROFILE: &str = "mistlm-cpu-serial-warm-v1";
@@ -23,18 +23,30 @@ impl Evidence {
         }
     }
 
-    pub(crate) fn store(&self, after: &Self, cache: &Cache, decode_rate: f64) -> Result<()> {
+    pub(crate) fn store(
+        &self,
+        after: &Self,
+        cache: &Cache,
+        decode_rate: f64,
+        load: Option<f64>,
+    ) -> Result<()> {
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-        return self.inner.store(&after.inner, cache, decode_rate);
+        return self.inner.store(&after.inner, cache, decode_rate, load);
         #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
         {
-            let _ = (after, cache, decode_rate);
+            let _ = (after, cache, decode_rate, load);
             anyhow::bail!("Recording local CPU speed is not available on this platform.")
         }
     }
 }
 
-pub(crate) fn measured(cache: &Cache, model: &Model, ctx: u32, threads: u32) -> Option<f64> {
+/// The 1-minute load average, to tell a quiet machine from a busy one.
+pub(crate) fn load_average() -> Option<f64> {
+    let text = std::fs::read_to_string("/proc/loadavg").ok()?;
+    text.split_whitespace().next()?.parse().ok()
+}
+
+pub(crate) fn measured(cache: &Cache, model: &Model, ctx: u32, threads: u32) -> Option<Measured> {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     return linux::read(cache, model, ctx, threads).ok();
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
@@ -47,7 +59,7 @@ pub(crate) fn measured(cache: &Cache, model: &Model, ctx: u32, threads: u32) -> 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod linux {
     use super::{PROFILE, WARM_SAMPLES};
-    use crate::{Cache, Model, cache, engine, gpu::Backend};
+    use crate::{Cache, Model, cache, engine, estimate::Measured, gpu::Backend};
     use anyhow::{Context, Result, ensure};
     use serde::{Deserialize, Serialize};
     use sha2::{Digest, Sha256};
@@ -101,6 +113,9 @@ mod linux {
     struct Record {
         evidence: Evidence,
         decode_rate: f64,
+        /// Missing in records of older versions.
+        #[serde(default)]
+        load: Option<f64>,
     }
 
     fn directory(path: &Path) -> Result<Metadata> {
@@ -239,7 +254,13 @@ mod linux {
             })
         }
 
-        pub(super) fn store(&self, after: &Self, cache: &Cache, decode_rate: f64) -> Result<()> {
+        pub(super) fn store(
+            &self,
+            after: &Self,
+            cache: &Cache,
+            decode_rate: f64,
+            load: Option<f64>,
+        ) -> Result<()> {
             ensure!(
                 self == after,
                 "Local CPU benchmark identity changed during measurement."
@@ -252,18 +273,20 @@ mod linux {
             struct RecordRef<'a> {
                 evidence: &'a Evidence,
                 decode_rate: f64,
+                load: Option<f64>,
             }
             cache::atomic_write(
                 &path(cache, &self.model_sha256, self.context, self.threads),
                 &serde_json::to_vec(&RecordRef {
                     evidence: self,
                     decode_rate,
+                    load,
                 })?,
             )
         }
     }
 
-    pub(super) fn read(cache: &Cache, model: &Model, ctx: u32, threads: u32) -> Result<f64> {
+    pub(super) fn read(cache: &Cache, model: &Model, ctx: u32, threads: u32) -> Result<Measured> {
         let run = directory(&cache.run)?;
         ensure!(
             private(&run),
@@ -288,7 +311,10 @@ mod linux {
                 && record.decode_rate > 0.0,
             "Benchmark evidence no longer matches."
         );
-        Ok(record.decode_rate)
+        Ok(Measured {
+            rate: record.decode_rate,
+            load: record.load,
+        })
     }
 
     #[cfg(test)]

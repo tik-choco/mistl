@@ -1,6 +1,6 @@
 use crate::{
     Cache, Choice, Downloader, Endpoint, EngineArgs, Kind, Network, Owner, Signals,
-    benchmark_record::{Evidence, PROFILE, WARM_SAMPLES},
+    benchmark_record::{Evidence, PROFILE, WARM_SAMPLES, load_average},
     cache, chat, engine, output, output_json, prepare, resolve, session, start,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -75,6 +75,7 @@ pub(crate) async fn run(args: BenchmarkArgs, cache: &Cache, machine: bool) -> Re
     let cpu_pin = engine::pin(crate::gpu::Backend::Cpu)?;
     let downloads = Downloader::new(true, Network::default())?;
     let client = engine::local_client()?;
+    let load = load_average();
     let prepare = async {
         let _lock = cache.lock().await?;
         ensure!(
@@ -136,7 +137,7 @@ pub(crate) async fn run(args: BenchmarkArgs, cache: &Cache, machine: bool) -> Re
             .await
             .context("Timed out waiting to record the local CPU benchmark")??;
         let after = Evidence::observe(cache, model, engine_args.ctx, engine_args.threads())?;
-        evidence.store(&after, cache, decode_rate)?;
+        evidence.store(&after, cache, decode_rate, load)?;
     }
     let report = Report {
         model: alias,

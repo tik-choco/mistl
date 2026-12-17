@@ -23,7 +23,7 @@ const fixtures = {
         {name:'Shared Test GP',memory:'shared'}]},
     recommendation:{selected:'Example <img src=x>',candidates:[
       {model:'Example <img src=x>',parameters:'4B',quantization:'Q4_K_M',model_bytes:2*2**30,
-        status:'fits_estimate',recommended:true,cached_hint:true,estimated_tokens_per_second:42,speed_source:'estimated'},
+        status:'fits_estimate',recommended:true,cached_hint:true,estimated_tokens_per_second:42,estimate_from:'Measured',estimate_error_percent:16,speed_source:'estimated'},
       {model:'Unsupported',parameters:'8B',quantization:'Q4_K_M',model_bytes:3*2**30,
         status:'insufficient_ram_estimate',speed_source:'unknown',latest:null},
       {model:'Measured',parameters:'1B',quantization:'Q8_0',model_bytes:2**30,status:'fits_estimate',
@@ -1488,7 +1488,7 @@ try {
   assert.match(models.textContent, /空き.*総量/);
   assert.match(models.textContent, /システムメモリと共有/);
   assert.match(models.textContent, /専用VRAM/);
-  assert.match(models.textContent, /~42\.0 tokens\/s · 推定/);
+  assert.match(models.textContent, /~42\.0 tokens\/s · 推定 （このCPUでのMeasuredの実測から） 検証の9割で誤差16%以内/);
   assert.match(models.textContent, /23\.1 tokens\/s · 実測（このCPU）/);
   assert.match(models.textContent, /推定必要メモリが空きRAMを上回ります/);
   assert.match(models.textContent, /キャッシュあり（整合性未確認）/);
