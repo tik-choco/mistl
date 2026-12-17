@@ -2023,8 +2023,9 @@ pub fn spawn_background(state: Arc<AppState>) {
 }
 
 /// Why an automatic restart of this daemon could stop or pause a guest; `None`
-/// when no guest depends on it. [`shutdown_all`] powers guests down, so callers
-/// must treat an error (the state could not be read) as "do not restart".
+/// when no guest depends on it. [`shutdown_all`] powers guests down, except
+/// those the next daemon takes over, so callers must treat an error (the state
+/// could not be read) as "do not restart".
 pub(crate) async fn restart_blocker() -> Result<Option<String>> {
     let root = crate::config::data_dir()?.join("vm");
     tokio::time::timeout(
@@ -2046,18 +2047,22 @@ async fn restart_blocker_in(
     create: &Mutex<()>,
     locks: &[&VmLocks],
 ) -> Result<Option<String>> {
-    {
+    let survivors: HashSet<String> = {
         let registry = registry.lock().await;
-        let mut states: Vec<_> = registry
+        let (survivors, others): (Vec<_>, Vec<_>) = registry
             .running
             .iter()
-            .map(|(id, vm)| format!("{id} is {}", vm.process.state))
-            .collect();
-        if !states.is_empty() {
+            .partition(|(_, vm)| vm.process.kept && vm.process.state == "running");
+        if !others.is_empty() {
+            let mut states: Vec<_> = others
+                .into_iter()
+                .map(|(id, vm)| format!("{id} is {}", vm.process.state))
+                .collect();
             states.sort_unstable();
             return Ok(Some(states.join(", ")));
         }
-    }
+        survivors.into_iter().map(|(id, _)| id.clone()).collect()
+    };
     let operating = locks.iter().any(|locks| {
         locks
             .lock()
@@ -2070,11 +2075,12 @@ async fn restart_blocker_in(
         return Ok(Some("a VM operation is in progress".into()));
     }
     let root = root.to_owned();
-    tokio::task::spawn_blocking(move || stopped_vms_blocker(&root)).await?
+    tokio::task::spawn_blocking(move || unregistered_blocker(&root, &survivors)).await?
 }
 
-/// With no guest registered: look for what the registry cannot know about.
-fn stopped_vms_blocker(root: &Path) -> Result<Option<String>> {
+/// Looks for what the registry cannot know about. The QEMU processes of
+/// `survivors` are the ones this daemon hands over.
+fn unregistered_blocker(root: &Path, survivors: &HashSet<String>) -> Result<Option<String>> {
     let entries = match std::fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -2087,7 +2093,9 @@ fn stopped_vms_blocker(root: &Path) -> Result<Option<String>> {
             continue;
         };
         let dir = entry.path();
-        if host::previous_qemu_alive(&dir).with_context(|| format!("checking VM {id}"))? {
+        if !survivors.contains(id)
+            && host::previous_qemu_alive(&dir).with_context(|| format!("checking VM {id}"))?
+        {
             return Ok(Some(format!(
                 "{id} still has a QEMU process of an earlier daemon"
             )));
@@ -2253,18 +2261,58 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(check().await.unwrap(), None);
 
-        for state in ["starting", "running", "stopping"] {
-            registry.lock().await.running.insert(
-                id.into(),
-                Running {
-                    memory_mb: 1024,
-                    cpus: 1,
-                    process: ProcessStatus::new(state, &HostInfo::default()),
-                    control: Arc::new(Control::default()),
-                    qmp: mpsc::channel(1).0,
-                },
-            );
+        let guest = |state, kept| {
+            let mut process = ProcessStatus::new(state, &HostInfo::default());
+            process.kept = kept;
+            Running {
+                memory_mb: 1024,
+                cpus: 1,
+                process,
+                control: Arc::new(Control::default()),
+                qmp: mpsc::channel(1).0,
+            }
+        };
+        for (state, kept) in [
+            ("starting", false),
+            ("running", false),
+            ("stopping", false),
+            ("starting", true),
+            ("stopping", true),
+        ] {
+            let mut registry = registry.lock().await;
+            registry.running.insert(id.into(), guest(state, kept));
+            drop(registry);
             assert_eq!(check().await.unwrap().unwrap(), format!("{id} is {state}"));
+        }
+
+        // A guest that the next daemon takes over does not hold the restart,
+        // but what goes on around it still does.
+        let survivor = guest("running", true);
+        registry.lock().await.running.insert(id.into(), survivor);
+        assert_eq!(check().await.unwrap(), None);
+        let operation = lock_vm_in(id, &locks).await.unwrap();
+        assert!(check().await.unwrap().unwrap().contains("operation"));
+        drop(operation);
+        let other = "fedcba9876543210";
+        let tied = guest("running", false);
+        registry.lock().await.running.insert(other.into(), tied);
+        assert_eq!(
+            check().await.unwrap().unwrap(),
+            format!("{other} is running")
+        );
+        registry.lock().await.running.remove(other);
+        if host::require_ha_support(std::env::consts::OS).is_ok() {
+            // This test process stands in for the QEMU processes.
+            let pid = Some(std::process::id());
+            host::remember_qemu(&dir, pid, None).unwrap();
+            assert_eq!(check().await.unwrap(), None);
+            let unmanaged = store::vm_dir(&root, other);
+            std::fs::create_dir_all(&unmanaged).unwrap();
+            host::remember_qemu(&unmanaged, pid, None).unwrap();
+            let reason = check().await.unwrap().unwrap();
+            assert!(reason.contains(other) && reason.contains("earlier daemon"));
+            std::fs::remove_dir_all(&unmanaged).unwrap();
+            std::fs::remove_file(dir.join("qemu-process.json")).unwrap();
         }
         registry.lock().await.running.clear();
 

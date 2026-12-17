@@ -116,8 +116,10 @@ pub(super) fn require_ha_support(os: &str) -> Result<()> {
 }
 
 /// Version of what one daemon leaves for the next: the fields of
-/// [`QemuIdentity`] and a QMP socket. Daemons refuse other versions. MISTL OS
-/// reads `kept`, `pid`, `started` and `boot_id` when the service stops.
+/// [`QemuIdentity`] and a QMP socket. Daemons refuse other versions, and the
+/// updater restarts under such guests without asking the new release: one that
+/// raises this must still take over what earlier releases left. MISTL OS reads
+/// `kept`, `pid`, `started` and `boot_id` when the service stops.
 const KEPT_VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]

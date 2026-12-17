@@ -388,9 +388,11 @@ Not covered, these guests are shut down as before:
   shuts the guests down properly instead and logs a warning. With `process`, the service has
   to end what else the daemon leaves behind.
 
-The automatic updater still waits for running guests. Do not install a version without this
-setting while such a guest runs: that version does not see the guest, and kills it when the
-VM is started.
+With [`update.auto_restart`](updates.md#what-an-automatic-restart-waits-for) the updater
+does not wait for such a guest to stop either. It still waits for other guests, for a VM
+operation such as a checkpoint, and for an `unmanaged` guest. Do not install a version
+without this setting by hand while such a guest runs: that version does not see the guest,
+and kills it when the VM is started.
 
 Measured with `just test-vm-keep` on 2026-12-17, TCG without KVM, Ubuntu 24.04 guest with
 2 vCPUs and 2 GiB. The guest hashed a chain and logged every step; an SSH session printed a

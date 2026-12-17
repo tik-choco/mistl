@@ -150,6 +150,12 @@ eval-lm-speed *args:
 test-lm-update-e2e *args:
     node scripts/test-lm-update-e2e.mjs {{args}}
 
+# Self-update while a QEMU guest works and a model answers: the wait, the
+# automatic restart and two bad versions. No network, only a temporary directory
+# is writable. <old-binary> <new-binary> --image IMG --cache DIR [--out FILE]
+test-update-busy *args:
+    node scripts/test-update-busy-e2e.mjs {{args}}
+
 # Needs the mistsign CLI (--mistsign PATH, $MISTL_MISTSIGN or PATH).
 # Offline mistl <-> mistsign file signatures: link, sign, verify, revoke
 test-mistsign-e2e *args:

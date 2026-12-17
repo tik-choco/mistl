@@ -42,14 +42,14 @@ them too while an update is staged.
 | Transfers | Partly: store, sandbox, escrow and site uploads/downloads, shared folder sync. Blocks fetched from this node by peers are **not** seen |
 | Web hosting | Partly: publishing and installing a site. Visitors are **not** seen |
 | Other P2P | **No**: DMs, Nostr relay clients, escrow replication, room membership. They reconnect or retry |
-| VMs | Yes: a guest that is starting, running or stopping, a VM operation, a leftover QEMU process, membership in a VM group (HA) |
+| VMs | Yes: a guest that is starting, running or stopping, a VM operation, a leftover QEMU process, membership in a VM group (HA). A running guest with [`[vm] keep_on_restart`](vm.md#keep-guests-running-while-the-daemon-restarts) does not count, because the next daemon takes it over (`"survives_restart": true`) |
 
 - If the VM state cannot be read, the daemon does not restart by itself. The
   reason is then `vm: state unknown: ...`.
 - Work that ended less than 60 s ago still counts, because it may be one step of
   a longer job. The check runs once a minute and there is no upper limit on the
-  wait: a host whose VM never stops keeps the old version until someone restarts
-  it. `mistl daemon restart`, or `mistl update apply --restart`, restarts at once
+  wait: a host with a VM that never stops and does not survive a restart keeps the
+  old version until someone restarts it. `mistl daemon restart`, or `mistl update apply --restart`, restarts at once
   and **shuts running VMs down**, except those started with
   [`[vm] keep_on_restart`](vm.md#keep-guests-running-while-the-daemon-restarts).
 - After preparing the rollback copy, the daemon rechecks active work
@@ -243,6 +243,21 @@ GitHub (`just test-lm-update-e2e`, Qwen3 0.6B on one CPU thread).
 | After the restart | Same engine process, model usable from the new version, model and engine files untouched |
 | API client and `ai chat` killed during an answer | Restarted, but the killed `ai chat` counted as work for another 462 s: the daemon finishes its answer (limit 600 s) |
 
+With both at once, on 2026-12-18: a guest with `[vm] keep_on_restart` that hashes a
+chain, one SSH connection that stays open until the last row, and a model answering. Two builds of this checkout, `0.9.0` and `0.9.1`, no network, automatic
+updates on, no command given for the updates (`just test-update-busy`, TCG, Ubuntu
+24.04 guest with 1 vCPU and 1 GiB, Qwen3 0.6B on one CPU thread).
+
+| Case | Result |
+| --- | --- |
+| `0.9.1` downloaded during an answer | Not restarted until the answer was complete (225 s), `waits for ai: 1 running` shown. Before this change the running guest still held the restart 240 s after the answer |
+| Idle afterwards, guest still working | Restarted 77 s after the answer. No daemon for 0.2 s, guest managed again after 0.4 s, next answer complete after 1.1 s |
+| Next update takes the guest over, then dies after 25 s | `0.9.1` back after 0.1 s, guest managed again after 0.3 s, next answer complete after 0.7 s |
+| Next update crashes at startup | `0.9.1` back after 0.3 s, guest managed again after 0.5 s, next answer complete after 0.9 s |
+| All of the above | Same QEMU and engine process, guest not rebooted, no step of the chain and no SSH line missing, longest silence 0.34 s, model files untouched |
+| 130 s after that | The version that failed is not tried again |
+| Guest without the setting, next update | Not restarted for 130 s after the wait was first shown, `waits for vm: <id> is running` |
+
 Unit tests cover broken, truncated, oversized and swapped archives, a wrong or
 missing signature, a candidate that crashes, hangs or reports another version,
 and a full disk. The ones for the candidate check and the swap use Unix scripts,
@@ -346,8 +361,9 @@ Still missing, in this order:
 
 1. Guests with `passt`, and a systemd service of MISTL OS that allows them to stay
    (`KillMode=process`, tried in a VM).
-2. An automatic restart that no longer waits for guests which survive it, and a
-   check that the version to be started can take them over.
+2. A check that the version to be started can take the guests over. The updater
+   only moves to newer versions and relies on them to do so. It does not go back
+   if one cannot: the guest then keeps running as `unmanaged`.
 3. Template VMs, whose SSH forward belongs to the daemon.
 4. For HA, no second start: the lease must outlive the daemon, and members of a
    group must not restart at the same time.
