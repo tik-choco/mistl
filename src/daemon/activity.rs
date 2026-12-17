@@ -92,6 +92,7 @@ fn command_kind(cmd: &str) -> Option<&'static str> {
         "agentnet.call" => AGENT,
         "store.put"
         | "store.get"
+        | "store.folder-get"
         | "store.sandbox.import"
         | "store.sandbox.export"
         | "escrow.export"
@@ -135,6 +136,12 @@ mod tests {
         .join();
         assert!(result.is_err());
         assert!(tracker.busy(Duration::ZERO).is_empty());
+    }
+
+    #[test]
+    fn receiving_a_folder_is_transfer_work_but_listing_syncs_is_not() {
+        assert_eq!(command_kind("store.folder-get"), Some(TRANSFER));
+        assert_eq!(command_kind("store.folder-sync.ls"), None);
     }
 
     #[test]
