@@ -118,7 +118,8 @@ test-migration-e2e *args:
     node scripts/test-migration-e2e.mjs {{args}}
 
 # Daemon restarts, crashes and replacement under a working QEMU guest ([vm]
-# keep_on_restart), in namespaces of its own without network. Needs bwrap, qemu
+# keep_on_restart), without network and with a temporary directory as the only
+# writable place on the host. Needs bwrap, qemu
 # and the base image: --image IMG [--bin PATH] [--next PATH] [--out FILE]
 test-vm-keep *args:
     node scripts/test-vm-keep-e2e.mjs {{args}}

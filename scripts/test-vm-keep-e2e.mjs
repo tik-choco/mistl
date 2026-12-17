@@ -1,7 +1,9 @@
 // Restarts, replaces and kills the daemon under a working QEMU guest ([vm]
 // keep_on_restart) and records what the guest and an open SSH session notice.
-// Everything lives in a temporary directory and in PID and network namespaces
-// of its own: no installed mistl, daemon, real disk or network is touched.
+// It runs in namespaces of its own without network, and only a temporary
+// directory is writable: the host's files are read-only, and its devices (but
+// /dev/kvm), sockets in /run and /tmp, and environment are left out. The test
+// refuses to start if anything else is writable.
 // Linux x86_64, needs bwrap, qemu, ssh and the VM base image. TCG is enough
 // (about 7 minutes).
 //   node scripts/test-vm-keep-e2e.mjs --image noble-server-cloudimg-amd64.img
@@ -11,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, createReadStream, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -26,20 +28,44 @@ const { values: opt } = parseArgs({ options: {
 assert(opt.image, 'usage: test-vm-keep-e2e.mjs --image IMG [--bin PATH] [--next PATH] [--accel kvm|tcg] [--off-only] [--out FILE]');
 
 if (!process.env.MISTL_E2E_ROOT) {
-  const root = mkdtempSync(path.join(tmpdir(), 'mistl-vm-keep-'));
-  // ssh refuses the system's configuration there, its owner being unknown.
-  const r = spawnSync('bwrap', ['--unshare-user', '--uid', '0', '--gid', '0', '--unshare-pid', '--unshare-net',
-    '--die-with-parent', '--dev-bind', '/', '/', '--proc', '/proc', '--tmpfs', '/run/user', '--tmpfs', '/etc/ssh',
-    '--setenv', 'MISTL_E2E_ROOT', root, '--setenv', 'HOME', path.join(root, 'home'),
-    process.execPath, fileURLToPath(import.meta.url), ...process.argv.slice(2)], { stdio: 'inherit' });
+  const out = opt.out && path.resolve(opt.out);
+  if (out) accessSync(path.dirname(out), constants.W_OK);
+  const inputs = Object.fromEntries(['image', 'bin', 'next'].filter((name) => opt[name]).map((name) => [name, realpathSync(opt[name])]));
+  const script = realpathSync(fileURLToPath(import.meta.url));
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'mistl-vm-keep-')));
+  for (const dir of ['home', 'tmp']) mkdirSync(path.join(root, dir));
+  const r = spawnSync('bwrap', ['--unshare-user', '--uid', '0', '--gid', '0', '--unshare-pid', '--unshare-net', '--unshare-ipc',
+    '--die-with-parent', '--cap-drop', 'ALL', '--ro-bind', '/', '/', '--proc', '/proc',
+    // A read-only mount does not stop writes to a device or a connection to a socket.
+    '--dev', '/dev', '--dev-bind-try', '/dev/kvm', '/dev/kvm', '--tmpfs', '/run', '--tmpfs', '/tmp',
+    // ssh refuses the system's configuration, its owner being unknown here.
+    '--tmpfs', '/etc/ssh',
+    // The inputs may be in /tmp themselves.
+    ...[script, realpathSync(process.execPath), ...Object.values(inputs)].flatMap((file) => ['--ro-bind', file, file]),
+    '--bind', root, root, '--chdir', root, realpathSync(process.execPath), script,
+    ...Object.entries(inputs).flatMap(([name, file]) => [`--${name}`, file]), '--accel', opt.accel, ...(opt['off-only'] ? ['--off-only'] : [])],
+  { stdio: 'inherit', env: { PATH: process.env.PATH, HOME: path.join(root, 'home'), TMPDIR: path.join(root, 'tmp'), MISTL_E2E_ROOT: root } });
+  if (r.error) console.error(`cannot run bwrap: ${r.error.message}`);
+  const written = path.join(root, 'report.json');
+  if (out && existsSync(written)) copyFileSync(written, out);
   if (process.env.KEEP) console.log(`kept ${root}`);
   else rmSync(root, { recursive: true, force: true });
   process.exit(r.status ?? 1);
 }
 
 const root = process.env.MISTL_E2E_ROOT;
+{
+  // Trust the mounts, not the variable: /proc/self/mountinfo has the mount point and its options in fields 5 and 6.
+  // bwrap silently leaves mounts writable that this user cannot reach, such as Docker's; nothing in here can reach them either.
+  const reachable = (at) => { try { statSync(at); return true; } catch (error) { return !['EACCES', 'ENOENT'].includes(error.code); } };
+  const own = [root, '/proc', '/dev', '/run', '/tmp', '/etc/ssh'];
+  const writable = readFileSync('/proc/self/mountinfo', 'utf8').trim().split('\n').map((line) => line.split(' '))
+    .filter((fields) => fields[5].split(',').includes('rw'))
+    .map((fields) => fields[4].replace(/\\(\d{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))))
+    .filter((at) => !own.some((dir) => at === dir || at.startsWith(`${dir}/`)) && reachable(at));
+  assert.deepEqual(writable, [], 'not isolated: the host is writable at these mount points');
+}
 const bin = path.join(root, 'mistl');
-mkdirSync(path.join(root, 'home'));
 copyFileSync(opt.bin, bin);
 const started = Date.now();
 const report = { steps: [] };
@@ -192,7 +218,6 @@ async function qmp(command) {
 }
 
 try {
-  opt.next &&= path.resolve(opt.next);
   const image = await sha(opt.image);
   report.image_sha256 = image;
   report.bin_sha256 = await sha(bin);
@@ -340,5 +365,5 @@ try {
   process.exitCode = 1;
 } finally {
   for (const pid of [daemon(), ...qemus()]) if (pid) try { process.kill(pid, 'SIGKILL'); } catch {}
-  if (opt.out) writeFileSync(opt.out, `${JSON.stringify(report, null, 2)}\n`);
+  writeFileSync(path.join(root, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
 }
