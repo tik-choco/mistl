@@ -4,7 +4,7 @@ use reqwest::{Client, StatusCode, header};
 use std::{
     fs::{self, OpenOptions},
     io::{self, IsTerminal, Write},
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -34,6 +34,15 @@ pub(crate) struct Artifact<'a> {
 }
 
 impl Artifact<'_> {
+    fn partial(&self, cache: &Cache) -> PathBuf {
+        cache.downloads.join(format!("{}.partial", self.sha256))
+    }
+
+    pub fn remaining(&self, cache: &Cache) -> Result<u64> {
+        let offset = cache::regular(&self.partial(cache))?.map_or(0, |info| info.len());
+        Ok(self.size - if offset <= self.size { offset } else { 0 })
+    }
+
     pub fn verify(&self, path: &Path) -> Result<bool> {
         Ok(
             cache::regular(path)?.is_some_and(|info| info.len() == self.size)
@@ -104,7 +113,7 @@ impl Downloader {
             return Ok(());
         }
 
-        let partial = cache.downloads.join(format!("{}.partial", artifact.sha256));
+        let partial = artifact.partial(cache);
         let mut progress = Progress::new(artifact);
         let mut retries = 0;
         let mut failed_at = None;

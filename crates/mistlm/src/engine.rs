@@ -3,7 +3,7 @@ use crate::{
     cache::{self, Cache, Scratch},
     clean,
     download::{Artifact, Downloader},
-    gpu::{self, Backend, Device, Offload},
+    gpu::{self, Adapter, Backend, Device, Offload},
     session::Record,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -39,7 +39,17 @@ pub(crate) struct Pin {
     pub asset: &'static str,
     pub size: u64,
     pub sha256: &'static str,
+    pub runtime: Option<Archive>,
     pub tree_sha256: &'static str,
+    #[serde(skip)]
+    max_unpacked: u64,
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct Archive {
+    pub asset: &'static str,
+    pub size: u64,
+    pub sha256: &'static str,
 }
 
 const PINS: &[Pin] = &[
@@ -49,6 +59,8 @@ const PINS: &[Pin] = &[
         asset: "llama-b13358-bin-ubuntu-x64.tar.gz",
         size: 24399188,
         sha256: "ac97406113e0873a4d74eca2281ec3915c3055c3de03502e292db72653173821",
+        runtime: None,
+        max_unpacked: MAX_UNPACKED,
         tree_sha256: "65ade797a99a1c83aca85b42c98369fbd94a69a226cc8060a9d0f59f800f6c1b",
     },
     Pin {
@@ -57,6 +69,8 @@ const PINS: &[Pin] = &[
         asset: "llama-b13358-bin-ubuntu-arm64.tar.gz",
         size: 19857761,
         sha256: "0d8dc46615d34b7fbe45f9f7a328adcfc2d57d9aae74efd835b87e15520235e5",
+        runtime: None,
+        max_unpacked: MAX_UNPACKED,
         tree_sha256: "06d30f1662f67e27af6f8291578b4f08c48e60b131a7a3b28fe34ded6fd6fb8e",
     },
     Pin {
@@ -65,6 +79,8 @@ const PINS: &[Pin] = &[
         asset: "llama-b13358-bin-macos-arm64.tar.gz",
         size: 17622588,
         sha256: "284cb96e84cfe0102c3d47f0f28fca7098fb5c35aa320a63e8f349e44d2a332f",
+        runtime: None,
+        max_unpacked: MAX_UNPACKED,
         tree_sha256: "5e6f7871c632abd12269d2b96552eeb42f11b0c9c0fbe6a3be5d55241be55827",
     },
     Pin {
@@ -73,6 +89,8 @@ const PINS: &[Pin] = &[
         asset: "llama-b13358-bin-win-cpu-x64.zip",
         size: 27351433,
         sha256: "ac4bc027dd63c53e43baf0f9eedaeeedafc0e4abe71e482c0443bbc22fc500c6",
+        runtime: None,
+        max_unpacked: MAX_UNPACKED,
         tree_sha256: "ec371b9ae67b624de5bcc095b9b1e76c2ddc87c4c0cffe17434d842e02482a66",
     },
     Pin {
@@ -81,6 +99,8 @@ const PINS: &[Pin] = &[
         asset: "llama-b13358-bin-win-cpu-arm64.zip",
         size: 15281225,
         sha256: "2ae89b88ed8dc5b41885d27dcbc32ee8b208f777073fa7f6022b0dadc4403088",
+        runtime: None,
+        max_unpacked: MAX_UNPACKED,
         tree_sha256: "dda21415fdfe9372dcc83de104e4c36526ff083ad3f2008a58274c0a7c300f12",
     },
     // This release's Apple Silicon binary embeds the Metal shaders; CPU and
@@ -91,16 +111,18 @@ const PINS: &[Pin] = &[
         asset: "llama-b13358-bin-macos-arm64.tar.gz",
         size: 17622588,
         sha256: "284cb96e84cfe0102c3d47f0f28fca7098fb5c35aa320a63e8f349e44d2a332f",
+        runtime: None,
+        max_unpacked: MAX_UNPACKED,
         tree_sha256: "5e6f7871c632abd12269d2b96552eeb42f11b0c9c0fbe6a3be5d55241be55827",
     },
-    // The same server and CPU code plus libggml-vulkan.so. No CUDA engine is
-    // pinned yet: its archives have not been checked.
     Pin {
         platform: "linux-x86_64",
         backend: Backend::Vulkan,
         asset: "llama-b13358-bin-ubuntu-vulkan-x64.tar.gz",
         size: 28896804,
         sha256: "67ef18de98c8beb24753faa7fb3c1fc85b5023fff1d624ed745f7135c2855560",
+        runtime: None,
+        max_unpacked: MAX_UNPACKED,
         tree_sha256: "1dcdd2e395421ccf0a994a38b3fb04c8687580a0e4ee79733b6fafbb26b4c751",
     },
     Pin {
@@ -109,6 +131,8 @@ const PINS: &[Pin] = &[
         asset: "llama-b13358-bin-ubuntu-vulkan-arm64.tar.gz",
         size: 24344121,
         sha256: "5a50922249ba9a91e8e3a655391dc9d500c0a0e64a7bd9ba4954d209138afcdc",
+        runtime: None,
+        max_unpacked: MAX_UNPACKED,
         tree_sha256: "1dec6eead1456feedacd4b9557858e05c920e7274117442136d9b755d13d556f",
     },
     Pin {
@@ -117,7 +141,33 @@ const PINS: &[Pin] = &[
         asset: "llama-b13358-bin-win-vulkan-x64.zip",
         size: 30596960,
         sha256: "08af870f7cb0737cbf145788b9729a9685e4712ef1579928b710ee9ca75af2b8",
+        runtime: None,
+        max_unpacked: MAX_UNPACKED,
         tree_sha256: "708317bb55b97c2599ac3f3f5dd9e52ec5b52a3e176caa4c7b59084a318e306c",
+    },
+    Pin {
+        platform: "linux-x86_64",
+        backend: Backend::Cuda,
+        asset: "llama-b13358-bin-ubuntu-cuda-12.8-x64.tar.gz",
+        size: 241849970,
+        sha256: "e684e5ddc310cb7da81bc4bd68cd322a4cd6c128274c7abeb0bb7dc74f087ab6",
+        runtime: Some(Archive {
+            asset: "cudart-llama-b13358-bin-ubuntu-cuda-12.8-x64.tar.gz",
+            size: 594379728,
+            sha256: "4d64ba9de248e59c191d42167a5caafcb3b5d1c0f4c771f653781f735990e9df",
+        }),
+        tree_sha256: "35f5a4165cc6755e2033c111fe2a21b9fdf9ccbc272c46eb2825be80bb227523",
+        max_unpacked: 1_200_000_000,
+    },
+    Pin {
+        platform: "linux-x86_64",
+        backend: Backend::Rocm,
+        asset: "llama-b13358-bin-ubuntu-rocm-10.0-x64.tar.gz",
+        size: 446367653,
+        sha256: "187bcb549fd885d7b302e52c1a9173f446416f601b84c8d4f5673504001673c4",
+        runtime: None,
+        tree_sha256: "8830fe578bb6df4db1695145cee2f58f4862d34db34481e8ec7741567c3c2a7e",
+        max_unpacked: 2_300_000_000,
     },
 ];
 
@@ -136,7 +186,48 @@ pub(crate) fn pin(backend: Backend) -> Result<&'static Pin> {
     })
 }
 
+impl Archive {
+    fn artifact(self, url: &str) -> Artifact<'_> {
+        Artifact {
+            name: self.asset,
+            url,
+            size: self.size,
+            sha256: self.sha256,
+        }
+    }
+}
+
 impl Pin {
+    fn archives(&self) -> impl Iterator<Item = Archive> {
+        std::iter::once(Archive {
+            asset: self.asset,
+            size: self.size,
+            sha256: self.sha256,
+        })
+        .chain(self.runtime)
+    }
+
+    pub fn download_size(&self) -> u64 {
+        self.archives().map(|archive| archive.size).sum()
+    }
+
+    pub fn requires_explicit_install(&self) -> bool {
+        matches!(self.backend, Backend::Cuda | Backend::Rocm)
+    }
+
+    pub fn auto_allowed(&self, cache: &Cache, offline: bool) -> bool {
+        self.installed(cache) || !(offline || self.requires_explicit_install())
+    }
+
+    pub fn download_note(&self, offline: bool) -> String {
+        let online = if offline { " online" } else { "" };
+        format!(
+            "`--device {}`{online} would download {} and use it if the engine finds the GPU.",
+            self.backend,
+            cache::mib(self.download_size())
+        )
+    }
+
     pub fn dir(&self, cache: &Cache) -> PathBuf {
         let cpu = format!("{BUILD}-{}", self.platform);
         cache.engines.join(match self.backend {
@@ -151,7 +242,7 @@ impl Pin {
 
     pub fn verify(&self, cache: &Cache) -> Result<()> {
         let dir = self.dir(cache);
-        verify_tree(&dir, self.tree_sha256)?;
+        verify_tree(&dir, self.tree_sha256, self.max_unpacked)?;
         let server = cache::regular(&dir.join(SERVER))?.context("llama-server is missing")?;
         #[cfg(unix)]
         {
@@ -181,6 +272,9 @@ impl Pin {
                     self.backend
                 );
             }
+            if self.requires_explicit_install() {
+                gpu::blocked(self.backend, &gpu::adapters())?;
+            }
             // Left by a killed install; the caller holds the cache lock.
             for entry in fs::read_dir(&cache.engines)? {
                 let entry = entry?;
@@ -189,18 +283,36 @@ impl Pin {
                 }
             }
             let scratch = Scratch::new(&cache.engines)?;
-            let archive = scratch.0.join(self.asset);
             let extracted = scratch.0.join("tree");
             cache::make_dir(&extracted, false)?;
-            let url = format!("{}/{BUILD}/{}", downloads.network.engine_base, self.asset);
-            let artifact = Artifact {
-                name: "llama.cpp",
-                url: &url,
-                size: self.size,
-                sha256: self.sha256,
-            };
-            downloads.fetch(cache, &artifact, &archive).await?;
-            self.extract(&archive, &extracted).context(
+            if self.requires_explicit_install() {
+                let mut required = self.max_unpacked;
+                for archive in self.archives() {
+                    required += archive.artifact("").remaining(cache)?;
+                }
+                let free = cache::free_space(&cache.engines)?;
+                ensure!(
+                    free >= required,
+                    "Installing the {} engine needs {} of free cache space for the remaining downloads and unpacked engine, but only {} is available. Free space or use --cache-dir.",
+                    self.backend,
+                    cache::mib(required),
+                    cache::mib(free)
+                );
+            }
+            for archive in self.archives() {
+                let url = format!(
+                    "{}/{BUILD}/{}",
+                    downloads.network.engine_base, archive.asset
+                );
+                downloads
+                    .fetch(
+                        cache,
+                        &archive.artifact(&url),
+                        &scratch.0.join(archive.asset),
+                    )
+                    .await?;
+            }
+            self.extract(&scratch.0, &extracted).context(
                 "Installing the pinned llama.cpp engine. Retry the pull if installation failed",
             )?;
             let previous = scratch.0.join("previous");
@@ -219,24 +331,35 @@ impl Pin {
         Ok(dir)
     }
 
-    fn extract(&self, archive: &Path, dir: &Path) -> Result<()> {
-        let artifact = Artifact {
-            name: "llama.cpp",
-            url: "",
-            size: self.size,
-            sha256: self.sha256,
-        };
-        ensure!(
-            artifact.verify(archive)?,
-            "Engine archive size or SHA-256 does not match the pin"
-        );
-        let file = cache::open_file(archive, OpenOptions::new().read(true))?;
-        if self.asset.ends_with(".zip") {
-            unpack_zip(file, dir)?;
-        } else {
-            unpack_tar(file, dir)?;
+    fn extract(&self, archives: &Path, dir: &Path) -> Result<()> {
+        for archive in self.archives() {
+            ensure!(
+                archive.artifact("").verify(&archives.join(archive.asset))?,
+                "{} size or SHA-256 does not match the pin",
+                archive.asset
+            );
         }
-        verify_tree(dir, self.tree_sha256)
+        let engine_root = format!("llama-{BUILD}");
+        let mut total = 0;
+        for archive in self.archives() {
+            let file =
+                cache::open_file(&archives.join(archive.asset), OpenOptions::new().read(true))?;
+            if archive.asset.ends_with(".zip") {
+                unpack_zip(file, dir, self.max_unpacked)?;
+            } else {
+                let runtime = archive.asset != self.asset;
+                let root = if runtime {
+                    archive
+                        .asset
+                        .strip_suffix(".tar.gz")
+                        .context("Invalid runtime asset")?
+                } else {
+                    &engine_root
+                };
+                unpack_tar(file, dir, root, runtime, self.max_unpacked, &mut total)?;
+            }
+        }
+        verify_tree(dir, self.tree_sha256, self.max_unpacked)
     }
 }
 
@@ -293,61 +416,73 @@ fn windows_device(name: &str) -> bool {
     )
 }
 
-fn archive_name(raw: &[u8], tar: bool) -> Option<&str> {
+fn archive_name<'a>(raw: &'a [u8], root: Option<&str>) -> Option<&'a str> {
     let name = std::str::from_utf8(raw).ok()?;
-    let name = if tar {
-        name.strip_prefix("llama-")?
-            .strip_prefix(BUILD)?
-            .strip_prefix('/')?
-    } else {
-        name
+    let name = match root {
+        Some(root) => name.strip_prefix(root)?.strip_prefix('/')?,
+        None => name,
     };
     allowed(name).then_some(name)
 }
 
-fn checked_size(total: &mut u64, size: u64) -> Result<()> {
+fn checked_size(total: &mut u64, size: u64, limit: u64) -> Result<()> {
     ensure!(
-        size <= MAX_UNPACKED - *total,
-        "Engine archive exceeds the 200 MB unpacking limit"
+        size <= limit - *total,
+        "Engine exceeds the {} MB unpacking limit",
+        limit as f64 / 1_000_000.0
     );
     *total += size;
     Ok(())
 }
 
-fn unpack_tar(file: impl Read, dir: &Path) -> Result<()> {
-    let mut tar = tar::Archive::new(GzDecoder::new(file).take(MAX_UNPACKED + 1));
-    let mut total = 0;
-    for entry in tar.entries()? {
-        let mut entry = entry?;
-        let size = entry.size();
-        checked_size(&mut total, size)?;
-        let raw = entry.path_bytes();
-        let Some(name) = archive_name(&raw, true).map(str::to_owned) else {
-            continue;
-        };
-        let kind = entry.header().entry_type();
-        if kind.is_symlink() {
-            let target = entry
-                .link_name_bytes()
-                .context("Engine symlink has no target")?;
-            add_link(dir, &name, &target)?;
-        } else if kind.is_file() {
-            add_file(dir, &name, size, &mut entry)?;
-        } else {
-            bail!("Unsupported archive entry {name}");
+fn unpack_tar(
+    file: impl Read,
+    dir: &Path,
+    root: &str,
+    runtime: bool,
+    limit: u64,
+    total: &mut u64,
+) -> Result<()> {
+    let mut input = GzDecoder::new(file).take(limit + 1);
+    let result = (|| {
+        let mut tar = tar::Archive::new(&mut input);
+        for entry in tar.entries()? {
+            let mut entry = entry?;
+            let size = entry.size();
+            checked_size(total, size, limit)?;
+            let raw = entry.path_bytes();
+            let Some(name) = archive_name(&raw, Some(root))
+                .filter(|name| !runtime || name.starts_with("lib") && name.contains(".so"))
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            let kind = entry.header().entry_type();
+            if kind.is_symlink() {
+                let target = entry
+                    .link_name_bytes()
+                    .context("Engine symlink has no target")?;
+                add_link(dir, &name, &target)?;
+            } else if kind.is_file() {
+                add_file(dir, &name, size, &mut entry)?;
+            } else {
+                bail!("Unsupported archive entry {name}");
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })();
+    checked_size(&mut 0, limit + 1 - input.limit(), limit)?;
+    result
 }
 
-fn unpack_zip(file: impl Read + Seek, dir: &Path) -> Result<()> {
+fn unpack_zip(file: impl Read + Seek, dir: &Path, limit: u64) -> Result<()> {
     let mut zip = zip::ZipArchive::new(file)?;
     let mut total = 0;
     for index in 0..zip.len() {
         let mut entry = zip.by_index(index)?;
         let size = entry.size();
-        checked_size(&mut total, size)?;
-        let Some(name) = archive_name(entry.name_raw(), false).map(str::to_owned) else {
+        checked_size(&mut total, size, limit)?;
+        let Some(name) = archive_name(entry.name_raw(), None).map(str::to_owned) else {
             continue;
         };
         if entry.is_symlink() {
@@ -400,15 +535,16 @@ fn add_link(dir: &Path, name: &str, target: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn verify_tree(dir: &Path, expected: &str) -> Result<()> {
+fn verify_tree(dir: &Path, expected: &str, limit: u64) -> Result<()> {
+    let actual = tree_digest(dir, limit)?;
     ensure!(
-        tree_digest(dir)? == expected,
-        "Engine directory failed its pinned tree digest"
+        actual == expected,
+        "Engine directory failed its pinned tree digest (found {actual})"
     );
     Ok(())
 }
 
-fn tree_digest(dir: &Path) -> Result<String> {
+fn tree_digest(dir: &Path, limit: u64) -> Result<String> {
     ensure!(
         cache::metadata(dir)?.is_some_and(|info| info.is_dir() && !cache::is_link(&info)),
         "Engine directory is missing or is a link"
@@ -435,7 +571,7 @@ fn tree_digest(dir: &Path) -> Result<String> {
                 info.is_file() && !cache::is_link(&info),
                 "Unexpected engine entry {name}"
             );
-            checked_size(&mut size, info.len())?;
+            checked_size(&mut size, info.len(), limit)?;
             cache::digest(&entry.path())?
         };
         entries.insert(name, value);
@@ -464,9 +600,17 @@ fn tree_digest(dir: &Path) -> Result<String> {
     Ok(hex::encode(hash.finalize()))
 }
 
-fn command(dir: &Path, key: Option<&str>) -> Command {
+fn command(
+    dir: &Path,
+    key: Option<&str>,
+    rocm: bool,
+    runtime: impl FnOnce() -> Result<gpu::RocmRuntime>,
+) -> Result<Command> {
     let mut command = Command::new(dir.join(SERVER));
     command.current_dir(dir).env_clear().stdin(Stdio::null());
+    if rocm {
+        command.env("LD_LIBRARY_PATH", runtime()?.dir);
+    }
     if let Some(key) = key {
         command.env("LLAMA_API_KEY", key);
     }
@@ -502,7 +646,7 @@ fn command(dir: &Path, key: Option<&str>) -> Command {
             }
         }
     }
-    command
+    Ok(command)
 }
 
 fn server_command(
@@ -512,8 +656,9 @@ fn server_command(
     key: &str,
     options: &EngineArgs,
     gpu: Option<&Device>,
-) -> Command {
-    let mut command = command(dir, Some(key));
+) -> Result<Command> {
+    let rocm = gpu.is_some_and(|device| Backend::Rocm.matches_device(device));
+    let mut command = command(dir, Some(key), rocm, gpu::rocm_runtime)?;
     command.arg("-m").arg(model).args([
         "--host",
         "127.0.0.1",
@@ -544,7 +689,7 @@ fn server_command(
         // layers went, but no text from prompts or answers.
         Some(device) => command.args(["--device", &device.id, "-lv", "4"]),
     };
-    command
+    Ok(command)
 }
 
 pub(crate) fn local_client() -> Result<Client> {
@@ -651,7 +796,7 @@ pub(crate) async fn start(
         record.id,
         if gpu.is_some() { "gpu-" } else { "" }
     ));
-    let command = server_command(dir, model, &record.model, &record.api_key, options, gpu);
+    let command = server_command(dir, model, &record.model, &record.api_key, options, gpu)?;
     let mut process = Process::spawn(command, log.clone(), Some(&record.api_key))?;
     let mut reader = BufReader::new(cache::open_file(&log, OpenOptions::new().read(true))?);
     let mut line = Vec::new();
@@ -739,20 +884,31 @@ async fn ready(client: &Client, endpoint: &Endpoint, remaining: Duration) -> boo
 }
 
 pub(crate) async fn version(dir: &Path, cache: &Cache) -> Result<()> {
-    probe(dir, cache, &["--version"]).await.map(drop)
+    probe(dir, cache, false, &["--version"]).await.map(drop)
 }
 
 /// The GPUs the installed engine can use.
-pub(crate) async fn devices(dir: &Path, cache: &Cache) -> Result<Vec<Device>> {
-    let text = probe(dir, cache, &["-lv", "5", "--list-devices"]).await?;
-    Ok(gpu::parse_devices(&text))
+pub(crate) async fn devices(
+    dir: &Path,
+    cache: &Cache,
+    backend: Backend,
+    adapters: &[Adapter],
+) -> Result<Vec<Device>> {
+    let rocm = backend == Backend::Rocm;
+    let text = probe(dir, cache, rocm, &["-lv", "5", "--list-devices"]).await?;
+    let mut devices = gpu::parse_devices(&text);
+    devices.retain(|device| backend.matches_device(device));
+    if rocm {
+        gpu::resolve_rocm_memory(&text, &mut devices, adapters);
+    }
+    Ok(devices)
 }
 
 /// Runs the engine for its output only.
-async fn probe(dir: &Path, cache: &Cache, args: &[&str]) -> Result<String> {
+async fn probe(dir: &Path, cache: &Cache, rocm: bool, args: &[&str]) -> Result<String> {
     let scratch = Scratch::new(&cache.logs)?;
     let log = scratch.0.join("probe.log");
-    let mut command = command(dir, None);
+    let mut command = command(dir, None, rocm, gpu::rocm_runtime)?;
     command.args(args);
     let mut process = Process::spawn(command, log.clone(), None)?;
     for _ in 0..80 {
@@ -794,8 +950,24 @@ fn redacted_tail(log: &Path, key: Option<&str>) -> String {
 
 fn exit_error(status: ExitStatus, log: &Path, key: Option<&str>) -> anyhow::Error {
     let lines = redacted_tail(log, key);
-    let hint = if lines.contains("GLIBC_") {
-        "This engine needs glibc 2.34 or newer. Upgrade your Linux distribution.".into()
+    let glibc = lines
+        .match_indices("GLIBC_")
+        .filter_map(|(offset, tag)| {
+            let version = lines[offset + tag.len()..]
+                .split(|c: char| !c.is_ascii_digit() && c != '.')
+                .next()?;
+            let parts = version
+                .split('.')
+                .map(str::parse::<u32>)
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .ok()?;
+            (parts.len() >= 2).then_some((parts, version))
+        })
+        .max();
+    let hint = if let Some((_, version)) = glibc {
+        format!(
+            "This engine needs glibc {version} or newer (GLIBC_{version}). Upgrade your Linux distribution."
+        )
     } else if let Some((_, details)) = lines.split_once("error while loading shared libraries: ") {
         let lib = details.split(':').next().unwrap_or(details).trim();
         match lib {
@@ -816,6 +988,8 @@ fn exit_error(status: ExitStatus, log: &Path, key: Option<&str>) -> anyhow::Erro
 mod tests {
     use super::*;
 
+    const TAR_ROOT: &str = "llama-b13358";
+
     #[test]
     fn tree_rejects_changed_missing_and_extra_entries() {
         let dir = cache::test_dir();
@@ -823,17 +997,17 @@ mod tests {
         let library = dir.0.join("libggml.so.1");
         fs::write(&license, "license").unwrap();
         fs::write(&library, "library").unwrap();
-        let expected = tree_digest(&dir.0).unwrap();
-        verify_tree(&dir.0, &expected).unwrap();
+        let expected = tree_digest(&dir.0, MAX_UNPACKED).unwrap();
+        verify_tree(&dir.0, &expected, MAX_UNPACKED).unwrap();
         fs::write(&license, "tampered").unwrap();
-        assert!(verify_tree(&dir.0, &expected).is_err());
+        assert!(verify_tree(&dir.0, &expected, MAX_UNPACKED).is_err());
         fs::remove_file(&license).unwrap();
-        assert!(verify_tree(&dir.0, &expected).is_err());
+        assert!(verify_tree(&dir.0, &expected, MAX_UNPACKED).is_err());
         fs::write(&license, "license").unwrap();
         fs::write(dir.0.join("libggml-extra.so"), "extra").unwrap();
-        assert!(verify_tree(&dir.0, &expected).is_err());
+        assert!(verify_tree(&dir.0, &expected, MAX_UNPACKED).is_err());
         fs::write(dir.0.join("anything"), "not allowed").unwrap();
-        assert!(tree_digest(&dir.0).is_err());
+        assert!(tree_digest(&dir.0, MAX_UNPACKED).is_err());
     }
 
     #[cfg(unix)]
@@ -844,8 +1018,8 @@ mod tests {
         let name = dir.0.join("libggml.so");
         fs::write(dir.0.join("libggml.so.1"), "library").unwrap();
         symlink("libggml.so.1", &name).unwrap();
-        let digest = tree_digest(&dir.0).unwrap();
-        verify_tree(&dir.0, &digest).unwrap();
+        let digest = tree_digest(&dir.0, MAX_UNPACKED).unwrap();
+        verify_tree(&dir.0, &digest, MAX_UNPACKED).unwrap();
         for target in [
             "../libggml.so.1",
             "/tmp/libggml.so.1",
@@ -854,7 +1028,7 @@ mod tests {
         ] {
             fs::remove_file(&name).unwrap();
             symlink(target, &name).unwrap();
-            assert!(tree_digest(&dir.0).is_err(), "{target}");
+            assert!(tree_digest(&dir.0, MAX_UNPACKED).is_err(), "{target}");
         }
     }
 
@@ -871,22 +1045,25 @@ mod tests {
             "foo.dll.",
             "llama-b13358/llama-server",
         ] {
-            assert_eq!(archive_name(name.as_bytes(), false), None, "{name}");
+            assert_eq!(archive_name(name.as_bytes(), None), None, "{name}");
             assert_eq!(
-                archive_name(format!("llama-b13358/{name}").as_bytes(), true),
+                archive_name(format!("llama-b13358/{name}").as_bytes(), Some(TAR_ROOT)),
                 None,
                 "{name}"
             );
         }
         assert_eq!(
-            archive_name(b"llama-b13358/libgood.so.1", true),
+            archive_name(b"llama-b13358/libgood.so.1", Some(TAR_ROOT)),
             Some("libgood.so.1")
         );
         assert_eq!(
-            archive_name(b"llama-server.exe", false),
+            archive_name(b"llama-server.exe", None),
             Some("llama-server.exe")
         );
-        assert_eq!(archive_name(b"some-other-root/llama-server", true), None);
+        assert_eq!(
+            archive_name(b"some-other-root/llama-server", Some(TAR_ROOT)),
+            None
+        );
         let dir = cache::test_dir();
         assert!(add_link(&dir.0, "libfoo.so", b"../libfoo.so").is_err());
     }
@@ -905,7 +1082,24 @@ mod tests {
                 device: gpu::Choice::Cpu,
             },
             None,
-        );
+        )
+        .unwrap();
+        for rocm in [false, true] {
+            let cmd = super::command(&dir.0, None, rocm, || {
+                assert!(rocm);
+                Ok(gpu::RocmRuntime {
+                    dir: dir.0.clone(),
+                    version: "10.0.0".into(),
+                })
+            })
+            .unwrap();
+            assert_eq!(
+                cmd.get_envs()
+                    .find(|(name, _)| *name == "LD_LIBRARY_PATH")
+                    .and_then(|(_, value)| value),
+                rocm.then_some(dir.0.as_os_str())
+            );
+        }
         assert_eq!(command.get_current_dir(), Some(dir.0.as_path()));
         let env: BTreeMap<_, _> = command.get_envs().collect();
         assert_eq!(
@@ -978,7 +1172,7 @@ mod tests {
         );
         for pin in PINS {
             let dir = cache::test_dir();
-            pin.extract(&base.join(pin.asset), &dir.0)
+            pin.extract(&base, &dir.0)
                 .unwrap_or_else(|error| panic!("{}: {error:#}", pin.asset));
         }
     }
@@ -997,13 +1191,98 @@ mod tests {
                 .find(|p| p.platform == platform && p.backend == Backend::Vulkan)
                 .unwrap();
             let dir = cache::test_dir();
-            pin.extract(&base.join(pin.asset), &dir.0)
+            pin.extract(&base, &dir.0)
                 .unwrap_or_else(|error| panic!("{}: {error:#}", pin.asset));
             let backend_lib = match platform {
                 "linux-aarch64" => "libggml-vulkan.so",
                 _ => "ggml-vulkan.dll",
             };
             assert!(dir.0.join(backend_lib).is_file());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires the CUDA and ROCm archives in MISTLM_TEST_GPU_ARCHIVES"]
+    fn additional_gpu_archives_match_tree_digests() {
+        let base = PathBuf::from(
+            std::env::var_os("MISTLM_TEST_GPU_ARCHIVES").expect("Set MISTLM_TEST_GPU_ARCHIVES"),
+        );
+        for (backend, libs) in [
+            (Backend::Cuda, &["libggml-cuda.so", "libcublasLt.so.12"][..]),
+            (Backend::Rocm, &["libggml-hip.so"][..]),
+        ] {
+            let pin = PINS.iter().find(|pin| pin.backend == backend).unwrap();
+            let dir = cache::test_dir();
+            pin.extract(&base, &dir.0)
+                .unwrap_or_else(|error| panic!("{}: {error:#}", pin.asset));
+            for lib in libs {
+                assert!(dir.0.join(lib).is_file(), "{lib}");
+            }
+        }
+    }
+
+    #[test]
+    fn merges_runtime_libraries_without_overwriting_engine_files() {
+        let dir = cache::test_dir();
+        let tar = |root: &str, names: &[&str]| {
+            let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+                Vec::new(),
+                flate2::Compression::fast(),
+            ));
+            for name in names {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(root.len() as u64);
+                tar.append_data(&mut header, format!("{root}/{name}"), root.as_bytes())
+                    .unwrap();
+            }
+            tar.into_inner().unwrap().finish().unwrap()
+        };
+        let mut size = 0;
+        let mut unpack = |root, names, runtime| {
+            unpack_tar(
+                &tar(root, names)[..],
+                &dir.0,
+                root,
+                runtime,
+                MAX_UNPACKED,
+                &mut size,
+            )
+        };
+        unpack(TAR_ROOT, &["libggml-cuda.so", "llama-server"], false).unwrap();
+        unpack(
+            "runtime",
+            &["libcublasLt.so.12", "llama-server", "LICENSE"],
+            true,
+        )
+        .unwrap();
+        assert!(dir.0.join("libcublasLt.so.12").is_file());
+        assert!(!dir.0.join("LICENSE").exists());
+        assert!(unpack("runtime", &["libggml-cuda.so"], true).is_err());
+        for name in ["libggml-cuda.so", "llama-server"] {
+            assert_eq!(fs::read_to_string(dir.0.join(name)).unwrap(), TAR_ROOT);
+        }
+        assert!(
+            tree_digest(&dir.0, 3)
+                .unwrap_err()
+                .to_string()
+                .contains("0.000003 MB")
+        );
+    }
+
+    #[test]
+    fn auto_only_uses_cuda_and_rocm_when_already_installed() {
+        let root = cache::test_dir();
+        let cache = Cache::open(&root.0).unwrap();
+        for pin in PINS.iter().filter(|pin| pin.platform == "linux-x86_64") {
+            assert!(!pin.auto_allowed(&cache, true));
+            assert_eq!(
+                pin.auto_allowed(&cache, false),
+                !matches!(pin.backend, Backend::Cuda | Backend::Rocm)
+            );
+            cache::make_dir(&pin.dir(&cache), false).unwrap();
+            assert!(pin.auto_allowed(&cache, false));
+            assert!(pin.auto_allowed(&cache, true));
         }
     }
 
@@ -1044,7 +1323,8 @@ mod tests {
         let client = local_client().unwrap();
         for (layers, works) in [("37", true), ("0", false)] {
             script(layers);
-            let device = gpu::best(devices(&dir, &cache).await.unwrap()).unwrap();
+            let device =
+                gpu::best(devices(&dir, &cache, Backend::Vulkan, &[]).await.unwrap()).unwrap();
             let record = Record {
                 id: cache::random_id(),
                 model: "qwen3:0.6b".into(),

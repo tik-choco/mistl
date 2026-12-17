@@ -72,7 +72,7 @@ pub(crate) async fn run(path: &Path, downloads: &Downloader, machine: bool) -> R
     }
     let cache = Cache::open(path);
     match &cache {
-        Ok(cache) => check_cache(cache, &mut report).await,
+        Ok(cache) => check_cache(cache, &mut report, downloads.offline).await,
         Err(error) => report.error(
             "fail",
             "Cache",
@@ -115,7 +115,7 @@ pub(crate) async fn run(path: &Path, downloads: &Downloader, machine: bool) -> R
     report.print(cache.as_ref().map_or(path, |cache| cache.root.as_path()))
 }
 
-async fn check_cache(cache: &Cache, report: &mut Report) {
+async fn check_cache(cache: &Cache, report: &mut Report, offline: bool) {
     let writable = [
         &cache.root,
         &cache.engines,
@@ -169,7 +169,7 @@ async fn check_cache(cache: &Cache, report: &mut Report) {
         return;
     }
 
-    check_gpus(cache, report).await;
+    check_gpus(cache, report, offline).await;
 
     if let Ok(pin) = engine::pin(Backend::Cpu) {
         let dir = pin.dir(cache);
@@ -269,7 +269,7 @@ async fn check_cache(cache: &Cache, report: &mut Report) {
 }
 
 /// A machine without a usable GPU is fine, so nothing here is a failure.
-async fn check_gpus(cache: &Cache, report: &mut Report) {
+async fn check_gpus(cache: &Cache, report: &mut Report, offline: bool) {
     let adapters = gpu::adapters();
     if adapters.is_empty() {
         report.add(
@@ -301,35 +301,62 @@ async fn check_gpus(cache: &Cache, report: &mut Report) {
         }
     }
     let mut auto = None;
+    let mut deferred = Vec::new();
     for backend in Backend::GPU_ORDER {
         let label = format!("Backend {backend}");
-        let pin = match gpu::blocked(backend, &adapters).and_then(|()| engine::pin(backend)) {
+        let status = if adapters.is_empty() { "ok" } else { "warn" };
+        let pin = match engine::pin(backend) {
             Ok(pin) => pin,
             Err(error) => {
-                let status = if adapters.is_empty() { "ok" } else { "warn" };
                 report.add(status, label, format!("Not used. {error:#}"));
                 continue;
             }
         };
-        if !pin.installed(cache) {
+        let size = cache::mib(pin.download_size());
+        let runtime = match gpu::blocked(backend, &adapters) {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                report.add(
+                    status,
+                    label,
+                    format!("Pinned download is {size}. Not used. {error:#}"),
+                );
+                continue;
+            }
+        };
+        if let Some(runtime) = runtime {
             report.add(
                 "ok",
-                label,
-                format!(
-                    "Not downloaded yet ({}). The first run fetches it and then checks the GPU.",
-                    cache::mib(pin.size)
-                ),
+                "ROCm runtime",
+                format!("{} ({})", runtime.dir.display(), runtime.version),
             );
-            auto.get_or_insert(format!("{backend}, if its engine finds the GPU; else cpu."));
+        }
+        let allowed = pin.auto_allowed(cache, offline);
+        if !pin.installed(cache) {
+            let detail = if pin.requires_explicit_install() {
+                let note = pin.download_note(offline);
+                deferred.push(note.clone());
+                format!("Not downloaded yet. {note}")
+            } else if offline {
+                format!("Not downloaded yet ({size}). Run online to install it.")
+            } else {
+                format!(
+                    "Not downloaded yet ({size}). The first run fetches it and then checks the GPU."
+                )
+            };
+            report.add("ok", label, detail);
+            if allowed {
+                auto.get_or_insert(format!("{backend}, if its engine finds the GPU; else cpu."));
+            }
             continue;
         }
+        report.add(
+            "ok",
+            &label,
+            format!("Installed. Pinned download is {size}."),
+        );
         let devices = match pin.verify(cache) {
-            Ok(()) => engine::devices(&pin.dir(cache), cache)
-                .await
-                .map(|mut devices| {
-                    devices.retain(|device| backend.matches_device(device));
-                    devices
-                }),
+            Ok(()) => engine::devices(&pin.dir(cache), cache, backend, &adapters).await,
             Err(error) => Err(error),
         };
         match devices {
@@ -358,7 +385,13 @@ async fn check_gpus(cache: &Cache, report: &mut Report) {
     report.add(
         "ok",
         "--device auto",
-        auto.unwrap_or_else(|| "cpu, for the reasons above.".into()),
+        auto.unwrap_or_else(|| {
+            if deferred.is_empty() {
+                "cpu, for the reasons above.".into()
+            } else {
+                format!("cpu. {}", deferred.join(" "))
+            }
+        }),
     );
 }
 

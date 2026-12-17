@@ -266,25 +266,50 @@ struct Plan {
 }
 
 async fn plan(cache: &Cache, downloads: &Downloader, alias: &str, choice: Choice) -> Result<Plan> {
-    let mut note = None;
+    let mut notes = Vec::new();
     match choice.fixed() {
         Some(Backend::Cpu) => {}
         Some(backend) => {
-            return gpu_plan(cache, downloads, alias, backend, &gpu::adapters())
+            let result = async {
+                let adapters = gpu::adapters();
+                gpu::blocked(backend, &adapters)?;
+                gpu_plan(
+                    cache,
+                    downloads,
+                    alias,
+                    engine::pin(backend)?,
+                    &adapters,
+                    false,
+                )
                 .await
-                .map_err(|error| refused(backend, &error));
+            }
+            .await;
+            return result.map_err(|error| refused(backend, &error));
         }
         None => {
             let adapters = gpu::adapters();
-            for backend in Backend::GPU_ORDER
+            let mut failure = None;
+            for pin in Backend::GPU_ORDER
                 .into_iter()
-                .filter(|&b| engine::pin(b).is_ok())
+                .filter_map(|backend| engine::pin(backend).ok())
             {
-                match gpu_plan(cache, downloads, alias, backend, &adapters).await {
-                    Ok(plan) => return Ok(plan),
-                    // Nothing to explain on a machine without a GPU.
-                    Err(error) => note = (!adapters.is_empty()).then(|| format!("{error:#}")),
+                if let Err(error) = gpu::blocked(pin.backend, &adapters) {
+                    failure = Some(error);
+                    continue;
                 }
+                if !pin.auto_allowed(cache, downloads.offline) {
+                    if pin.requires_explicit_install() {
+                        notes.push(pin.download_note(downloads.offline));
+                    }
+                    continue;
+                }
+                match gpu_plan(cache, downloads, alias, pin, &adapters, true).await {
+                    Ok(plan) => return Ok(plan),
+                    Err(error) => failure = Some(error),
+                }
+            }
+            if let Some(error) = failure.filter(|_| !adapters.is_empty()) {
+                notes.push(format!("{error:#}"));
             }
         }
     }
@@ -295,7 +320,7 @@ async fn plan(cache: &Cache, downloads: &Downloader, alias: &str, choice: Choice
         backend: Backend::Cpu,
         dir,
         gpu: None,
-        note,
+        note: (!notes.is_empty()).then(|| notes.join(" ")),
     })
 }
 
@@ -309,16 +334,18 @@ async fn gpu_plan(
     cache: &Cache,
     downloads: &Downloader,
     alias: &str,
-    backend: Backend,
+    pin: &engine::Pin,
     adapters: &[Adapter],
+    auto: bool,
 ) -> Result<Plan> {
-    // Both before the download: it would be of no use.
-    gpu::blocked(backend, adapters)?;
-    let dir = engine::pin(backend)?
-        .ensure(cache, downloads, alias)
-        .await?;
-    let mut devices = engine::devices(&dir, cache).await?;
-    devices.retain(|device| backend.matches_device(device));
+    let backend = pin.backend;
+    let dir = if auto && pin.requires_explicit_install() {
+        pin.verify(cache)?;
+        pin.dir(cache)
+    } else {
+        pin.ensure(cache, downloads, alias).await?
+    };
+    let devices = engine::devices(&dir, cache, backend, adapters).await?;
     let gpu = gpu::best(devices)
         .with_context(|| format!("The {backend} engine found no GPU it can use."))?;
     Ok(Plan {
@@ -372,13 +399,25 @@ async fn start(
                 return Err(refused(plan.backend, &error));
             }
             let alias = owner.record.model.clone();
+            let adapters = gpu::adapters();
+            let mut notes = Backend::GPU_ORDER
+                .into_iter()
+                .filter_map(|backend| engine::pin(backend).ok())
+                .filter(|pin| {
+                    pin.requires_explicit_install()
+                        && !pin.auto_allowed(cache, downloads.offline)
+                        && gpu::blocked(pin.backend, &adapters).is_ok()
+                })
+                .map(|pin| pin.download_note(downloads.offline))
+                .collect::<Vec<_>>();
+            notes.push(format!("{error:#}"));
             plan = Plan {
                 backend: Backend::Cpu,
                 dir: engine::pin(Backend::Cpu)?
                     .ensure(cache, downloads, &alias)
                     .await?,
                 gpu: None,
-                note: Some(format!("{error:#}")),
+                note: Some(notes.join(" ")),
             };
             engine::start(&plan.dir, file, &owner.record, cache, args, None, client).await?
         }
@@ -708,6 +747,8 @@ fn ls(cache: &Cache, machine: bool) -> Result<()> {
 fn show(cache: &Cache, model: &Model, machine: bool) -> Result<()> {
     let state = model.state(cache)?;
     let pinned = engine::pin(Backend::Cpu).ok();
+    let cuda = engine::pin(Backend::Cuda).ok();
+    let rocm = engine::pin(Backend::Rocm).ok();
     let vulkan = engine::pin(Backend::Vulkan).ok();
     let metal = engine::pin(Backend::Metal).ok();
     let file = model.relative_path(cache);
@@ -715,7 +756,7 @@ fn show(cache: &Cache, model: &Model, machine: bool) -> Result<()> {
         return output_json(&json!({
             "alias": model.alias(), "model": model, "cache_dir": cache.root.to_string_lossy(),
             "installed_path": file, "state": state,
-            "engine": {"build": engine::BUILD, "commit": engine::COMMIT, "license": engine::LICENSE, "pin": pinned, "vulkan_pin": vulkan, "metal_pin": metal}
+            "engine": {"build": engine::BUILD, "commit": engine::COMMIT, "license": engine::LICENSE, "pin": pinned, "cuda_pin": cuda, "rocm_pin": rocm, "vulkan_pin": vulkan, "metal_pin": metal}
         }));
     }
     output(&format!(
@@ -737,11 +778,17 @@ fn show(cache: &Cache, model: &Model, machine: bool) -> Result<()> {
     if pinned.is_none() {
         output("There is no pinned engine for this platform.")?;
     }
-    for pin in [pinned, vulkan, metal].into_iter().flatten() {
+    for pin in [pinned, cuda, rocm, vulkan, metal].into_iter().flatten() {
         output(&format!(
-            "Asset ({})  {}\nArchive SHA-256  {}\nTree SHA-256  {}",
-            pin.backend, pin.asset, pin.sha256, pin.tree_sha256
+            "Asset ({})  {} ({} bytes)\nArchive SHA-256  {}\nTree SHA-256  {}",
+            pin.backend, pin.asset, pin.size, pin.sha256, pin.tree_sha256
         ))?;
+        if let Some(runtime) = pin.runtime {
+            output(&format!(
+                "Runtime asset  {} ({} bytes)\nRuntime SHA-256  {}",
+                runtime.asset, runtime.size, runtime.sha256
+            ))?;
+        }
     }
     Ok(())
 }
@@ -826,7 +873,10 @@ async fn update(cache: &Cache, downloads: &Downloader) -> Result<()> {
         "Stop active mistlm sessions with `mistl lm stop` before updating the cache."
     );
     // The Metal engine shares the CPU install; do not verify it twice.
-    for backend in [Backend::Cpu, Backend::Cuda, Backend::Vulkan] {
+    for backend in std::iter::once(Backend::Cpu)
+        .chain(Backend::GPU_ORDER)
+        .filter(|&backend| backend != Backend::Metal)
+    {
         match engine::pin(backend) {
             Ok(pin) if backend == Backend::Cpu || pin.installed(cache) => {
                 pin.ensure(cache, downloads, &MODELS[0].alias()).await?;

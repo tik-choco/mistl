@@ -3,12 +3,15 @@
 //! Two steps, so that nothing is downloaded for a GPU that cannot work: first
 //! what the system says (`adapters`, `blocked`), then what the pinned engine
 //! itself finds (`engine::devices`).
-use crate::{cache, clean};
+use crate::{cache, clean, engine};
+#[cfg(target_os = "linux")]
+use anyhow::{Context, ensure};
 use anyhow::{Result, bail};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 #[cfg(target_os = "linux")]
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 /// `--device`
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
@@ -18,6 +21,7 @@ pub(crate) enum Choice {
     Auto,
     Cpu,
     Cuda,
+    Rocm,
     Vulkan,
     Metal,
 }
@@ -28,17 +32,19 @@ pub(crate) enum Backend {
     #[default]
     Cpu,
     Cuda,
+    Rocm,
     Vulkan,
     Metal,
 }
 
 impl Backend {
-    pub const GPU_ORDER: [Self; 3] = [Self::Metal, Self::Cuda, Self::Vulkan];
+    pub const GPU_ORDER: [Self; 4] = [Self::Metal, Self::Cuda, Self::Rocm, Self::Vulkan];
 
     pub fn matches_device(self, device: &Device) -> bool {
         match self {
             Self::Cpu => false,
             Self::Cuda => device.id.starts_with("CUDA"),
+            Self::Rocm => device.id.starts_with("ROCm"),
             Self::Vulkan => device.id.starts_with("Vulkan"),
             Self::Metal => device.id.starts_with("MTL"),
         }
@@ -48,6 +54,7 @@ impl Backend {
         match self {
             Self::Cpu => "cpu",
             Self::Cuda => "cuda",
+            Self::Rocm => "rocm",
             Self::Vulkan => "vulkan",
             Self::Metal => "metal",
         }
@@ -67,6 +74,7 @@ impl Choice {
             Self::Auto => None,
             Self::Cpu => Some(Backend::Cpu),
             Self::Cuda => Some(Backend::Cuda),
+            Self::Rocm => Some(Backend::Rocm),
             Self::Vulkan => Some(Backend::Vulkan),
             Self::Metal => Some(Backend::Metal),
         }
@@ -107,6 +115,8 @@ pub(crate) fn memory_text(total: Option<u64>, free: Option<u64>, kind: Memory) -
 pub(crate) struct Adapter {
     pub name: String,
     pub nvidia: bool,
+    pub driver_version: Option<String>,
+    pub gfx: Option<String>,
     pub total: Option<u64>,
     pub free: Option<u64>,
     pub memory: Memory,
@@ -173,8 +183,10 @@ pub(crate) fn parse_devices(text: &str) -> Vec<Device> {
         let Some(index) = device.id.strip_prefix("Vulkan") else {
             device.memory = if Backend::Metal.matches_device(device) {
                 Memory::Shared
-            } else {
+            } else if Backend::Cuda.matches_device(device) {
                 Memory::Dedicated
+            } else {
+                Memory::Unknown
             };
             continue;
         };
@@ -199,6 +211,7 @@ fn parse_device(line: &str) -> Option<Device> {
     let index = id
         .strip_prefix("Vulkan")
         .or_else(|| id.strip_prefix("CUDA"))
+        .or_else(|| id.strip_prefix("ROCm"))
         .or_else(|| id.strip_prefix("MTL"))?;
     if index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -213,6 +226,33 @@ fn parse_device(line: &str) -> Option<Device> {
         free: bytes(free)?,
         memory: Memory::Unknown,
     })
+}
+
+pub(crate) fn resolve_rocm_memory(text: &str, devices: &mut [Device], adapters: &[Adapter]) {
+    for device in devices {
+        let Some(index) = device.id.strip_prefix("ROCm") else {
+            continue;
+        };
+        device.memory = Memory::Unknown;
+        let prefix = format!("Device {index}: ");
+        let gfx = text.lines().find_map(|line| {
+            let (_, description) = line.split_once(&prefix)?;
+            let (name, _) = description.split_once(" (0x")?;
+            let (_, gfx) = name.rsplit_once(", ")?;
+            gfx.starts_with("gfx").then_some(gfx)
+        });
+        if let Some(gfx) = gfx {
+            let mut memory = adapters
+                .iter()
+                .filter(|adapter| adapter.gfx.as_deref() == Some(gfx))
+                .map(|adapter| adapter.memory);
+            if let Some(first) = memory.next()
+                && memory.all(|kind| kind == first)
+            {
+                device.memory = first;
+            }
+        }
+    }
 }
 
 /// Memory of its own first, then the most free memory.
@@ -259,20 +299,219 @@ pub(crate) fn parse_offload(log: &str, device: &Device) -> Option<Offload> {
     })
 }
 
+#[derive(Debug)]
+pub(crate) struct RocmRuntime {
+    pub dir: PathBuf,
+    pub version: String,
+}
+
 /// Why the system cannot run `backend`, checked without downloading anything.
-pub(crate) fn blocked(backend: Backend, adapters: &[Adapter]) -> Result<()> {
+pub(crate) fn blocked(backend: Backend, adapters: &[Adapter]) -> Result<Option<RocmRuntime>> {
+    engine::pin(backend)?;
     match backend {
-        Backend::Cpu => Ok(()),
-        Backend::Cuda if !adapters.iter().any(|adapter| adapter.nvidia) => {
-            bail!("No NVIDIA GPU with a working driver was found.")
+        Backend::Cpu | Backend::Metal => Ok(None),
+        Backend::Cuda | Backend::Rocm => {
+            #[cfg(target_os = "linux")]
+            {
+                require_glibc(glibc_version())?;
+                if backend == Backend::Cuda {
+                    cuda_driver(adapters)?;
+                    ensure!(
+                        can_load(c"libcuda.so.1"),
+                        "The NVIDIA driver library libcuda.so.1 could not be loaded. Install or update the NVIDIA driver."
+                    );
+                    Ok(None)
+                } else {
+                    rocm_adapter(adapters)?;
+                    if let Some(reason) =
+                        device_blocked(Path::new("/dev/kfd"), "`render` or `video`")
+                    {
+                        bail!("{reason}.");
+                    }
+                    rocm_runtime().map(Some)
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            bail!("{backend} is available only on Linux.")
         }
-        Backend::Cuda => Ok(()),
-        Backend::Vulkan => vulkan_blocked(adapters),
-        Backend::Metal if cfg!(all(target_os = "macos", target_arch = "aarch64")) => Ok(()),
-        Backend::Metal => {
-            bail!("Metal is available only on Apple Silicon macOS with this engine build.")
+        Backend::Vulkan => vulkan_blocked(adapters).map(|()| None),
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn glibc_version() -> &'static str {
+    unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) }
+        .to_str()
+        .unwrap_or("unknown")
+}
+
+#[cfg(all(target_os = "linux", not(target_env = "gnu")))]
+fn glibc_version() -> &'static str {
+    "unavailable (non-glibc target)"
+}
+
+#[cfg(target_os = "linux")]
+fn version_pair(version: &str) -> Option<(u32, u32)> {
+    let mut parts = version.split('.');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+#[cfg(target_os = "linux")]
+fn require_glibc(found: &str) -> Result<()> {
+    ensure!(
+        version_pair(found).is_some_and(|version| version >= (2, 38)),
+        "The pinned CUDA and ROCm engines require glibc 2.38 or newer (found {found})."
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn cuda_driver(adapters: &[Adapter]) -> Result<()> {
+    let mut nvidia = adapters.iter().filter(|adapter| adapter.nvidia).peekable();
+    let Some(first) = nvidia.peek().copied() else {
+        bail!("No NVIDIA GPU was found.");
+    };
+    ensure!(
+        nvidia.any(|adapter| {
+            adapter
+                .driver_version
+                .as_deref()
+                .and_then(version_pair)
+                .is_none_or(|version| version >= (570, 26))
+        }),
+        "CUDA 12.8 requires NVIDIA driver 570.26 or newer (found {}).",
+        first.driver_version.as_deref().unwrap_or_default()
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn rocm_adapter(adapters: &[Adapter]) -> Result<()> {
+    const SUPPORTED: &[&str] = &[
+        "gfx908", "gfx90a", "gfx942", "gfx950", "gfx1010", "gfx1011", "gfx1012", "gfx1030",
+        "gfx1031", "gfx1032", "gfx1033", "gfx1034", "gfx1035", "gfx1036", "gfx1100", "gfx1101",
+        "gfx1102", "gfx1103", "gfx1150", "gfx1151", "gfx1152", "gfx1200", "gfx1201",
+    ];
+    let mut kfd = adapters
+        .iter()
+        .filter_map(|adapter| Some((adapter, adapter.gfx.as_deref()?)));
+    let Some(first) = kfd.next() else {
+        bail!("No GPU with a KFD topology entry was found.");
+    };
+    let mut reason = None;
+    for (adapter, _) in std::iter::once(first)
+        .chain(kfd)
+        .filter(|(_, gfx)| SUPPORTED.contains(gfx))
+    {
+        match &adapter.blocked {
+            None => return Ok(()),
+            Some(blocked) => {
+                reason.get_or_insert_with(|| format!("{}: {blocked}", adapter.name));
+            }
         }
     }
+    bail!(
+        "{}",
+        reason.unwrap_or_else(|| format!(
+            "The pinned ROCm engine does not support {} ({}).",
+            first.0.name, first.1
+        ))
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn can_load(name: &std::ffi::CStr) -> bool {
+    let loader = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_LAZY) };
+    if loader.is_null() {
+        return false;
+    }
+    unsafe { libc::dlclose(loader) };
+    true
+}
+
+pub(crate) fn rocm_runtime() -> Result<RocmRuntime> {
+    #[cfg(target_os = "linux")]
+    return rocm_runtime_at(Path::new("/opt/rocm"), 0);
+    #[cfg(not(target_os = "linux"))]
+    bail!("The ROCm 10.0 runtime is supported only on Linux.")
+}
+
+#[cfg(target_os = "linux")]
+fn rocm_runtime_at(root: &Path, uid: u32) -> Result<RocmRuntime> {
+    let primary = validate_rocm_lib(&root.join("core-10.0/lib"), uid);
+    primary.or_else(|first| {
+        validate_rocm_lib(&root.join("lib"), uid).with_context(|| {
+            format!("The pinned ROCm engine requires the system ROCm 10.0 runtime. {first:#}")
+        })
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn validate_rocm_lib(candidate: &Path, uid: u32) -> Result<RocmRuntime> {
+    use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+
+    let canonical = |path: &Path| {
+        path.canonicalize()
+            .with_context(|| format!("Resolving {}", path.display()))
+    };
+    let trusted = |path: &Path, directory: bool| -> Result<()> {
+        let info = fs::metadata(path).with_context(|| format!("Reading {}", path.display()))?;
+        ensure!(
+            if directory {
+                info.is_dir()
+            } else {
+                info.is_file()
+            },
+            "{} must be a {}",
+            path.display(),
+            if directory {
+                "directory"
+            } else {
+                "regular file"
+            }
+        );
+        ensure!(
+            info.uid() == uid,
+            "{} must be owned by UID {uid}",
+            path.display()
+        );
+        ensure!(
+            info.mode() & 0o022 == 0,
+            "{} is group- or other-writable",
+            path.display()
+        );
+        Ok(())
+    };
+    let dir = canonical(candidate)?;
+    ensure!(
+        !dir.as_os_str()
+            .as_bytes()
+            .iter()
+            .any(|b| matches!(b, b':' | b';')),
+        "{} contains an LD_LIBRARY_PATH separator",
+        dir.display()
+    );
+    let parent = dir
+        .parent()
+        .context("ROCm library directory has no parent")?;
+    trusted(&dir, true)?;
+    trusted(parent, true)?;
+    let version_file = parent.join(".info/version");
+    let version = fs::read_to_string(&version_file)
+        .with_context(|| format!("Reading {}", version_file.display()))?;
+    let version = version.trim();
+    ensure!(
+        version.starts_with("10.0."),
+        "{} must report ROCm 10.0.x (found {version})",
+        version_file.display()
+    );
+    for name in ["libhipblas.so.3", "librocblas.so.5", "libamdhip64.so.7"] {
+        trusted(&canonical(&dir.join(name))?, false)?;
+    }
+    Ok(RocmRuntime {
+        dir,
+        version: version.to_owned(),
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -287,13 +526,11 @@ fn vulkan_blocked(adapters: &[Adapter]) -> Result<()> {
             adapters[0].blocked.as_deref().unwrap_or_default()
         );
     }
-    let loader = unsafe { libc::dlopen(c"libvulkan.so.1".as_ptr(), libc::RTLD_LAZY) };
-    if loader.is_null() {
+    if !can_load(c"libvulkan.so.1") {
         bail!(
             "The Vulkan loader libvulkan.so.1 is missing. Install it with `sudo apt install libvulkan1 mesa-vulkan-drivers` or your distribution's packages."
         );
     }
-    unsafe { libc::dlclose(loader) };
     Ok(())
 }
 
@@ -336,7 +573,11 @@ pub(crate) fn adapters() -> Vec<Adapter> {
     let nvidia = nvidia_smi();
     #[cfg(target_os = "linux")]
     {
-        let mut list = linux_adapters(Path::new("/sys/class/drm"), Path::new("/dev/dri"));
+        let mut list = linux_adapters(
+            Path::new("/sys/class/drm"),
+            Path::new("/dev/dri"),
+            Path::new("/sys/class/kfd/kfd/topology/nodes"),
+        );
         if !nvidia.is_empty() {
             // The driver's tool knows the name and the memory.
             list.retain(|adapter| !adapter.nvidia);
@@ -349,6 +590,8 @@ pub(crate) fn adapters() -> Vec<Adapter> {
         vec![Adapter {
             name: "Apple Silicon GPU".into(),
             nvidia: false,
+            driver_version: None,
+            gfx: None,
             total: None,
             free: None,
             memory: Memory::Shared,
@@ -375,7 +618,7 @@ fn nvidia_smi() -> Vec<Adapter> {
     let mut command = std::process::Command::new(path);
     command
         .args([
-            "--query-gpu=name,memory.total,memory.free",
+            "--query-gpu=name,memory.total,memory.free,driver_version",
             "--format=csv,noheader,nounits",
         ])
         .stdin(std::process::Stdio::null());
@@ -397,13 +640,20 @@ fn nvidia_smi() -> Vec<Adapter> {
 fn parse_nvidia_smi(text: &str) -> Vec<Adapter> {
     text.lines()
         .filter_map(|line| {
-            let mut fields = line.rsplitn(3, ',').map(str::trim);
-            let (free, total, name) = (fields.next()?, fields.next()?, fields.next()?);
+            let mut fields = line.rsplitn(4, ',').map(str::trim);
+            let (version, free, total, name) = (
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+            );
             // "[N/A]" where the GPU uses the system memory.
             let bytes = |text: &str| text.parse::<u64>().ok()?.checked_mul(1 << 20);
             Some(Adapter {
                 name: clean(name),
                 nvidia: true,
+                driver_version: (!version.is_empty() && version != "[N/A]").then(|| clean(version)),
+                gfx: None,
                 total: bytes(total),
                 free: bytes(free),
                 memory: if bytes(total).is_some() {
@@ -418,7 +668,8 @@ fn parse_nvidia_smi(text: &str) -> Vec<Adapter> {
 }
 
 #[cfg(target_os = "linux")]
-fn linux_adapters(drm: &Path, dev: &Path) -> Vec<Adapter> {
+fn linux_adapters(drm: &Path, dev: &Path, topology: &Path) -> Vec<Adapter> {
+    let gfx = kfd_archs(topology);
     let mut nodes: Vec<_> = fs::read_dir(drm)
         .into_iter()
         .flatten()
@@ -449,22 +700,14 @@ fn linux_adapters(drm: &Path, dev: &Path) -> Vec<Adapter> {
                 "1002" if read("mem_info_vram_vendor").is_some() => Memory::Dedicated,
                 "1002" if total.is_some() => Memory::Shared,
                 // Intel's integrated GPU always sits at 00:02.0.
-                "8086" if read("uevent").is_some_and(|s| s.contains("PCI_SLOT_NAME=0000:00:02.0")) => Memory::Shared,
+                "8086"
+                    if read("uevent").is_some_and(|s| s.contains("PCI_SLOT_NAME=0000:00:02.0")) =>
+                {
+                    Memory::Shared
+                }
                 _ => Memory::Unknown,
             };
-            let path = dev.join(node);
-            let blocked = fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&path)
-                .err()
-                .map(|error| match error.kind() {
-                    std::io::ErrorKind::PermissionDenied => format!(
-                        "this user may not open {}. Join the group that owns it (usually `render`) and sign in again",
-                        path.display()
-                    ),
-                    _ => format!("{} cannot be opened ({error})", path.display()),
-                });
+            let blocked = device_blocked(&dev.join(node), "`render`");
             let name = if vendor.is_empty() || model.is_empty() {
                 format!("GPU ({node})")
             } else {
@@ -473,6 +716,11 @@ fn linux_adapters(drm: &Path, dev: &Path) -> Vec<Adapter> {
             Adapter {
                 name,
                 nvidia: vendor == "10de",
+                driver_version: None,
+                gfx: node
+                    .strip_prefix("renderD")
+                    .and_then(|minor| minor.parse::<u32>().ok())
+                    .and_then(|minor| gfx.get(&minor).cloned()),
                 // The carve-out of an integrated GPU says little about what it
                 // can use.
                 total: total.filter(|_| memory != Memory::Shared),
@@ -483,6 +731,55 @@ fn linux_adapters(drm: &Path, dev: &Path) -> Vec<Adapter> {
                 memory,
                 blocked,
             }
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn device_blocked(path: &Path, group: &str) -> Option<String> {
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .err()
+        .map(|error| match error.kind() {
+            std::io::ErrorKind::PermissionDenied => format!(
+                "this user may not open {}. Join the group that owns it (usually {group}) and sign in again",
+                path.display()
+            ),
+            _ => format!("{} cannot be opened ({error})", path.display()),
+        })
+}
+
+#[cfg(target_os = "linux")]
+fn gfx_name(version: u32) -> String {
+    format!(
+        "gfx{}{:x}{:x}",
+        version / 10_000,
+        version / 100 % 100,
+        version % 100
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn kfd_archs(topology: &Path) -> BTreeMap<u32, String> {
+    fs::read_dir(topology)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|node| {
+            let properties = fs::read_to_string(node.path().join("properties")).ok()?;
+            let property = |name: &str| {
+                properties.lines().find_map(|line| {
+                    line.strip_prefix(name)?
+                        .strip_prefix(' ')?
+                        .trim()
+                        .parse::<u32>()
+                        .ok()
+                })
+            };
+            let version = property("gfx_target_version")?;
+            (version != 0).then_some((property("drm_render_minor")?, gfx_name(version)))
         })
         .collect()
 }
@@ -562,7 +859,7 @@ Available devices:
         fs::create_dir_all(drm.join(node).join("device")).unwrap();
         fs::create_dir_all(&dev).unwrap();
         fs::write(dev.join(node), []).unwrap();
-        let devices = linux_adapters(&drm, &dev);
+        let devices = linux_adapters(&drm, &dev, &root.0.join("nodes"));
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].name, "GPU (renderD128)");
         assert!(devices[0].blocked.is_none());
@@ -610,12 +907,48 @@ sched_reserve:     Vulkan2 compute buffer size =   100.25 MiB
 
     #[test]
     fn reads_nvidia_smi_and_marks_missing_memory() {
-        let list = parse_nvidia_smi("Example RTX, 24564, 20000\nExample SoC, [N/A], [N/A]\n");
+        let list = parse_nvidia_smi(
+            "Example RTX, 24564, 20000, 570.26\nExample SoC, [N/A], [N/A], [N/A]\n",
+        );
         assert_eq!(list[0].total, Some(24564 << 20));
         assert_eq!(list[0].memory, Memory::Dedicated);
         assert_eq!(list[1].describe(), "VRAM size unavailable");
-        assert!(blocked(Backend::Cuda, &list).is_ok());
-        assert!(blocked(Backend::Cuda, &[]).is_err());
+        assert_eq!(list[0].driver_version.as_deref(), Some("570.26"));
+        assert_eq!(list[1].driver_version, None);
+        #[cfg(target_os = "linux")]
+        {
+            for (driver, works) in [
+                ("569.99", false),
+                ("570.25", false),
+                ("570.26", true),
+                ("580.1", true),
+                ("[N/A]", true),
+            ] {
+                let list = parse_nvidia_smi(&format!("RTX, 24564, 20000, {driver}"));
+                let result = cuda_driver(&list);
+                assert_eq!(result.is_ok(), works, "{driver}");
+                if let Err(error) = result {
+                    let error = error.to_string();
+                    assert!(
+                        error.contains("570.26") && error.contains(driver),
+                        "{error}"
+                    );
+                }
+            }
+            assert!(
+                cuda_driver(&[])
+                    .unwrap_err()
+                    .to_string()
+                    .contains("No NVIDIA GPU")
+            );
+            assert!(require_glibc("2.38").is_ok());
+            assert!(
+                require_glibc("2.37")
+                    .unwrap_err()
+                    .to_string()
+                    .contains("2.38 or newer (found 2.37)")
+            );
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -624,6 +957,18 @@ sched_reserve:     Vulkan2 compute buffer size =   100.25 MiB
         let root = cache::test_dir();
         let (drm, dev) = (root.0.join("drm"), root.0.join("dev"));
         fs::create_dir(&dev).unwrap();
+        let topology = root.0.join("nodes");
+        for (index, minor, version) in [(0, 0, 0), (1, 129, 100306), (2, 128, 120001)] {
+            let node = topology.join(index.to_string());
+            fs::create_dir_all(&node).unwrap();
+            fs::write(
+                node.join("properties"),
+                format!("gfx_target_version {version}\ndrm_render_minor {minor}\n"),
+            )
+            .unwrap();
+        }
+        assert_eq!(gfx_name(90010), "gfx90a");
+        assert!(!kfd_archs(&topology).contains_key(&0));
         for (node, vram_vendor) in [("renderD128", true), ("renderD129", false)] {
             let device = drm.join(node).join("device");
             fs::create_dir_all(&device).unwrap();
@@ -635,8 +980,75 @@ sched_reserve:     Vulkan2 compute buffer size =   100.25 MiB
                 fs::write(device.join("mem_info_vram_vendor"), "test\n").unwrap();
             }
         }
-        let list = linux_adapters(&drm, &dev);
+        let list = linux_adapters(&drm, &dev, &topology);
         assert_eq!(list.len(), 2);
+        assert_eq!(list[0].gfx.as_deref(), Some("gfx1201"));
+        assert_eq!(list[1].gfx.as_deref(), Some("gfx1036"));
+        assert!(
+            rocm_adapter(&[])
+                .unwrap_err()
+                .to_string()
+                .contains("KFD topology")
+        );
+        assert!(
+            rocm_adapter(&list)
+                .unwrap_err()
+                .to_string()
+                .contains("renderD128")
+        );
+        let mut unsupported = list[0].clone();
+        unsupported.gfx = Some("gfx906".into());
+        assert!(
+            rocm_adapter(&[unsupported])
+                .unwrap_err()
+                .to_string()
+                .contains("gfx906")
+        );
+        fs::write(dev.join("renderD128"), []).unwrap();
+        assert!(rocm_adapter(&linux_adapters(&drm, &dev, &topology)).is_ok());
+        assert!(
+            device_blocked(&root.0.join("kfd"), "render")
+                .unwrap()
+                .contains("kfd")
+        );
+
+        let text = "\
+0.00.100.001 I   Device 0: Example APU, gfx1036 (0x1036), VMM: no, Wave Size: 32, VRAM: 64000 MiB
+0.00.100.002 I   Device 1: Example Card, gfx1201 (0x1201), VMM: no, Wave Size: 32, VRAM: 32624 MiB
+Available devices:
+  ROCm0: Example APU (64000 MiB, 60000 MiB free)
+  ROCm1: Example Card (32624 MiB, 30000 MiB free)
+";
+        let mut devices = parse_devices(text);
+        assert_eq!(devices.len(), 2);
+        assert!(
+            devices
+                .iter()
+                .all(|device| device.memory == Memory::Unknown)
+        );
+        resolve_rocm_memory(text, &mut devices, &list);
+        assert_eq!(devices[0].memory, Memory::Shared);
+        assert_eq!(devices[1].memory, Memory::Dedicated);
+        let card = best(devices).unwrap();
+        assert_eq!(card.id, "ROCm1");
+        let offload = parse_offload(
+            "offloaded 20/37 layers to GPU\nROCm1 model buffer size = 200 MiB\nROCm0 model buffer size = 400 MiB",
+            &card,
+        ).unwrap();
+        assert_eq!(
+            (offload.layers, offload.total_layers, offload.vram_mib),
+            (20, 37, 200)
+        );
+        let mut ambiguous = list.clone();
+        ambiguous[1].gfx.clone_from(&list[0].gfx);
+        let mut devices = parse_devices(text);
+        resolve_rocm_memory(text, &mut devices, &ambiguous);
+        assert!(
+            devices
+                .iter()
+                .all(|device| device.memory == Memory::Unknown)
+        );
+
         assert_eq!((list[0].total, list[0].free), (Some(1000), Some(600)));
         assert_eq!(list[0].memory, Memory::Dedicated);
         assert_eq!((list[1].total, list[1].memory), (None, Memory::Shared));
@@ -652,5 +1064,48 @@ sched_reserve:     Vulkan2 compute buffer size =   100.25 MiB
             .as_deref(),
             Some("AMD Card [X]")
         );
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn checks_canonical_rocm_runtime_and_reports_installation_problems() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+        let root = cache::test_dir();
+        let prefix = root.0.join("other/rocm-10.0");
+        let lib = prefix.join("lib");
+        fs::create_dir_all(&lib).unwrap();
+        fs::create_dir(prefix.join(".info")).unwrap();
+        for path in [&prefix, &lib] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        symlink(&lib, root.0.join("lib")).unwrap();
+        let version = prefix.join(".info/version");
+        let uid = fs::metadata(&prefix).unwrap().uid();
+        for name in ["libhipblas.so.3", "librocblas.so.5", "libamdhip64.so.7"] {
+            let file = lib.join(name);
+            fs::write(&file, []).unwrap();
+            fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let runtime = || rocm_runtime_at(&root.0, uid);
+        let error = || format!("{:#}", runtime().err().unwrap());
+        fs::write(&version, "10.1.0\n").unwrap();
+        let wrong_version = error();
+        assert!(wrong_version.contains("found 10.1.0"), "{wrong_version}");
+        fs::write(&version, "10.0.0\n").unwrap();
+        fs::set_permissions(&lib, fs::Permissions::from_mode(0o775)).unwrap();
+        assert!(error().contains("group- or other-writable"));
+        fs::set_permissions(&lib, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = lib.join("libhipblas.so.3");
+        fs::rename(&path, lib.join("libhipblas.so.3.0")).unwrap();
+        assert!(error().contains("libhipblas.so.3"));
+        symlink("libhipblas.so.3.0", &path).unwrap();
+        let found = runtime().unwrap();
+        assert_eq!(found.dir, lib.canonicalize().unwrap());
+        assert_eq!(found.version, "10.0.0");
+        fs::set_permissions(
+            lib.join("libhipblas.so.3.0"),
+            fs::Permissions::from_mode(0o666),
+        )
+        .unwrap();
+        assert!(error().contains("libhipblas.so.3.0 is group- or other-writable"));
     }
 }

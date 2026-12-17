@@ -18,9 +18,10 @@ machine or environment, not a running application server.
    the same physical host and driver. Check server logs for effective settings
    and GPU offload; an equal configured context value is not proof of equal
    effective context. For eight simultaneous requests set
-   `OLLAMA_NUM_PARALLEL=8` before running Ollama, and record whether MISTL
-   schedules them or queues them. Do not silently compare CPU fallback and
-   GPU inference. The harness cannot inspect effective server settings via the
+   `OLLAMA_NUM_PARALLEL=8` before running Ollama. MISTL LM starts its engine
+   with one slot (`-np 1`), so it answers eight requests **one after another**:
+   report that as a queue of eight, never as eight in parallel.
+   Do not silently compare CPU fallback and GPU inference. The harness cannot inspect effective server settings via the
    common API. Record them under the shared environment label in a separate
    lab note, including GPU, power profile, and CPU affinity if applicable.
 3. Run **one engine at a time** so a second resident model does not consume

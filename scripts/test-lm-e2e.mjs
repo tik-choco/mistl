@@ -89,8 +89,8 @@ function devices(model, prompt) {
   const cpu = run('cpu');
   assert.equal(cpu.status, 0, cpu.stderr);
   assert.match(cpu.stderr, /Engine ready in .* on cpu\./);
-  const onGpu = r => r.status === 0 && Number(r.stderr.match(/Engine ready in .* on (?:cuda|vulkan|metal): .* (\d+)\/\d+ layers/)?.[1]) > 0;
-  const gpus = ['cuda', 'vulkan', 'metal'].filter(device => {
+  const onGpu = r => r.status === 0 && Number(r.stderr.match(/Engine ready in .* on (?:cuda|rocm|vulkan|metal): .* (\d+)\/\d+ layers/)?.[1]) > 0;
+  const gpus = ['cuda', 'rocm', 'vulkan', 'metal'].filter(device => {
     const r = run(device);
     if (r.status === 0) assert(onGpu(r), r.stderr);
     else assert.match(r.stderr, /cannot be used: .+\nNothing was run on the CPU instead/);

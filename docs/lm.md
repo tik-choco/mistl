@@ -47,8 +47,8 @@ it either. `--json` gives machine-readable output.
 
 | Value | |
 | --- | --- |
-| `auto` (default) | A GPU if one works, otherwise the CPU. If there is a GPU it cannot use, it says why |
-| `vulkan`, `cuda`, `metal` | Only that. If it does not work, the command fails with the reason and runs nothing on the CPU |
+| `auto` (default) | A GPU if one works, otherwise the CPU. If there is a GPU it cannot use, it says why. It uses CUDA and ROCm only once their engine is in the cache |
+| `vulkan`, `cuda`, `rocm`, `metal` | Only that. If it does not work, the command fails with the reason and runs nothing on the CPU |
 | `cpu` | Only the CPU |
 
 ```console
@@ -62,6 +62,10 @@ $ mistl lm doctor                          # GPUs, VRAM, and why one is not used
   the same checks as the CPU engine. Apple Silicon uses one pinned archive
   for CPU and Metal, so switching does not download a second engine. Models
   are shared by all devices.
+- The CUDA (798 MiB, 1.1 GB unpacked) and ROCm (426 MiB, 2.2 GB unpacked)
+  engines are downloaded only when you name them, with `--device` on `run`,
+  `serve` or `pull`. `auto` never starts such a download; it only mentions it.
+  If a mistl update moves the engine pin, name the device once more.
 - mistl first looks at what the system reports, so nothing is downloaded for a
   GPU whose prerequisites are already known to be missing. Then the engine lists
   the GPUs it can use. mistl takes the
@@ -80,8 +84,23 @@ $ mistl lm doctor                          # GPUs, VRAM, and why one is not used
 | Vulkan, Linux x86_64 | Pinned. **Never run on a GPU yet**: tested with a stand-in for the engine only |
 | Vulkan on Linux arm64 and Windows x86_64 | Official archives pinned and hash/tree checked; GPU inference on these platforms is **not yet verified**. Windows first checks for the System32 Vulkan loader; the engine then checks for an actual usable GPU |
 | Vulkan on Windows arm64 | No pin yet |
-| CUDA | No pin yet, so `--device cuda` always fails. An NVIDIA GPU is tried through Vulkan when installed and usable |
+| CUDA 12.8, Linux x86_64 | Engine and NVIDIA's runtime libraries pinned and hash/tree checked. **Never run on an NVIDIA GPU yet**. Needs driver 570.26 and glibc 2.38 or newer |
+| ROCm 10.0, Linux x86_64 | Engine pinned and hash/tree checked; it loads with a ROCm 10.0 installation. **Never run on an AMD GPU yet**. Needs glibc 2.38 or newer and [ROCm 10.0](#rocm) |
+| CUDA and ROCm on Windows and Linux arm64 | No pin yet, so naming them always fails. `auto` tries Vulkan where it is pinned |
 | Metal, Apple Silicon macOS | Uses the same verified engine archive and cache as CPU. Selection and offload parsing tested with fixtures; **not yet tested on Apple hardware** |
+
+### ROCm
+
+The official ROCm engine does not contain AMD's runtime, and mistl does not
+download it. Install ROCm 10.0 from AMD; mistl looks in `/opt/rocm/core-10.0/lib`
+and `/opt/rocm/lib` only, never in `LD_LIBRARY_PATH` or `ROCM_PATH`. Before every
+start it checks that the version is 10.0.x and that the directory and the HIP,
+hipBLAS and rocBLAS libraries belong to root and can be changed by nobody else.
+Unlike the engine, these libraries are **not** compared with a pinned hash.
+
+Your user needs access to `/dev/kfd` and `/dev/dri/renderD*` (usually the
+`render` group), and the GPU must be one the engine was built for. `doctor` and
+the error message name what is missing.
 
 ## What is downloaded, and what may run
 
@@ -89,6 +108,9 @@ $ mistl lm doctor                          # GPUs, VRAM, and why one is not used
   `github.com/ggml-org/llama.cpp` (MIT). Models come from fixed revisions on
   `huggingface.co`. Version, source, size and SHA-256 are compiled into mistl.
   The pins are in `crates/mistlm/src/engine.rs` and `catalog.rs`.
+- CUDA needs a second archive from the same release with NVIDIA's `libcudart`,
+  `libcublas` and `libcublasLt`, under NVIDIA's license. It is pinned the same
+  way and unpacked next to the engine. `libcuda.so.1` comes from your driver.
 - An archive is checked before it is unpacked. The installed engine directory is
   checked again **before every start**: a changed, missing or additional file
   means it is not run, but downloaded again (or refused with `--offline`).
@@ -96,8 +118,8 @@ $ mistl lm doctor                          # GPUs, VRAM, and why one is not used
   time, and hash it again if they differ. `doctor` always hashes.
 - Interrupted downloads resume. A finished file with a wrong hash is deleted.
 - Only `llama-server` and its libraries are unpacked. It runs with an
-  empty environment, listens on a random `127.0.0.1` port and requires a random
-  key for each session. Its own web page and network access are turned off.
+  empty environment (with ROCm, only the library directory is added), listens on
+  a random `127.0.0.1` port and requires a random key for each session. Its own web page and network access are turned off.
 
 The cache is separate from mistl's data: `~/.cache/mistlm` on Linux,
 `~/Library/Caches/com.tik-choco.mistlm` on macOS,
