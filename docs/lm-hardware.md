@@ -45,3 +45,20 @@ mistl lm run auto:fast
 
 `search --json` and the dashboard bridge share one local report structure with
 unknown values represented as null. See [local inference](lm.md) for details.
+
+
+## Optional Hugging Face metadata
+
+`mistl lm discover qwen --refresh` fetches **public metadata only** from Hugging
+Face into a bounded local snapshot. It neither downloads nor installs model
+weights. Later `mistl lm discover qwen` reads the snapshot without a network
+request. `--offline --refresh` is refused.
+
+Normal `mistl lm search` remains restricted to the curated catalog. `--all`,
+`--latest`, and `--uncensored` can include a separate, cached metadata
+section. The timestamp is the publisher's **last modified time**, not a release
+date. Uncensored entries appear only when explicitly requested and are marked
+as publisher-tagged. A discovered repository is never selected by
+`run auto`; fit, speed, and checksums not independently verified remain
+unknown or publisher-reported. `--fit` and `--installed` never include those
+unverified rows. Discovering a model does not grant installation permission.

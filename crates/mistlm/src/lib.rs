@@ -1,6 +1,7 @@
 mod cache;
 mod catalog;
 mod chat;
+mod discovery;
 mod doctor;
 mod download;
 mod engine;
@@ -54,6 +55,8 @@ enum LmCommand {
     Stop { model: Option<String> },
     /// Show hardware and rank models in the pinned catalog without downloading.
     Search(SearchArgs),
+    /// View or explicitly refresh public Hub metadata, without installing models.
+    Discover(discovery::DiscoverArgs),
     /// Download a model and the engine for the device it would run on.
     Pull {
         model: String,
@@ -184,6 +187,8 @@ struct LocalSearchReport<'a> {
     hardware: hardware::Hardware,
     recommendation: hardware::Report,
     query: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    discovery: Option<discovery::CachedSearch>,
     note: String,
 }
 
@@ -201,8 +206,21 @@ fn build_local_search_report<'a>(
     let mut note = String::from(
         "Curated pinned models only. Latest and speed are unknown without comparable evidence.",
     );
+    let discovery = if (filters.latest || filters.uncensored || filters.all)
+        && !(filters.fit || filters.installed)
+    {
+        match discovery::cached_search(path, query, filters) {
+            Ok(report) => Some(report),
+            Err(_) => {
+                note.push_str(" No usable Hub snapshot. Run mistl lm discover --refresh to fetch metadata explicitly.");
+                None
+            }
+        }
+    } else {
+        None
+    };
     if filters.uncensored {
-        note.push_str(" No model in this list is explicitly classified as uncensored.");
+        note.push_str(" No curated model is classified as uncensored; publisher-tagged results, if present, are metadata only.");
     }
     if filters.task.is_some() {
         note.push_str(" No task-specific validated rankings are available; size preference is not task accuracy.");
@@ -211,6 +229,7 @@ fn build_local_search_report<'a>(
         hardware: snapshot,
         recommendation: report,
         query,
+        discovery,
         note,
     }
 }
@@ -334,6 +353,9 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
         command,
     } = args;
     let path = Cache::path(cache_dir)?;
+    if let LmCommand::Discover(args) = command {
+        return discovery::run(&path, args, offline, machine).await;
+    }
     if let LmCommand::Search(args) = command {
         let result = build_local_search_report(
             &path,
@@ -347,10 +369,15 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
             output_json(&result)
         } else {
             output(&format!(
-                "{}\n\n{}\n{}",
+                "{}\n\n{}\n{}{}",
                 result.hardware.human(),
                 result.recommendation.human(),
-                result.note
+                result.note,
+                result
+                    .discovery
+                    .as_ref()
+                    .map(|d| format!("\n\n{}", d.human()))
+                    .unwrap_or_default(),
             ))
         };
     }
@@ -485,6 +512,7 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
             update(&cache, &downloads).await
         }
         LmCommand::Search(_)
+        | LmCommand::Discover(_)
         | LmCommand::Hardware
         | LmCommand::Recommend(_)
         | LmCommand::Doctor => unreachable!(),
