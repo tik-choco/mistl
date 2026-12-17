@@ -1,0 +1,90 @@
+{"mistlib": "8ec9705", "case": "late:3", "trial": 0, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.7, "tunnel_s": 0.6, "dm_ab_s": 0.5, "dm_ba_s": 0.5}}
+{"mistlib": "8ec9705", "case": "late:3", "trial": 1, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.8, "tunnel_s": 0.8, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "late:3", "trial": 2, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.4, "tunnel_s": 0.4, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "late:3", "trial": 3, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 1, "tunnel_s": 0.9, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "late:3", "trial": 4, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 1, "tunnel_s": 0.9, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "late:30", "trial": 0, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.6, "tunnel_s": 0.6, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "late:30", "trial": 1, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.4, "tunnel_s": 0.4, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "late:30", "trial": 2, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.8, "tunnel_s": 0.7, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "late:30", "trial": 3, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.8, "tunnel_s": 0.8, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "late:30", "trial": 4, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.6, "tunnel_s": 0.5, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "late:90", "trial": 0, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.9, "tunnel_s": 0.8, "dm_ab_s": 0.5, "dm_ba_s": 0.5}}
+{"mistlib": "8ec9705", "case": "late:90", "trial": 1, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.8, "tunnel_s": 0.7, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "late:90", "trial": 2, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.4, "tunnel_s": 0.4, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "late:90", "trial": 3, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.7, "tunnel_s": null, "dm_ab_s": 1, "dm_ba_s": 1}}
+{"mistlib": "8ec9705", "case": "late:90", "trial": 4, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.8, "tunnel_s": 0.8, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "normal", "trial": 0, "ok": true, "recovery": {"linked_s": 0.8, "tunnel_s": 0.7, "dm_ab_s": 0.4, "dm_ba_s": 0.4}}
+{"mistlib": "8ec9705", "case": "normal", "trial": 1, "ok": true, "recovery": {"linked_s": 1, "tunnel_s": 1, "dm_ab_s": 0.9, "dm_ba_s": 0.9}}
+{"mistlib": "8ec9705", "case": "normal", "trial": 2, "ok": true, "recovery": {"linked_s": 0.5, "tunnel_s": 0.4, "dm_ab_s": 0.9, "dm_ba_s": 0.9}}
+{"mistlib": "8ec9705", "case": "normal", "trial": 3, "ok": false, "recovery": {"linked_s": 0.5, "tunnel_s": null, "dm_ab_s": 0.8, "dm_ba_s": 0.8}, "after_daemon_restart": {"linked_s": 0.7, "tunnel_s": 0.6, "dm_ab_s": 1, "dm_ba_s": 1}}
+{"mistlib": "8ec9705", "case": "normal", "trial": 4, "ok": true, "recovery": {"linked_s": 0.9, "tunnel_s": 0.8, "dm_ab_s": 0.8, "dm_ba_s": 0.8}}
+{"mistlib": "8ec9705", "case": "restart:20", "trial": 0, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.8, "tunnel_s": 0.7, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "restart:20", "trial": 1, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.8, "tunnel_s": null, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "restart:20", "trial": 2, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.8, "tunnel_s": 0.8, "dm_ab_s": 1.2, "dm_ba_s": 1.2}}
+{"mistlib": "8ec9705", "case": "restart:20", "trial": 3, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.8, "tunnel_s": 0.7, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "restart:20", "trial": 4, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.6, "tunnel_s": 0.6, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "switch:20", "trial": 0, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.4, "tunnel_s": 0.4, "dm_ab_s": 0.2, "dm_ba_s": 0.2}}
+{"mistlib": "8ec9705", "case": "switch:20", "trial": 1, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 1, "tunnel_s": 0.9, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "switch:20", "trial": 2, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.7, "tunnel_s": 0.6, "dm_ab_s": 1, "dm_ba_s": 1}}
+{"mistlib": "8ec9705", "case": "switch:20", "trial": 3, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.6, "tunnel_s": 0.6, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "8ec9705", "case": "switch:20", "trial": 4, "ok": false, "recovery": {"linked_s": null, "tunnel_s": null, "dm_ab_s": null, "dm_ba_s": null}, "after_daemon_restart": {"linked_s": 0.4, "tunnel_s": 0.3, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "986b849", "case": "late:3", "trial": 0, "ok": true, "recovery": {"linked_s": 0.4, "tunnel_s": 0.3, "dm_ab_s": 0.5, "dm_ba_s": 0.5}}
+{"mistlib": "986b849", "case": "late:3", "trial": 1, "ok": true, "recovery": {"linked_s": 1.2, "tunnel_s": 1.1, "dm_ab_s": 0.5, "dm_ba_s": 0.5}}
+{"mistlib": "986b849", "case": "late:3", "trial": 2, "ok": true, "recovery": {"linked_s": 2.7, "tunnel_s": 2.6, "dm_ab_s": 0.5, "dm_ba_s": 0.5}}
+{"mistlib": "986b849", "case": "late:3", "trial": 3, "ok": true, "recovery": {"linked_s": 0.8, "tunnel_s": 0.7, "dm_ab_s": 1, "dm_ba_s": 1}}
+{"mistlib": "986b849", "case": "late:3", "trial": 4, "ok": true, "recovery": {"linked_s": 0.8, "tunnel_s": 0.8, "dm_ab_s": 0.5, "dm_ba_s": 0.5}}
+{"mistlib": "986b849", "case": "late:3", "trial": 5, "ok": true, "recovery": {"linked_s": 1, "tunnel_s": 1, "dm_ab_s": 1, "dm_ba_s": 1}}
+{"mistlib": "986b849", "case": "late:3", "trial": 6, "ok": true, "recovery": {"linked_s": 2.4, "tunnel_s": 2.3, "dm_ab_s": 1.5, "dm_ba_s": 1.5}}
+{"mistlib": "986b849", "case": "late:3", "trial": 7, "ok": true, "recovery": {"linked_s": 2.2, "tunnel_s": 2.2, "dm_ab_s": 1.5, "dm_ba_s": 1.5}}
+{"mistlib": "986b849", "case": "late:3", "trial": 8, "ok": true, "recovery": {"linked_s": 1.2, "tunnel_s": 1.1, "dm_ab_s": 1.5, "dm_ba_s": 1.5}}
+{"mistlib": "986b849", "case": "late:3", "trial": 9, "ok": true, "recovery": {"linked_s": 0.8, "tunnel_s": 0.7, "dm_ab_s": 1, "dm_ba_s": 1}}
+{"mistlib": "986b849", "case": "late:30", "trial": 0, "ok": true, "recovery": {"linked_s": 4.2, "tunnel_s": 4.2, "dm_ab_s": 4.5, "dm_ba_s": 4.5}}
+{"mistlib": "986b849", "case": "late:30", "trial": 1, "ok": true, "recovery": {"linked_s": 4.2, "tunnel_s": 4.1, "dm_ab_s": 4.5, "dm_ba_s": 4.5}}
+{"mistlib": "986b849", "case": "late:30", "trial": 2, "ok": true, "recovery": {"linked_s": 32.8, "tunnel_s": 32.7, "dm_ab_s": 2.5, "dm_ba_s": 2.5}}
+{"mistlib": "986b849", "case": "late:30", "trial": 3, "ok": true, "recovery": {"linked_s": 5.7, "tunnel_s": 5.5, "dm_ab_s": 5.5, "dm_ba_s": 5.5}}
+{"mistlib": "986b849", "case": "late:30", "trial": 4, "ok": true, "recovery": {"linked_s": 3.2, "tunnel_s": 3.2, "dm_ab_s": 3.5, "dm_ba_s": 3.5}}
+{"mistlib": "986b849", "case": "late:30", "trial": 5, "ok": true, "recovery": {"linked_s": 6.2, "tunnel_s": 6.1, "dm_ab_s": 5, "dm_ba_s": 5}}
+{"mistlib": "986b849", "case": "late:30", "trial": 6, "ok": true, "recovery": {"linked_s": 3, "tunnel_s": 2.9, "dm_ab_s": 3, "dm_ba_s": 3}}
+{"mistlib": "986b849", "case": "late:30", "trial": 7, "ok": true, "recovery": {"linked_s": 3.2, "tunnel_s": 3.2, "dm_ab_s": 3.5, "dm_ba_s": 3.5}}
+{"mistlib": "986b849", "case": "late:30", "trial": 8, "ok": true, "recovery": {"linked_s": 5.8, "tunnel_s": 5.8, "dm_ab_s": 6, "dm_ba_s": 6}}
+{"mistlib": "986b849", "case": "late:30", "trial": 9, "ok": true, "recovery": {"linked_s": 4.2, "tunnel_s": 4.1, "dm_ab_s": 4.5, "dm_ba_s": 4.5}}
+{"mistlib": "986b849", "case": "late:90", "trial": 0, "ok": true, "recovery": {"linked_s": 12.9, "tunnel_s": 12.8, "dm_ab_s": 8.5, "dm_ba_s": 8.5}}
+{"mistlib": "986b849", "case": "late:90", "trial": 1, "ok": true, "recovery": {"linked_s": 23.3, "tunnel_s": 23.1, "dm_ab_s": 23.5, "dm_ba_s": 23.5}}
+{"mistlib": "986b849", "case": "late:90", "trial": 2, "ok": true, "recovery": {"linked_s": 5.6, "tunnel_s": 5.6, "dm_ab_s": 6, "dm_ba_s": 6}}
+{"mistlib": "986b849", "case": "late:90", "trial": 3, "ok": true, "recovery": {"linked_s": 31.4, "tunnel_s": 31.3, "dm_ab_s": 31.1, "dm_ba_s": 31.1}}
+{"mistlib": "986b849", "case": "late:90", "trial": 4, "ok": true, "recovery": {"linked_s": 23.1, "tunnel_s": 23, "dm_ab_s": 10.5, "dm_ba_s": 10.5}}
+{"mistlib": "986b849", "case": "late:90", "trial": 5, "ok": true, "recovery": {"linked_s": 6.2, "tunnel_s": 6.2, "dm_ab_s": 6.5, "dm_ba_s": 6.5}}
+{"mistlib": "986b849", "case": "late:90", "trial": 6, "ok": true, "recovery": {"linked_s": 32.8, "tunnel_s": 32.7, "dm_ab_s": 33.1, "dm_ba_s": 33.1}}
+{"mistlib": "986b849", "case": "late:90", "trial": 7, "ok": true, "recovery": {"linked_s": 4.4, "tunnel_s": 4.4, "dm_ab_s": 3.5, "dm_ba_s": 3.5}}
+{"mistlib": "986b849", "case": "late:90", "trial": 8, "ok": true, "recovery": {"linked_s": 22.3, "tunnel_s": 22.4, "dm_ab_s": 6.5, "dm_ba_s": 6.5}}
+{"mistlib": "986b849", "case": "late:90", "trial": 9, "ok": true, "recovery": {"linked_s": 26.3, "tunnel_s": 26.2, "dm_ab_s": 9.5, "dm_ba_s": 9.5}}
+{"mistlib": "986b849", "case": "normal", "trial": 0, "ok": true, "recovery": {"linked_s": 0.7, "tunnel_s": 0.7, "dm_ab_s": 0.8, "dm_ba_s": 0.8}}
+{"mistlib": "986b849", "case": "normal", "trial": 1, "ok": true, "recovery": {"linked_s": 0.9, "tunnel_s": 0.9, "dm_ab_s": 0.8, "dm_ba_s": 0.8}}
+{"mistlib": "986b849", "case": "normal", "trial": 2, "ok": true, "recovery": {"linked_s": 1.1, "tunnel_s": 1.1, "dm_ab_s": 0.9, "dm_ba_s": 0.9}}
+{"mistlib": "986b849", "case": "normal", "trial": 3, "ok": true, "recovery": {"linked_s": 0.9, "tunnel_s": 0.9, "dm_ab_s": 0.9, "dm_ba_s": 0.9}}
+{"mistlib": "986b849", "case": "normal", "trial": 4, "ok": false, "recovery": {"linked_s": 0.5, "tunnel_s": null, "dm_ab_s": 0.9, "dm_ba_s": 0.9}, "after_daemon_restart": {"linked_s": 1.1, "tunnel_s": 1, "dm_ab_s": 1, "dm_ba_s": 1}}
+{"mistlib": "986b849", "case": "normal", "trial": 5, "ok": true, "recovery": {"linked_s": 0.9, "tunnel_s": 0.8, "dm_ab_s": 0.8, "dm_ba_s": 0.8}}
+{"mistlib": "986b849", "case": "normal", "trial": 6, "ok": true, "recovery": {"linked_s": 0.9, "tunnel_s": 0.8, "dm_ab_s": 0.9, "dm_ba_s": 0.9}}
+{"mistlib": "986b849", "case": "normal", "trial": 7, "ok": true, "recovery": {"linked_s": 0.7, "tunnel_s": 0.7, "dm_ab_s": 0.8, "dm_ba_s": 0.8}}
+{"mistlib": "986b849", "case": "normal", "trial": 8, "ok": false, "recovery": {"linked_s": 1.1, "tunnel_s": null, "dm_ab_s": 1.2, "dm_ba_s": 1.2}, "after_daemon_restart": {"linked_s": 0.6, "tunnel_s": 0.5, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "986b849", "case": "normal", "trial": 9, "ok": true, "recovery": {"linked_s": 0.9, "tunnel_s": 0.8, "dm_ab_s": 0.7, "dm_ba_s": 0.7}}
+{"mistlib": "986b849", "case": "restart:20", "trial": 0, "ok": true, "recovery": {"linked_s": 15.5, "tunnel_s": 15.4, "dm_ab_s": 14.5, "dm_ba_s": 14.5}}
+{"mistlib": "986b849", "case": "restart:20", "trial": 1, "ok": false, "error": "no link before the outage"}
+{"mistlib": "986b849", "case": "restart:20", "trial": 2, "ok": true, "recovery": {"linked_s": 13.5, "tunnel_s": 13.3, "dm_ab_s": 13.5, "dm_ba_s": 13.5}}
+{"mistlib": "986b849", "case": "restart:20", "trial": 3, "ok": true, "recovery": {"linked_s": 12.5, "tunnel_s": 12.3, "dm_ab_s": 11.5, "dm_ba_s": 11.5}}
+{"mistlib": "986b849", "case": "restart:20", "trial": 4, "ok": true, "recovery": {"linked_s": 15.1, "tunnel_s": 15, "dm_ab_s": 15, "dm_ba_s": 15}}
+{"mistlib": "986b849", "case": "restart:20", "trial": 5, "ok": true, "recovery": {"linked_s": 10.5, "tunnel_s": 10.5, "dm_ab_s": 10.5, "dm_ba_s": 10.5}}
+{"mistlib": "986b849", "case": "restart:20", "trial": 6, "ok": true, "recovery": {"linked_s": 15.5, "tunnel_s": 15.4, "dm_ab_s": 14, "dm_ba_s": 14}}
+{"mistlib": "986b849", "case": "restart:20", "trial": 7, "ok": true, "recovery": {"linked_s": 13, "tunnel_s": 13, "dm_ab_s": 13, "dm_ba_s": 13}}
+{"mistlib": "986b849", "case": "restart:20", "trial": 8, "ok": true, "recovery": {"linked_s": 11.9, "tunnel_s": 11.7, "dm_ab_s": 12, "dm_ba_s": 12}}
+{"mistlib": "986b849", "case": "restart:20", "trial": 9, "ok": true, "recovery": {"linked_s": 15.9, "tunnel_s": 16, "dm_ab_s": 14.5, "dm_ba_s": 14.5}}
+{"mistlib": "986b849", "case": "switch:20", "trial": 0, "ok": true, "recovery": {"linked_s": 7.4, "tunnel_s": 7.4, "dm_ab_s": 7.5, "dm_ba_s": 7.5}}
+{"mistlib": "986b849", "case": "switch:20", "trial": 1, "ok": true, "recovery": {"linked_s": 7.5, "tunnel_s": 7.4, "dm_ab_s": 7.5, "dm_ba_s": 7.5}}
+{"mistlib": "986b849", "case": "switch:20", "trial": 2, "ok": true, "recovery": {"linked_s": 6.4, "tunnel_s": 6.4, "dm_ab_s": 6.5, "dm_ba_s": 6.5}}
+{"mistlib": "986b849", "case": "switch:20", "trial": 3, "ok": false, "recovery": {"linked_s": 8.2, "tunnel_s": null, "dm_ab_s": 8.5, "dm_ba_s": 8.5}, "after_daemon_restart": {"linked_s": 1, "tunnel_s": 1, "dm_ab_s": 1.2, "dm_ba_s": 1.2}}
+{"mistlib": "986b849", "case": "switch:20", "trial": 4, "ok": true, "recovery": {"linked_s": 8, "tunnel_s": 7.8, "dm_ab_s": 8, "dm_ba_s": 8}}
+{"mistlib": "986b849", "case": "switch:20", "trial": 5, "ok": true, "recovery": {"linked_s": 6, "tunnel_s": 6, "dm_ab_s": 6, "dm_ba_s": 6}}
+{"mistlib": "986b849", "case": "switch:20", "trial": 6, "ok": true, "recovery": {"linked_s": 9.4, "tunnel_s": 9.6, "dm_ab_s": 9.5, "dm_ba_s": 9.5}}
+{"mistlib": "986b849", "case": "switch:20", "trial": 7, "ok": true, "recovery": {"linked_s": 8.6, "tunnel_s": 8.7, "dm_ab_s": 9, "dm_ba_s": 9}}
+{"mistlib": "986b849", "case": "switch:20", "trial": 8, "ok": true, "recovery": {"linked_s": 6, "tunnel_s": 6.1, "dm_ab_s": 6.5, "dm_ba_s": 6.5}}
+{"mistlib": "986b849", "case": "switch:20", "trial": 9, "ok": true, "recovery": {"linked_s": 9.2, "tunnel_s": 9.2, "dm_ab_s": 9.5, "dm_ba_s": 9.5}}

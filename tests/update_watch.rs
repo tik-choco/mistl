@@ -5,11 +5,17 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 const FAILED: &str = "99.0.0";
+
+/// Held by each test. A process forked by one test while the other copies an
+/// executable inherits the open file, and starting the copy then fails with
+/// "Text file busy".
+static ALONE: Mutex<()> = Mutex::new(());
 
 struct Install {
     root: PathBuf,
@@ -18,10 +24,13 @@ struct Install {
     exe: PathBuf,
     /// The old version's copy of itself.
     kept: PathBuf,
+    /// Released after `drop` below has stopped the daemon.
+    _alone: MutexGuard<'static, ()>,
 }
 
 impl Install {
     fn new() -> Self {
+        let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
         let instance = format!("watch-{}", uuid::Uuid::new_v4().simple());
         let root = std::env::temp_dir().join(&instance);
         let file = format!("mistl{}", std::env::consts::EXE_SUFFIX);
@@ -30,6 +39,7 @@ impl Install {
             kept: root.join("kept").join(&file),
             root,
             instance,
+            _alone: alone,
         };
         let config = install.base().join("config");
         for dir in [&config, &install.data(), &install.root.join("home")] {
