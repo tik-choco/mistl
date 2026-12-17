@@ -5,6 +5,7 @@ mod doctor;
 mod download;
 mod engine;
 mod gpu;
+mod hardware;
 mod session;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -23,6 +24,9 @@ use std::{
     time::Instant,
 };
 
+/// Context used by the CLI and Dashboard for local inference and fit estimates.
+pub const DEFAULT_CONTEXT_TOKENS: u32 = 8192;
+
 #[derive(Args)]
 pub struct LmArgs {
     /// Use this cache directory instead of MISTLM_CACHE_DIR or the system default.
@@ -31,7 +35,7 @@ pub struct LmArgs {
     /// Use only cached assets and skip internet checks.
     #[arg(long, global = true)]
     offline: bool,
-    /// Write machine-readable output for search, ls, ps, show, and doctor.
+    /// Write machine-readable output for search, ls, ps, show, hardware, recommend, and doctor.
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
@@ -48,8 +52,8 @@ enum LmCommand {
     Ps,
     /// Stop active sessions, optionally for a single model.
     Stop { model: Option<String> },
-    /// Search the pinned model catalog.
-    Search { query: Option<String> },
+    /// Show hardware and rank models in the pinned catalog without downloading.
+    Search(SearchArgs),
     /// Download a model and the engine for the device it would run on.
     Pull {
         model: String,
@@ -69,6 +73,10 @@ enum LmCommand {
     },
     /// Bring the cache in line with this build of mistl.
     Update,
+    /// Inspect this machine's CPU, RAM, disk and GPUs without downloading.
+    Hardware,
+    /// Recommend an installed or curated model without downloading.
+    Recommend(RecommendArgs),
     /// Check the cache, models, engine, and system.
     Doctor,
     #[command(name = "__supervise", hide = true)]
@@ -83,7 +91,7 @@ enum LmCommand {
 #[derive(Args)]
 struct EngineArgs {
     /// Context size in tokens.
-    #[arg(long, default_value_t = 8192, value_parser = clap::value_parser!(u32).range(1..), value_name = "N")]
+    #[arg(long, default_value_t = DEFAULT_CONTEXT_TOKENS, value_parser = clap::value_parser!(u32).range(1..), value_name = "N")]
     ctx: u32,
     /// Set the number of CPU threads used by the engine (default: half of the CPU threads, at most 8).
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..), value_name = "N")]
@@ -122,8 +130,157 @@ impl EngineArgs {
 }
 
 #[derive(Args)]
+struct SearchArgs {
+    query: Option<String>,
+    #[command(flatten)]
+    filters: LocalSearchFilters,
+    #[command(flatten)]
+    engine: EngineArgs,
+}
+
+/// Offline search filters shared between the CLI and the Dashboard.
+#[derive(Args, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct LocalSearchFilters {
+    /// Show only models estimated to fit.
+    #[arg(long)]
+    pub fit: bool,
+    /// Include release recency if known; a pin is not a release date.
+    #[arg(long)]
+    pub latest: bool,
+    /// Prefer larger fitting models; not a measured quality ranking.
+    #[arg(long, conflicts_with = "fastest")]
+    pub best: bool,
+    /// Prefer smaller fitting models; no speed is invented.
+    #[arg(long)]
+    pub fastest: bool,
+    /// Only explicitly classified uncensored models; none are executable by default.
+    #[arg(long)]
+    pub uncensored: bool,
+    /// Display task-specific recommendations where evidence exists.
+    #[arg(long)]
+    pub task: Option<String>,
+    /// Show only models with a matching local cache record.
+    #[arg(long)]
+    pub installed: bool,
+    /// Include non-fitting models; already shown by default.
+    #[arg(long, conflicts_with = "fit")]
+    pub all: bool,
+}
+impl LocalSearchFilters {
+    fn mode(&self) -> hardware::Mode {
+        if self.best {
+            hardware::Mode::Best
+        } else if self.fastest {
+            hardware::Mode::Fast
+        } else {
+            hardware::Mode::Balanced
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct LocalSearchReport<'a> {
+    hardware: hardware::Hardware,
+    recommendation: hardware::Report,
+    query: Option<&'a str>,
+    note: String,
+}
+
+fn build_local_search_report<'a>(
+    path: &Path,
+    query: Option<&'a str>,
+    ctx: u32,
+    choice: Choice,
+    offline: bool,
+    filters: &LocalSearchFilters,
+) -> LocalSearchReport<'a> {
+    let snapshot = hardware::Hardware::probe(path);
+    let mut report = hardware::recommend_for(&snapshot, path, filters.mode(), ctx, choice, offline);
+    hardware::filter(&mut report, query, filters);
+    let mut note = String::from(
+        "Curated pinned models only. Latest and speed are unknown without comparable evidence.",
+    );
+    if filters.uncensored {
+        note.push_str(" No model in this list is explicitly classified as uncensored.");
+    }
+    if filters.task.is_some() {
+        note.push_str(" No task-specific validated rankings are available; size preference is not task accuracy.");
+    }
+    LocalSearchReport {
+        hardware: snapshot,
+        recommendation: report,
+        query,
+        note,
+    }
+}
+
+/// Local read-only model and machine report, identical to the default CLI JSON.
+pub fn local_search_report(
+    query: Option<&str>,
+    cache_dir: Option<PathBuf>,
+    context_tokens: u32,
+) -> Result<serde_json::Value> {
+    local_search_report_filtered(
+        query,
+        cache_dir,
+        context_tokens,
+        &LocalSearchFilters::default(),
+    )
+}
+
+/// Local-only search applying the same projection as `mistl lm search`.
+pub fn local_search_report_filtered(
+    query: Option<&str>,
+    cache_dir: Option<PathBuf>,
+    context_tokens: u32,
+    filters: &LocalSearchFilters,
+) -> Result<serde_json::Value> {
+    ensure!(context_tokens > 0, "Context must be positive.");
+    ensure!(
+        !(filters.best && filters.fastest),
+        "Choose one ranking preference."
+    );
+    ensure!(
+        !(filters.fit && filters.all),
+        "Choose either fitting models or all models."
+    );
+    Ok(serde_json::to_value(build_local_search_report(
+        &Cache::path(cache_dir)?,
+        query,
+        context_tokens,
+        Choice::Auto,
+        false,
+        filters,
+    ))?)
+}
+
+pub fn local_hardware_report(
+    cache_dir: Option<PathBuf>,
+    context_tokens: u32,
+) -> Result<serde_json::Value> {
+    local_search_report(None, cache_dir, context_tokens)
+}
+
+#[derive(Args)]
+struct RecommendArgs {
+    #[arg(long, value_enum, default_value_t)]
+    mode: hardware::Mode,
+    #[command(flatten)]
+    engine: EngineArgs,
+}
+
+#[derive(Args)]
 struct RunArgs {
+    /// Model name, or auto to select a model for this machine.
+    #[arg(default_value = "auto")]
     model: String,
+    /// Prefer model size when automatically selecting a model.
+    #[arg(long, conflicts_with = "fast")]
+    best: bool,
+    /// Prefer the smallest fitting model when automatically selecting a model.
+    #[arg(long)]
+    fast: bool,
     prompt: Vec<String>,
     #[command(flatten)]
     engine: EngineArgs,
@@ -176,10 +333,49 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
         json: machine,
         command,
     } = args;
-    if let LmCommand::Search { query } = command {
-        return search(query.as_deref(), machine);
-    }
     let path = Cache::path(cache_dir)?;
+    if let LmCommand::Search(args) = command {
+        let result = build_local_search_report(
+            &path,
+            args.query.as_deref(),
+            args.engine.ctx,
+            args.engine.device,
+            offline,
+            &args.filters,
+        );
+        return if machine {
+            output_json(&result)
+        } else {
+            output(&format!(
+                "{}\n\n{}\n{}",
+                result.hardware.human(),
+                result.recommendation.human(),
+                result.note
+            ))
+        };
+    }
+    if matches!(command, LmCommand::Hardware) {
+        let snapshot = hardware::Hardware::probe(&path);
+        return if machine {
+            output_json(&snapshot)
+        } else {
+            output(&snapshot.human())
+        };
+    }
+    if let LmCommand::Recommend(args) = command {
+        let report = hardware::recommend(
+            &path,
+            args.mode,
+            args.engine.ctx,
+            args.engine.device,
+            offline,
+        );
+        return if machine {
+            output_json(&report)
+        } else {
+            output(&report.human())
+        };
+    }
     if matches!(command, LmCommand::Doctor) {
         let downloads = Downloader::new(offline, Network::default())?;
         return doctor::run(&path, &downloads, machine).await;
@@ -191,7 +387,43 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
         )
     })?;
     match command {
-        LmCommand::Run(args) => {
+        LmCommand::Run(mut args) => {
+            if args.model == "auto" || args.model.starts_with("auto:") {
+                let mode = match args.model.as_str() {
+                    "auto" if args.best => hardware::Mode::Best,
+                    "auto" if args.fast => hardware::Mode::Fast,
+                    "auto" | "auto:japanese" => hardware::Mode::Balanced,
+                    "auto:fast" => hardware::Mode::Fast,
+                    "auto:quality" | "auto:coding" | "auto:agent" | "auto:creative" => {
+                        hardware::Mode::Best
+                    }
+                    _ => bail!(
+                        "Unknown automatic model profile. Use auto:fast, auto:quality, auto:coding, auto:agent, auto:creative, or auto:japanese."
+                    ),
+                };
+                ensure!(
+                    args.model == "auto" || !(args.best || args.fast),
+                    "Choose either an auto profile or a --best/--fast flag."
+                );
+                if matches!(
+                    args.model.as_str(),
+                    "auto:coding" | "auto:agent" | "auto:creative" | "auto:japanese"
+                ) {
+                    eprintln!(
+                        "No comparable task benchmark is available; using the curated size policy for {}.",
+                        args.model
+                    );
+                }
+                let report =
+                    hardware::recommend(&path, mode, args.engine.ctx, args.engine.device, offline);
+                args.model = report.selected.clone().with_context(|| report.human())?;
+                eprintln!("Selected {} (estimated fit). {}", args.model, report.reason);
+            } else {
+                ensure!(
+                    !args.fast && !args.best,
+                    "Use --fast or --best with an automatic model, or give a model name without a preset."
+                );
+            }
             let model = resolve(&args.model)?;
             let downloads = Downloader::new(offline, Network::default())?;
             run_chat(args, model, &cache, &downloads).await
@@ -252,7 +484,10 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
             let downloads = Downloader::new(offline, Network::default())?;
             update(&cache, &downloads).await
         }
-        LmCommand::Search { .. } | LmCommand::Doctor => unreachable!(),
+        LmCommand::Search(_)
+        | LmCommand::Hardware
+        | LmCommand::Recommend(_)
+        | LmCommand::Doctor => unreachable!(),
     }
 }
 
@@ -670,40 +905,6 @@ fn redact(error: &anyhow::Error, endpoint: &Endpoint) -> String {
     clean(&format!("{error:#}")).replace(&endpoint.api_key, "[redacted]")
 }
 
-fn search(query: Option<&str>, machine: bool) -> Result<()> {
-    let filter = query.unwrap_or_default().to_ascii_lowercase();
-    let matches: Vec<_> = MODELS
-        .iter()
-        .filter(|model| {
-            [
-                model.alias(),
-                model.repo.to_ascii_lowercase(),
-                model.file.to_ascii_lowercase(),
-                model.license.to_ascii_lowercase(),
-            ]
-            .iter()
-            .any(|text| text.contains(&filter))
-        })
-        .collect();
-    if machine {
-        return output_json(&matches);
-    }
-    if matches.is_empty() {
-        return output("No matching pinned models.");
-    }
-    for model in matches {
-        output(&format!(
-            "{}  {}  {}  {}  {}",
-            model.alias(),
-            cache::mib(model.size),
-            model.publisher,
-            model.license,
-            model.note
-        ))?;
-    }
-    Ok(())
-}
-
 #[derive(Serialize)]
 struct Installed {
     model: String,
@@ -1012,6 +1213,59 @@ mod tests {
         let cache = Cache::open(&root.0).unwrap();
         assert_eq!(std::fs::read_dir(cache.engines).unwrap().count(), 0);
         assert_eq!(std::fs::read_dir(cache.models).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn hardware_search_and_run_presets_share_stable_cli_arguments() {
+        let LmCommand::Run(run) = parse(&["run"]).unwrap().command else {
+            panic!("expected run")
+        };
+        assert_eq!(run.model, "auto");
+        let LmCommand::Run(best) = parse(&["run", "--best"]).unwrap().command else {
+            panic!("expected run")
+        };
+        assert!(best.best);
+        assert!(parse(&["run", "--best", "--fast"]).is_err());
+        assert!(matches!(
+            parse(&["hardware", "--json"]).unwrap().command,
+            LmCommand::Hardware
+        ));
+        assert!(matches!(
+            parse(&["recommend", "--mode", "fast"]).unwrap().command,
+            LmCommand::Recommend(_)
+        ));
+        let LmCommand::Search(search) =
+            parse(&["search", "qwen", "--installed", "--fit", "--task", "coding"])
+                .unwrap()
+                .command
+        else {
+            panic!("expected search")
+        };
+        assert_eq!(search.query.as_deref(), Some("qwen"));
+        assert!(search.filters.installed && search.filters.fit);
+    }
+
+    #[test]
+    fn dashboard_local_search_filters_use_the_cli_json_shape() {
+        let root = cache::test_dir();
+        let missing = root.0.join("untouched");
+        let report = local_search_report(Some("Qwen"), Some(missing.clone()), 8192).unwrap();
+        assert!(report["hardware"]["platform"].is_string());
+        assert_eq!(report["query"], "Qwen");
+        let candidates = report["recommendation"]["candidates"].as_array().unwrap();
+        assert_eq!(candidates.len(), 3);
+        assert!(
+            candidates.iter().all(|row| row["speed_source"] == "unknown"
+                && row["measured_tokens_per_second"].is_null())
+        );
+        let filters = LocalSearchFilters {
+            installed: true,
+            ..Default::default()
+        };
+        let filtered =
+            local_search_report_filtered(None, Some(missing.clone()), 8192, &filters).unwrap();
+        assert_eq!(filtered["recommendation"]["candidates"], json!([]));
+        assert!(!missing.exists());
     }
 
     #[test]

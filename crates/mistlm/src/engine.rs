@@ -211,6 +211,10 @@ impl Pin {
         self.archives().map(|archive| archive.size).sum()
     }
 
+    pub fn install_space_estimate(&self) -> u64 {
+        self.download_size().saturating_add(self.max_unpacked)
+    }
+
     pub fn requires_explicit_install(&self) -> bool {
         matches!(self.backend, Backend::Cuda | Backend::Rocm)
     }

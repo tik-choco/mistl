@@ -15,6 +15,9 @@ $ git diff | mistl lm run qwen3:4b "Summarize this change"
 
 The code is the `crates/mistlm` library; `mistl lm` is its only entry point.
 
+Use [hardware-aware search and automatic selection](lm-hardware.md) with
+`mistl lm hardware`, `mistl lm search`, `mistl lm recommend`, and `mistl lm run auto`.
+
 ## Models
 
 | Name | Download | RAM used | Notes |
