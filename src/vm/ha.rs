@@ -1906,7 +1906,16 @@ pub(super) async fn enable(
     .encode()?;
     let mut d = Disk::new(config, me.clone(), me, epoch);
     d.have_seq = have;
-    d.want_run = super::REGISTRY.lock().await.running.contains_key(id);
+    {
+        let registry = super::REGISTRY.lock().await;
+        let vm = registry.running.get(id);
+        // Such a guest could outlive this daemon's lease.
+        ensure!(
+            !vm.is_some_and(|vm| vm.process.kept),
+            "stop the VM first: it was started with [vm] keep_on_restart"
+        );
+        d.want_run = vm.is_some();
+    }
     if !d.want_run {
         super::host::fence_previous_qemu(&store::vm_dir(&root, id))?;
     }

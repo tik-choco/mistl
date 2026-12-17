@@ -6,7 +6,9 @@
 //! published as the tunnel target `vm-<server_id>-ssh` so allowed peers can
 //! reach it by server id. QEMU is driven over QMP on its stdio pipes (no
 //! management socket the guest could reach), and guests are powered down when
-//! the daemon stops.
+//! the daemon stops. With `[vm] keep_on_restart` a standalone guest instead outlives
+//! a daemon restart or crash, and the next daemon takes it over through a QMP
+//! socket in the VM's private directory.
 //!
 //! Layout under `<data_dir>/vm/`: `images/<sha256>.img` (base images),
 //! `<server_id>/{vm.json,disk.qcow2,seed/,serial.log,vm.key,ckpt/}`, `ssh/` (this
@@ -44,7 +46,7 @@ use crate::config::VmConfig;
 use crate::daemon::AppState;
 
 use self::checkpoint::{CheckpointStats, CheckpointStore, Manifest};
-use self::host::HostInfo;
+use self::host::{HostInfo, KeptQemu};
 use self::sshkey::ClientKey;
 use self::store::VmRecord;
 
@@ -52,6 +54,8 @@ pub(crate) use net::authorize_vm_target;
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(|| Mutex::new(Registry::default()));
 static CREATE_LOCK: Mutex<()> = Mutex::const_new(());
+/// Set once the guests an earlier daemon left running were taken over.
+static ADOPTED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
 static KEY_LOCK: Mutex<()> = Mutex::const_new(());
 type VmLocks = std::sync::Mutex<HashMap<String, Weak<Mutex<()>>>>;
 static VM_LOCKS: LazyLock<VmLocks> = LazyLock::new(Default::default);
@@ -101,6 +105,8 @@ struct ProcessStatus {
     since: Option<Instant>,
     accel: Option<String>,
     network: String,
+    /// Keeps running while the daemon restarts.
+    kept: bool,
 }
 
 impl ProcessStatus {
@@ -112,8 +118,27 @@ impl ProcessStatus {
             since: None,
             accel: host.accel.clone(),
             network: host.network.clone(),
+            kept: false,
         }
     }
+}
+
+/// How the supervisor gets its QEMU process.
+enum Launch {
+    /// Start one that dies with the daemon.
+    Tied,
+    /// Start one that the next daemon can take over.
+    Keep,
+    /// Take over one that an earlier daemon started.
+    Adopt(KeptQemu),
+}
+
+/// Why the supervisor stopped watching QEMU.
+enum End {
+    Stop,
+    Exited,
+    /// The guest keeps running for the next daemon.
+    Handover,
 }
 
 #[derive(Default)]
@@ -122,6 +147,7 @@ struct Control {
     stop: CancellationToken,
     force: CancellationToken,
     kill: CancellationToken,
+    handover: CancellationToken,
     finished: CancellationToken,
     termination_error: OnceLock<String>,
 }
@@ -272,11 +298,16 @@ struct VmStatus<'a> {
     ssh_target: String,
     host_key_fingerprint: Option<String>,
     uptime_secs: u64,
+    /// `null` while stopped.
+    survives_restart: Option<bool>,
     last_error: Option<String>,
 }
 
 /// IPC entry point for `vm.*`. Contract: see `.agents/vmhost/stage1-spec.md`.
 pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Value> {
+    if !matches!(cmd, "vm.doctor" | "vm.key" | "vm.templates") {
+        adopt_kept(state).await;
+    }
     if matches!(cmd, "vm.ha.enable" | "vm.protect") {
         template::require_portable(&store::load(&store::vm_root()?, server_id(&args)?)?)?;
     }
@@ -384,6 +415,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
                         !registry.running.contains_key(id),
                         "VM {id} must be stopped before removal"
                     );
+                    ensure_unoccupied(&root, id)?;
                     let group = ha::group(&root, id)?;
                     let token = if let Some(g) = &group {
                         ensure!(g.removable(), "disable the VM group before removal");
@@ -856,6 +888,16 @@ fn check_running_budget(registry: &Registry, record: VmSize, cfg: &VmConfig) -> 
     Ok(())
 }
 
+/// A guest left by an earlier daemon uses the disk although it is not registered.
+fn ensure_unoccupied(root: &Path, id: &str) -> Result<()> {
+    ensure!(
+        !host::previous_qemu_alive(&store::vm_dir(root, id))?,
+        "VM {id} still runs under the QEMU of an earlier daemon. `mistl vm start {id}` takes it \
+         over, `mistl vm stop --force {id}` ends it like a power loss"
+    );
+    Ok(())
+}
+
 async fn start(root: &Path, id: &str, state: &Arc<AppState>) -> Result<Value> {
     let start = lock_vm_start(id).await?;
     start_with_lock(root, id, state, start).await
@@ -908,11 +950,20 @@ async fn start_with_host(
     }
     drop(registry);
     let dir = store::vm_dir(root, id);
-    tokio::task::spawn_blocking({
-        let dir = dir.clone();
-        move || host::fence_previous_qemu(&dir)
-    })
-    .await??;
+    // A group member must not run a guest without a lease of its own.
+    let kept = if group.is_none() {
+        host::kept_qemu(&dir)?
+    } else {
+        None
+    };
+    let mut tied = true;
+    if kept.is_none() {
+        fence(&dir).await?;
+        tied = !cfg.keep_on_restart || host::service_kills_guests().await;
+        if tied && cfg.keep_on_restart {
+            tracing::warn!(%id, "this VM will shut down with the daemon: set KillMode=process in its systemd service to keep it");
+        }
+    }
     let mut registry = REGISTRY.lock().await;
     ensure!(!registry.shutting_down, "daemon is shutting down");
     let lease = group
@@ -921,34 +972,58 @@ async fn start_with_host(
                 .context("VM start requires the current holder's lease")
         })
         .transpose()?;
-    usable_host(&host)?;
-    check_running_budget(&registry, VmSize::from(&record), cfg)?;
-    if record.ssh_port == 0 || TcpListener::bind((Ipv4Addr::LOCALHOST, record.ssh_port)).is_err() {
-        record.ssh_port = available_ssh_port(cfg.ssh_port_base, &store::load_all(root)?)?;
-        store::save(root, &record)?;
-    }
-    rotate_serial_log(&dir)?;
+    let launch = if let Some(kept) = kept {
+        // It already has its resources, port and log, whatever the settings say now.
+        host.accel = kept.info.accel.clone();
+        host.network = kept.info.network.clone();
+        Launch::Adopt(kept)
+    } else {
+        usable_host(&host)?;
+        check_running_budget(&registry, VmSize::from(&record), cfg)?;
+        if record.ssh_port == 0
+            || TcpListener::bind((Ipv4Addr::LOCALHOST, record.ssh_port)).is_err()
+        {
+            record.ssh_port = available_ssh_port(cfg.ssh_port_base, &store::load_all(root)?)?;
+            store::save(root, &record)?;
+        }
+        rotate_serial_log(&dir)?;
+        if !tied
+            && cfg!(target_os = "linux")
+            && lease.is_none()
+            && record.template.is_none()
+            && host.network != "passt"
+        {
+            Launch::Keep
+        } else {
+            Launch::Tied
+        }
+    };
     registry.last_errors.remove(id);
     let control = Arc::new(Control {
         lease,
         ..Control::default()
     });
     let (qmp, requests) = mpsc::channel(4);
+    let mut process = ProcessStatus::new("starting", &host);
+    process.kept = matches!(launch, Launch::Adopt(_));
     registry.running.insert(
         id.to_owned(),
         Running {
             memory_mb: record.memory_mb,
             cpus: record.cpus,
-            process: ProcessStatus::new("starting", &host),
+            process,
             control: control.clone(),
             qmp,
         },
     );
     let (started, result) = oneshot::channel();
     lifecycle::spawn(
-        record.clone(),
-        dir,
-        host,
+        Boot {
+            record: record.clone(),
+            dir,
+            host,
+            launch,
+        },
         state.clone(),
         control,
         requests,
@@ -991,9 +1066,7 @@ mod lifecycle {
     use super::*;
 
     pub(super) fn spawn(
-        record: VmRecord,
-        dir: PathBuf,
-        host: HostInfo,
+        boot: Boot,
         state: Arc<AppState>,
         control: Arc<Control>,
         requests: mpsc::Receiver<QmpRequest>,
@@ -1001,21 +1074,35 @@ mod lifecycle {
     ) {
         // The tunnel calls back through the dispatcher. Check the supervisor's
         // Send bound outside the module that defines the VM handler future.
-        tokio::spawn(supervise(
-            record, dir, host, state, control, requests, started,
-        ));
+        tokio::spawn(supervise(boot, state, control, requests, started));
+    }
+
+    pub(super) async fn adopt_all(state: Arc<AppState>) -> Result<()> {
+        tokio::spawn(super::adopt_all(state)).await?
     }
 }
 
-async fn supervise(
+struct Boot {
     record: VmRecord,
     dir: PathBuf,
     host: HostInfo,
+    launch: Launch,
+}
+
+async fn supervise(
+    boot: Boot,
     state: Arc<AppState>,
     control: Arc<Control>,
     mut requests: mpsc::Receiver<QmpRequest>,
     started: oneshot::Sender<Result<()>>,
 ) {
+    let Boot {
+        record,
+        dir,
+        host,
+        launch,
+    } = boot;
+    let keep = !matches!(launch, Launch::Tied);
     let id = &record.server_id;
     let mut started = Some(started);
     let mut process = None;
@@ -1033,31 +1120,50 @@ async fn supervise(
                 Err(_) => false,
             }
         };
-        let key = ensure_client_key(root).await?;
-        let mut keys = record.ssh_authorized_keys.clone();
-        keys.push(key.public);
-        let mut seen = HashSet::new();
-        keys.retain(|key| seen.insert(key.clone()));
-        let seed = if record.template.is_some() {
-            Some(template::Seed::new(&dir, template::State::load(&dir)?.booting(&dir)?).await?)
+        let mut since = Instant::now();
+        let mut seed = None;
+        if let Launch::Adopt(kept) = launch {
+            let now = chrono::Utc::now().timestamp();
+            let age = now - kept.info.since.unwrap_or(now);
+            let pid = kept.pid;
+            process = Some(tokio::select! {
+                biased;
+                _ = control.handover.cancelled() => return Ok(End::Handover),
+                _ = control.kill.cancelled() => bail!("VM takeover was fenced"),
+                _ = control.stop.cancelled() => bail!("VM takeover was cancelled"),
+                process = qemu::Process::adopt(&dir, kept) => {
+                    process.context("the guest still runs but could not be taken over")?
+                }
+            });
+            since = since
+                .checked_sub(Duration::from_secs(age.max(0) as u64))
+                .unwrap_or(since);
+            tracing::info!(%id, pid, "took over a running VM");
         } else {
-            None
-        };
-        seed::write_seed(&dir.join("seed"), id, &record.name, &keys, seed.as_ref())?;
-        process = Some(tokio::select! {
-            biased;
-            _ = control.kill.cancelled() => bail!("VM start was fenced"),
-            _ = control.stop.cancelled() => bail!("VM start was cancelled"),
-            process = qemu::Process::spawn(&dir, &record, &host, control.lease.is_some()) => process?,
-        });
-        let child = process.as_mut().unwrap();
-        host::remember_qemu(&dir, child.pid())?;
-        tokio::select! {
-            biased;
-            _ = control.kill.cancelled() => bail!("VM start was fenced"),
-            _ = control.stop.cancelled() => bail!("VM start was cancelled"),
-            result = child.handshake() => result?,
+            let key = ensure_client_key(root).await?;
+            let mut keys = record.ssh_authorized_keys.clone();
+            keys.push(key.public);
+            let mut seen = HashSet::new();
+            keys.retain(|key| seen.insert(key.clone()));
+            if record.template.is_some() {
+                let settings = template::State::load(&dir)?.booting(&dir)?;
+                seed = Some(template::Seed::new(&dir, settings).await?);
+            }
+            seed::write_seed(&dir.join("seed"), id, &record.name, &keys, seed.as_ref())?;
+            process = Some(tokio::select! {
+                biased;
+                _ = control.kill.cancelled() => bail!("VM start was fenced"),
+                _ = control.stop.cancelled() => bail!("VM start was cancelled"),
+                process = qemu::Process::spawn(&dir, &record, &host, control.lease.is_some(), keep) => process?,
+            });
+            tokio::select! {
+                biased;
+                _ = control.kill.cancelled() => bail!("VM start was fenced"),
+                _ = control.stop.cancelled() => bail!("VM start was cancelled"),
+                result = process.as_mut().unwrap().handshake() => result?,
+            }
         }
+        let child = process.as_mut().unwrap();
 
         let group = ha::group(root, id)?;
         let mut lease_paused = false;
@@ -1081,7 +1187,10 @@ async fn supervise(
             let published = tokio::select! {
                 biased;
                 _ = control.kill.cancelled() => bail!("VM start was fenced"),
-                exit = child.wait() => bail!("QEMU exited during startup with {}", exit?),
+                exit = child.wait() => match exit? {
+                    Some(exit) => bail!("QEMU exited during startup with {exit}"),
+                    None => bail!("QEMU exited during startup"),
+                },
                 _ = control.stop.cancelled() => bail!("VM start was cancelled"),
                 published = publication => published,
             };
@@ -1103,7 +1212,8 @@ async fn supervise(
                 .process;
             status.state = if lease_paused { "paused" } else { "running" };
             status.pid = child.pid();
-            status.since = Some(Instant::now());
+            status.since = Some(since);
+            status.kept = keep;
             if let Some(seed) = seed {
                 let link = template::Link::default();
                 status.link = Some(link.clone());
@@ -1121,14 +1231,16 @@ async fn supervise(
         loop {
             tokio::select! {
                 biased;
-                _ = control.kill.cancelled() => break Ok(true),
-                _ = control.stop.cancelled() => break Ok(true),
+                _ = control.kill.cancelled() => break Ok(End::Stop),
+                _ = control.stop.cancelled() => break Ok(End::Stop),
+                _ = control.handover.cancelled(), if !checkpoint_paused => break Ok(End::Handover),
                 result = child.wait() => {
-                    let exit = result?;
-                    if !exit.success() {
+                    if let Some(exit) = result?
+                        && !exit.success()
+                    {
                         tracing::warn!(%id, "QEMU exited with {exit}");
                     }
-                    break Ok(false);
+                    break Ok(End::Exited);
                 }
                 _ = &mut serial_limit => {
                     let reason = "VM serial log exceeded 64 MiB";
@@ -1144,7 +1256,7 @@ async fn supervise(
                     }
                     tracing::warn!(%id, "{reason}");
                     child.kill().await?;
-                    break Ok(false);
+                    break Ok(End::Exited);
                 }
                 Some(request) = requests.recv() => {
                     let command = match request.action {
@@ -1168,8 +1280,8 @@ async fn supervise(
                     let result = if let Some(command) = command {
                         tokio::select! {
                             biased;
-                            _ = control.kill.cancelled() => break Ok(true),
-                            _ = control.stop.cancelled() => break Ok(true),
+                            _ = control.kill.cancelled() => break Ok(End::Stop),
+                            _ = control.stop.cancelled() => break Ok(End::Stop),
                             result = async {
                                 if command == "cont" {
                                     let resumed = child.resume(can_continue).await?;
@@ -1224,8 +1336,8 @@ async fn supervise(
     let terminate = async {
         if let Some(mut child) = process {
             let terminated = match &result {
-                Ok(true) => child.stop(&control.force, &control.kill).await,
-                Ok(false) => Ok(()),
+                Ok(End::Stop) => child.stop(&control.force, &control.kill).await,
+                Ok(End::Exited | End::Handover) => Ok(()),
                 Err(_) => child.kill().await,
             };
             if let Err(error) = terminated {
@@ -1247,6 +1359,52 @@ async fn supervise(
     }
 }
 
+/// Kill the QEMU an earlier daemon recorded for this VM, if it still runs.
+async fn fence(dir: &Path) -> Result<()> {
+    let dir = dir.to_owned();
+    tokio::task::spawn_blocking(move || host::fence_previous_qemu(&dir)).await?
+}
+
+/// Take over the guests an earlier daemon left running, once per daemon. VM
+/// commands wait for this, so that none of them mistakes such a guest for a
+/// stopped one. A guest that cannot be taken over keeps running as `unmanaged`.
+async fn adopt_kept(state: &Arc<AppState>) {
+    ADOPTED
+        .get_or_init(|| async {
+            if let Err(error) = lifecycle::adopt_all(state.clone()).await {
+                tracing::warn!("could not look for running VMs: {error:#}");
+            }
+        })
+        .await;
+}
+
+async fn adopt_all(state: Arc<AppState>) -> Result<()> {
+    let root = crate::config::data_dir()?.join("vm");
+    if !root.try_exists()? {
+        return Ok(());
+    }
+    let adoptions = store::load_all(&root)?.into_iter().map(|record| {
+        let (root, state) = (&root, &state);
+        async move {
+            let id = &record.server_id;
+            let result = match host::kept_qemu(&store::vm_dir(root, id)) {
+                Ok(None) => return,
+                Ok(Some(_)) => start(root, id, state).await.map(|_| ()),
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result {
+                tracing::warn!(%id, "{error:#}");
+                let mut registry = REGISTRY.lock().await;
+                registry
+                    .last_errors
+                    .insert(id.clone(), format!("{error:#}"));
+            }
+        }
+    });
+    futures_util::future::join_all(adoptions).await;
+    Ok(())
+}
+
 async fn stop(root: &Path, id: &str, force: bool) -> Result<VmRecord> {
     let _vm = lock_vm(id).await?;
     let (record, control) = {
@@ -1256,6 +1414,13 @@ async fn stop(root: &Path, id: &str, force: bool) -> Result<VmRecord> {
             .running
             .get_mut(id)
             .map(|vm| vm.request_stop(force));
+        if control.is_none() && force {
+            let dir = store::vm_dir(root, id);
+            tokio::task::spawn_blocking(move || host::end_previous_qemu(&dir)).await??;
+            registry.last_errors.remove(id);
+        } else if control.is_none() {
+            ensure_unoccupied(root, id)?;
+        }
         (record, control)
     };
     if let Some(control) = control {
@@ -1338,6 +1503,9 @@ pub(crate) async fn create_checkpoint(
         }
         let record = store::load(&root, &id)?;
         let active = active_qmp(&id).await?;
+        if active.is_none() {
+            ensure_unoccupied(&root, &id)?;
+        }
         if matches!(active, Some((_, false))) {
             match tokio::time::timeout(Duration::from_secs(10), sync_guest(&root, &record)).await {
                 Ok(Ok(())) => {}
@@ -1502,6 +1670,7 @@ async fn restore_stopped(
         !REGISTRY.lock().await.running.contains_key(id),
         "VM {id} must be stopped before restore"
     );
+    ensure_unoccupied(root, id)?;
     let dir = store::vm_dir(root, id);
     ensure!(dir.join("ckpt").try_exists()?, "VM {id} has no checkpoints");
     let checkpoints = CheckpointStore::open(root, id)?;
@@ -1614,6 +1783,7 @@ fn status_object(
         host_key_fingerprint: sshkey::host_fingerprint_from_serial(&serial).or_else(|| {
             sshkey::host_fingerprint_from_serial(&serial.with_file_name("serial.log.1"))
         }),
+        survives_restart: process.pid.map(|_| process.kept),
         uptime_secs: process.since.map_or(0, |since| since.elapsed().as_secs()),
         last_error,
     })?;
@@ -1643,7 +1813,13 @@ async fn statuses(records: &[VmRecord], root: &Path, state: &Arc<AppState>) -> R
                 let process = registry
                     .running
                     .get(&record.server_id)
-                    .map(|vm| vm.process.clone());
+                    .map(|vm| vm.process.clone())
+                    .or_else(|| {
+                        let dir = store::vm_dir(root, &record.server_id);
+                        host::previous_qemu_alive(&dir)
+                            .unwrap_or(false)
+                            .then(|| ProcessStatus::new("unmanaged", &HostInfo::default()))
+                    });
                 let last_error = registry.last_errors.get(&record.server_id).cloned();
                 (process, last_error)
             })
@@ -1807,16 +1983,19 @@ async fn connect(
     Ok(result)
 }
 
-/// Starts VMs marked `autostart` when `[vm] enabled` is set.
+/// Takes over running guests, then starts VMs marked `autostart` when
+/// `[vm] enabled` is set.
 pub fn spawn_background(state: Arc<AppState>) {
     if let Err(error) = ha::load(&state) {
         tracing::warn!(%error, "could not load VM groups");
     }
-    pool::spawn_background(state.clone());
-    if !state.config().vm.enabled {
-        return;
-    }
     tokio::spawn(async move {
+        adopt_kept(&state).await;
+        // Automatic protection must not see a kept guest as stopped.
+        pool::spawn_background(state.clone());
+        if !state.config().vm.enabled {
+            return;
+        }
         let result =
             store::vm_root().and_then(|root| store::load_all(&root).map(|records| (root, records)));
         match result {
@@ -1827,6 +2006,10 @@ pub fn spawn_background(state: Arc<AppState>) {
                         continue;
                     };
                     if !matches!(ha::group(&root, id), Ok(None)) {
+                        continue;
+                    }
+                    // It could not be taken over above.
+                    if ensure_unoccupied(&root, id).is_err() {
                         continue;
                     }
                     if let Err(error) = start_with_lock(&root, id, &state, start).await {
@@ -1918,17 +2101,37 @@ fn stopped_vms_blocker(root: &Path) -> Result<Option<String>> {
 }
 
 /// ACPI-powers-down every running guest (bounded wait), then kills leftovers.
-pub async fn shutdown_all() {
+/// When `restarting`, guests that can outlive the daemon are left to the next one.
+pub async fn shutdown_all(restarting: bool) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    let controls: Vec<_> = {
+    let (kept, controls): (Vec<_>, Vec<_>) = {
         let mut registry = REGISTRY.lock().await;
         registry.shutting_down = true;
         registry
             .running
             .values_mut()
-            .map(|vm| vm.request_stop(false))
-            .collect()
+            .map(|vm| {
+                let keep = restarting && vm.process.kept && vm.process.state != "stopping";
+                if keep {
+                    vm.control.handover.cancel();
+                    (true, vm.control.clone())
+                } else {
+                    (false, vm.request_stop(false))
+                }
+            })
+            .partition(|(keep, _)| *keep)
     };
+    let controls: Vec<_> = controls.into_iter().map(|(_, control)| control).collect();
+    let handover = async {
+        // Bounded: only a checkpoint that still holds the guest paused delays this,
+        // and the next daemon resumes it.
+        let finished = kept.iter().map(|(_, control)| control.finished.cancelled());
+        let _ = tokio::time::timeout_at(deadline, futures_util::future::join_all(finished)).await;
+    };
+    tokio::join!(handover, power_down(controls, deadline));
+}
+
+async fn power_down(controls: Vec<Arc<Control>>, deadline: tokio::time::Instant) {
     let wait = || {
         futures_util::future::join_all(controls.iter().map(|control| control.finished.cancelled()))
     };
@@ -2075,7 +2278,7 @@ mod tests {
 
         if host::require_ha_support(std::env::consts::OS).is_ok() {
             // This test process stands in for a QEMU left by an earlier daemon.
-            host::remember_qemu(&dir, Some(std::process::id())).unwrap();
+            host::remember_qemu(&dir, Some(std::process::id()), None).unwrap();
             assert!(check().await.unwrap().unwrap().contains("earlier daemon"));
             std::fs::write(dir.join("qemu-process.json"), b"{").unwrap();
             assert!(check().await.is_err());

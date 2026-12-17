@@ -115,21 +115,146 @@ pub(super) fn require_ha_support(os: &str) -> Result<()> {
     Ok(())
 }
 
+/// Version of what one daemon leaves for the next: the fields of
+/// [`QemuIdentity`] and a QMP socket. Daemons refuse other versions. MISTL OS
+/// reads `kept`, `pid`, `started` and `boot_id` when the service stops.
+const KEPT_VERSION: u32 = 1;
+
 #[derive(Serialize, Deserialize)]
 struct QemuIdentity {
     pid: u32,
     started: u64,
     #[serde(default)]
     boot_id: String,
+    /// Set if this QEMU outlives its daemon and the next one takes it over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kept: Option<u32>,
+    #[serde(flatten)]
+    info: KeptInfo,
 }
 
-pub(super) fn remember_qemu(dir: &Path, pid: Option<u32>) -> Result<()> {
+/// What the next daemon cannot find out from the process itself.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct KeptInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accel: Option<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub network: String,
+    /// Unix seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+}
+
+fn saved_qemu(dir: &Path) -> Result<Option<QemuIdentity>> {
+    match std::fs::read(dir.join("qemu-process.json")) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .context("invalid QEMU process identity"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).context("reading QEMU process identity"),
+    }
+}
+
+impl QemuIdentity {
+    fn alive(&self) -> Result<bool> {
+        Ok(Self::inspect(self.pid)?
+            .is_some_and(|live| live.started == self.started && live.boot_id == self.boot_id))
+    }
+}
+
+/// A QEMU that is not tied to this daemon's lifetime, possibly started by an
+/// earlier one. Dropping it leaves the guest running.
+#[cfg(target_os = "linux")]
+pub(super) struct KeptQemu {
+    pub pid: u32,
+    pub info: KeptInfo,
+    // Refers to this very process even if its pid is reused.
+    pidfd: tokio::io::unix::AsyncFd<std::os::fd::OwnedFd>,
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) struct KeptQemu {
+    pub pid: u32,
+    pub info: KeptInfo,
+}
+
+#[cfg(not(target_os = "linux"))]
+impl KeptQemu {
+    pub(super) async fn exited(&self) -> Result<()> {
+        bail!("guests cannot outlive the daemon on this platform")
+    }
+    pub(super) async fn kill(&self) -> Result<()> {
+        bail!("guests cannot outlive the daemon on this platform")
+    }
+}
+
+/// The live QEMU an earlier daemon left for this one to take over. An error
+/// means that it runs, but this version must not touch it. Needs a Tokio runtime.
+#[cfg(target_os = "linux")]
+pub(super) fn kept_qemu(dir: &Path) -> Result<Option<KeptQemu>> {
+    let Some(saved) = saved_qemu(dir)?.filter(|saved| saved.kept.is_some()) else {
+        return Ok(None);
+    };
+    let Some(fd) = saved.open()? else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        saved.kept == Some(KEPT_VERSION),
+        "the guest runs under a QEMU left by an incompatible mistl version"
+    );
+    let pidfd = tokio::io::unix::AsyncFd::with_interest(fd, tokio::io::Interest::READABLE)
+        .context("watching QEMU")?;
+    Ok(Some(KeptQemu {
+        pid: saved.pid,
+        info: saved.info,
+        pidfd,
+    }))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn kept_qemu(_dir: &Path) -> Result<Option<KeptQemu>> {
+    Ok(None)
+}
+
+/// Whether systemd would kill a guest that outlives this daemon: with the usual
+/// `KillMode` it ends everything left in a service once the main process exits.
+pub(super) async fn service_kills_guests() -> bool {
+    let main = env::var("SYSTEMD_EXEC_PID").is_ok_and(|pid| pid == std::process::id().to_string());
+    if !cfg!(target_os = "linux") || !main {
+        return false;
+    }
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    let Some((unit, user)) = service_unit(&cgroup) else {
+        return true;
+    };
+    let mut args = vec!["show", "-P", "KillMode", unit];
+    if user {
+        args.push("--user");
+    }
+    !probe(Path::new("systemctl"), &args)
+        .await
+        .is_ok_and(|mode| mode.trim() == "process")
+}
+
+/// The service in `/proc/self/cgroup` and whether a user's systemd runs it.
+fn service_unit(cgroup: &str) -> Option<(&str, bool)> {
+    let path = cgroup.lines().find_map(|line| line.strip_prefix("0::"))?;
+    let unit = path.rsplit('/').find(|part| part.ends_with(".service"))?;
+    Some((unit, path.contains("/user@") && !unit.starts_with("user@")))
+}
+
+pub(super) fn remember_qemu(dir: &Path, pid: Option<u32>, kept: Option<KeptInfo>) -> Result<()> {
     if require_ha_support(env::consts::OS).is_err() {
         return Ok(());
     }
     let pid = pid.context("QEMU exited before its process could be recorded")?;
-    let process =
+    let mut process =
         QemuIdentity::inspect(pid)?.context("QEMU exited before its process could be recorded")?;
+    if let Some(info) = kept {
+        process.kept = Some(KEPT_VERSION);
+        process.info = info;
+    }
     crate::statefile::write_private(
         &dir.join("qemu-process.json"),
         &serde_json::to_vec(&process)?,
@@ -143,29 +268,28 @@ pub(super) fn previous_qemu_alive(dir: &Path) -> Result<bool> {
     if require_ha_support(env::consts::OS).is_err() {
         return Ok(false);
     }
-    let bytes = match std::fs::read(dir.join("qemu-process.json")) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error).context("reading QEMU process identity"),
-    };
-    let saved: QemuIdentity =
-        serde_json::from_slice(&bytes).context("invalid QEMU process identity")?;
-    Ok(QemuIdentity::inspect(saved.pid)?
-        .is_some_and(|live| live.started == saved.started && live.boot_id == saved.boot_id))
+    saved_qemu(dir)?.map_or(Ok(false), |saved| saved.alive())
 }
 
+/// Ends a QEMU that should have died with its daemon. One that was meant to
+/// outlive it is an error here: only [`end_previous_qemu`] ends that.
 pub(super) fn fence_previous_qemu(dir: &Path) -> Result<()> {
+    if let Some(saved) = saved_qemu(dir)?
+        && saved.kept.is_some()
+        && saved.alive()?
+    {
+        bail!("the guest still runs under the QEMU of an earlier daemon");
+    }
+    end_previous_qemu(dir)
+}
+
+pub(super) fn end_previous_qemu(dir: &Path) -> Result<()> {
     if require_ha_support(env::consts::OS).is_err() {
         return Ok(());
     }
-    let path = dir.join("qemu-process.json");
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error).context("reading previous QEMU process identity"),
+    let Some(process) = saved_qemu(dir)? else {
+        return Ok(());
     };
-    let process: QemuIdentity =
-        serde_json::from_slice(&bytes).context("invalid previous QEMU process identity")?;
     anyhow::ensure!(
         process.pid > 0 && process.pid != std::process::id(),
         "invalid previous QEMU PID"
@@ -173,7 +297,8 @@ pub(super) fn fence_previous_qemu(dir: &Path) -> Result<()> {
     process
         .terminate()
         .context("could not confirm the previous QEMU process exited")?;
-    std::fs::remove_file(path).context("removing previous QEMU process identity")
+    std::fs::remove_file(dir.join("qemu-process.json"))
+        .context("removing previous QEMU process identity")
 }
 
 #[cfg(windows)]
@@ -224,6 +349,8 @@ mod qemu_identity {
                         pid,
                         started: process.started()?,
                         boot_id: String::new(),
+                        kept: None,
+                        info: KeptInfo::default(),
                     })
                 })
                 .transpose()
@@ -292,6 +419,44 @@ mod qemu_identity {
         Ok(Some(start.parse()?))
     }
 
+    fn sigkill(fd: &OwnedFd) -> Result<()> {
+        // SAFETY: the pidfd is open and no signal information is passed.
+        if unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                fd.as_raw_fd(),
+                libc::SIGKILL,
+                std::ptr::null::<libc::siginfo_t>(),
+                0u32,
+            )
+        } < 0
+        {
+            let error = Error::last_os_error();
+            if error.raw_os_error() != Some(libc::ESRCH) {
+                return Err(error).context("terminating previous QEMU");
+            }
+        }
+        Ok(())
+    }
+
+    impl KeptQemu {
+        /// Returns once the process has exited.
+        pub(in crate::vm) async fn exited(&self) -> Result<()> {
+            self.pidfd
+                .readable()
+                .await
+                .map(|_| ())
+                .context("waiting for QEMU to exit")
+        }
+
+        pub(in crate::vm) async fn kill(&self) -> Result<()> {
+            sigkill(self.pidfd.get_ref())?;
+            tokio::time::timeout(Duration::from_secs(5), self.exited())
+                .await
+                .context("timed out waiting for QEMU to exit")?
+        }
+    }
+
     impl QemuIdentity {
         pub(super) fn inspect(pid: u32) -> Result<Option<Self>> {
             started(pid)?
@@ -300,49 +465,42 @@ mod qemu_identity {
                         pid,
                         started,
                         boot_id: boot_id()?,
+                        kept: None,
+                        info: KeptInfo::default(),
                     })
                 })
                 .transpose()
         }
 
-        pub(super) fn terminate(&self) -> Result<()> {
+        /// A stable reference to the process, or `None` once it is gone.
+        pub(super) fn open(&self) -> Result<Option<OwnedFd>> {
             if boot_id()? != self.boot_id || started(self.pid)? != Some(self.started) {
-                return Ok(());
+                return Ok(None);
             }
             // Open a stable process reference and check its identity again before signaling.
             let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, self.pid, 0u32) };
             if fd < 0 {
                 let error = Error::last_os_error();
                 if error.raw_os_error() == Some(libc::ESRCH) {
-                    return Ok(());
+                    return Ok(None);
                 }
                 return Err(error).context("opening previous QEMU pidfd");
             }
             // SAFETY: pidfd_open returned an owned file descriptor.
             let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-            if started(self.pid)? != Some(self.started) {
+            Ok((started(self.pid)? == Some(self.started)).then_some(fd))
+        }
+
+        pub(super) fn terminate(&self) -> Result<()> {
+            let Some(fd) = self.open()? else {
                 return Ok(());
-            }
+            };
             let mut wait = libc::pollfd {
                 fd: fd.as_raw_fd(),
                 events: libc::POLLIN,
                 revents: 0,
             };
-            if unsafe {
-                libc::syscall(
-                    libc::SYS_pidfd_send_signal,
-                    fd.as_raw_fd(),
-                    libc::SIGKILL,
-                    std::ptr::null::<libc::siginfo_t>(),
-                    0u32,
-                )
-            } < 0
-            {
-                let error = Error::last_os_error();
-                if error.raw_os_error() != Some(libc::ESRCH) {
-                    return Err(error).context("terminating previous QEMU");
-                }
-            }
+            sigkill(&fd)?;
             match unsafe { libc::poll(&mut wait, 1, 5000) } {
                 0 => bail!("timed out waiting for previous QEMU to exit"),
                 n if n > 0 && wait.revents & libc::POLLIN != 0 => Ok(()),
@@ -669,6 +827,79 @@ mod tests {
         #[cfg(any(windows, target_os = "linux"))]
         assert!(info.mem_total_mb > 0);
         assert!(info.mem_free_mb <= info.mem_total_mb);
+    }
+
+    #[test]
+    fn finds_the_service_this_process_runs_in() {
+        assert_eq!(
+            service_unit("0::/system.slice/mistl.service\n"),
+            Some(("mistl.service", false))
+        );
+        let user = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/mistl.service\n";
+        assert_eq!(service_unit(user), Some(("mistl.service", true)));
+        assert_eq!(service_unit("0::/user.slice/session-2.scope\n"), None);
+        assert_eq!(service_unit("1:cpu:/a.service\n"), None);
+    }
+
+    #[test]
+    fn old_identity_files_are_never_taken_over() {
+        let old: QemuIdentity =
+            serde_json::from_str(r#"{"pid":1,"started":2,"boot_id":"x"}"#).unwrap();
+        assert!(old.kept.is_none());
+        assert_eq!(
+            serde_json::to_string(&old).unwrap(),
+            r#"{"pid":1,"started":2,"boot_id":"x"}"#
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn kept_process_is_found_by_identity_survives_drop_and_can_be_killed() {
+        let dir = env::temp_dir().join(format!(
+            "mistl-kept-qemu-{}",
+            super::super::store::new_server_id()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        assert!(kept_qemu(&dir).unwrap().is_none());
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        remember_qemu(&dir, Some(child.id()), None).unwrap();
+        assert!(kept_qemu(&dir).unwrap().is_none());
+        let info = KeptInfo {
+            accel: Some("tcg".into()),
+            network: "isolated".into(),
+            since: Some(1),
+        };
+        remember_qemu(&dir, Some(child.id()), Some(info)).unwrap();
+        drop(kept_qemu(&dir).unwrap().unwrap());
+        assert!(child.try_wait().unwrap().is_none());
+
+        // The same pid with another start time is another process.
+        let path = dir.join("qemu-process.json");
+        let saved = std::fs::read(&path).unwrap();
+        let mut other: QemuIdentity = serde_json::from_slice(&saved).unwrap();
+        other.started += 1;
+        std::fs::write(&path, serde_json::to_vec(&other).unwrap()).unwrap();
+        assert!(kept_qemu(&dir).unwrap().is_none());
+        // Another version's guest is neither taken over nor killed on the way to a start.
+        other.started -= 1;
+        other.kept = Some(KEPT_VERSION + 1);
+        std::fs::write(&path, serde_json::to_vec(&other).unwrap()).unwrap();
+        assert!(kept_qemu(&dir).is_err());
+        assert!(fence_previous_qemu(&dir).is_err());
+        std::fs::write(&path, saved).unwrap();
+        assert!(fence_previous_qemu(&dir).is_err());
+        assert!(child.try_wait().unwrap().is_none());
+
+        let kept = kept_qemu(&dir).unwrap().unwrap();
+        assert_eq!((kept.pid, kept.info.since), (child.id(), Some(1)));
+        kept.kill().await.unwrap();
+        kept.exited().await.unwrap();
+        assert!(!child.wait().unwrap().success());
+        assert!(kept_qemu(&dir).unwrap().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -50,7 +50,8 @@ them too while an update is staged.
   a longer job. The check runs once a minute and there is no upper limit on the
   wait: a host whose VM never stops keeps the old version until someone restarts
   it. `mistl daemon restart`, or `mistl update apply --restart`, restarts at once
-  and **shuts running VMs down**.
+  and **shuts running VMs down**, except those started with
+  [`[vm] keep_on_restart`](vm.md#keep-guests-running-while-the-daemon-restarts).
 - After preparing the rollback copy, the daemon rechecks active work
   and automatic update policy before asking to restart. Work arriving in the
   remaining gap after the final check can still be cut off.
@@ -221,7 +222,16 @@ running QEMU guest (TCG) with a file in it.
 | New version broken, restarted anyway | Daemon stayed down until the copy was put back. Guest starts with its file |
 | Back to v0.4.0-beta.1 after the new version had used the same state | Starts, guest starts with its file |
 
-With real `mistl lm` inference, on the same day and without internet access: two
+Under a running guest with `[vm] keep_on_restart`, on 2026-12-17: two builds of this
+checkout, `0.9.0` and `0.9.1`, with the same stand-in for GitHub (`just
+test-migration-e2e` with `ONLY=kept`, TCG).
+
+| Case | Result |
+| --- | --- |
+| `mistl update apply --restart` | New version runs; same QEMU process and SSH connection, longest silence 0.38 s |
+| Next update crashes at startup | Previous version back by itself and has the guest; same QEMU process and SSH connection, longest silence 0.38 s |
+
+With real `mistl lm` inference, on 2026-12-16 and without internet access: two
 builds of this checkout, `0.9.0` updating itself to `0.9.1` from a stand-in for
 GitHub (`just test-lm-update-e2e`, Qwen3 0.6B on one CPU thread).
 
@@ -327,18 +337,20 @@ has to settle a separate signed list with its own versions, which engine version
 a MISTL release accepts, keeping the previous engine until the new one has
 answered a request, and resuming multi-gigabyte downloads.
 
-**VMs that survive an update.** Today the daemon owns the QEMU processes: it
+**VMs that survive an update.** By default the daemon owns the QEMU processes: it
 shuts guests down when it stops, and on Linux QEMU is killed if the daemon dies.
-Waiting for guests is therefore the only safe choice. Updating under a running
-guest needs these pieces, in this order:
+[`[vm] keep_on_restart`](vm.md#keep-guests-running-while-the-daemon-restarts)
+lets a guest outlive a restart by hand, without a separate VM service: QEMU runs on
+its own, and the next daemon finds it by process identity and reconnects over QMP.
+Still missing, in this order:
 
-1. A small VM service that owns QEMU and is updated rarely and separately.
-2. A versioned local protocol, so that a new daemon can reconnect to guests
-   started by an older one and an unknown version is refused rather than guessed.
-3. A single owner per guest across restarts. `fence_previous_qemu` today *kills*
-   what an earlier daemon left; it would have to hand over instead.
-4. For HA, no second start: the lease must stay with the VM service, and members
-   of a group must not restart at the same time.
+1. Guests with `passt`, and a systemd service of MISTL OS that allows them to stay
+   (`KillMode=process`, tried in a VM).
+2. An automatic restart that no longer waits for guests which survive it, and a
+   check that the version to be started can take them over.
+3. Template VMs, whose SSH forward belongs to the daemon.
+4. For HA, no second start: the lease must outlive the daemon, and members of a
+   group must not restart at the same time.
 
 **Smaller gaps.** Watching the first start after a reboot, noticing a new version
 that hangs, resuming a broken-off download, and seeing the P2P and web visitors

@@ -1139,6 +1139,9 @@ pub struct VmConfig {
     pub max_memory_mb: u32,
     pub max_cpus: u32,
     pub max_disk_gb: u32,
+    /// Linux: let guests started from now on outlive the daemon when it
+    /// restarts or crashes. The next daemon takes them over.
+    pub keep_on_restart: bool,
     /// First loopback port tried for guest SSH forwards.
     pub ssh_port_base: u16,
     /// Maximum number of checkpoints retained per VM (1 through 16).
@@ -1188,6 +1191,7 @@ impl Default for VmConfig {
             max_memory_mb: 8192,
             max_cpus: 4,
             max_disk_gb: 200,
+            keep_on_restart: false,
             ssh_port_base: 22200,
             checkpoint_keep: 3,
         }

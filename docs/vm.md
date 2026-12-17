@@ -351,6 +351,70 @@ mistl agent --vm <id> -p "set up a cron job that ..."
 - Two agent sessions on the same remote VM share one SSH forward; ending one session
   removes it for the other. Start the second session again if that happens.
 
+## Keep guests running while the daemon restarts
+
+> Development version, Linux only, off by default.
+
+```sh
+mistl config set vm.keep_on_restart true
+mistl vm stop <id> && mistl vm start <id>   # applies to guests started from now on
+mistl vm status <id> --json                 # "survives_restart": true
+```
+
+`mistl daemon restart` and `mistl update apply --restart` then leave the guest running, and
+the new daemon takes it over: same QEMU process, SSH port and limits. Local SSH connections
+stay open. SSH through the tunnel breaks, because the tunnel is part of the daemon.
+
+| | Guest with `keep_on_restart` |
+| --- | --- |
+| Daemon restarts or is replaced by another version | Keeps running, taken over |
+| Daemon crashes or is killed (also with `SIGTERM`) | Keeps running **without a daemon** until the next one starts |
+| `mistl daemon stop`, `mistl vm stop` | Shut down as before |
+| QEMU died as well | Shown as `stopped`; `vm start` or autostart boots it |
+| The new daemon cannot take the guest over (QEMU does not answer, or an incompatible version left it) | Keeps running, shown as `unmanaged` with the reason in `last_error` |
+
+An `unmanaged` guest is not touched, and `rm`, `restore` and a normal `stop` are refused, so
+its disk never has two users. `mistl vm start <id>` tries to take it over again;
+`mistl vm stop --force <id>` ends it like a power loss.
+
+Not covered, these guests are shut down as before:
+
+- guests with `passt` networking (the default on Linux when `passt` is installed), template
+  VMs and members of a VM group. A guest that was started with the setting has to be stopped
+  before it can join a group.
+- guests of a daemon that systemd runs as a service, unless the service has
+  `KillMode=process`. `control-group` (the default) and `mixed` kill everything left in the
+  service when the daemon exits, including QEMU (checked with systemd 255), so the daemon
+  shuts the guests down properly instead and logs a warning. With `process`, the service has
+  to end what else the daemon leaves behind.
+
+The automatic updater still waits for running guests. Do not install a version without this
+setting while such a guest runs: that version does not see the guest, and kills it when the
+VM is started.
+
+Measured with `just test-vm-keep` on 2026-12-17, TCG without KVM, Ubuntu 24.04 guest with
+2 vCPUs and 2 GiB. The guest hashed a chain and logged every step; an SSH session printed a
+line every 0.2 s.
+
+| Event | Daemon has the guest back after | Longest silence in the same SSH session |
+| --- | ---: | ---: |
+| `daemon restart`, 4 times | 0.27 to 0.28 s | 0.21 s |
+| Daemon replaced by another build | 0.36 s | 0.21 s |
+| Daemon killed, next one started at least 10 s later | 13.4 s | 0.22 s |
+| Daemon killed while the guest was paused, next one started 3 s later | 3.2 s, guest resumed | 3.3 s |
+| QEMU suspended for 20 s during the takeover | `unmanaged`, then taken over by `vm start` | 20.1 s |
+| Setting off, `daemon restart` | guest shut down | session ended |
+
+In the rows with the setting on, the guest's boot ID and the QEMU process stayed the same, no
+step of the chain was missing, and the guest's uptime went on. After QEMU had been killed, or
+ended with `vm stop --force`, the VM started again with the data the guest had synced.
+
+Under the service of MISTL OS with `KillMode=process`, in a Debian 13 VM with systemd 257 (the
+guest's CPU was emulated twice): the same guest and SSH session survived a restart into another
+build (managed again after 6.8 s), a killed daemon (5.6 s) and a version that did not start
+(42 s, after three failed starts). The longest silence was 2.0 s. Stopping the service shut the
+guest down.
+
 ## What is stored where
 
 `<data_dir>/vm/`:
@@ -372,11 +436,13 @@ mistl agent --vm <id> -p "set up a cron job that ..."
 
 ## Isolation and limits
 
-- QEMU is controlled over QMP on its stdio pipes. There is no monitor or QMP socket a guest
-  could reach. Guests get no host folders and no host devices. On Linux QEMU runs with
+- QEMU is controlled over QMP on its stdio pipes, or with `keep_on_restart` over a Unix
+  socket in the VM's directory, which only the daemon's user can open. There is no monitor
+  or QMP socket a guest could reach. Guests get no host folders and no host devices. On Linux QEMU runs with
   `-sandbox on`.
-- QEMU processes are tied to the daemon. A daemon stop powers guests down (bounded wait),
-  and a daemon crash kills them. After such a crash the guest's ext4 journal recovered and
+- QEMU processes are tied to the daemon unless
+  [`keep_on_restart`](#keep-guests-running-while-the-daemon-restarts) is set. A daemon stop
+  powers guests down (bounded wait), and a daemon crash kills them. After such a crash the guest's ext4 journal recovered and
   data the guest had fsync'd was intact.
 - Networking:
   - `passt` (Linux, when installed): the guest has internet access but cannot reach host
@@ -462,5 +528,5 @@ On Linux, an `isolated` guest was created, stopped and restarted through mistl w
 (2026-12-12). [examples/openclaw-vm](../examples/openclaw-vm/README.ja.md) (Japanese) runs an
 isolated service in such a guest and gives it only the host's MISTL API over SSH.
 
-Not verified yet: the Linux/KVM/passt path through mistl (QEMU + passt were only tested by
+Not verified yet: `keep_on_restart` with KVM, the Linux/KVM/passt path through mistl (QEMU + passt were only tested by
 hand in WSL2), macOS/HVF, and two physical machines.

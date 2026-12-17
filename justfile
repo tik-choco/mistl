@@ -117,6 +117,12 @@ test-update-e2e *args:
 test-migration-e2e *args:
     node scripts/test-migration-e2e.mjs {{args}}
 
+# Daemon restarts, crashes and replacement under a working QEMU guest ([vm]
+# keep_on_restart), in namespaces of its own without network. Needs bwrap, qemu
+# and the base image: --image IMG [--bin PATH] [--next PATH] [--out FILE]
+test-vm-keep *args:
+    node scripts/test-vm-keep-e2e.mjs {{args}}
+
 # Live `mistl lm` flow in an empty home: first download, chat, offline reuse,
 # damaged files, background serving, kill -9. Needs network access (700 MB) the
 # first time: [--bin PATH] [--cache DIR to reuse] [--log FILE]. --gpu instead

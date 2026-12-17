@@ -365,7 +365,8 @@ async fn daemon_main(host_override: Option<String>) -> Result<()> {
     state.mcp.close();
     server.close().await;
     // Guests get an ACPI shutdown; their QEMU processes die with the daemon.
-    crate::vm::shutdown_all().await;
+    // With `[vm] keep_on_restart` they stay for the relaunched one instead.
+    crate::vm::shutdown_all(state.wants_restart()).await;
     // Close peer connections before a relaunch rejoins under the same node ID.
     crate::net::shutdown().await;
     crate::authz::flush();

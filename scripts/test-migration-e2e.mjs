@@ -9,6 +9,8 @@
 //                 newer version in Cargo.toml
 // Takes about 30 minutes: the updater's own waiting times are not shortened.
 // ONLY=unprepared,guided,late,broken picks cases, KEEP=1 keeps the files.
+// ONLY=kept is separate: updates under a running guest ([vm] keep_on_restart),
+// for two builds of this checkout, e.g. stamped 0.9.0 and 0.9.1. 3 minutes.
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -354,11 +356,57 @@ async function broken() {
   await box.end();
 }
 
+// An update and a failing one while the guest keeps working.
+async function kept() {
+  const box = new Box('kept');
+  await box.start();
+  await box.cli(['config', 'set', 'vm.keep_on_restart', 'true']);
+  await box.guest();
+  await box.prepare();
+  const vm = async () => (await box.json(['vm', '--json', 'ls'])).vms.find(v => v.server_id === box.vm);
+  const { pid, ssh_port: port } = await vm();
+  const [key] = box.find('id_ed25519');
+  // One connection throughout, without the CLI in between.
+  const ssh = spawn('ssh', ['-p', port, '-i', key, '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null',
+    '-o', 'LogLevel=ERROR', 'mistl@127.0.0.1', 'while read up _ < /proc/uptime; do echo "$up"; sleep 0.2; done'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const seen = [];
+  ssh.stdout.on('data', d => seen.push([Date.now(), Number(String(d).trim().split('\n').pop())]));
+  const untouched = async what => {
+    await waitFor('the guest', async () => { const v = await vm(); return v.state === 'running' && v.pid === pid && v.survives_restart; }, 60000);
+    const count = seen.length;
+    await waitFor('SSH output', () => seen.length > count + 5, 20000);
+    assert.equal(ssh.exitCode, null);
+    const gap = Math.max(...seen.slice(1).map((s, i) => s[0] - seen[i][0]));
+    assert(seen.every((s, i) => !i || s[1] >= seen[i - 1][1]) && gap < 10000, `silent for ${gap} ms`);
+    box.log(`${what}: same QEMU process and SSH connection, longest silence ${gap} ms, guest up ${seen.at(-1)[1]} s`);
+  };
+  await waitFor('SSH output', () => seen.length > 5, 60000);
+  published = to;
+  await box.cli(['update', 'apply', '--restart'], 300000);
+  await box.arrived(to, 60000);
+  await untouched(`updated to v${to}`);
+
+  published = crashing;
+  // The CLI on disk will be the crashing version.
+  const exe = box.bin;
+  box.bin = next;
+  // It reports that another version than the staged one is running.
+  await box.cli(['update', 'apply', '--restart'], 300000).catch(e => box.log(e.message.trim().split('\n').pop()));
+  await waitFor('the rejected version', async () => (await box.update()).rejected?.version === crashing, 120000);
+  box.bin = exe;
+  await box.arrived(to, 60000);
+  assert.equal(sha(box.bin), sha(next));
+  await untouched(`v${crashing} crashed at startup and v${to} came back`);
+  ssh.kill();
+  await box.stopGuest();
+  await box.end();
+}
+
 log(`v${from} (${sha(old).slice(0, 12)}) -> v${to} (${sha(next).slice(0, 12)})`);
 const only = process.env.ONLY?.split(',');
-for (const test of [unprepared, guided, late, broken]) {
+for (const test of [unprepared, guided, late, broken, kept]) {
   published = from;
-  if (!only || only.includes(test.name)) await test();
+  if (only ? only.includes(test.name) : test !== kept) await test();
 }
 console.log('\nPASS');
 process.exit(0);

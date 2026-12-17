@@ -1,4 +1,8 @@
-//! QEMU process: argv construction, launch, QMP over stdio, power-down.
+//! QEMU process: argv construction, launch, QMP, power-down.
+//!
+//! QEMU normally dies with the daemon and is driven over stdio. With `[vm]
+//! keep_on_restart` it is independent and listens on a Unix socket in the VM's
+//! private directory, so that the next daemon can take it over.
 
 use std::future::pending;
 use std::path::Path;
@@ -8,18 +12,21 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, Command};
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 use crate::child_process::{self, ProcessTree};
 
-use super::host::HostInfo;
+use super::host::{self, HostInfo, KeptInfo, KeptQemu};
 use super::store::VmRecord;
 
 const PASST_SOCKET: &str = "passt.sock";
+#[cfg(target_os = "linux")]
+const QMP_SOCKET: &str = "qmp.sock";
 const QMP_TIMEOUT: Duration = Duration::from_secs(2);
 const QMP_PAUSE_TIMEOUT: Duration = Duration::from_secs(30);
+const ADOPT_TIMEOUT: Duration = Duration::from_secs(10);
 const POWERDOWN_TIMEOUT: Duration = Duration::from_secs(60);
 
 // Paths in QEMU's comma-separated options are relative to the VM directory.
@@ -30,6 +37,7 @@ fn argv(
     network: &str,
     linux: bool,
     paused: bool,
+    keep: bool,
 ) -> Result<Vec<String>> {
     let mut args: Vec<String> = [
         "-display",
@@ -38,7 +46,11 @@ fn argv(
         "-monitor",
         "none",
         "-qmp",
-        "stdio",
+        if keep {
+            "unix:qmp.sock,server=on,wait=off"
+        } else {
+            "stdio"
+        },
         "-chardev",
         "file,id=serial,path=serial.log,append=on",
         "-serial",
@@ -108,11 +120,40 @@ fn argv(
     Ok(args)
 }
 
+type QmpOutput = Box<dyn AsyncRead + Send + Unpin>;
+type QmpInput = Box<dyn AsyncWrite + Send + Unpin>;
+
 pub(super) struct Process {
-    child: Child,
-    tree: ProcessTree,
-    qmp: Qmp<ChildStdout, ChildStdin>,
+    guest: Guest,
+    qmp: Qmp<QmpOutput, QmpInput>,
     passt: Option<Passt>,
+}
+
+enum Guest {
+    /// Killed when dropped or when the daemon dies.
+    Tied { child: Child, tree: ProcessTree },
+    /// Keeps running when dropped.
+    Kept(KeptQemu),
+}
+
+impl Guest {
+    /// The exit status is known only for a child of this daemon.
+    async fn wait(&mut self) -> Result<Option<ExitStatus>> {
+        match self {
+            Self::Tied { child, .. } => {
+                let status = child.wait().await.context("waiting for QEMU to exit")?;
+                Ok(Some(status))
+            }
+            Self::Kept(kept) => kept.exited().await.map(|()| None),
+        }
+    }
+
+    async fn kill(&mut self) -> Result<()> {
+        match self {
+            Self::Tied { child, tree } => terminate(child, tree).await,
+            Self::Kept(kept) => kept.kill().await,
+        }
+    }
 }
 
 impl Process {
@@ -121,6 +162,7 @@ impl Process {
         record: &VmRecord,
         host: &HostInfo,
         paused: bool,
+        keep: bool,
     ) -> Result<Self> {
         let executable = host.qemu_system.as_deref().context("QEMU is unavailable")?;
         let accel = host
@@ -133,6 +175,7 @@ impl Process {
             &host.network,
             cfg!(target_os = "linux"),
             paused,
+            keep,
         )?;
         let passt = if host.network == "passt" {
             let executable = host.passt.as_deref().context("passt is unavailable")?;
@@ -148,21 +191,124 @@ impl Process {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
+        if keep {
+            return Self::spawn_kept(dir, host, command).await;
+        }
         prepare_vm_process(&mut command);
         let mut child = command.spawn().context("starting QEMU")?;
         let tree = ProcessTree::attach(&mut child)?;
         let output = child.stdout.take().context("QEMU stdout is unavailable")?;
         let input = child.stdin.take().context("QEMU stdin is unavailable")?;
+        host::remember_qemu(dir, child.id(), None)?;
         Ok(Self {
-            child,
-            tree,
-            qmp: Qmp::new(output, input),
+            guest: Guest::Tied { child, tree },
+            qmp: Qmp::new(Box::new(output), Box::new(input)),
             passt,
         })
     }
 
+    async fn spawn_kept(dir: &Path, host: &HostInfo, mut command: Command) -> Result<Self> {
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        child_process::prepare(&mut command);
+        command.kill_on_drop(false);
+        let mut child = command.spawn().context("starting QEMU")?;
+        // Kills QEMU unless it was recorded: an unrecorded one could not be
+        // found again.
+        let tree = ProcessTree::attach(&mut child)?;
+        let info = KeptInfo {
+            accel: host.accel.clone(),
+            network: host.network.clone(),
+            since: Some(chrono::Utc::now().timestamp()),
+        };
+        host::remember_qemu(dir, child.id(), Some(info))?;
+        let kept = host::kept_qemu(dir)?.context("QEMU exited while starting")?;
+        std::mem::forget(tree);
+        // Tokio reaps the dropped child in the background.
+        drop(child);
+        match Self::connect(dir, kept, Duration::from_secs(8)).await {
+            Ok(process) => Ok(process),
+            Err((kept, error)) => {
+                let _ = kept.kill().await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Take over a guest an earlier daemon left running. If this fails, the
+    /// guest is left as it is.
+    pub(super) async fn adopt(dir: &Path, kept: KeptQemu) -> Result<Self> {
+        let mut process = Self::connect(dir, kept, ADOPT_TIMEOUT)
+            .await
+            .map_err(|(_, error)| error)?;
+        timeout(ADOPT_TIMEOUT, async {
+            process.qmp.handshake().await?;
+            // The earlier daemon may have died while a checkpoint paused it.
+            process.qmp.resume_if_paused().await
+        })
+        .await
+        .context("timed out waiting for QEMU to answer")??;
+        Ok(process)
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn connect(
+        dir: &Path,
+        kept: KeptQemu,
+        limit: Duration,
+    ) -> std::result::Result<Self, (KeptQemu, anyhow::Error)> {
+        use std::os::fd::AsRawFd;
+
+        let connected = async {
+            let dir = std::fs::File::open(dir).context("opening the VM directory")?;
+            // The full path may exceed the length limit of socket addresses.
+            let path = format!("/proc/self/fd/{}/{QMP_SOCKET}", dir.as_raw_fd());
+            let connect = async {
+                loop {
+                    if let Ok(stream) = tokio::net::UnixStream::connect(&path).await {
+                        break stream;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            };
+            tokio::select! {
+                biased;
+                exit = kept.exited() => {
+                    exit?;
+                    bail!("QEMU exited")
+                }
+                stream = timeout(limit, connect) => stream.context("timed out connecting to QEMU"),
+            }
+        };
+        match connected.await {
+            Ok(stream) => {
+                let (output, input) = stream.into_split();
+                Ok(Self {
+                    guest: Guest::Kept(kept),
+                    qmp: Qmp::new(Box::new(output), Box::new(input)),
+                    passt: None,
+                })
+            }
+            Err(error) => Err((kept, error)),
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    async fn connect(
+        _dir: &Path,
+        kept: KeptQemu,
+        _limit: Duration,
+    ) -> std::result::Result<Self, (KeptQemu, anyhow::Error)> {
+        Err((
+            kept,
+            anyhow::anyhow!("guests cannot outlive the daemon on this platform"),
+        ))
+    }
+
     pub(super) fn pid(&self) -> Option<u32> {
-        self.child.id()
+        match &self.guest {
+            Guest::Tied { child, .. } => child.id(),
+            Guest::Kept(kept) => Some(kept.pid),
+        }
     }
 
     pub(super) async fn handshake(&mut self) -> Result<()> {
@@ -184,7 +330,7 @@ impl Process {
             .context("timed out waiting for QMP cont")?
     }
 
-    pub(super) async fn wait(&mut self) -> Result<ExitStatus> {
+    pub(super) async fn wait(&mut self) -> Result<Option<ExitStatus>> {
         let passt_exit = async {
             match &mut self.passt {
                 Some(passt) => passt.child.wait().await,
@@ -193,7 +339,7 @@ impl Process {
         };
         tokio::select! {
             biased;
-            result = wait_qemu(&mut self.child, &mut self.qmp) => result,
+            result = wait_qemu(&mut self.guest, &mut self.qmp) => result,
             result = passt_exit => bail!("passt exited with {}", result.context("waiting for passt")?),
         }
     }
@@ -215,7 +361,7 @@ impl Process {
                     biased;
                     _ = kill.cancelled() => {},
                     _ = force.cancelled() => {},
-                    result = timeout_at(deadline, wait_qemu(&mut self.child, &mut self.qmp)) => {
+                    result = timeout_at(deadline, wait_qemu(&mut self.guest, &mut self.qmp)) => {
                         match result {
                             Ok(Ok(_)) => return Ok(()),
                             Ok(Err(error)) => tracing::debug!("QEMU ACPI shutdown failed: {error:#}"),
@@ -231,7 +377,7 @@ impl Process {
             let quit = async {
                 // QEMU can close QMP before returning its final reply.
                 let _ = self.qmp.execute("quit").await;
-                wait_qemu(&mut self.child, &mut self.qmp).await
+                wait_qemu(&mut self.guest, &mut self.qmp).await
             };
             tokio::select! {
                 biased;
@@ -247,9 +393,7 @@ impl Process {
     }
 
     pub(super) async fn kill(&mut self) -> Result<()> {
-        terminate(&mut self.child, &mut self.tree)
-            .await
-            .context("terminating QEMU")
+        self.guest.kill().await.context("terminating QEMU")
     }
 
     pub(super) async fn stop_passt(&mut self) {
@@ -300,14 +444,14 @@ fn prepare_vm_process(command: &mut Command) {
 }
 
 async fn wait_qemu(
-    child: &mut Child,
-    qmp: &mut Qmp<ChildStdout, ChildStdin>,
-) -> Result<ExitStatus> {
-    let status = tokio::select! {
-        status = child.wait() => status,
-        _ = qmp.drain() => child.wait().await,
-    };
-    status.context("waiting for QEMU to exit")
+    guest: &mut Guest,
+    qmp: &mut Qmp<QmpOutput, QmpInput>,
+) -> Result<Option<ExitStatus>> {
+    tokio::select! {
+        status = guest.wait() => return status,
+        _ = qmp.drain() => {}
+    }
+    guest.wait().await
 }
 
 struct Passt {
@@ -426,13 +570,32 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Qmp<R, W> {
         self.execute_if(command, || true).await.map(|_| ())
     }
 
+    async fn resume_if_paused(&mut self) -> Result<()> {
+        let status = self.request("query-status", || true).await?;
+        let status = status.and_then(|reply| Some(reply.pointer("/return/status")?.clone()));
+        // Other states, such as "io-error", need their cause fixed first.
+        if status.as_ref().and_then(Value::as_str) == Some("paused") {
+            self.execute("cont").await?;
+        }
+        Ok(())
+    }
+
     async fn execute_if(&mut self, command: &str, allowed: impl FnOnce() -> bool) -> Result<bool> {
+        Ok(self.request(command, allowed).await?.is_some())
+    }
+
+    /// The reply, or `None` if `allowed` refused to send the command.
+    async fn request(
+        &mut self,
+        command: &str,
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<Option<Value>> {
         let id = self.next_id;
         self.next_id += 1;
         let mut request = serde_json::to_vec(&json!({"execute": command, "id": id}))?;
         request.push(b'\n');
         if !allowed() {
-            return Ok(false);
+            return Ok(None);
         }
         self.input
             .write_all(&request)
@@ -445,7 +608,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Qmp<R, W> {
                 continue;
             }
             if reply.get("return").is_some() {
-                return Ok(true);
+                return Ok(Some(reply));
             }
             let error_class = reply
                 .pointer("/error/class")
@@ -489,7 +652,7 @@ mod tests {
 
     #[test]
     fn whpx_keeps_default_cpu_and_pins_root_before_seed() {
-        let args = argv(&record(), "whpx", "slirp", false, false).unwrap();
+        let args = argv(&record(), "whpx", "slirp", false, false, false).unwrap();
         assert!(
             !args
                 .iter()
@@ -515,8 +678,41 @@ mod tests {
 
     #[test]
     fn ha_qemu_starts_paused() {
-        let args = argv(&record(), "whpx", "slirp", false, true).unwrap();
+        let args = argv(&record(), "whpx", "slirp", false, true, false).unwrap();
         assert!(args.iter().any(|arg| arg == "-S"));
+    }
+
+    #[test]
+    fn kept_qemu_is_reachable_without_the_daemons_pipes() {
+        let args = argv(&record(), "tcg", "isolated", true, false, true).unwrap();
+        assert_eq!(option(&args, "-qmp"), "unix:qmp.sock,server=on,wait=off");
+    }
+
+    #[tokio::test]
+    async fn only_a_paused_guest_is_resumed() {
+        for (status, resumed) in [("paused", true), ("running", false), ("io-error", false)] {
+            let (client, server) = tokio::io::duplex(512);
+            let (output, input) = tokio::io::split(client);
+            let resume = async {
+                // Dropping the connection ends the fake QEMU below.
+                Qmp::new(output, input).resume_if_paused().await.unwrap();
+            };
+            let fake_qemu = async {
+                let (input, mut output) = tokio::io::split(server);
+                let mut input = BufReader::new(input).lines();
+                let mut commands = Vec::new();
+                while let Some(line) = input.next_line().await.unwrap() {
+                    let request: Value = serde_json::from_str(&line).unwrap();
+                    commands.push(request["execute"].as_str().unwrap().to_owned());
+                    let reply = json!({"return": {"status": status}, "id": request["id"]});
+                    let reply = format!("{reply}\n");
+                    output.write_all(reply.as_bytes()).await.unwrap();
+                }
+                commands
+            };
+            let ((), commands) = tokio::join!(resume, fake_qemu);
+            assert_eq!(commands.contains(&"cont".to_owned()), resumed, "{status}");
+        }
     }
 
     #[tokio::test]
@@ -538,7 +734,7 @@ mod tests {
 
     #[test]
     fn kvm_uses_passt_and_linux_sandbox() {
-        let args = argv(&record(), "kvm", "passt", true, false).unwrap();
+        let args = argv(&record(), "kvm", "passt", true, false, false).unwrap();
         assert_eq!(option(&args, "-cpu"), "host");
         assert_eq!(
             option(&args, "-netdev"),
@@ -549,7 +745,7 @@ mod tests {
 
     #[test]
     fn isolated_network_restricts_guest_egress_and_keeps_ssh() {
-        let args = argv(&record(), "tcg", "isolated", false, false).unwrap();
+        let args = argv(&record(), "tcg", "isolated", false, false, false).unwrap();
         assert_eq!(
             option(&args, "-netdev"),
             "user,id=n0,restrict=on,hostfwd=tcp:127.0.0.1:22200-:22"

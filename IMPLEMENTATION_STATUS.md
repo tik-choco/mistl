@@ -9,7 +9,7 @@
 | 公開安定版の導入とローカルAI API | リリース済み | [v0.3.0の手順・制約](docs/try-stable.ja.md)。開発版の機能とは区別する。 |
 | VMの作成・起動・停止・チェックポイント | 実機検証済み | [Windows 11/WHPXの測定](docs/vm.md#measured-on-one-windows-11-machine-whpx-i7-11700f-2026-11-21)。Windows/macOS/Linux全体の保証ではない。 |
 | VM移動・復元・HA | 実装途中 | [同一Windowsホスト内の移動・フェイルオーバー試験](docs/vm.md#move-and-failover-on-the-same-windows-host)。独立ホストで通信分断・停止・再参加時に二重起動せず、復元データが期待版と一致すること。 |
-| VMのライフサイクル分離、実行中の無停止更新 | 設計済み | [VMの管理](docs/vm.md)、[再起動の延期](docs/updates.md#what-an-automatic-restart-waits-for)。現行の `src/daemon/mod.rs` は終了時に `vm::shutdown_all()` を呼ぶ。設定変更後の自動再起動は今も配信とTunnelしか見ない。QEMUを保持する実装とは区別する。 |
+| VMのライフサイクル分離、実行中の無停止更新 | 実装途中 | [`[vm] keep_on_restart`](docs/vm.md#keep-guests-running-while-the-daemon-restarts)（Linux、既定はオフ）。隔離QEMU（TCG）で再起動・更新・強制終了後の引き継ぎと、引き継げないときの復旧を確認。MISTL OSのサービス設定に `KillMode=process` を加えたDebian VMでも確認。残り: MISTL OSのISOへの反映、passt、KVM、テンプレートVM、HA、自動更新がVMを待たずに再起動すること。設定変更後の自動再起動は今も配信とTunnelしか見ず、設定がオフのVMは停止する。 |
 | 自動更新、署名検証、起動後チェック・復旧 | 自動テスト合格 | [更新の試験条件と制約](docs/updates.md#what-was-checked)、[リリース署名](docs/release-signing.md)。全サービスの無停止、旧版からの初回移行、OSごとの中断耐性は別途検証する。 |
 | Board・AgentNet・MCP・OpenClaw | 実装途中 | [Board](docs/board.md)、[AgentNet](docs/agentnet.md#implementation-phases)、[MCP相互運用](docs/mcp.md#sdk-interoperability-test)、[OpenClawテンプレート](docs/vm.md#openclaw-template)。独立ホストでの再起動・分断後にタスクと権限を復元できること。 |
 | 分散ストレージ・Vault | 実装途中 | [Escrowの復旧試験](docs/escrow-replication.md#operations-and-verification)。通常のCIDストアと耐久保存は別。大容量の継続転送、保存途中の提供者停止、正しい版・全添付の復元を確認する。 |
@@ -23,7 +23,7 @@
 
 ## 優先する未完了項目
 
-1. VMを残したまま管理デーモンを更新・再接続できるようにする。旧・新デーモン間でQEMU所有権を曖昧にせず、通常停止と異常停止を区別して試験する。
+1. VMを残したまま管理デーモンを更新・再接続できる範囲を、MISTL OSのISO、KVM、passtへ広げる。OS側はサービスを `KillMode=process` にし、残ったプロセスを片付ける処理を加える。
 2. 状態に応じた安全な延期・復旧を、MISTL OSと組み合わせて検証する。復旧中に元のゲストやワークロードが二重起動しないことを確かめる。
 3. 既存のE2Eを再利用し、モデル・ファイル・ピア接続について、実サービスの待ち時間と復旧後のデータ整合性を記録する。
 

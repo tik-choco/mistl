@@ -9,7 +9,7 @@
     { key: "disk_gb", label: "vm.disk", fallback: 20, min: 8 },
   ];
   const phases = new Set(["creating", "starting", "stopping", "restoring"]);
-  const states = new Set([...phases, "running", "stopped", "paused", "standby", "stale", "error"]);
+  const states = new Set([...phases, "running", "stopped", "paused", "standby", "stale", "unmanaged", "error"]);
   const templatePhases = new Set(["installing", "starting", "ready", "waiting", "working", "error", "stopped"]);
   const openClaw = "openclaw";
 
