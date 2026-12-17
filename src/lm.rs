@@ -58,6 +58,9 @@ impl Host for Instance {
     /// Does not start a daemon only to tell it that a model stopped.
     fn unregister(&self) -> Result<()> {
         match crate::daemon::ipc::client_request("ai.external.remove", json!({"owner": OWNER})) {
+            Err(error) if crate::daemon::ipc::is_between(&error) => {
+                bail!("the mistl daemon is starting or stopping; retry `mistl lm stop`")
+            }
             Err(error) if error.to_string().contains("daemon is not running") => {
                 if !crate::runtime::daemon_lock_free(Duration::ZERO)? {
                     bail!("the mistl daemon is starting or stopping; retry `mistl lm stop`");

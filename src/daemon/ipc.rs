@@ -308,14 +308,15 @@ pub fn client_request(cmd: &str, args: Value) -> Result<Value> {
 pub(crate) async fn agentnet_request(cmd: &str, args: Value) -> Result<Value> {
     use std::time::Duration;
 
-    let info = checked_discovery(&info_path()?)?;
+    let path = info_path()?;
+    let info = checked_discovery(&path)?;
     let socket = tokio::time::timeout(
         Duration::from_secs(5),
         tokio::net::TcpStream::connect(("127.0.0.1", info.port)),
     )
     .await
     .context("daemon connection timed out")?
-    .context("daemon is not running")?;
+    .map_err(|_| unreachable(&path, Some(&info.run_id)))?;
     let (read, mut write) = socket.into_split();
     let mut reader = TokioBufReader::new(read);
     tokio::time::timeout(Duration::from_secs(read_timeout_secs(cmd)), async {
@@ -353,7 +354,7 @@ async fn mcp_attach_at(
     )
     .await
     .context("MCP connection timed out")?
-    .context("daemon is not running")?;
+    .map_err(|_| unreachable(path, Some(&info.run_id)))?;
     let (read, mut write) = socket.into_split();
     let mut reader = TokioBufReader::new(read);
     tokio::time::timeout(std::time::Duration::from_secs(15), async {
@@ -372,13 +373,52 @@ async fn mcp_attach_at(
     Ok((reader, write))
 }
 
+const BETWEEN: &str = "daemon is starting or stopping";
+
+/// Whether a request failed because a daemon process exists but does not answer
+/// (yet, or any more), as opposed to "daemon is not running".
+pub(crate) fn is_between(error: &anyhow::Error) -> bool {
+    error.to_string().contains(BETWEEN)
+}
+
+/// Why no daemon answers for the discovery file at `path`; `run_id` is the run
+/// whose port refused the connection. The daemon holds its lock from before it
+/// writes the file until it exits, so the lock tells a missing daemon from one
+/// that starts or stops.
+fn unreachable(path: &Path, run_id: Option<&str>) -> anyhow::Error {
+    let held = crate::runtime::hold_daemon_start(&path.with_file_name("daemon.lock"));
+    if matches!(held, Ok(None)) {
+        return anyhow::anyhow!(
+            "{BETWEEN} and does not answer; try again in a moment (if this stays, see daemon.log)"
+        );
+    }
+    // Left behind by a daemon that crashed or was killed. Only while the lock is
+    // held: a daemon starting now could replace the file between the check and
+    // the removal, and nobody would find it for as long as it runs.
+    if let (Ok(Some(_)), Some(run_id)) = (&held, run_id)
+        && crate::runtime::same_file_owner(path, run_id)
+    {
+        let _ = std::fs::remove_file(path);
+    }
+    anyhow::anyhow!("daemon is not running (start it with `mistl daemon start`)")
+}
+
+/// Reads the discovery file. Without a daemon holding the lock the file is a
+/// leftover, and its port may belong to another program by now: do not connect.
+fn read_discovery(path: &Path) -> Result<DaemonInfo> {
+    let bytes = std::fs::read(path).map_err(|_| unreachable(path, None))?;
+    let info: DaemonInfo = serde_json::from_slice(&bytes).context("parsing daemon.json")?;
+    // Daemons from before the lock wrote no run_id.
+    let held = crate::runtime::hold_daemon_start(&path.with_file_name("daemon.lock"));
+    if !info.run_id.is_empty() && matches!(held, Ok(Some(_))) {
+        return Err(unreachable(path, Some(&info.run_id)));
+    }
+    Ok(info)
+}
+
 /// Discovery checks for clients that require a running, compatible daemon.
 fn checked_discovery(path: &Path) -> Result<DaemonInfo> {
-    let info: DaemonInfo = serde_json::from_slice(
-        &std::fs::read(path)
-            .context("daemon is not running (start it with `mistl daemon start`)")?,
-    )
-    .context("parsing daemon.json")?;
+    let info = read_discovery(path)?;
     if info.channel != crate::runtime::CHANNEL
         || info.instance != crate::runtime::context().instance
         || info.ipc_version != crate::runtime::IPC_VERSION
@@ -421,12 +461,13 @@ fn check_mcp_attach(response: Response) -> Result<()> {
 /// Attach to the existing daemon, without starting it. After the ordinary
 /// authenticated IPC handshake, relay only MCP JSON-RPC on stdio.
 pub fn mcp_stdio() -> Result<()> {
-    let info = checked_discovery(&info_path()?)?;
+    let path = info_path()?;
+    let info = checked_discovery(&path)?;
     let mut socket = TcpStream::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], info.port)),
         std::time::Duration::from_secs(5),
     )
-    .context("daemon is not running (start it with `mistl daemon start`)")?;
+    .map_err(|_| unreachable(&path, Some(&info.run_id)))?;
     socket.set_read_timeout(Some(std::time::Duration::from_secs(15)))?;
     socket.set_write_timeout(Some(std::time::Duration::from_secs(15)))?;
     let request = mcp_attach_request(info);
@@ -474,22 +515,13 @@ fn relay_stdio<R: Read + Send + 'static, W: Write>(
 }
 
 fn client_request_at(path: &Path, cmd: &str, args: Value) -> Result<Value> {
-    let info: DaemonInfo = match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).context("parsing daemon.json")?,
-        Err(_) => bail!("daemon is not running (start it with `mistl daemon start`)"),
-    };
+    let info = read_discovery(path)?;
 
     // Check liveness before compatibility: a stale legacy discovery file must
     // not block startup. Never send credentials to an incompatible listener.
     let stream = match TcpStream::connect(("127.0.0.1", info.port)) {
         Ok(stream) => stream,
-        Err(_) => {
-            // Stale discovery file from a crashed daemon.
-            if crate::runtime::same_file_owner(path, &info.run_id) {
-                let _ = std::fs::remove_file(path);
-            }
-            bail!("daemon is not running (start it with `mistl daemon start`)");
-        }
+        Err(_) => return Err(unreachable(path, Some(&info.run_id))),
     };
 
     if info.channel != crate::runtime::CHANNEL
@@ -561,6 +593,7 @@ fn response_data(response: Response) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     struct LegacyDiscovery(PathBuf);
 
@@ -645,6 +678,48 @@ mod tests {
         assert!(error.to_string().contains("daemon is not running"));
         // Legacy entries have no run_id, so they are left for startup to replace.
         assert!(discovery.0.exists());
+    }
+
+    #[tokio::test]
+    async fn a_starting_daemon_is_told_apart_and_keeps_its_discovery_file() {
+        let dir = std::env::temp_dir().join(format!("mistl-ready-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("daemon.json");
+        // Held without listening, so the port refuses connections and stays ours.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let info = json!({
+            "pid": 1, "port": socket.local_addr().unwrap().port(), "token": "t", "run_id": "run",
+        });
+        std::fs::write(&path, info.to_string()).unwrap();
+        let ask = || client_request_at(&path, "daemon.status", Value::Null).unwrap_err();
+
+        let lock = std::fs::File::create(dir.join("daemon.lock")).unwrap();
+        lock.try_lock().unwrap();
+        let error = ask();
+        assert!(is_between(&error) && !error.to_string().contains("not running"));
+        assert!(path.exists());
+
+        lock.unlock().unwrap();
+        // Another client asking at the same moment is not a daemon.
+        let other = crate::runtime::hold_daemon_start(&dir.join("daemon.lock")).unwrap();
+        assert!(other.is_some());
+        assert!(ask().to_string().contains("daemon is not running"));
+        assert!(!path.exists());
+        drop(other);
+
+        // Another program has the port of a daemon that is gone.
+        let stranger = socket.listen(1).unwrap().into_std().unwrap();
+        std::fs::write(&path, info.to_string()).unwrap();
+        assert!(ask().to_string().contains("daemon is not running"));
+        let untouched = stranger.accept().unwrap_err();
+        assert_eq!(untouched.kind(), std::io::ErrorKind::WouldBlock);
+        assert!(!path.exists());
+
+        lock.try_lock().unwrap();
+        assert!(is_between(&ask()));
+        assert!(is_between(&checked_discovery(&path).err().unwrap()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

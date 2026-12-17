@@ -512,7 +512,9 @@ impl MistlRunner {
     pub async fn ensure_daemon(&self, cancel: &CancellationToken) -> Result<bool> {
         match self.daemon_status(cancel).await {
             Ok(_) => return Ok(false),
-            Err(e) if e.to_string().contains("daemon is not running") => {}
+            Err(e)
+                if e.to_string().contains("daemon is not running")
+                    || crate::daemon::ipc::is_between(&e) => {}
             Err(e) => return Err(e),
         }
         self.blocking(cancel, crate::daemon::start_background_quiet)

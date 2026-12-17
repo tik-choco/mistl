@@ -131,6 +131,12 @@ test-vm-keep *args:
 test-tunnel-reconnect *args:
     node scripts/test-tunnel-reconnect.mjs {{args}}
 
+# How soon the CLI reaches a daemon that was just started, and whether it ever
+# fails to. Linux, offline. [--bin [LABEL=]PATH]... [--cases LIST] [--trials N]
+# [--jobs N], see the header of the script and docs/daemon-ready-2026-12-18.ja.md
+test-daemon-ready *args:
+    node scripts/test-daemon-ready.mjs {{args}}
+
 # Live `mistl lm` flow in an empty home: first download, chat, offline reuse,
 # damaged files, background serving, kill -9. Needs network access (700 MB) the
 # first time: [--bin PATH] [--cache DIR to reuse] [--log FILE]. --gpu instead

@@ -54,6 +54,9 @@ mistl <subcommand>  --(JSON over loopback TCP)-->  mistl daemon run
 
 - IPC discovery info is written to `data\daemon.json` (port + random token); only the
   local user can connect
+- `daemon.lock` in the same directory is held by the daemon from before it writes
+  `daemon.json` until it exits. Clients take it shared to tell "not running" from
+  "starting or stopping", and remove a stale `daemon.json` only while they hold it
 - tc-storage interop: DID format, AES-256-GCM + PBKDF2-SHA256 (210k) envelopes
   (`identity::crypto`), CID semantics
 - DID delegation (`identity::delegation` + `identity::pairing`): root/leaf

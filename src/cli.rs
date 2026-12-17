@@ -3948,7 +3948,10 @@ pub(crate) fn request(cmd: &str, args: Value) -> Result<Value> {
 
 fn request_or_start(cmd: &str, args: Value) -> Result<Value> {
     match daemon::ipc::client_request(cmd, args.clone()) {
-        Err(error) if error.to_string().contains("daemon is not running") => {
+        Err(error)
+            if error.to_string().contains("daemon is not running")
+                || daemon::ipc::is_between(&error) =>
+        {
             eprintln!("mistl: starting daemon...");
             daemon::start_background_quiet()?;
             daemon::ipc::client_request(cmd, args)

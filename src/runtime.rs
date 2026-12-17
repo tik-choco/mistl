@@ -111,24 +111,28 @@ pub fn build_info() -> Value {
         "mistlib_version": mistlib::build_info::get_version(),
         "mistlib": serde_json::from_str::<Value>(&mistlib::build_info::get_build_info()).unwrap_or(Value::Null)})
 }
+/// Keeps a daemon from starting while the returned file lives; `None` while one
+/// starts, runs or stops. Shared, so that clients asking at the same moment do
+/// not take each other for a daemon.
+pub(crate) fn hold_daemon_start(lock: &Path) -> std::io::Result<Option<File>> {
+    let file = File::open(lock)?;
+    match file.try_lock_shared() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
 /// Wait up to `wait` until no daemon runs for this instance.
 pub fn daemon_lock_free(wait: Duration) -> Result<bool> {
     let path = dirs(false)?.join("daemon.lock");
     let start = Instant::now();
     loop {
-        // Released again when `file` drops.
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&path)?;
-        match file.try_lock() {
-            Ok(()) => return Ok(true),
-            Err(std::fs::TryLockError::WouldBlock) if start.elapsed() < wait => {
-                std::thread::sleep(Duration::from_millis(50))
-            }
-            Err(std::fs::TryLockError::WouldBlock) => return Ok(false),
+        match hold_daemon_start(&path) {
+            Ok(Some(_)) => return Ok(true),
+            Ok(None) if start.elapsed() < wait => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => return Ok(false),
+            // No daemon has run here yet.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(true),
             Err(err) => bail!("daemon lock unavailable: {err}"),
         }
     }

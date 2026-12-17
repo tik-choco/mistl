@@ -563,6 +563,7 @@ fn daemon_unreachable(error: &anyhow::Error) -> bool {
     let message = error.to_string();
     error.downcast_ref::<std::io::Error>().is_some()
         || message.contains("daemon is not running")
+        || crate::daemon::ipc::is_between(error)
         // The connection closed before a full response line.
         || message.starts_with("bad response from daemon")
 }

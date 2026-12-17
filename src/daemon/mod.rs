@@ -505,7 +505,18 @@ pub fn start_background_quiet() -> Result<()> {
 }
 
 fn start_background_impl(quiet: bool, host: Option<&str>) -> Result<()> {
-    let existing = ipc::client_request("daemon.status", json!({}));
+    let mut existing = ipc::client_request("daemon.status", json!({}));
+    let mut waited = false;
+    // Another daemon of this instance is on its way up or down. A second one
+    // started now would only wait for its lock, and empty its log.
+    for _ in 0..100 {
+        if !existing.as_ref().is_err_and(ipc::is_between) {
+            break;
+        }
+        waited = true;
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        existing = ipc::client_request("daemon.status", json!({}));
+    }
     if let Err(error) = &existing
         && !error.to_string().contains("daemon is not running")
     {
@@ -515,17 +526,16 @@ fn start_background_impl(quiet: bool, host: Option<&str>) -> Result<()> {
         if quiet {
             return Ok(());
         }
+        // It came up while we waited: what was asked for, unless the address
+        // to listen on was part of it.
+        if waited && host.is_none() {
+            return print_started(status);
+        }
         bail!(
             "daemon already running: {}",
             serde_json::to_string(&status)?
         );
     }
-
-    // Whether to expect a dashboard URL back from `daemon.status` below; a
-    // config we can't load is the daemon's problem to report, not ours.
-    let ui_enabled = Config::load()
-        .map(|config| config.ui.enabled)
-        .unwrap_or(false);
 
     let log_path = config::data_dir()?.join("daemon.log");
     let child = spawn_daemon(host, false)?;
@@ -534,22 +544,7 @@ fn start_background_impl(quiet: bool, host: Option<&str>) -> Result<()> {
     for _ in 0..50 {
         std::thread::sleep(std::time::Duration::from_millis(100));
         if let Ok(status) = ipc::client_request("daemon.status", json!({})) {
-            if !quiet {
-                // The IPC socket comes up a moment before the web listener,
-                // so a status that answers immediately can still report no
-                // dashboard yet -- re-ask briefly rather than print a URL-less
-                // status for a UI that is about to be there.
-                let status = if ui_enabled {
-                    await_dashboard_url(status)
-                } else {
-                    status
-                };
-                println!("{}", serde_json::to_string_pretty(&status)?);
-                if let Some(url) = status.get("dashboard").and_then(Value::as_str) {
-                    println!("dashboard: {url}");
-                }
-            }
-            return Ok(());
+            return if quiet { Ok(()) } else { print_started(status) };
         }
     }
     bail!(
@@ -557,6 +552,29 @@ fn start_background_impl(quiet: bool, host: Option<&str>) -> Result<()> {
         child.id(),
         log_path.display()
     );
+}
+
+/// Print the status of a daemon that just came up.
+fn print_started(status: Value) -> Result<()> {
+    // Whether to expect a dashboard URL back from `daemon.status`; a config we
+    // can't load is the daemon's problem to report, not ours.
+    let ui_enabled = Config::load()
+        .map(|config| config.ui.enabled)
+        .unwrap_or(false);
+    // The IPC socket comes up a moment before the web listener, so a status
+    // that answers immediately can still report no dashboard yet -- re-ask
+    // briefly rather than print a URL-less status for a UI that is about to be
+    // there.
+    let status = if ui_enabled {
+        await_dashboard_url(status)
+    } else {
+        status
+    };
+    println!("{}", serde_json::to_string_pretty(&status)?);
+    if let Some(url) = status.get("dashboard").and_then(Value::as_str) {
+        println!("dashboard: {url}");
+    }
+    Ok(())
 }
 
 /// Re-poll `daemon.status` for up to ~2s while it reports no dashboard URL,

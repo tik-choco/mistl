@@ -7,6 +7,14 @@ Run `mistl ui` to open the web dashboard.
 The CLI acts as a client to a resident daemon (IPC: loopback TCP with token auth).
 Client commands start the daemon automatically if it isn't running.
 
+When no daemon answers, the error says which case it is:
+
+- `daemon is not running`: no daemon process exists for this instance.
+- `daemon is starting or stopping`: one exists but does not answer. Try again in
+  a moment. `mistl daemon start`, and client commands that start the daemon,
+  wait up to 10 seconds for it instead of starting a second one. If the message
+  stays, look at `daemon.log` in the data directory.
+
 ```console
 # Daemon management
 $ mistl status                # combined overview (daemon, stream, ai)
