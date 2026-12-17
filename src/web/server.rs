@@ -89,6 +89,7 @@ const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// Media generation accepts up to 32 MiB of params, plus the IPC envelope.
 const MAX_MEDIA_CALL_BYTES: usize = 33 * 1024 * 1024;
 static LARGE_CALL_SLOTS: Semaphore = Semaphore::const_new(2);
+static LM_SEARCH_SLOT: Semaphore = Semaphore::const_new(1);
 /// Body size cap for `POST /api/store/upload` (streamed to disk, not memory).
 const MAX_UPLOAD_BYTES: u64 = 1024 * 1024 * 1024;
 /// Chunk size used when streaming an upload/download body to/from disk.
@@ -934,6 +935,22 @@ async fn handle_api_call(
         return write_error(stream, 413, "Payload Too Large", "request body too large").await;
     }
     let args = parsed.args.unwrap_or_else(|| json!({}));
+    if cmd == "lm.search" {
+        // This is a dashboard-only resource probe, not a new IPC or service API capability.
+        if caller != (Caller::Http { remote: false }) {
+            return write_error(stream, 403, "Forbidden", "model search is local only").await;
+        }
+        if content_length > 4096 {
+            return write_error(
+                stream,
+                413,
+                "Payload Too Large",
+                "search request body too large",
+            )
+            .await;
+        }
+        return handle_lm_search(stream, args).await;
+    }
 
     // The frontend always gets HTTP 200 for a well-formed call and switches
     // on the `ok` field; only malformed/forbidden requests get non-2xx.
@@ -948,6 +965,70 @@ async fn handle_api_call(
                 200,
                 "OK",
                 &json!({"ok": false, "error": format!("{error:#}")}),
+            )
+            .await
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LmSearchArgs {
+    query: Option<String>,
+    #[serde(default)]
+    filters: mistlm::LocalSearchFilters,
+}
+
+async fn handle_lm_search(stream: &mut TcpStream, args: Value) -> io::Result<()> {
+    let Ok(args) = serde_json::from_value::<LmSearchArgs>(args) else {
+        return write_error(stream, 400, "Bad Request", "invalid model search options").await;
+    };
+    let query = args
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    if query.is_some_and(|v| v.chars().count() > 128 || v.chars().any(char::is_control))
+        || args
+            .filters
+            .task
+            .as_deref()
+            .is_some_and(|v| v.chars().count() > 64 || v.chars().any(char::is_control))
+        || (args.filters.fit && args.filters.all)
+        || (args.filters.best && args.filters.fastest)
+    {
+        return write_error(stream, 400, "Bad Request", "invalid model search options").await;
+    }
+    let Ok(permit) = LM_SEARCH_SLOT.try_acquire() else {
+        return write_error(
+            stream,
+            503,
+            "Service Unavailable",
+            "model search is already running",
+        )
+        .await;
+    };
+    let query = query.map(str::to_owned);
+    let job = tokio::task::spawn_blocking(move || {
+        // Hold the slot until the local probe finishes, even if the request times out.
+        let _permit = permit;
+        mistlm::local_search_report_filtered(
+            query.as_deref(),
+            None,
+            mistlm::DEFAULT_CONTEXT_TOKENS,
+            &args.filters,
+        )
+    });
+    match tokio::time::timeout(Duration::from_secs(15), job).await {
+        Ok(Ok(Ok(data))) => {
+            write_json_response(stream, 200, "OK", &json!({"ok": true, "data": data})).await
+        }
+        _ => {
+            write_error(
+                stream,
+                503,
+                "Service Unavailable",
+                "local model search unavailable",
             )
             .await
         }
@@ -1945,6 +2026,95 @@ mod tests {
                 response.starts_with(&format!("HTTP/1.1 {status} ")),
                 "{response}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn local_model_search_requires_direct_authenticated_browser_and_valid_options() {
+        for (cookie, ui, current, tunneled, args, status) in [
+            (false, true, true, false, json!({}), 401),
+            (true, false, true, false, json!({}), 403),
+            (true, true, false, false, json!({}), 409),
+            (true, true, true, true, json!({}), 403),
+            (
+                true,
+                true,
+                true,
+                false,
+                json!({"query": "x".repeat(129)}),
+                400,
+            ),
+            (
+                true,
+                true,
+                true,
+                false,
+                json!({"filters":{"fit":true,"all":true}}),
+                400,
+            ),
+            (
+                true,
+                true,
+                true,
+                false,
+                json!({"query":"qwen","filters":{"fastest":true}}),
+                200,
+            ),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                handle_connection_inner(
+                    &mut socket,
+                    AppState::for_test(),
+                    "test-instance",
+                    "token",
+                )
+                .await
+                .unwrap();
+            });
+            let mut client = TcpStream::connect(addr).await.unwrap();
+            let _origin =
+                tunneled.then(|| crate::tunnel::origin::register(client.local_addr().unwrap()));
+            let body = serde_json::to_string(&json!({"cmd":"lm.search","args":args})).unwrap();
+            let cookie = if cookie {
+                format!("Cookie: mistl_session_{}=token\r\n", addr.port())
+            } else {
+                String::new()
+            };
+            let ui = if ui { "X-Mistl-UI: 1\r\n" } else { "" };
+            let page = if current {
+                page_identity()
+            } else {
+                "other".into()
+            };
+            client.write_all(format!(
+                "POST /api/call HTTP/1.1\r\nHost: localhost\r\n{cookie}{ui}X-Mistl-Instance: {page}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ).as_bytes()).await.unwrap();
+            let mut response = String::new();
+            client.read_to_string(&mut response).await.unwrap();
+            server.await.unwrap();
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {status} ")),
+                "{response}"
+            );
+            if status == 200 {
+                let result: Value =
+                    serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+                assert_eq!(result["ok"], true);
+                assert_eq!(result["data"]["query"], "qwen");
+                assert!(result["data"]["hardware"]["gpus"].is_array());
+                let rows = result["data"]["recommendation"]["candidates"]
+                    .as_array()
+                    .unwrap();
+                assert!(!rows.is_empty());
+                assert!(
+                    rows.iter()
+                        .all(|row| row["model"].as_str().unwrap().starts_with("qwen"))
+                );
+            }
         }
     }
 

@@ -1,0 +1,18 @@
+.lm-local{display:grid;gap:.6rem;min-width:0}
+.lm-local__form{display:grid;gap:.6rem;min-width:0}
+.lm-local__query,.lm-local__filters{display:flex;align-items:end;gap:.6rem;flex-wrap:wrap}
+.lm-local__form label{max-width:100%}
+.lm-local__query label{display:grid;gap:.25rem}
+.lm-local__filters{min-width:0;border:1px solid var(--border,currentColor);border-radius:.5rem;padding:.55rem .7rem}
+.lm-local__filter{display:flex;align-items:center;gap:.25rem}
+.lm-local__filter:has(input[type="checkbox"]){flex-direction:row-reverse}
+.lm-local__form input[type="search"],.lm-local__form input[type="text"]{width:min(26rem,100%)}
+.lm-local__out,.lm-local__device,.lm-local__table{min-width:0;max-width:100%}
+.lm-local__device{margin-bottom:.8rem}
+.lm-local__device dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.25rem 1rem;margin:.4rem 0}
+.lm-local__device dd{margin:0;overflow-wrap:anywhere}
+.lm-local__table{overflow:auto}
+.lm-local__table table{border-collapse:collapse;width:100%;min-width:36rem}
+.lm-local__table td,.lm-local__table th{text-align:start;padding:.5rem;vertical-align:top;border-bottom:1px solid var(--border,currentColor);overflow-wrap:anywhere}
+.lm-local__table tbody th{max-width:12rem}
+.lm-local__discovery{border-top:1px solid var(--border,currentColor);padding-top:.7rem;overflow-wrap:anywhere}

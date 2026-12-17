@@ -17,6 +17,19 @@ let modelNow=Date.now();
 const build = {channel:'dev', version:'0.1.0', instance:'ui-test', instance_id:'mistl-ui-test', build_id:'ui-test-build', mistlib_version:'0.6.2'};
 const chatMessages = [{type:'tc-chat:post', id:'message-1', fromId:longId, fromName:'\u685c\u7530\u3055\u3093', timestamp:1789999200000, kind:'text', text:'\u3053\u3093\u306b\u3061\u306f <script>alert(1)</script>\n' + '\u9577\u3044\u6587\u7ae0\u3082\u6700\u5f8c\u307e\u3067\u8aad\u3081\u307e\u3059\u3002'.repeat(20)}];
 const fixtures = {
+  'lm.search': {
+    hardware:{cpu_model:'Test CPU',logical_cpus:8,ram_total_bytes:16*2**30,ram_available_bytes:8*2**30,
+      free_cache_disk_bytes:25*2**30,gpus:[{name:'Dedicated Test GP',memory:'dedicated',total:6*2**30,free:null},
+        {name:'Shared Test GP',memory:'shared'}]},
+    recommendation:{selected:'Example <img src=x>',candidates:[
+      {model:'Example <img src=x>',parameters:'4B',quantization:'Q4_K_M',model_bytes:2*2**30,
+        status:'fits_estimate',recommended:true,cached_hint:true,estimated_tokens_per_second:42,speed_source:'estimated'},
+      {model:'Unsupported',parameters:'8B',quantization:'Q4_K_M',model_bytes:3*2**30,
+        status:'insufficient_ram_estimate',speed_source:'unknown',latest:null},
+      {model:'Measured',parameters:'1B',quantization:'Q8_0',model_bytes:2**30,status:'fits_estimate',
+        measured_tokens_per_second:23.1,speed_source:'measured',latest:true},
+    ]}
+  },
   'daemon.status': {pid:123, version:'0.1.0', uptime_secs:10, build, network:{enabled:false, state:'off', saved:true}},
   'stream.status': {running:false},
   'ai.external.get': {registrations:[]},
@@ -444,7 +457,7 @@ try {
   assert.equal(modelCalls('local'),justFetched,'successful discovery is throttled for ten seconds across all open paths');
   assert.equal(document.querySelector('#panel-ai [data-role=refresh]'),null,'AI refresh button is removed');
   assert.ok([...document.querySelectorAll('.ai-provider-card button')].every(b=>!['Refresh','\u66f4\u65b0'].includes(b.textContent)),'cards have no refresh buttons');
-  assert.equal(document.querySelectorAll('#panel-ai [role=tab]').length,4);
+  assert.equal(document.querySelectorAll('#panel-ai [role=tab]').length,5);
   assert.equal(document.querySelector('#panel-ai [data-subtab-target=network]'),null);
   assert.equal(document.getElementById('settings-ai-room_id'),null);
   assert.equal(document.querySelectorAll('.ai-provider-card').length,4);
@@ -1101,7 +1114,7 @@ try {
   assert.ok(highlight.style.transform.startsWith('translate('),'highlight ends at the selected tab');
   reducedMotion.matches=false;delete window.HTMLElement.prototype.animate;
   // Both catalogs render concrete labels, and model recents tolerate unavailable storage.
-  const tabNames={en:['Connections','Tasks','Sharing','Generated'],ja:['\u63a5\u7d9a\u5148','\u30bf\u30b9\u30af','\u63d0\u4f9b','\u751f\u6210\u7d50\u679c'],zh:['\u8fde\u63a5','\u4efb\u52a1','\u5171\u4eab','\u751f\u6210\u7ed3\u679c']};
+  const tabNames={en:['Connections','Tasks','Local models','Sharing','Generated'],ja:['接続先','タスク','ローカルモデル','提供','生成結果'],zh:['连接','任务','本地模型','共享','生成结果']};
   for(const language of ['en','zh','ja']) {
     document.getElementById('lang-'+language+'-btn').click();await flush();
     assert.equal(document.querySelector('#topology-svg [data-topology-key="feature:chat_relay"]'), featureNode, 'Language changes preserve topology nodes');
@@ -1454,6 +1467,42 @@ try {
     assert.equal(webPage.querySelector('.web-result .web-muted').textContent, hint);
     assert.equal(webPage.querySelectorAll('.web-site').length, 2);
   }
+  assert.equal(count('lm.search'), 0, 'LM probing does not happen at Dashboard load');
+  q('#sidenav a[href="#panel-ai"]').click();
+  q('#panel-ai [data-subtab-target="local-models"]').click();
+  await flush();
+  assert.equal(count('lm.search'), 0, 'opening the Local models tab does not probe');
+  assert.equal(q('#panel-ai [data-subtab-target="local-models"]').textContent, 'ローカルモデル');
+  const models = q('#lm-local-panel');
+  models.querySelector('input[name=query]').value = ' qwen ';
+  models.querySelector('input[name=task]').value = 'translate';
+  models.querySelector('select[name=ranking]').value = 'fastest';
+  models.querySelector('select[name=scope]').value = 'fitOnly';
+  models.querySelector('input[name=installedOnly]').checked = true;
+  models.querySelector('form').dispatchEvent(new window.Event('submit', {cancelable:true}));
+  await flush();
+  assert.deepEqual(calls.filter(c=>c.cmd==='lm.search').at(-1).args,{
+    query:'qwen', filters:{fit:true,all:false,best:false,fastest:true,installed:true,latest:false,uncensored:false,task:'translate'}
+  });
+  assert.match(models.textContent, /Test CPU/);
+  assert.match(models.textContent, /空き.*総量/);
+  assert.match(models.textContent, /システムメモリと共有/);
+  assert.match(models.textContent, /専用VRAM/);
+  assert.match(models.textContent, /~42\.0 tokens\/s · 推定/);
+  assert.match(models.textContent, /23\.1 tokens\/s · 実測/);
+  assert.match(models.textContent, /推定必要メモリが空きRAMを上回ります/);
+  assert.match(models.textContent, /キャッシュあり（整合性未確認）/);
+  assert.equal(models.querySelectorAll('img').length, 0, 'model strings render as text');
+  q('#lang-en-btn').click();await flush();
+  assert.match(models.textContent, /Unknown/);
+  assert.match(models.textContent, /No validated task-specific ranking/);
+  assert.equal(count('lm.search'), 1, 'language changes do not probe the machine again');
+  fixtures['lm.search'] = {hardware:{gpus:[]},recommendation:{candidates:[]}};
+  models.querySelector('form').dispatchEvent(new window.Event('submit', {cancelable:true}));
+  await flush();
+  assert.match(models.textContent, /No GPU reported/);
+  assert.match(models.textContent, /No matching models/);
+  console.log('PASS: Local Models user-triggered-only Dashboard search, filter forwarding, hardware states, unknown/estimated/measured display');
   console.log('PASS: Web page list, install polling, trust, dotfile skip, drag-drop walk, staged publish requests, Play URL, en/zh/ja');
   document.querySelectorAll('.toast.error button').forEach(b=>b.click());
   assert.deepEqual(errors, []);

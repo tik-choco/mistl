@@ -1674,6 +1674,7 @@
 <link rel="stylesheet" href="/assets/features/identity.css">
 <link rel="stylesheet" href="/assets/features/authz.css">
 <link rel="stylesheet" href="/assets/features/diagnostics.css">
+<link rel="stylesheet" href="/assets/features/local-models.css">
 <script>
   /* Seed the theme before first paint (no flash). Light is the default; an
      explicit choice the user made with the toggle (stored in localStorage)
@@ -1904,6 +1905,7 @@
     <div class="subtabs" role="tablist" data-i18n-aria-label="ai.tabs.groupLabel" aria-label="AI sections">
       <button type="button" data-subtab-target="connection" data-i18n="ai.tab.connection">Connections</button>
       <button type="button" data-subtab-target="tasks" data-i18n="ai.tab.tasks">Tasks</button>
+      <button type="button" data-subtab-target="local-models" data-i18n="ai.tab.localModels">Local models</button>
       <button type="button" data-subtab-target="sharing" data-i18n="ai.tab.sharing">Sharing</button>
       <button type="button" data-subtab-target="generated" data-i18n="ai.media.generated">Generated</button>
     </div>
@@ -1927,6 +1929,7 @@
         <div class="ai-role-card-foot"><span class="switch-control"><span id="ai-serve-toggle-label" data-i18n="ai.net.serveTitle">Local API server</span><button id="btn-ai-serve-toggle" class="toggle-switch" role="switch" aria-checked="false" aria-labelledby="ai-serve-toggle-label"><span class="slider" aria-hidden="true"></span></button></span></div>
       </div>
     </div>
+    <div class="subtab-page" data-subtab="local-models" id="lm-local-panel"></div>
     <div class="subtab-page" data-subtab="sharing">
       <div id="ai-sharing-editor"></div>
     </div>
@@ -2813,6 +2816,7 @@
 <script src="/assets/features/vm.js"></script>
 <script src="/assets/features/webhost.js"></script>
 <script src="/assets/features/diagnostics.js"></script>
+<script src="/assets/features/local-models.js"></script>
 <script>
 (function () {
   "use strict";
@@ -3002,6 +3006,7 @@
       "settings.ai.providers.keyPlaceholder": "API key",
       "ai.tab.connection": "Connections",
       "ai.tab.tasks": "Tasks",
+      "ai.tab.localModels": "Local models",
       "ai.setup.desc": "Connect a model server you already run, then choose one of its models. MISTL does not download models.",
       "aiSetup.title": "Set up your first model",
       "aiSetup.connection": "Add a connection",
@@ -4308,6 +4313,7 @@
       "settings.ai.providers.keyPlaceholder": "APIキー",
       "ai.tab.connection": "接続先",
       "ai.tab.tasks": "タスク",
+      "ai.tab.localModels": "ローカルモデル",
       "ai.setup.desc": "すでに動かしているモデルのサーバーを接続し、そのモデルを選びます。MISTL はモデルをダウンロードしません。",
       "aiSetup.title": "最初のモデルを設定",
       "aiSetup.connection": "接続先を追加",
@@ -5669,6 +5675,7 @@
       "ai.media.remove": "移除",
       "ai.media.removeConfirm": "移除此生成任务及其文件？",
       "ai.tab.tasks": "任务",
+      "ai.tab.localModels": "本地模型",
       "settings.ai.providers.keyPlaceholder": "API密钥",
       "daemon.connected": "已连接",
       "daemon.applying": "正在应用设置…",
@@ -7044,6 +7051,11 @@
 
   /* ---------- api ---------- */
 
+  var localModelsView = window.MistlLocalModels.create(document.getElementById("lm-local-panel"), {
+    lang: function () { return currentLang; },
+    search: function (args) { return api("lm.search", args); }
+  });
+
   function api(cmd, args) {
     return fetch("/api/call", {
       method: "POST",
@@ -7170,6 +7182,7 @@
     renderTopology();
     renderAi();
     renderAiMedia();
+    localModelsView.refreshLanguage();
     renderMcp();
     if (aiMediaWizard && !aiMediaWizard.busy) renderAiMediaStep();
     renderChatRelayRooms(state.chatRelayRooms);
