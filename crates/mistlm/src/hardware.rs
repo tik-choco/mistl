@@ -596,6 +596,25 @@ fn fill_speeds(report: &mut Report, on: estimate::Conditions, measured: &[(&Mode
     }
 }
 
+/// Whether every fitting model was itself measured here with these settings.
+/// An estimate does not count, and one missing model could be the fastest.
+fn all_measured(report: &Report) -> bool {
+    let mut fitting = report
+        .candidates
+        .iter()
+        .filter(|c| c.status == "fits_estimate")
+        .peekable();
+    fitting.peek().is_some() && fitting.all(|c| c.measured_tokens_per_second.is_some())
+}
+
+/// `run auto:fast` and `recommend --mode fast`: the choice of `search --fastest`
+/// if measurements cover every fitting model, else still the smallest one.
+fn rank_fast(report: &mut Report) {
+    if all_measured(report) {
+        rank_fastest(report);
+    }
+}
+
 /// Orders by saved speeds. The load during the search plays no part.
 fn rank_fastest(report: &mut Report) {
     let fits = |c: &Candidate| c.status == "fits_estimate";
@@ -706,14 +725,21 @@ pub(crate) fn filter(report: &mut Report, query: Option<&str>, flags: &crate::Lo
     };
 }
 
+/// What `run auto` and `recommend` choose. Reads saved measurements, never makes any.
 pub(crate) fn recommend(
+    hw: &Hardware,
     path: &Path,
     mode: Mode,
-    ctx: u32,
-    choice: Choice,
+    args: &crate::EngineArgs,
     offline: bool,
 ) -> Report {
-    recommend_for(&Hardware::probe(path), path, mode, ctx, choice, offline)
+    let mut report = recommend_for(hw, path, mode, args.ctx, args.device, offline);
+    // A CPU measurement says nothing about a run that may use a GPU.
+    if mode == Mode::Fast && report.device.is_cpu() {
+        apply_cpu_speed(&mut report, hw, path, args.ctx, args.threads(), false);
+        rank_fast(&mut report);
+    }
+    report
 }
 
 pub(crate) fn recommend_for(
@@ -1167,6 +1193,93 @@ mod tests {
     }
 
     #[test]
+    fn the_fast_profile_needs_measurements_of_every_fitting_model() {
+        let root = cache::test_dir();
+        let on = estimate::Conditions {
+            cpu: Some("AMD Ryzen 9 7950X 16-Core Processor"),
+            logical_cpus: Some(32),
+            engine: "b13358",
+            ctx: 8192,
+            threads: 8,
+        };
+        let saved = |rate, load| Measured {
+            rate,
+            load,
+            at: Some(42),
+        };
+        // (`run auto:fast`, `search --fastest`)
+        let both = |ram, measured: &[(&Model, Measured)]| {
+            [rank_fast as fn(&mut Report), rank_fastest].map(|rank| {
+                let mut hw = hw(Some(ram), Some(64 << 30));
+                hw.logical_cpus = Some(32);
+                let mut r = recommend_for(&hw, &root.0, Mode::Fast, 8192, Choice::Cpu, false);
+                fill_speeds(&mut r, on, measured);
+                rank(&mut r);
+                serde_json::to_value(&r).unwrap()
+            })
+        };
+        let [small, middle, large] = MODELS else {
+            panic!("three models")
+        };
+        let quiet = Some(2.0);
+
+        // All measured: the fastest, not the smallest, exactly as in the search;
+        // also if one was measured on a busy machine, which the reason says.
+        for load in [quiet, Some(35.0), None] {
+            let [fast, search] = both(
+                16 << 30,
+                &[
+                    (small, saved(20.0, load)),
+                    (middle, saved(25.0, quiet)),
+                    (large, saved(18.0, quiet)),
+                ],
+            );
+            assert_eq!(fast, search);
+            assert_eq!(fast["selected"], "qwen3:1.7b");
+            assert_eq!(fast["selected_by"], "measured_speed");
+            let reason = fast["reason"].as_str().unwrap();
+            assert_eq!(reason.contains("than shown: qwen3:0.6b"), load != quiet);
+        }
+        // A model that does not fit needs no measurement.
+        let two = [(small, saved(20.0, quiet)), (middle, saved(25.0, quiet))];
+        let [fast, search] = both(4 << 30, &two);
+        assert_eq!(fast, search);
+        assert_eq!(fast["selected"], "qwen3:1.7b");
+
+        // Otherwise the smallest one, with the reason of a choice by size. An
+        // estimate fills no gap, even where the search has one for every model.
+        for measured in [
+            &two[..],
+            &[(middle, saved(25.0, quiet))],
+            &[(large, saved(18.0, Some(35.0)))],
+            &[],
+        ] {
+            let [fast, search] = both(16 << 30, measured);
+            assert_eq!(fast["selected"], "qwen3:0.6b");
+            assert_eq!(fast["selected_by"], "smallest_fitting");
+            assert_eq!(fast["reason"], SelectedBy::SmallestFitting.reason());
+            assert_eq!(fast["candidates"][0]["model"], "qwen3:0.6b");
+            for row in fast["candidates"].as_array().unwrap() {
+                let is_measured = measured.iter().any(|(m, _)| row["model"] == m.alias());
+                assert_eq!(row["measured_tokens_per_second"].is_number(), is_measured);
+            }
+            if measured.len() == 2 {
+                assert_eq!(search["selected"], "qwen3:1.7b");
+                assert!(
+                    search["candidates"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|row| row["speed_source"] == "estimated")
+                );
+            }
+        }
+        // Nothing fits: measurements recommend nothing.
+        let [fast, _] = both(1 << 30, &two);
+        assert!(fast["selected"].is_null() && fast["selected_by"].is_null());
+    }
+
+    #[test]
     fn presets_are_deterministic_and_each_candidate_fits() {
         let hw = hw(Some(8 << 30), Some(10 << 30));
         let candidates: Vec<_> = MODELS
@@ -1194,7 +1307,7 @@ mod tests {
         let by_args = |hw: &Hardware, args: &[&str]| -> Value {
             let args = [args, &["--device", "cpu"]].concat();
             let recommended = |mode, engine: &EngineArgs| {
-                let r = recommend_for(hw, &root.0, mode, engine.ctx, engine.device, false);
+                let r = recommend(hw, &root.0, mode, engine, false);
                 (serde_json::to_value(&r).unwrap(), r.why())
             };
             let (report, why) = match parse(&args).unwrap().command {
@@ -1390,8 +1503,15 @@ mod tests {
     fn recommendation_does_not_create_a_cache() {
         let root = cache::test_dir();
         let path = root.0.join("not-created");
-        let report = recommend(&path, Mode::Balanced, 8192, Choice::Cpu, true);
-        assert!(report.selected.is_none());
+        let engine = crate::EngineArgs {
+            ctx: 8192,
+            threads: None,
+            device: Choice::Cpu,
+        };
+        for mode in [Mode::Balanced, Mode::Fast] {
+            let report = recommend(&Hardware::probe(&path), &path, mode, &engine, true);
+            assert!(report.selected.is_none());
+        }
         assert!(!path.exists());
     }
 }

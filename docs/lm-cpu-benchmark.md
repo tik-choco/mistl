@@ -67,3 +67,7 @@ recommended model has. It names models that were not measured at low load, becau
 they may be faster than shown; models without either may still be faster. The measured rate is decode
 tokens/s for this short, warm serial workload, not a cold-start,
 concurrency, quality or GPU score.
+
+`mistl lm run auto:fast` and `recommend --mode fast` make the same choice only once
+every fitting model is measured with the same `--ctx` and `--threads`; until then they
+take the smallest fitting model.

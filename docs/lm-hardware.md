@@ -20,9 +20,17 @@ mistl lm run auto:fast
 ```
 
 - The default preference is the 1.7B variant if it fits, then the smallest
-  fitting variant. `--best` / `auto:quality` take the largest fitting file;
-  `--fast` / `auto:fast` the smallest. Those are size policies, not measured speed
-  or quality. The coding, agent, creative, and Japanese
+  fitting variant. `--best` / `auto:quality` take the largest fitting file,
+  a size policy that says nothing about quality.
+- `--fast` / `auto:fast` and `recommend --mode fast` take the fastest model, like
+  `search --fastest`, if every fitting model has a
+  [saved measurement](lm-cpu-benchmark.md) that is valid for this machine, engine,
+  context and thread count, and the run uses the CPU. If one is missing, or a GPU may be
+  used, they take the smallest fitting file and say that this is not measured
+  speed. Estimates (`~`) are shown but never complete the set. `search --fastest`
+  does use estimates and incomplete measurements, so it can then name another
+  model. None of these commands starts a benchmark.
+- The coding, agent, creative, and Japanese
   profiles use those same curated models and say task benchmarks are absent.
   `search --task coding` chooses like `run auto:coding`; an unknown task is named
   as such and changes nothing.

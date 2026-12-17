@@ -385,6 +385,7 @@ pub fn local_hardware_report(
 
 #[derive(Args)]
 struct RecommendArgs {
+    /// `best`: the largest file. `fast`: by speed if every fitting model has a saved measurement here, else the smallest file.
     #[arg(long, value_enum, default_value_t)]
     mode: hardware::Mode,
     #[command(flatten)]
@@ -399,7 +400,7 @@ struct RunArgs {
     /// Prefer the largest fitting model file, like `auto:quality`. Answer quality is not evaluated.
     #[arg(long, conflicts_with = "fast")]
     best: bool,
-    /// Prefer the smallest fitting model when automatically selecting a model.
+    /// Prefer the fastest model if every fitting one has a saved measurement here, else the smallest; like `auto:fast`.
     #[arg(long)]
     fast: bool,
     prompt: Vec<String>,
@@ -517,13 +518,8 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
         };
     }
     if let LmCommand::Recommend(args) = command {
-        let report = hardware::recommend(
-            &path,
-            args.mode,
-            args.engine.ctx,
-            args.engine.device,
-            offline,
-        );
+        let snapshot = hardware::Hardware::probe(&path);
+        let report = hardware::recommend(&snapshot, &path, args.mode, &args.engine, offline);
         return if machine {
             output_json(&report)
         } else {
@@ -579,8 +575,8 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
                         args.model
                     );
                 }
-                let report =
-                    hardware::recommend(&path, mode, args.engine.ctx, args.engine.device, offline);
+                let snapshot = hardware::Hardware::probe(&path);
+                let report = hardware::recommend(&snapshot, &path, mode, &args.engine, offline);
                 args.model = report.selected.clone().with_context(|| report.human())?;
                 eprintln!("Selected {} (estimated fit). {}", args.model, report.why());
             }

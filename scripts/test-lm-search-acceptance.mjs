@@ -316,6 +316,27 @@ try {
       }
       return measured.map(r => `${r.model} ${speed(r).toFixed(1)} tok/s`).join(', ');
     });
+    check('recommend --mode fast agrees with --fastest if every fitting model is measured, else takes the smallest', () => {
+      needRecord();
+      const recommend = args => {
+        const command = [...wrap, bin, 'lm', '--cache-dir', filled, 'recommend', '--mode', 'fast', '--device', 'cpu', ...args, '--json'];
+        const r = spawnSync(command[0], command.slice(1), { env, encoding: 'utf8', timeout: 60000 });
+        assert.equal(r.status, 0, r.stderr);
+        return JSON.parse(r.stdout);
+      };
+      const smallest = r => {
+        assert.equal(r.selected_by, 'smallest_fitting');
+        assert.equal(r.selected, r.candidates.filter(fits).reduce((a, b) => b.model_bytes < a.model_bytes ? b : a).model);
+      };
+      smallest(recommend(['--ctx', '4096'])); // no record for this context
+      const fast = recommend([]);
+      const complete = rows(cpu).filter(fits).every(r => r.measured_tokens_per_second != null);
+      if (complete) {
+        for (const key of ['selected', 'selected_by', 'reason']) assert.equal(fast[key], cpu.recommendation[key], key);
+        assert.deepEqual(fast.candidates.map(r => r.model), names(cpu));
+      } else smallest(fast);
+      return `${complete ? 'all' : 'not all'} measured: ${fast.selected}, ${fast.selected_by}`;
+    });
     check('a recorded speed also appears in the search without options', () => {
       needRecord();
       const { backend, status } = plain.recommendation.device;
