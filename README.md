@@ -122,6 +122,7 @@ These guides describe the development version. For v0.3.0, read
 | Topic | |
 | --- | --- |
 | [Try the stable release](docs/try-stable.md) | v0.3.0 from the download to a first answer, and what it does not have |
+| [Implementation status](IMPLEMENTATION_STATUS.md) | Evidence, remaining gaps, and next verification steps |
 | [CLI reference](docs/cli.md) | Every command, VRChat relay, chat relay, distributed vault, updates, agent |
 | [Scheduled jobs](docs/cli.md#scheduled-jobs) | Cron, schedule time zones, and upcoming runs |
 | [AgentNet](docs/agentnet.md) (dev) | Peer discovery, task agreements, pub/sub, webhooks, and private networks |
