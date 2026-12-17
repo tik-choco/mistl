@@ -252,6 +252,38 @@ pub(crate) fn running(cache: &Cache, id: &str) -> Result<bool> {
     }
 }
 
+/// Snapshot local session models without deleting stale entries or
+/// creating files. Inspect locks, not just records: a starting owner can
+/// hold its lock before its model record exists.
+pub(crate) fn inspect_models(cache: &Cache) -> Result<std::collections::BTreeSet<String>> {
+    let mut models = std::collections::BTreeSet::new();
+    let entries = match fs::read_dir(&cache.run) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(models),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_none_or(|extension| extension != "lock") {
+            continue;
+        }
+        let Some(id) = path
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .filter(|id| cache::is_id(id))
+        else {
+            continue;
+        };
+        if running(cache, id)? {
+            let record = Files::new(&cache.run, id)
+                .read(id)?
+                .context("An active mistlm session has no readable model record yet")?;
+            models.insert(record.model);
+        }
+    }
+    Ok(models)
+}
+
 pub(crate) fn scan(cache: &Cache) -> Result<(Vec<Record>, usize)> {
     let mut list = Vec::new();
     let mut stale = 0;

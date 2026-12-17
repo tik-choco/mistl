@@ -7,6 +7,7 @@ mod download;
 mod engine;
 mod gpu;
 mod hardware;
+mod optimize;
 mod session;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -36,7 +37,7 @@ pub struct LmArgs {
     /// Use only cached assets and skip internet checks.
     #[arg(long, global = true)]
     offline: bool,
-    /// Write machine-readable output for search, ls, ps, show, hardware, recommend, and doctor.
+    /// Write machine-readable output for search, ls, ps, show, hardware, recommend, doctor, and optimize.
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
@@ -80,6 +81,15 @@ enum LmCommand {
     Hardware,
     /// Recommend an installed or curated model without downloading.
     Recommend(RecommendArgs),
+    /// Preview model cache usage and protections without changing anything.
+    Optimize {
+        /// Make the preview-only behavior explicit (also the default).
+        #[arg(long = "dry-run")]
+        _dry_run: bool,
+        /// Protect this model in this preview; may be repeated.
+        #[arg(long, value_name = "MODEL")]
+        keep: Vec<String>,
+    },
     /// Check the cache, models, engine, and system.
     Doctor,
     #[command(name = "__supervise", hide = true)]
@@ -403,6 +413,33 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
             output(&report.human())
         };
     }
+    if let LmCommand::Optimize { keep, .. } = &command {
+        let report = optimize::preview(&path, keep)?;
+        if machine {
+            return output_json(&report);
+        }
+        output("Model optimization preview only. Nothing will be changed.")?;
+        if report.cached_models.is_empty() {
+            output("No cached catalog models found.")?;
+        }
+        for item in report.cached_models {
+            let size = item
+                .bytes
+                .map(cache::mib)
+                .unwrap_or_else(|| "unknown size".into());
+            let reasons = item
+                .protection
+                .into_iter()
+                .map(optimize::Protection::label)
+                .collect::<Vec<_>>()
+                .join(", ");
+            output(&format!(
+                "{}  {}  {}  keep: {}",
+                item.model, size, item.state, reasons
+            ))?;
+        }
+        return output("Reclaimable: 0 bytes (application use cannot be verified).");
+    }
     if matches!(command, LmCommand::Doctor) {
         let downloads = Downloader::new(offline, Network::default())?;
         return doctor::run(&path, &downloads, machine).await;
@@ -515,7 +552,8 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
         | LmCommand::Discover(_)
         | LmCommand::Hardware
         | LmCommand::Recommend(_)
-        | LmCommand::Doctor => unreachable!(),
+        | LmCommand::Doctor
+        | LmCommand::Optimize { .. } => unreachable!(),
     }
 }
 
