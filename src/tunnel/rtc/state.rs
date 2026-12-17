@@ -21,6 +21,15 @@ use std::sync::atomic::AtomicU64;
 use tokio::sync::RwLock;
 
 pub(super) type PeerHandler = Arc<dyn Fn(String) + Send + Sync>;
+/// See [`RTCManagerInner::route_pins`].
+pub(super) struct RoutePin {
+    pub(super) peer_id: String,
+    /// Whether the peer had advertised the target. If not, it was only picked
+    /// for its `role=server`, which nodes have by default, and yields to the
+    /// first peer that does advertise the target.
+    pub(super) advertised: bool,
+}
+
 /// A peer join/leave hook: `(peer_id, session epoch)`. See
 /// `RTCManagerInner::peer_epochs`.
 pub(super) type PeerEpochHandler = Arc<dyn Fn(String, u64) + Send + Sync>;
@@ -94,7 +103,7 @@ pub(super) struct RTCManagerInner {
     /// target's traffic, so a peer that joins later and advertises the same
     /// target (or `role=server`) cannot take it over. In-memory only; cleared
     /// per target by `clear_route_pin` when the forward is removed.
-    pub(super) route_pins: RwLock<HashMap<String, String>>,
+    pub(super) route_pins: RwLock<HashMap<String, RoutePin>>,
     pub(super) next_tunnel_handler_id: AtomicU64,
 
     pub(super) tunnel_msg_handlers: RwLock<Vec<DataHandlerEntry>>,

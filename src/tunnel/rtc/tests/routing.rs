@@ -145,6 +145,37 @@ async fn pinned_peer_gone_yields_none_until_cleared() {
     );
 }
 
+/// Every node has `role=server` by default. One that shows up before the peer
+/// that serves the target must not hold the route until a restart.
+#[tokio::test]
+async fn a_peer_picked_for_its_role_yields_to_the_first_advertiser() {
+    let manager = test_manager("self", PeerRole::Client);
+    let role = |peer: &'static str| {
+        let role = "server".to_string();
+        let data = encode(P2pPayload::Role { role });
+        handle_payload(manager.inner.clone(), peer.to_string(), data)
+    };
+    let advertise = |peer: &'static str| {
+        let forwards = vec!["tcp:80".to_string()];
+        let data = encode(P2pPayload::Capabilities { forwards });
+        handle_payload(manager.inner.clone(), peer.to_string(), data)
+    };
+    let selected = || async { manager.select_server_peer_for("tcp:80").await };
+
+    role("node-b").await;
+    assert_eq!(selected().await.as_deref(), Some("node-b"));
+    // Another role alone does not take over.
+    role("node-a").await;
+    assert_eq!(selected().await.as_deref(), Some("node-b"));
+    role("node-d").await;
+    advertise("node-d").await;
+    assert_eq!(selected().await.as_deref(), Some("node-d"));
+    // From here on the route is pinned for good.
+    advertise("node-a").await;
+    advertise("node-b").await;
+    assert_eq!(selected().await.as_deref(), Some("node-d"));
+}
+
 #[tokio::test]
 async fn select_server_peer_returns_none_without_advertised_peers() {
     let manager = test_manager("self", PeerRole::Client);
@@ -263,11 +294,11 @@ async fn removed_tunnel_handler_no_longer_receives_targeted_messages() {
 
 /// Coverage for (B)/(4) in the manager-layer audit: capabilities survive a
 /// leave (so a transient session recovery doesn't permanently blind
-/// routing), routing itself excludes a departed peer regardless, and a
-/// rejoin resets the retained capabilities so a subsequent fresh
-/// Capabilities broadcast is what repopulates them.
+/// routing), routing itself excludes a departed peer regardless, and after a
+/// rejoin the retained capabilities count until a newer advertisement replaces
+/// them: a peer whose own side stayed connected does not advertise again.
 #[tokio::test]
-async fn leave_retains_capabilities_but_routing_excludes_departed_peer_until_rejoin_repopulates() {
+async fn retained_capabilities_route_again_after_a_rejoin_until_replaced() {
     let manager = test_manager("self", PeerRole::Client);
 
     handle_join(manager.inner.clone(), "peer-1".to_string()).await;
@@ -299,33 +330,50 @@ async fn leave_retains_capabilities_but_routing_excludes_departed_peer_until_rej
     // ...but routing only considers currently-present peers.
     assert!(manager.get_server_peers_for("tcp:80").await.is_empty());
 
-    // A fresh JOIN resets the stale capabilities rather than trusting them
-    // for a new session.
     handle_join(manager.inner.clone(), "peer-1".to_string()).await;
-    assert!(
-        manager
-            .inner
-            .peer_forward_keys
-            .read()
-            .await
-            .get("peer-1")
-            .is_none()
-    );
-    assert!(manager.get_server_peers_for("tcp:80").await.is_empty());
-
-    // The peer's new Capabilities broadcast repopulates routing.
-    handle_payload(
-        manager.inner.clone(),
-        "peer-1".to_string(),
-        encode(P2pPayload::Capabilities {
-            forwards: vec!["tcp:80".to_string()],
-        }),
-    )
-    .await;
     assert_eq!(
         manager.get_server_peers_for("tcp:80").await,
         vec!["peer-1".to_string()]
     );
+
+    // A newer advertisement replaces the old one.
+    handle_payload(
+        manager.inner.clone(),
+        "peer-1".to_string(),
+        encode(P2pPayload::Capabilities {
+            forwards: vec!["tcp:81".to_string()],
+        }),
+    )
+    .await;
+    assert!(manager.get_server_peers_for("tcp:80").await.is_empty());
+    assert_eq!(
+        manager.get_server_peers_for("tcp:81").await,
+        vec!["peer-1".to_string()]
+    );
+}
+
+/// The peer advertises as soon as its side is connected, which can reach us
+/// before our own JOIN event. It does not repeat itself, so dropping that
+/// advertisement on JOIN left the tunnel dead until a restart.
+#[tokio::test]
+async fn capabilities_that_arrive_before_the_join_are_kept() {
+    let manager = test_manager("self", PeerRole::Client);
+    for payload in [
+        P2pPayload::Role {
+            role: "server".to_string(),
+        },
+        P2pPayload::Capabilities {
+            forwards: vec!["tcp:80".to_string()],
+        },
+    ] {
+        handle_payload(manager.inner.clone(), "peer-1".to_string(), encode(payload)).await;
+    }
+    handle_join(manager.inner.clone(), "peer-1".to_string()).await;
+    assert_eq!(
+        manager.select_server_peer_for("tcp:80").await.as_deref(),
+        Some("peer-1")
+    );
+    assert_eq!(manager.get_server_peers().await, vec!["peer-1".to_string()]);
 }
 
 #[tokio::test]

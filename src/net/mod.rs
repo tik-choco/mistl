@@ -37,6 +37,7 @@ use crate::daemon::AppState;
 
 pub mod peer_auth;
 pub mod peer_profile;
+mod rejoin;
 
 /// Default rendezvous room used when `[ai] room_id` is unset. Kept at its
 /// historical value for wire compatibility with existing deployments.
@@ -179,8 +180,7 @@ static ROOMS: LazyLock<Mutex<HashMap<String, RoomHolds>>> =
 enum JoinState {
     /// Requested, no outcome yet.
     Connecting,
-    /// The last reported outcome is this failure. Whether mistlib tries again
-    /// on its own depends on its version, so this does not promise a retry.
+    /// The last reported outcome is this failure; [`rejoin`] tries again.
     Waiting(String),
     /// The session started. Losing the relay later does not change this.
     Joined,
@@ -291,14 +291,27 @@ async fn start_join(room: &str) -> Result<()> {
         .await
         .context("net: joining room")?;
     // join_room only schedules creation on mistlib's runtime. Do not
-    // publish a joined transport or send hellos before it exists.
+    // publish a joined transport or send hellos before it exists. A session that
+    // failed at once (no network) may be gone before it was seen here: the room
+    // is held all the same, and `rejoin` tries again.
     wait_for_join(room, NET_TIMEOUT, || async {
+        if outcome_reported(room) {
+            return true;
+        }
         mistlib::app::get_room_connections_async()
             .await
             .iter()
             .any(|(joined, _)| joined == room)
     })
     .await
+}
+
+fn outcome_reported(room: &str) -> bool {
+    let states = JOIN_STATES.read().expect("net join states poisoned");
+    matches!(
+        states.get(room),
+        Some(JoinState::Joined | JoinState::Waiting(_))
+    )
 }
 
 async fn wait_for_join<F, Fut>(room: &str, timeout: Duration, mut ready: F) -> Result<()>
@@ -361,6 +374,7 @@ pub async fn shutdown() {
     if ENGINE.get().is_none() {
         return;
     }
+    rejoin::stop();
     let (done_tx, done_rx) = tokio::sync::oneshot::channel();
     // Off the tokio runtime, mistlib runs the teardown to completion before
     // returning (on a runtime thread it would only schedule it).
@@ -591,6 +605,7 @@ unsafe extern "C" fn dispatch_room_event(
         let mut states = JOIN_STATES.write().expect("net join states poisoned");
         record_join_event(&mut states, event_type, &room, data);
     }
+    rejoin::observe(event_type, &room, &from);
     if event_type == EVENT_RAW {
         record_rx(&room, &from, data.len());
     } else if event_type == EVENT_PEER_DISCONNECTED {
@@ -770,6 +785,7 @@ async fn start_engine(state: &Arc<AppState>) -> Result<Arc<Engine>> {
     // `register_room_handler`'s doc comment. Both this and the plain raw
     // handler fire for every event; registering this one doesn't change the
     // other's behavior.
+    rejoin::start(state);
     mistlib::app::register_event_callback_v2(dispatch_room_event);
 
     // DID hello: prove our node id belongs to our DID, and verify peers'

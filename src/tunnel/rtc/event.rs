@@ -216,12 +216,11 @@ pub(super) async fn handle_join(inner: Arc<RTCManagerInner>, peer_id: String) {
         *epoch
     };
 
-    // A fresh JOIN starts a new session for this peer_id: drop whatever
-    // role/capabilities we cached for it so a stale prior session's
-    // advertisements can't linger. The peer (re-)broadcasts Role/Capabilities
-    // once joined, which repopulates these via `handle_payload`.
-    inner.peer_roles.write().await.remove(&peer_id);
-    inner.peer_forward_keys.write().await.remove(&peer_id);
+    // The cached role/capabilities stay until the peer's next advertisement
+    // replaces them. The JOIN does not date them: the peer advertises as soon as
+    // its own side is connected, which can reach us before our JOIN does, and it
+    // does not advertise again if only our side lost the connection. Dropping
+    // them here left such a peer unroutable until a restart.
     inner.graph.forget_peer(&peer_id).await;
 
     inner.peers.write().await.insert(peer_id.clone());
@@ -247,8 +246,8 @@ pub(super) async fn handle_leave(inner: Arc<RTCManagerInner>, peer_id: String) {
     // leave: mistlib can recover a session for the same peer_id without the
     // remote process restarting, and wiping these here would permanently
     // blind `select_server_peer_for` to a peer that never really left. Only
-    // `peers` (current-presence) is cleared; routing filters on that, and a
-    // fresh JOIN resets the retained state (see `handle_join`).
+    // `peers` (current-presence) is cleared; routing filters on that, and the
+    // peer's next advertisement replaces the retained state (see `handle_join`).
     inner.peers.write().await.remove(&peer_id);
     inner.stdio_opened.write().await.remove(&peer_id);
     inner.graph.forget_peer(&peer_id).await;
@@ -309,7 +308,12 @@ pub(super) async fn handle_payload(inner: Arc<RTCManagerInner>, peer_id: String,
                 .peer_roles
                 .write()
                 .await
-                .insert(peer_id, PeerRole::from_str(&role));
+                .insert(peer_id.clone(), PeerRole::from_str(&role));
+            // A peer announces its role when it joins or (re)starts its tunnel.
+            // It may have missed or, up to 0.4.0-beta.1, just dropped what we
+            // advertised before. Capabilities are not answered, so this ends here.
+            let room = inner.room.read().await.clone();
+            send_capabilities_to_peer(&inner, &room, peer_id).await;
         }
         P2pPayload::Capabilities { forwards } => {
             inner

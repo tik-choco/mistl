@@ -543,10 +543,15 @@ lists rooms (`chat rooms`, `tunnel status`, `ai status`, `escrow status`, and
 `daemon.rooms` (`{"total": 3, "joined": 1}`) and prints a note while some are
 waiting. The dashboard shows them as "Waiting to connect".
 
-With the pinned mistlib (0.8.0-beta.7) a room whose first attempt failed is not
-tried again, so it stays `waiting` until `mistl daemon restart`. Later mistlib
-versions retry in the background and the state then changes to `joined` by itself
-([measurements](relay-recovery-2026-12-17.ja.md)).
+MISTL tries a `waiting` room again after 0.5 seconds, then at growing intervals of
+up to about 30 seconds, and the state changes to `joined` by itself. When a joined
+room loses its last peer (an outage, a suspended machine), MISTL starts a new
+session for that room after about 3 seconds and, while nobody answers, again at
+growing intervals for about 20 minutes; `join_state` is briefly `"connecting"` or
+`"waiting"` meanwhile. A room that still has another peer, or that was used
+for a stream since the daemon started, is left as it is. No restart is needed in either case
+([measurements, in Japanese](tunnel-reconnect-2026-12-18.ja.md)). Releases up to
+0.4.0-beta.1 do not do this: there, `mistl daemon restart` helps.
 
 These two settings used to live in the (now removed) `[mailbox]` section as
 `chat_rooms`/`chat_relay`; a config.toml still carrying them is migrated to

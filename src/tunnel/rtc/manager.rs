@@ -61,7 +61,7 @@ use anyhow::Result;
 
 use super::event::{self, dispatch_event};
 use super::payload::P2pPayload;
-use super::state::{PeerRole, RTCManagerInner};
+use super::state::{PeerRole, RTCManagerInner, RoutePin};
 use crate::daemon::AppState;
 use crate::net::RoomUse;
 use crate::tunnel::forward_args::{node_scoped_target, split_node_scope};
@@ -340,15 +340,30 @@ impl RTCManagerHandle {
         // `None` (callers retry) instead of silently re-pinning elsewhere.
         // The pin is dropped by `clear_route_pin` when the forward is removed
         // -- the user's explicit re-target.
+        // Exception: a peer picked for its role alone, before anyone had
+        // advertised the target, makes way for the first one that does. It may
+        // be any other node in the room whose role arrived earlier.
+        let advertised = {
+            let keys = self.inner.peer_forward_keys.read().await;
+            keys.get(&peers[0]).is_some_and(|k| k.contains(target))
+        };
         let mut pins = self.inner.route_pins.write().await;
-        if let Some(pinned) = pins.get(target) {
-            return peers.contains(pinned).then(|| pinned.clone());
+        if let Some(pin) = pins.get(target)
+            && (pin.advertised || !advertised)
+        {
+            return peers.contains(&pin.peer_id).then(|| pin.peer_id.clone());
         }
-        // Deterministic first pick regardless of map iteration order.
+        // Deterministic first pick regardless of map iteration order, unless the
+        // peer picked for its role turns out to advertise the target too.
         peers.sort();
-        let chosen = peers.swap_remove(0);
-        pins.insert(target.to_string(), chosen.clone());
-        Some(chosen)
+        let kept = pins.get(target).filter(|pin| peers.contains(&pin.peer_id));
+        let peer_id = kept.map_or_else(|| peers[0].clone(), |pin| pin.peer_id.clone());
+        let pin = RoutePin {
+            peer_id: peer_id.clone(),
+            advertised,
+        };
+        pins.insert(target.to_string(), pin);
+        Some(peer_id)
     }
 
     /// Forgets the pinned serve peer for `target` so the next selection

@@ -124,6 +124,13 @@ test-migration-e2e *args:
 test-vm-keep *args:
     node scripts/test-vm-keep-e2e.mjs {{args}}
 
+# Does a tunnel come back without a daemon restart after a late relay, an outage
+# or a suspended machine? Two daemons, loopback only, Linux with cc and openssl.
+# [--bin [LABEL=]PATH[,PATH]]... [--cases LIST] [--trials N], see the header of
+# the script and docs/tunnel-reconnect-2026-12-18.ja.md
+test-tunnel-reconnect *args:
+    node scripts/test-tunnel-reconnect.mjs {{args}}
+
 # Live `mistl lm` flow in an empty home: first download, chat, offline reuse,
 # damaged files, background serving, kill -9. Needs network access (700 MB) the
 # first time: [--bin PATH] [--cache DIR to reuse] [--log FILE]. --gpu instead
