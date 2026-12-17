@@ -63,6 +63,13 @@ Run both captures with the same current harness version. Exact agreement on this
 comparability check, not a broad model-quality evaluation. Alternate engine
 order in repeated captures to check thermal and cache effects.
 
+On a Linux host with at least 16 logical CPUs, `just bench-lm-ollama-cpu`
+([scripts/run-lm-ollama-cpu.mjs](../scripts/run-lm-ollama-cpu.mjs)) does all of
+the above in a throwaway directory. It alternates engine order, pins both
+engines to the same cores, also runs both bundled `llama-server` binaries
+directly with identical arguments, and times engine start to first token.
+Results: [2026-12-18, Ryzen 9 7950X](lm-benchmark-cpu-2026-12-18.ja.md).
+
 ## Recorded and not recorded
 
 - `firstRequest` separates the first API request from steady-state rounds;
