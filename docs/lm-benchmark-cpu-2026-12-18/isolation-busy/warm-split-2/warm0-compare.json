@@ -1,0 +1,34 @@
+[
+  {
+    "width": 1,
+    "pairs": 5,
+    "equalTokens": true,
+    "exactOutputs": 5,
+    "reasoningObserved": false,
+    "mistl": {
+      "ttftMs": {
+        "n": 5,
+        "median": 345.6745259999998,
+        "p95": 1298.49863
+      },
+      "tokensPerSec": {
+        "n": 5,
+        "median": 54.13255918700461,
+        "p95": 61.16615939592168
+      }
+    },
+    "ollama": {
+      "ttftMs": {
+        "n": 5,
+        "median": 1672.7403260000028,
+        "p95": 2307.927079000001
+      },
+      "tokensPerSec": {
+        "n": 5,
+        "median": 37.70106162811329,
+        "p95": 62.43813873733204
+      }
+    },
+    "mistlThroughputOverOllama": 1.4358364685051344
+  }
+]

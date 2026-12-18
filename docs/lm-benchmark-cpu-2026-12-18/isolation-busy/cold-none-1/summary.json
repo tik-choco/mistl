@@ -1,0 +1,414 @@
+{
+  "versions": {
+    "mistl": "mistl 0.1.0 dev\nbuild ba9fe9770c211d90720c158b47389d2d69f24b3991f84b974cac1796c3924f4e",
+    "ollama": "0.40.22"
+  },
+  "layout": "none",
+  "cpus": null,
+  "threads": "8",
+  "context": "4096",
+  "maxTokens": "320",
+  "rounds": "5",
+  "warm": [],
+  "direct": [],
+  "cold": [
+    {
+      "run": 0,
+      "engine": "mistl",
+      "loadavg": [
+        11.69,
+        12.74,
+        10.35
+      ],
+      "serveMs": 1048.6050380000001,
+      "coldTtftMs": 70.22366299999976,
+      "startToFirstTokenMs": 1118.828701,
+      "coldCompletionTokens": 129,
+      "warmCachedPromptTokens": 48,
+      "coldOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab",
+      "warmTtftMs": 34.53157900000042,
+      "warmOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 0,
+      "engine": "ollama",
+      "loadavg": [
+        11.64,
+        12.71,
+        10.36
+      ],
+      "serveMs": null,
+      "coldTtftMs": 591.6742490000015,
+      "startToFirstTokenMs": 591.6742490000015,
+      "coldCompletionTokens": 129,
+      "warmCachedPromptTokens": 48,
+      "coldOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab",
+      "warmTtftMs": 30.999018999998952,
+      "warmOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 1,
+      "engine": "ollama",
+      "loadavg": [
+        11.41,
+        12.62,
+        10.35
+      ],
+      "serveMs": null,
+      "coldTtftMs": 590.0310009999994,
+      "startToFirstTokenMs": 590.0310009999994,
+      "coldCompletionTokens": 129,
+      "warmCachedPromptTokens": 48,
+      "coldOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab",
+      "warmTtftMs": 30.551471999999194,
+      "warmOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 1,
+      "engine": "mistl",
+      "loadavg": [
+        11.37,
+        12.6,
+        10.36
+      ],
+      "serveMs": 1049.3035500000005,
+      "coldTtftMs": 68.75955500000055,
+      "startToFirstTokenMs": 1118.063105000001,
+      "coldCompletionTokens": 129,
+      "warmCachedPromptTokens": 48,
+      "coldOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab",
+      "warmTtftMs": 33.90644700000121,
+      "warmOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 2,
+      "engine": "mistl",
+      "loadavg": [
+        10.76,
+        12.43,
+        10.33
+      ],
+      "serveMs": 1047.1099519999989,
+      "coldTtftMs": 72.5360870000004,
+      "startToFirstTokenMs": 1119.6460389999993,
+      "coldCompletionTokens": 129,
+      "warmCachedPromptTokens": 48,
+      "coldOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab",
+      "warmTtftMs": 33.81031500000245,
+      "warmOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 2,
+      "engine": "ollama",
+      "loadavg": [
+        10.86,
+        12.42,
+        10.34
+      ],
+      "serveMs": null,
+      "coldTtftMs": 579.9177439999985,
+      "startToFirstTokenMs": 579.9177439999985,
+      "coldCompletionTokens": 129,
+      "warmCachedPromptTokens": 48,
+      "coldOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab",
+      "warmTtftMs": 29.64698099999805,
+      "warmOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 3,
+      "engine": "ollama",
+      "loadavg": [
+        10.87,
+        12.4,
+        10.34
+      ],
+      "serveMs": null,
+      "coldTtftMs": 584.2336369999975,
+      "startToFirstTokenMs": 584.2336369999975,
+      "coldCompletionTokens": 129,
+      "warmCachedPromptTokens": 48,
+      "coldOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab",
+      "warmTtftMs": 28.752610000003187,
+      "warmOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 3,
+      "engine": "mistl",
+      "loadavg": [
+        10.96,
+        12.39,
+        10.35
+      ],
+      "serveMs": 1046.9072880000022,
+      "coldTtftMs": 67.96143400000437,
+      "startToFirstTokenMs": 1114.8687220000065,
+      "coldCompletionTokens": 129,
+      "warmCachedPromptTokens": 48,
+      "coldOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab",
+      "warmTtftMs": 33.143503999999666,
+      "warmOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 4,
+      "engine": "mistl",
+      "loadavg": [
+        11.29,
+        12.41,
+        10.38
+      ],
+      "serveMs": 1047.603575000001,
+      "coldTtftMs": 81.44916499999817,
+      "startToFirstTokenMs": 1129.0527399999992,
+      "coldCompletionTokens": 129,
+      "warmCachedPromptTokens": 48,
+      "coldOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab",
+      "warmTtftMs": 34.39467999999761,
+      "warmOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 4,
+      "engine": "ollama",
+      "loadavg": [
+        11.91,
+        12.52,
+        10.42
+      ],
+      "serveMs": null,
+      "coldTtftMs": 837.666032000001,
+      "startToFirstTokenMs": 837.666032000001,
+      "coldCompletionTokens": 129,
+      "warmCachedPromptTokens": 48,
+      "coldOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab",
+      "warmTtftMs": 28.80688299999747,
+      "warmOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 5,
+      "engine": "ollama",
+      "loadavg": [
+        11.92,
+        12.51,
+        10.43
+      ],
+      "serveMs": null,
+      "coldTtftMs": 584.5504660000006,
+      "startToFirstTokenMs": 584.5504660000006,
+      "coldCompletionTokens": 129,
+      "warmCachedPromptTokens": 48,
+      "coldOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab",
+      "warmTtftMs": 28.164697999993223,
+      "warmOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 5,
+      "engine": "mistl",
+      "loadavg": [
+        11.28,
+        12.36,
+        10.41
+      ],
+      "serveMs": 1045.4354939999903,
+      "coldTtftMs": 65.82351099999505,
+      "startToFirstTokenMs": 1111.2590049999853,
+      "coldCompletionTokens": 129,
+      "warmCachedPromptTokens": 48,
+      "coldOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab",
+      "warmTtftMs": 33.512733000010485,
+      "warmOutputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    }
+  ],
+  "phases": [
+    {
+      "run": 0,
+      "loadavg": [
+        11.34,
+        12.35,
+        10.42
+      ],
+      "cliVerifyStart": 12.3642578125,
+      "cliModelChecked": 41.12109375,
+      "supervisorExec": 41.889404296875,
+      "supervisorVerifyStart": 53.459228515625,
+      "supervisorModelChecked": 82.01611328125,
+      "engineExec": 88.13134765625,
+      "engineLoadStart": 103.86934765625,
+      "engineThreadpool": 554.27434765625,
+      "engineListening": 689.44234765625,
+      "supervisorSawReady": 841.916259765625,
+      "published": 852.59326171875,
+      "cliExit": 1049.984130859375,
+      "requestSent": 1052.14501953125,
+      "firstToken": 1148.7908345312608,
+      "ttftMs": 96.64581500001077,
+      "outputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 1,
+      "loadavg": [
+        11.47,
+        12.37,
+        10.43
+      ],
+      "cliVerifyStart": 10.59814453125,
+      "cliModelChecked": 39.233154296875,
+      "supervisorExec": 39.927001953125,
+      "supervisorVerifyStart": 51.382080078125,
+      "supervisorModelChecked": 79.881103515625,
+      "engineExec": 85.591064453125,
+      "engineLoadStart": 99.104064453125,
+      "engineThreadpool": 517.249064453125,
+      "engineListening": 644.584064453125,
+      "supervisorSawReady": 839.140869140625,
+      "published": 849.564208984375,
+      "cliExit": 1048.368896484375,
+      "requestSent": 1050.00341796875,
+      "firstToken": 1125.643394968749,
+      "ttftMs": 75.63997699999891,
+      "outputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 2,
+      "loadavg": [
+        11.84,
+        12.43,
+        10.46
+      ],
+      "cliVerifyStart": 10.501220703125,
+      "cliModelChecked": 38.18212890625,
+      "supervisorExec": 38.75,
+      "supervisorVerifyStart": 49.610107421875,
+      "supervisorModelChecked": 77.989990234375,
+      "engineExec": 84.47607421875,
+      "engineLoadStart": 97.55307421875,
+      "engineThreadpool": 520.22707421875,
+      "engineListening": 653.38107421875,
+      "supervisorSawReady": 838.510009765625,
+      "published": 849.118896484375,
+      "cliExit": 1048.114990234375,
+      "requestSent": 1049.979248046875,
+      "firstToken": 1139.9164760468848,
+      "ttftMs": 89.93722800000978,
+      "outputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 3,
+      "loadavg": [
+        11.21,
+        12.29,
+        10.43
+      ],
+      "cliVerifyStart": 10.7509765625,
+      "cliModelChecked": 38.72119140625,
+      "supervisorExec": 39.239990234375,
+      "supervisorVerifyStart": 50.066162109375,
+      "supervisorModelChecked": 78.926025390625,
+      "engineExec": 87.070068359375,
+      "engineLoadStart": 100.579068359375,
+      "engineThreadpool": 502.767068359375,
+      "engineListening": 627.954068359375,
+      "supervisorSawReady": 841.948974609375,
+      "published": 852.587890625,
+      "cliExit": 1047.420166015625,
+      "requestSent": 1047.826416015625,
+      "firstToken": 1123.847063015637,
+      "ttftMs": 76.0206470000121,
+      "outputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 4,
+      "loadavg": [
+        10.66,
+        12.13,
+        10.39
+      ],
+      "cliVerifyStart": 10.521728515625,
+      "cliModelChecked": 38.595703125,
+      "supervisorExec": 39.206787109375,
+      "supervisorVerifyStart": 51.292724609375,
+      "supervisorModelChecked": 79.48974609375,
+      "engineExec": 86.416015625,
+      "engineLoadStart": 99.821015625,
+      "engineThreadpool": 516.7270156249999,
+      "engineListening": 638.721015625,
+      "supervisorSawReady": 840.322021484375,
+      "published": 851.564697265625,
+      "cliExit": 1047.427734375,
+      "requestSent": 1049.356201171875,
+      "firstToken": 1125.7621771718696,
+      "ttftMs": 76.40597599999455,
+      "outputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 5,
+      "loadavg": [
+        10.77,
+        12.13,
+        10.4
+      ],
+      "cliVerifyStart": 11.764892578125,
+      "cliModelChecked": 40.0048828125,
+      "supervisorExec": 40.698974609375,
+      "supervisorVerifyStart": 52.443115234375,
+      "supervisorModelChecked": 80.950927734375,
+      "engineExec": 87.382080078125,
+      "engineLoadStart": 100.610080078125,
+      "engineThreadpool": 505.122080078125,
+      "engineListening": 626.672080078125,
+      "supervisorSawReady": 841.08984375,
+      "published": 852.554931640625,
+      "cliExit": 1046.946044921875,
+      "requestSent": 1048.733154296875,
+      "firstToken": 1124.0163872968697,
+      "ttftMs": 75.28323299999465,
+      "outputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 6,
+      "loadavg": [
+        10.95,
+        12.14,
+        10.42
+      ],
+      "cliVerifyStart": 11.778076171875,
+      "cliModelChecked": 40.719970703125,
+      "supervisorExec": 41.4599609375,
+      "supervisorVerifyStart": 52.467041015625,
+      "supervisorModelChecked": 81.504150390625,
+      "engineExec": 88.768798828125,
+      "engineLoadStart": 102.358798828125,
+      "engineThreadpool": 536.541798828125,
+      "engineListening": 672.004798828125,
+      "supervisorSawReady": 842.53173828125,
+      "published": 853.885986328125,
+      "cliExit": 1050.35595703125,
+      "requestSent": 1052.072509765625,
+      "firstToken": 1145.181666765624,
+      "ttftMs": 93.10915699999896,
+      "outputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    },
+    {
+      "run": 7,
+      "loadavg": [
+        11.19,
+        12.17,
+        10.44
+      ],
+      "cliVerifyStart": 10.572021484375,
+      "cliModelChecked": 39.6669921875,
+      "supervisorExec": 40.446044921875,
+      "supervisorVerifyStart": 53.364013671875,
+      "supervisorModelChecked": 82.68798828125,
+      "engineExec": 89.625,
+      "engineLoadStart": 102.963,
+      "engineThreadpool": 528.0360000000001,
+      "engineListening": 653.531,
+      "supervisorSawReady": 843.31494140625,
+      "published": 853.72509765625,
+      "cliExit": 1049.341064453125,
+      "requestSent": 1050.445068359375,
+      "firstToken": 1122.5516933593753,
+      "ttftMs": 72.10662500000035,
+      "outputSha256": "1823aeb9d05fb185fba5ff7f94122d720578141c0407e6819d08e5de0ad8f3ab"
+    }
+  ]
+}

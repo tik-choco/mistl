@@ -158,8 +158,8 @@ eval-lm-speed *args:
     node scripts/eval-lm-speed-estimate.mjs {{args}}
 
 # Paired CPU run of MISTL LM and Ollama (Linux, taskset, ollama installed):
-# --mistl BIN --work DIR [--cpus 0-7 --threads 8 --pairs 4 --cold 5 --direct 2].
-# DIR/cache must hold qwen3:0.6b; see docs/lm-benchmark-cpu-2026-12-18.ja.md
+# --mistl BIN --work DIR [--layout pinned|split|none --pairs 4 --cold 5 --direct 2
+# --phases N (strace)]. DIR/cache must hold qwen3:0.6b; see docs/lm-benchmark.md
 bench-lm-ollama-cpu *args:
     node scripts/run-lm-ollama-cpu.mjs {{args}}
 

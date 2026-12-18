@@ -3,16 +3,24 @@
 // Ollama on one Linux host, in a throwaway directory. See docs/lm-benchmark.md.
 //
 //   node scripts/run-lm-ollama-cpu.mjs --mistl target/release/mistl --work DIR \
-//     [--ollama /usr/local/bin/ollama] [--cpus 0-7] [--threads 8] [--context 4096] \
-//     [--pairs 4] [--rounds 5] [--cold 5] [--direct 2] [--max-tokens 320]
+//     [--ollama /usr/local/bin/ollama] [--layout pinned|split|none] [--cpus 0-7]
+//     [--threads 8] [--context 4096] [--pairs 4] [--rounds 5] [--cold 5]
+//     [--direct 2] [--phases 0] [--max-tokens 320] [--out NAME]
 //
 // DIR gets an empty HOME, its own MISTLM_CACHE_DIR, mistl state and
 // OLLAMA_MODELS. It needs the model in DIR/cache already
 // (`mistl lm pull qwen3:0.6b --device cpu` with MISTLM_CACHE_DIR=DIR/cache).
-// Only one engine runs at a time; both are pinned to --cpus with taskset.
-// Ports 21611-21614 on 127.0.0.1 must be free; the client runs on CPUs 8-15.
+// Only one engine runs at a time. --layout:
+//   pinned  every mistl process and Ollama on --cpus, the client on 8-15
+//   split   as pinned, but the mistl daemon on 24-31 (Ollama cannot be split)
+//   none    no taskset at all, as a user starts them
+// --phases N adds N traced starts of `mistl lm serve` (needs strace): when
+// the engine directory and model were checked, the supervisor and engine
+// started, the engine listened, the supervisor saw it ready, and the first
+// token arrived. Results go to DIR/NAME (default results). Ports 21611-21614
+// on 127.0.0.1 must be free.
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, openSync } from 'node:fs';
+import { mkdirSync, writeFileSync, openSync, readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { parseArgs } from 'node:util';
@@ -20,16 +28,19 @@ import { loadavg } from 'node:os';
 import { completion } from './bench-lm-ollama.mjs';
 
 const { values: v } = parseArgs({ options: Object.fromEntries(
-  ['mistl', 'ollama', 'work', 'cpus', 'threads', 'context', 'pairs', 'rounds', 'cold', 'direct', 'max-tokens']
+  ['mistl', 'ollama', 'work', 'layout', 'cpus', 'threads', 'context', 'pairs', 'rounds', 'cold', 'direct', 'phases', 'max-tokens', 'out']
     .map(k => [k, { type: 'string' }])) });
 if (!v.mistl || !v.work) throw new Error('Usage: see the header of scripts/run-lm-ollama-cpu.mjs.');
 const bin = path.resolve(v.mistl), ollamaBin = v.ollama ?? '/usr/local/bin/ollama';
-const work = path.resolve(v.work), cpus = v.cpus ?? '0-7';
+const work = path.resolve(v.work), cpus = v.cpus ?? '0-7', layout = v.layout ?? 'pinned';
+if (!['pinned', 'split', 'none'].includes(layout)) throw new Error('--layout is pinned, split or none.');
 const threads = v.threads ?? '8', context = v.context ?? '4096', maxTokens = v['max-tokens'] ?? '320';
-const pairs = Number(v.pairs ?? 4), rounds = v.rounds ?? '5', coldRuns = Number(v.cold ?? 5), directPairs = Number(v.direct ?? 2);
+const pairs = Number(v.pairs ?? 4), rounds = v.rounds ?? '5', coldRuns = Number(v.cold ?? 5);
+const directPairs = Number(v.direct ?? 2), phaseRuns = Number(v.phases ?? 0);
 const model = 'qwen3:0.6b', imported = 'bench:imported';
 const gguf = path.join(work, 'cache/models/qwen3-0.6b/Qwen3-0.6B-Q8_0.gguf');
-const out = path.join(work, 'results');
+const engineDir = path.join(work, 'cache/engines/b13358-linux-x86_64');
+const out = path.join(work, v.out ?? 'results');
 mkdirSync(out, { recursive: true });
 mkdirSync(path.join(work, 'home'), { recursive: true });
 const env = { HOME: path.join(work, 'home'), PATH: '/usr/bin:/bin' };
@@ -39,13 +50,20 @@ const oenv = { ...env, OLLAMA_HOST: '127.0.0.1:21611', OLLAMA_MODELS: path.join(
   CUDA_VISIBLE_DEVICES: '', HIP_VISIBLE_DEVICES: '', ROCR_VISIBLE_DEVICES: '', GGML_VK_VISIBLE_DEVICES: '' };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = m => console.error(`[${new Date().toISOString()}] ${m}`);
+const wall = () => performance.timeOrigin + performance.now();
 const urls = { mistl: 'http://127.0.0.1:21612/v1', ollama: 'http://127.0.0.1:21611/v1' };
 const names = { mistl: model, ollama: imported };
 const prompt = 'Reference cold. Explain how a bicycle stays balanced while moving. Write a clear 300-word explanation for a beginner, using examples. Answer the question directly without mentioning the reference.';
 
-function mistl(...args) {
-  const r = spawnSync('taskset', ['-c', cpus, bin, '--instance', 'bench', '--state-dir', path.join(work, 'state'), '--no-tray', ...args],
-    { env: menv, encoding: 'utf8', timeout: 300_000 });
+// CPU set per role, or null for "not pinned".
+const pinFor = role => layout === 'none' ? null :
+  role === 'client' ? '8-15' : role === 'front' && layout === 'split' ? '24-31' : cpus;
+const pinned = (role, argv) => pinFor(role) ? ['taskset', ['-c', pinFor(role), ...argv]] : [argv[0], argv.slice(1)];
+const mistlArgs = args => [bin, '--instance', 'bench', '--state-dir', path.join(work, 'state'), '--no-tray', ...args];
+
+function mistl(role, ...args) {
+  const [cmd, argv] = pinned(role, mistlArgs(args));
+  const r = spawnSync(cmd, argv, { env: menv, encoding: 'utf8', timeout: 300_000 });
   if (r.status !== 0) throw new Error(`mistl ${args.join(' ')}: ${r.stderr}`);
   return r.stdout;
 }
@@ -60,7 +78,8 @@ async function until(url) {
 let ollamaChild = null;
 async function startOllama() {
   const logFd = openSync(path.join(work, 'ollama.log'), 'a');
-  ollamaChild = spawn('taskset', ['-c', cpus, ollamaBin, 'serve'], { env: oenv, stdio: ['ignore', logFd, logFd] });
+  const [cmd, argv] = pinned('engine', [ollamaBin, 'serve']);
+  ollamaChild = spawn(cmd, argv, { env: oenv, stdio: ['ignore', logFd, logFd] });
   await until('http://127.0.0.1:21611/api/version');
 }
 async function stopOllama() {
@@ -72,17 +91,18 @@ async function stopOllama() {
   await sleep(1000);
 }
 async function startMistlFront() {
-  mistl('network', 'off');
-  mistl('config', 'set', 'ai.api_listen', '127.0.0.1:21612');
-  mistl('ai', 'serve', 'start');
+  mistl('front', 'network', 'off');
+  mistl('front', 'config', 'set', 'ai.api_listen', '127.0.0.1:21612');
+  mistl('front', 'ai', 'serve', 'start');
 }
-const lmServe = () => mistl('lm', '--offline', 'serve', model, '--ctx', context, '--threads', threads, '--device', 'cpu');
+const serveArgs = ['lm', '--offline', 'serve', model, '--ctx', context, '--threads', threads, '--device', 'cpu'];
+const lmServe = () => mistl('engine', ...serveArgs);
 async function stopMistl() {
-  for (const a of [['ai', 'serve', 'stop'], ['lm', 'stop'], ['daemon', 'stop']]) { try { mistl(...a); } catch {} }
+  for (const a of [['ai', 'serve', 'stop'], ['lm', 'stop'], ['daemon', 'stop']]) { try { mistl('front', ...a); } catch {} }
   await sleep(1000);
 }
 const versions = {
-  mistl: mistl('--version').trim(),
+  mistl: mistl('front', '--version').trim(),
   ollama: spawnSync(ollamaBin, ['--version'], { encoding: 'utf8' }).stdout.trim().replace(/^ollama version is /, ''),
 };
 
@@ -95,28 +115,58 @@ if (created.status !== 0) throw new Error(created.stderr);
 await stopOllama();
 const blob = path.join(work, 'ollama/blobs', `sha256-${spawnSync('sha256sum', [gguf], { encoding: 'utf8' }).stdout.split(' ')[0]}`);
 
+// Context switches of the engine's threads. Involuntary ones mean the kernel
+// took a CPU away from llama.cpp while it wanted to run.
+function enginePids() {
+  return readdirSync('/proc').filter(p => /^\d+$/.test(p)).filter(p => {
+    try {
+      const cmd = readFileSync(`/proc/${p}/cmdline`, 'utf8');
+      return cmd.includes('llama-server') && cmd.includes(work);
+    } catch { return false; }
+  });
+}
+function switches() {
+  let voluntary = 0, involuntary = 0;
+  for (const pid of enginePids()) {
+    for (const task of readdirSync(`/proc/${pid}/task`)) {
+      try {
+        const s = readFileSync(`/proc/${pid}/task/${task}/status`, 'utf8');
+        voluntary += Number(/^voluntary_ctxt_switches:\s+(\d+)/m.exec(s)[1]);
+        involuntary += Number(/^nonvoluntary_ctxt_switches:\s+(\d+)/m.exec(s)[1]);
+      } catch {}
+    }
+  }
+  return { voluntary, involuntary };
+}
+
 function bench(engine, url, name, file, backend, environment) {
-  // The client runs on other cores than the engine.
-  const r = spawnSync('taskset', ['-c', '8-15', process.execPath, path.join(import.meta.dirname, 'bench-lm-ollama.mjs'), 'capture',
+  const [cmd, argv] = pinned('client', [process.execPath, path.join(import.meta.dirname, 'bench-lm-ollama.mjs'), 'capture',
     '--engine', engine, '--url', url, '--model', name, '--gguf', file,
     '--context', context, '--threads', threads, '--device', 'cpu', '--backend', backend,
     '--environment', environment, '--version', versions[engine], '--rounds', rounds, '--concurrency', '1',
-    '--max-tokens', maxTokens], { encoding: 'utf8', timeout: 1_800_000 });
+    '--max-tokens', maxTokens]);
+  const before = switches();
+  const r = spawnSync(cmd, argv, { encoding: 'utf8', timeout: 1_800_000 });
+  const after = switches();
   if (r.status !== 0) throw new Error(`${engine} capture: ${r.stderr}`);
-  return r.stdout;
+  const capture = JSON.parse(r.stdout);
+  capture.layout = layout;
+  capture.engineContextSwitches = { voluntary: after.voluntary - before.voluntary, involuntary: after.involuntary - before.involuntary };
+  return JSON.stringify(capture, null, 2);
 }
 function compareFiles(mistlFile, ollamaFile) {
   const cmp = spawnSync(process.execPath, [path.join(import.meta.dirname, 'bench-lm-ollama.mjs'), 'compare', mistlFile, ollamaFile], { encoding: 'utf8' });
   if (cmp.status !== 0) throw new Error(cmp.stderr);
   return JSON.parse(cmp.stdout);
 }
+const environment = `this-host-${layout}${layout === 'none' ? '' : `-cpus-${cpus}`}`;
 async function capture(engine, tag) {
   if (engine === 'ollama') await startOllama();
   else { await startMistlFront(); lmServe(); }
   let text;
   try {
     text = bench(engine, urls[engine], names[engine], engine === 'mistl' ? gguf : blob,
-      engine === 'mistl' ? 'llama.cpp' : 'ollama-runner', `this-host-cpus-${cpus}`);
+      engine === 'mistl' ? 'llama.cpp' : 'ollama-runner', environment);
   } finally {
     if (engine === 'ollama') await stopOllama(); else await stopMistl();
   }
@@ -125,26 +175,30 @@ async function capture(engine, tag) {
   return file;
 }
 
-const summary = { versions, cpus, threads, context, maxTokens, rounds, warm: [], cold: [] };
+const summary = { versions, layout, cpus: layout === 'none' ? null : cpus, threads, context, maxTokens, rounds,
+  warm: [], direct: [], cold: [], phases: [] };
 for (let i = 0; i < pairs; i++) {
   const order = i % 2 ? ['ollama', 'mistl'] : ['mistl', 'ollama'];
   const files = {};
   for (const engine of order) { log(`warm pair ${i} ${engine}`); files[engine] = await capture(engine, `warm${i}`); }
   const result = compareFiles(files.mistl, files.ollama);
-  summary.warm.push({ pair: i, order, loadavg: loadavg(), result });
+  const engineContextSwitches = Object.fromEntries(Object.entries(files)
+    .map(([e, f]) => [e, JSON.parse(readFileSync(f, 'utf8')).engineContextSwitches]));
+  summary.warm.push({ pair: i, order, loadavg: loadavg(), engineContextSwitches, result });
   writeFileSync(path.join(out, `warm${i}-compare.json`), JSON.stringify(result, null, 2));
 }
 
 // The two bundled llama-server binaries started directly with the same
 // arguments, without mistl's API or Ollama's scheduler in front. This splits
 // a difference between the engines from one in the layer in front of them.
-const engines = { mistl: path.join(work, 'cache/engines/b13358-linux-x86_64/llama-server'),
+const engines = { mistl: path.join(engineDir, 'llama-server'),
   ollama: path.join(path.dirname(path.dirname(spawnSync('readlink', ['-f', ollamaBin], { encoding: 'utf8' }).stdout.trim())), 'lib/ollama/llama-server') };
 async function direct(engine, tag) {
   const port = engine === 'mistl' ? '21613' : '21614';
-  const child = spawn('taskset', ['-c', cpus, engines[engine], '-m', gguf, '--host', '127.0.0.1', '--port', port, '--offline',
+  const [cmd, argv] = pinned('engine', [engines[engine], '-m', gguf, '--host', '127.0.0.1', '--port', port, '--offline',
     '-np', '1', '-c', context, '-a', model, '--chat-template-kwargs', '{"enable_thinking":false}', '-t', threads,
-    '--device', 'none', '-ngl', '0'], { env: { PATH: '/usr/bin:/bin', LD_LIBRARY_PATH: path.dirname(engines[engine]) },
+    '--device', 'none', '-ngl', '0']);
+  const child = spawn(cmd, argv, { env: { PATH: '/usr/bin:/bin', LD_LIBRARY_PATH: path.dirname(engines[engine]) },
     stdio: ['ignore', openSync(path.join(out, `${tag}-${engine}.log`), 'w'), 'ignore'] });
   const exited = new Promise(r => child.once('exit', r));
   let text;
@@ -160,7 +214,6 @@ async function direct(engine, tag) {
   writeFileSync(file, text);
   return file;
 }
-summary.direct = [];
 for (let i = 0; i < directPairs; i++) {
   const order = i % 2 ? ['ollama', 'mistl'] : ['mistl', 'ollama'];
   const files = {};
@@ -168,6 +221,8 @@ for (let i = 0; i < directPairs; i++) {
   const result = compareFiles(files.mistl, files.ollama);
   summary.direct.push({ pair: i, order, loadavg: loadavg(), result });
 }
+const save = () => writeFileSync(path.join(out, 'summary.json'), JSON.stringify(summary, null, 2));
+save();
 
 // "Cold" here: the API front end is up, the engine process is not running and
 // the GGUF is in the OS page cache (dropping it needs root). Time from asking
@@ -194,5 +249,75 @@ for (let i = 0; i < coldRuns; i++) {
       warmTtftMs: second.ttftMs, warmOutputSha256: second.outputSha256 });
   }
 }
-writeFileSync(path.join(out, 'summary.json'), JSON.stringify(summary, null, 2));
+save();
+
+// Where `mistl lm serve` spends its time, from an strace of its process tree
+// (execve, openat and connect only, filtered in the kernel) and the engine's
+// own log clock. All times are ms after the CLI's execve.
+function phasesFromTrace(text, engineLog) {
+  const rows = text.split('\n').map(l => /^(\d+)\s+(\d+\.\d+)\s+(.*)$/.exec(l)).filter(Boolean)
+    .map(([, pid, t, rest]) => ({ pid, t: Number(t) * 1000, rest }));
+  // strace splits a call that another thread interrupts into "unfinished" and "resumed".
+  const execs = rows.filter(r => r.rest.startsWith('execve(') && (r.rest.endsWith('= 0') ||
+    r.rest.endsWith('<unfinished ...>') && rows.some(x => x.pid === r.pid && x.t >= r.t && /^<\.\.\. execve resumed>.*= 0$/.test(x.rest))));
+  const cli = execs[0], sup = execs.find(r => r.rest.includes('__supervise'));
+  const eng = execs.find(r => r.rest.includes('llama-server'));
+  if (!cli || !sup || !eng) throw new Error('The trace lacks the CLI, supervisor or engine start.');
+  const first = (pid, re) => rows.find(r => r.pid === pid && re.test(r.rest))?.t ?? null;
+  const dirRe = /openat\(.*engines\/b\d+-[^/"]+", O_RDONLY\|O_NONBLOCK\|O_CLOEXEC\|O_DIRECTORY/;
+  const modelRe = /openat\(.*verified\.json"/;
+  const port = /listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(engineLog)?.[1];
+  // llama.cpp log lines start with M.SS.mmm.uuu since the engine started.
+  const offset = re => {
+    const m = new RegExp(`^(\\d+)\\.(\\d+)\\.(\\d+)\\.(\\d+) .*${re}`, 'm').exec(engineLog);
+    return m ? (+m[1] * 60 + +m[2]) * 1000 + +m[3] + +m[4] / 1000 : null;
+  };
+  const at = t => t === null ? null : t - cli.t;
+  const fromEngine = re => { const o = offset(re); return o === null ? null : at(eng.t) + o; };
+  return {
+    cliT0: cli.t,
+    cliVerifyStart: at(first(cli.pid, dirRe)), cliModelChecked: at(first(cli.pid, modelRe)),
+    supervisorExec: at(sup.t), supervisorVerifyStart: at(first(sup.pid, dirRe)),
+    supervisorModelChecked: at(first(sup.pid, modelRe)), engineExec: at(eng.t),
+    engineLoadStart: fromEngine('loading model'), engineThreadpool: fromEngine('threadpool init'),
+    engineListening: fromEngine('listening on'),
+    supervisorSawReady: port ? at(first(sup.pid, new RegExp(`connect\\(.*htons\\(${port}\\)`))) : null,
+    published: at(first(sup.pid, /openat\(.*cache\/run\/[0-9a-f]+\.[0-9a-f]+\.tmp"/)),
+    cliExit: at(rows.find(r => r.pid === cli.pid && /^\+\+\+ exited/.test(r.rest))?.t ?? null),
+  };
+}
+for (let i = 0; i < phaseRuns; i++) {
+  log(`phases ${i}`);
+  await startMistlFront();
+  const traceFile = path.join(out, `phases${i}.strace`);
+  const [cmd, argv] = pinned('engine', ['strace', '-f', '--seccomp-bpf', '-ttt', '-e', 'trace=execve,openat,connect',
+    '-o', traceFile, ...mistlArgs(serveArgs)]);
+  const tracer = spawn(cmd, argv, { env: menv, stdio: 'ignore' });
+  const traced = new Promise(r => tracer.once('exit', r));
+  // strace keeps following the detached supervisor, so watch for the CLI's exit.
+  let cliPid = null, done = false;
+  for (let n = 0; n < 30_000 && !done; n++) {
+    const text = existsSync(traceFile) ? readFileSync(traceFile, 'utf8') : '';
+    cliPid ??= /^(\d+)\s/.exec(text)?.[1] ?? null;
+    done = Boolean(cliPid) && new RegExp(`^${cliPid}\\s+\\S+\\s+\\+\\+\\+ exited`, 'm').test(text);
+    if (!done) await sleep(2);
+  }
+  if (!done) throw new Error('mistl lm serve did not finish under strace.');
+  const sent = wall();
+  const first = await completion(urls.mistl, model, prompt, Number(maxTokens), 300_000);
+  mistl('front', 'lm', 'stop');
+  await traced;
+  const logDir = path.join(work, 'cache/logs');
+  const engineLog = readdirSync(logDir).filter(f => f.endsWith('.engine.log')).map(f => path.join(logDir, f))
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+  try {
+    const { cliT0, ...p } = phasesFromTrace(readFileSync(traceFile, 'utf8'), readFileSync(engineLog, 'utf8'));
+    summary.phases.push({ run: i, loadavg: loadavg(), ...p, requestSent: sent - cliT0,
+      firstToken: sent - cliT0 + first.ttftMs, ttftMs: first.ttftMs, outputSha256: first.outputSha256 });
+  } catch (error) {
+    summary.phases.push({ run: i, error: error.message });
+  }
+  await stopMistl();
+  save();
+}
 console.log(JSON.stringify(summary, null, 2));

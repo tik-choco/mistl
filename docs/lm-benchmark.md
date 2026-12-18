@@ -68,7 +68,10 @@ On a Linux host with at least 16 logical CPUs, `just bench-lm-ollama-cpu`
 the above in a throwaway directory. It alternates engine order, pins both
 engines to the same cores, also runs both bundled `llama-server` binaries
 directly with identical arguments, and times engine start to first token.
-Results: [2026-12-18, Ryzen 9 7950X](lm-benchmark-cpu-2026-12-18.ja.md).
+`--layout none|pinned|split` chooses whether processes are pinned, and `--phases N`
+times each stage of `mistl lm serve` with strace. Results:
+[2026-12-18, Ryzen 9 7950X](lm-benchmark-cpu-2026-12-18.ja.md) and
+[where its TTFT and start-up gaps come from](lm-ttft-isolation-2026-12-18.ja.md).
 
 ## Recorded and not recorded
 

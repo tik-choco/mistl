@@ -1,0 +1,129 @@
+{
+  "versions": {
+    "mistl": "mistl 0.1.0 dev\nbuild ba9fe9770c211d90720c158b47389d2d69f24b3991f84b974cac1796c3924f4e",
+    "ollama": "0.40.22"
+  },
+  "layout": "none",
+  "cpus": null,
+  "threads": "8",
+  "context": "4096",
+  "maxTokens": "320",
+  "rounds": "5",
+  "warm": [
+    {
+      "pair": 0,
+      "order": [
+        "mistl",
+        "ollama"
+      ],
+      "loadavg": [
+        7.64,
+        5.93,
+        6.21
+      ],
+      "engineContextSwitches": {
+        "mistl": {
+          "voluntary": 4327,
+          "involuntary": 4774
+        },
+        "ollama": {
+          "voluntary": 4052,
+          "involuntary": 8241
+        }
+      },
+      "result": [
+        {
+          "width": 1,
+          "pairs": 5,
+          "equalTokens": true,
+          "exactOutputs": 5,
+          "reasoningObserved": false,
+          "mistl": {
+            "ttftMs": {
+              "n": 5,
+              "median": 63.59360300000026,
+              "p95": 70.51152800000091
+            },
+            "tokensPerSec": {
+              "n": 5,
+              "median": 62.11508156776448,
+              "p95": 63.930664112638866
+            }
+          },
+          "ollama": {
+            "ttftMs": {
+              "n": 5,
+              "median": 62.98751700000048,
+              "p95": 69.02204999999958
+            },
+            "tokensPerSec": {
+              "n": 5,
+              "median": 59.39791926704698,
+              "p95": 61.21747647424764
+            }
+          },
+          "mistlThroughputOverOllama": 1.0457450754882744
+        }
+      ]
+    },
+    {
+      "pair": 1,
+      "order": [
+        "ollama",
+        "mistl"
+      ],
+      "loadavg": [
+        8.7,
+        6.39,
+        6.36
+      ],
+      "engineContextSwitches": {
+        "ollama": {
+          "voluntary": 4044,
+          "involuntary": 3983
+        },
+        "mistl": {
+          "voluntary": 4333,
+          "involuntary": 1231
+        }
+      },
+      "result": [
+        {
+          "width": 1,
+          "pairs": 5,
+          "equalTokens": true,
+          "exactOutputs": 5,
+          "reasoningObserved": false,
+          "mistl": {
+            "ttftMs": {
+              "n": 5,
+              "median": 65.27316000000064,
+              "p95": 74.77032299999973
+            },
+            "tokensPerSec": {
+              "n": 5,
+              "median": 62.81858181118888,
+              "p95": 65.5490492640064
+            }
+          },
+          "ollama": {
+            "ttftMs": {
+              "n": 5,
+              "median": 65.01600399999916,
+              "p95": 66.17251099999976
+            },
+            "tokensPerSec": {
+              "n": 5,
+              "median": 63.75773061015541,
+              "p95": 63.98525247189037
+            }
+          },
+          "mistlThroughputOverOllama": 0.9852700403546524
+        }
+      ]
+    }
+  ],
+  "direct": [],
+  "cold": [],
+  "phases": []
+}
