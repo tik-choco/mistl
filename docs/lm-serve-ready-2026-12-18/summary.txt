@@ -1,0 +1,32 @@
+== before: runs 3, phases 12 (errors 0), load 6-7
+  verify CLI                            25.8 26-36
+  verify supervisor                     25.8 25-28
+  process starts                        41.0 40-55
+  model load                           363.2 359-384
+  warmup→listening                     124.3 119-135
+  listening→supervisor sees ready      234.4 7-256
+  register+publish                      10.8 10-11
+  published→CLI exit                   199.5 190-201
+  CLI start→CLI exit                  1043.7 792-1062
+  TTFT                                  75.3 67-89
+  start→first token                   1111.6 864-1133
+  cold mistl n 12 start→first med 853 851-857 serve med 792 791-794 ttft med 61
+  cold ollama n 12 start→first med 581 576-599  ttft med 581
+  warm pairs ok 3/3 ttft M/O 63.0 67.4 tps M/O 64.53 64.89
+  output sha distinct (cold+phases) 1 1823aeb9d05f
+== after: runs 3, phases 12 (errors 0), load 5-9
+  verify CLI                            25.7 26-41
+  verify supervisor                     25.6 25-26
+  process starts                        40.4 39-63
+  model load                           364.2 355-603
+  warmup→listening                     121.6 118-265
+  listening→supervisor sees ready       11.1 5-26
+  register+publish                      11.0 11-12
+  published→CLI exit                    14.7 12-17
+  CLI start→CLI exit                   612.8 611-1029
+  TTFT                                  71.6 65-87
+  start→first token                    686.8 677-1116
+  cold mistl n 12 start→first med 648 644-671 serve med 588 586-610 ttft med 60
+  cold ollama n 12 start→first med 584 576-590  ttft med 584
+  warm pairs ok 3/3 ttft M/O 66.3 70.0 tps M/O 62.62 64.88
+  output sha distinct (cold+phases) 1 1823aeb9d05f

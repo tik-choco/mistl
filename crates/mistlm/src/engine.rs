@@ -25,6 +25,10 @@ pub(crate) const BUILD: &str = "b13358";
 pub(crate) const COMMIT: &str = "08c00f2becc85024ef5cb4d705e402bf9a65b0a0";
 pub(crate) const LICENSE: &str = "MIT";
 pub(crate) const STARTUP_TIMEOUT: Duration = Duration::from_secs(300);
+/// How often a start looks again whether the engine is ready. Starting takes
+/// about half a second, so 250 ms steps added up to that much waiting; a
+/// check costs one log read, or one local request once the port is known.
+pub(crate) const READY_POLL: Duration = Duration::from_millis(20);
 const MAX_UNPACKED: u64 = 200_000_000;
 const SERVER: &str = if cfg!(windows) {
     "llama-server.exe"
@@ -837,7 +841,7 @@ pub(crate) async fn start(
             }
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        tokio::time::sleep(remaining.min(Duration::from_millis(250))).await;
+        tokio::time::sleep(remaining.min(READY_POLL)).await;
     }
     bail!(
         "llama-server did not become ready within 300 seconds. Run `mistl lm doctor` or try a smaller --ctx.\nRecent engine log\n{}",
@@ -1288,6 +1292,84 @@ mod tests {
             assert!(pin.auto_allowed(&cache, false));
             assert!(pin.auto_allowed(&cache, true));
         }
+    }
+
+    /// The shorter readiness checks must still notice an engine that dies
+    /// while starting, and still require the port and the model to be there.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn cpu_start_reports_an_early_exit_and_waits_for_the_model() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let root = cache::test_dir();
+        let cache = Cache::open(&root.0).unwrap();
+        let dir = cache.engines.join("fake-cpu");
+        cache::make_dir(&dir, false).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Answers without the model first, as an engine that is still loading.
+        let loaded = std::sync::Arc::new(AtomicBool::new(false));
+        let answered = loaded.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let _ = socket.read(&mut [0; 4096]).await;
+                let body = if answered.load(Ordering::SeqCst) {
+                    r#"{"data":[{"id":"qwen3:0.6b"}]}"#
+                } else {
+                    r#"{"data":[]}"#
+                };
+                let _ = socket.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes()).await;
+            }
+        });
+        let script = |body: &str| {
+            let path = dir.join(SERVER);
+            fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        let options = EngineArgs {
+            ctx: 4096,
+            threads: Some(2),
+            device: gpu::Choice::Cpu,
+        };
+        let record = Record {
+            id: cache::random_id(),
+            model: "qwen3:0.6b".into(),
+            kind: crate::session::Kind::Chat,
+            port: 0,
+            api_key: cache::random_id(),
+            started: 0,
+            device: Backend::Cpu,
+            offload: None,
+            note: None,
+        };
+        let client = local_client().unwrap();
+        let file = Path::new("test.gguf");
+
+        script("echo 'load_model: failed to load model' >&2\nsleep 0.2\nexit 3");
+        let error = start(&dir, file, &record, &cache, &options, None, &client)
+            .await
+            .err()
+            .unwrap();
+        assert!(format!("{error:#}").contains("failed to load model"), "{error:#}");
+
+        script(&format!(
+            "echo 'srv: listening on http://127.0.0.1:{port}'\nexec /bin/sleep 60"
+        ));
+        // Each start writes a new log, named after the session.
+        let record = Record {
+            id: cache::random_id(),
+            ..record
+        };
+        let started = Instant::now();
+        let mut starting = Box::pin(start(&dir, file, &record, &cache, &options, None, &client));
+        let early = tokio::time::timeout(Duration::from_millis(300), &mut starting).await;
+        assert!(early.is_err(), "ready although the model was not listed: {:?}", early.map(|r| r.map(|(_, e, _)| e.base_url)));
+        loaded.store(true, Ordering::SeqCst);
+        let (_process, endpoint, offload) = starting.await.unwrap();
+        assert_eq!(endpoint.base_url, format!("http://127.0.0.1:{port}/v1"));
+        assert!(offload.is_none());
+        assert!(started.elapsed() < STARTUP_TIMEOUT);
     }
 
     /// Stands in for a GPU machine: a script that prints what the pinned

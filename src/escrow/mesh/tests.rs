@@ -326,7 +326,9 @@ async fn signed_discovery_replication_proxy_delete_and_conflicts() {
     connect(&queue, &[&ma, &mb, &mc]).await;
     assert_eq!(ma.status(ROOM)["healthy"], 1);
     assert_eq!(ma.slots(ROOM)["slots"][0]["confirmed"], 3);
-    assert!(!ma.slots(ROOM).to_string().contains("sig"));
+    // Holder ids are random base58, so look for the field and the value, not "sig" anywhere.
+    let slots = ma.slots(ROOM).to_string();
+    assert!(!slots.contains("\"sig\"") && !slots.contains(&head.sig));
     let permits = mb.proxies.clone().acquire_many_owned(4).await.unwrap();
     assert!(mb.proxy(ROOM, "browser", &head.cid).await.is_none());
     drop(permits);

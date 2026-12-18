@@ -988,7 +988,8 @@ async fn serve(
             ));
         }
         tokio::select! {
-            _ = tokio::time::sleep(session::POLL) => {},
+            // The supervisor publishes the session as soon as the engine is ready.
+            _ = tokio::time::sleep(engine::READY_POLL) => {},
             _ = signals.next() => {
                 session::request_stop(cache, &id)?;
                 bail!("Interrupted.");

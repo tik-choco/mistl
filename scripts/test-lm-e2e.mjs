@@ -250,7 +250,15 @@ try {
   assert(!engineRunning(), 'the engine outlived its supervisor');
   // With the daemon stopped, the saved registration is removed all the same.
   ok(['daemon', 'stop']);
-  ok(['lm', 'stop']);
+  // `daemon stop` returns while the daemon is still stopping; `lm stop` then
+  // refuses and says to retry, as it should.
+  for (let i = 0; ; i++) {
+    const r = mistl(['lm', 'stop']);
+    if (r.status === 0) break;
+    assert.match(r.stderr, /starting or stopping; retry/);
+    assert(i < 60, 'the daemon did not finish stopping');
+    await sleep(250);
+  }
   assert.equal(JSON.parse(ok(['ai', 'external', 'get']).stdout).registrations.length, 0);
 
   step('Ctrl-C during an answer');
