@@ -1,0 +1,3883 @@
+{
+  "generated_at": "2026-12-18T02:26:43.613Z",
+  "host": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v22.22.1"
+  },
+  "releases": [
+    {
+      "tag": "v0.3.0",
+      "commit": "ba20778c71f60b0351008b26de5ae991f7eb3ae5",
+      "published": "2026-12-01T02:19:09Z",
+      "assets": {
+        "x86_64-unknown-linux-gnu": {
+          "name": "mistl-v0.3.0-x86_64-unknown-linux-gnu",
+          "sha256": "376a7f8cd3b0cde6250513a2ca6b308a88217a52c536200160ee13b08aa2f40d"
+        }
+      },
+      "build_id": "e438972d0c3aea3e7a526db19ab8e955525b05a1b38e18d9d289d183e0a9bbc3",
+      "actual_sha256": "376a7f8cd3b0cde6250513a2ca6b308a88217a52c536200160ee13b08aa2f40d"
+    },
+    {
+      "tag": "v0.4.0-beta.1",
+      "commit": "1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5",
+      "published": "2026-12-01T11:37:49Z",
+      "assets": {
+        "x86_64-unknown-linux-gnu": {
+          "name": "mistl-v0.4.0-beta.1-x86_64-unknown-linux-gnu",
+          "sha256": "d4254216374c68e189a1a99de4dbefa5f9755be5335e9c0caa989c19a24b2940"
+        }
+      },
+      "build_id": "a824dfea8f7443f88dad6b6ab374208c19db0863e58fc01039761ae73ccc3633",
+      "actual_sha256": "d4254216374c68e189a1a99de4dbefa5f9755be5335e9c0caa989c19a24b2940"
+    }
+  ],
+  "results": [
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "status",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.005824Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "daemon status",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.010553Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "build-info",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.015940Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "key did",
+      "status": "pass",
+      "ms": 7,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.019515Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "key list",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.027018Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "profile show",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.030875Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "config show",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.034430Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "store ls --json",
+      "status": "pass",
+      "ms": 3,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.038041Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "sched ls",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.041694Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "authz token list --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.046443Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "vm ls --json",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.050367Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "tunnel ls",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.054393Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "update status",
+      "status": "pass",
+      "ms": 3,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.058134Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "nostr status --json",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.061939Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "web ls --json",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.065540Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "config get stream.frame_rate",
+      "status": "n/a",
+      "ms": 4,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.069468Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "config get stream.max_width",
+      "status": "n/a",
+      "ms": 4,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.073512Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "config get scheduler.enabled",
+      "status": "n/a",
+      "ms": 4,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.077696Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "config set stream.frame_rate 25",
+      "status": "pass",
+      "ms": 10,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.081370Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "profile set display_name Compat E2E",
+      "status": "pass",
+      "ms": 9,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.091406Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "store put FILE --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.101079Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "store get CID --output FILE --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:44.106039Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "daemon lifecycle",
+      "status": "pass",
+      "ms": 229,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "status",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "note: external connections are OFF; chat, tunnels, the AI network and sharing with other PCs need them. Turn them on with `mistl network on`"
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "daemon status",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "build-info",
+      "status": "pass",
+      "ms": 3,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "key did",
+      "status": "pass",
+      "ms": 7,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "key list",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "profile show",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config show",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "store ls --json",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "sched ls",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "authz token list --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "vm ls --json",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "tunnel ls",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "update status",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "nostr status --json",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "web ls --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config get stream.frame_rate",
+      "status": "n/a",
+      "ms": 4,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "error: external connections are OFF or switching; use mistl network on"
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config get stream.max_width",
+      "status": "n/a",
+      "ms": 5,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "error: external connections are OFF or switching; use mistl network on"
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config get scheduler.enabled",
+      "status": "n/a",
+      "ms": 4,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "error: external connections are OFF or switching; use mistl network on"
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config set stream.frame_rate 25",
+      "status": "pass",
+      "ms": 9,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "profile set display_name Compat E2E",
+      "status": "pass",
+      "ms": 9,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "store put FILE --json",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "store get CID --output FILE --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "daemon lifecycle",
+      "status": "pass",
+      "ms": 230,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "direction": "old",
+      "check": "daemon lifecycle and HTTP setup",
+      "status": "pass",
+      "ms": 245,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "direction": "new",
+      "check": "daemon lifecycle and HTTP setup",
+      "status": "pass",
+      "ms": 208,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /?token=…",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 303,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 303,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /",
+      "status": "pass",
+      "ms": 7,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /index.html",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /favicon.png",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/authz.js",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/authz.css",
+      "status": "pass",
+      "ms": 3,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/identity.js",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/identity.css",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/tunnel-graph.js",
+      "status": "pass",
+      "ms": 0,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/tunnel-graph.css",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/topology.js",
+      "status": "pass",
+      "ms": 0,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/topology.css",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/nostr.js",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/nostr.css",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/escrow.js",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/escrow.css",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/storage.js",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/storage.css",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/chat.js",
+      "status": "pass",
+      "ms": 0,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/chat.css",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/messenger.js",
+      "status": "pass",
+      "ms": 0,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/messenger.css",
+      "status": "pass",
+      "ms": 3,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/peers.js",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/peers.css",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/vm.js",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/vm.css",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/webhost.js",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /assets/features/webhost.css",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /api/dev/instance",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "data",
+            "ok"
+          ]
+        },
+        "new": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "data",
+            "ok"
+          ]
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /api/store/download?cid=…",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /api/store/sandbox-download?path=…",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /api/ai/media/missing/0",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 404,
+          "shape": "object",
+          "keys": [
+            "error",
+            "ok"
+          ]
+        },
+        "new": {
+          "status": 404,
+          "shape": "object",
+          "keys": [
+            "error",
+            "ok"
+          ]
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /api/escrow/export",
+      "status": "pass",
+      "ms": 8,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /service/v1/info",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "api",
+            "did",
+            "node_id",
+            "require_token",
+            "services"
+          ]
+        },
+        "new": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "api",
+            "did",
+            "node_id",
+            "require_token",
+            "services"
+          ]
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /service/v1/usage",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "ai",
+            "escrow"
+          ]
+        },
+        "new": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "ai",
+            "escrow"
+          ]
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /service/v1/usage/events",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "events",
+            "gap",
+            "next",
+            "oldest"
+          ]
+        },
+        "new": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "events",
+            "gap",
+            "next",
+            "oldest"
+          ]
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /service/v1/grants",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /service/v1/tokens",
+      "status": "pass",
+      "ms": 0,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /service/v1/caps",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "held",
+            "issued",
+            "presented",
+            "revoked"
+          ]
+        },
+        "new": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "held",
+            "issued",
+            "presented",
+            "revoked"
+          ]
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /service/v1/mcp/providers",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /service/v1/mcp/audit",
+      "status": "pass",
+      "ms": 0,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /service/v1/mcp/pair",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /service/v1/mcp/pair/compat-missing",
+      "status": "n/a",
+      "ms": 0,
+      "detail": {
+        "old": {
+          "status": 404,
+          "shape": "object",
+          "keys": [
+            "error"
+          ]
+        },
+        "new": {
+          "status": 404,
+          "shape": "object",
+          "keys": [
+            "error"
+          ]
+        },
+        "reason": "Missing record and missing route return the same response"
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /v1/models",
+      "status": "n/a",
+      "ms": 1,
+      "detail": {
+        "new": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "data",
+            "object"
+          ]
+        },
+        "reason": "Old daemon blocks ai serve start while offline"
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "check": "GET /v1/models/compat-missing",
+      "status": "n/a",
+      "ms": 1,
+      "detail": {
+        "new": {
+          "status": 404,
+          "shape": "object",
+          "keys": [
+            "error"
+          ]
+        },
+        "reason": "Old daemon blocks ai serve start while offline"
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "mcp",
+      "direction": "old client → new daemon",
+      "check": "initialize and tools/list",
+      "status": "pass",
+      "ms": 129,
+      "detail": {
+        "protocol_version": "2025-11-25",
+        "tools": 0
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "mcp",
+      "direction": "new client → old daemon",
+      "check": "initialize and tools/list",
+      "status": "pass",
+      "ms": 131,
+      "detail": {
+        "protocol_version": "2025-11-25",
+        "tools": 0
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "seed disabled scheduler job",
+      "status": "n/a",
+      "ms": 4,
+      "detail": "\u001b[2m2026-12-18T02:26:45.232489Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "old state and file hashes",
+      "status": "pass",
+      "ms": 218,
+      "detail": {
+        "state": {
+          "did": "did:key:z6MkiNdNbhnWeZtJR9HaiMkREndmLGd32U5MKELhhMo5pojH",
+          "keys": [
+            {
+              "created_at": "2026-12-18T02:26:45.189275120+00:00",
+              "did": "did:key:z6MkiNdNbhnWeZtJR9HaiMkREndmLGd32U5MKELhhMo5pojH"
+            }
+          ],
+          "profile": {
+            "did": "did:key:z6MkiNdNbhnWeZtJR9HaiMkREndmLGd32U5MKELhhMo5pojH",
+            "display_name": "Compat Migration",
+            "updated_at": "2026-12-18T02:26:45.200200184+00:00"
+          },
+          "config": {
+            "stream.frame_rate": 25,
+            "stream.max_width": 640,
+            "scheduler.enabled": false
+          },
+          "store": [
+            {
+              "cid": "bafyreic7rfr44jx7wzekxy4hzsqxxypqkelozbnrqadbfmbpq6ld5he6ay",
+              "name": "compat-payload.bin",
+              "size": 8,
+              "stored_at": "2026-12-18T02:26:45.222704680Z"
+            }
+          ],
+          "tokens": [
+            {
+              "created_at": "2026-12-18T02:26:45.227665202Z",
+              "expires_at": null,
+              "id": "3b8a56f54ca8",
+              "limits": {
+                "max_output_chars": null,
+                "max_requests": null,
+                "max_stored_bytes": null,
+                "period": "day"
+              },
+              "models": [],
+              "name": "compat",
+              "revoked_at": null,
+              "scopes": [
+                "usage"
+              ]
+            }
+          ],
+          "jobs": []
+        },
+        "files": {
+          "stable/v0-3-0-migration/config/config.toml": {
+            "sha256": "bef4423146244360846d029c965943fec4ba2601ca76f2cd69870c936b5218be",
+            "size": 2186
+          },
+          "stable/v0-3-0-migration/data/authz/tokens.json": {
+            "sha256": "a334f0c5d6401ca3181cfd3a39b6a6945fd96a577e9be318eedfef74b852151c",
+            "size": 511
+          },
+          "stable/v0-3-0-migration/data/autostart-decided": {
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size": 0
+          },
+          "stable/v0-3-0-migration/data/blocks/bafkreigg5mhtndhct77s2xthuzfg3nbbje4m7p3fkbujibonwhnlvjoyhm": {
+            "sha256": "c6eb0f368ce29fff2d5e67a64a6db4214938cfbf6550689405cdb1dabaa5d83b",
+            "size": 8
+          },
+          "stable/v0-3-0-migration/data/blocks/bafyreic7rfr44jx7wzekxy4hzsqxxypqkelozbnrqadbfmbpq6ld5he6ay": {
+            "sha256": "5f8963ce26ffb648abe387cca17be1f05116ec85b1800612b02f87963e9c9e06",
+            "size": 100
+          },
+          "stable/v0-3-0-migration/data/dashboard-token": {
+            "sha256": "4ecaf44e05ded44a398d31b4016ce3318d715366d1666d24f5d484c4cd9511a1",
+            "size": 64
+          },
+          "stable/v0-3-0-migration/data/identity/key.pkcs8.b64": {
+            "sha256": "9931c0cbb2f23a57fd3f5d80b2afd1d91f784f5837bf5ee63d94615dac664392",
+            "size": 112
+          },
+          "stable/v0-3-0-migration/data/identity/meta.json": {
+            "sha256": "bb972f0f4568aea3b8061f3726d3f01fc3abeb48115b9c6ef41a83a2abf150eb",
+            "size": 252
+          },
+          "stable/v0-3-0-migration/data/identity/profile.json": {
+            "sha256": "bae5f94e77a5dc758aaa6d4c6a70abdd3d281918b92c6af1755056afe879d3e2",
+            "size": 95
+          },
+          "stable/v0-3-0-migration/data/instance.json": {
+            "sha256": "8c2a53dc0f416c6adbbdded027a31f9210c6ad7523d1bc28f449c7bb1d6959e4",
+            "size": 61
+          },
+          "stable/v0-3-0-migration/data/network-state.json": {
+            "sha256": "c1fed7a4d261cd9a792bd17dc113c992fc91678bf65e182cdca922f9d1c3631e",
+            "size": 28
+          },
+          "stable/v0-3-0-migration/data/store-index.json": {
+            "sha256": "ab336a0affffcf23e47526616d3a07c040d54cbe7ca53a472b60a19ff53ee640",
+            "size": 184
+          },
+          "stable/v0-3-0-migration/data/ui-state.json": {
+            "sha256": "b2d2c9244643ec1636c7ca77022f05c27a40314eaf42e4b71925a444d1919f1d",
+            "size": 29
+          },
+          "stable/v0-3-0-migration/data/web/pins.json": {
+            "sha256": "bdf57a85db2e97b6d1bde4e1ae75e5c8787fa0f4b4ae7514582a6180ade90689",
+            "size": 18
+          }
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "did",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "keys",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "profile",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "config",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "store",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "tokens",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "jobs",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "stored bytes",
+      "status": "pass",
+      "ms": 4,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "usage token GET /service/v1/info",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "http_status": 200
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "instance marker",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "new daemon rewrites config.toml",
+      "status": "pass",
+      "ms": 50,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "reopen old state with new daemon",
+      "status": "pass",
+      "ms": 220,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "migration file diff",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "added": {
+          "stable/v0-3-0-migration/data/identity/identity.json": {
+            "sha256": "e2a582c409227aa7cb9f256353bc84ffa4a860e207596be6b1afd5155bdb8402",
+            "size": 391
+          },
+          "stable/v0-3-0-migration/data/state-format.json": {
+            "sha256": "0502b1df1486836452bf861949fea398a2c5144de638c8168c02a32a06155266",
+            "size": 40
+          }
+        },
+        "changed": {
+          "stable/v0-3-0-migration/config/config.toml": {
+            "before": {
+              "sha256": "bef4423146244360846d029c965943fec4ba2601ca76f2cd69870c936b5218be",
+              "size": 2186
+            },
+            "after": {
+              "sha256": "b099d0139e3b69b4df784661bc1c0fdd12d92bb1f6f456e7a366c454fc06f4e6",
+              "size": 2546
+            }
+          },
+          "stable/v0-3-0-migration/data/authz/tokens.json": {
+            "before": {
+              "sha256": "a334f0c5d6401ca3181cfd3a39b6a6945fd96a577e9be318eedfef74b852151c",
+              "size": 511
+            },
+            "after": {
+              "sha256": "013bb1b535a27c2e3de8f923bcec9c9c7ef645424c545237bd676be6c05446ea",
+              "size": 511
+            }
+          }
+        },
+        "removed": {}
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "downgrade",
+      "check": "did",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "downgrade",
+      "check": "keys",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "downgrade",
+      "check": "profile",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "downgrade",
+      "check": "config",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "downgrade",
+      "check": "store",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "downgrade",
+      "check": "tokens",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "downgrade",
+      "check": "jobs",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "downgrade",
+      "check": "stored bytes",
+      "status": "pass",
+      "ms": 4,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "downgrade",
+      "check": "usage token GET /service/v1/info",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "http_status": 200
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "downgrade",
+      "check": "instance marker",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "downgrade",
+      "check": "reopen new state with old daemon",
+      "status": "pass",
+      "ms": 364,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "backup",
+      "direction": "old → new",
+      "check": "encrypted envelope and DID",
+      "status": "pass",
+      "ms": 444,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "backup",
+      "direction": "new → old",
+      "check": "encrypted envelope and DID",
+      "status": "pass",
+      "ms": 438,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "p2p",
+      "check": "DM exchange",
+      "status": "skipped",
+      "ms": 0,
+      "detail": "Requires --p2p"
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "status",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.863061Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "daemon status",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.867851Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "build-info",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.872287Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "key did",
+      "status": "pass",
+      "ms": 13,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.877260Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "key list",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.889561Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "profile show",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.893938Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "config show",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.898122Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "store ls --json",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.902636Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "sched ls",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.907827Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "authz token list --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.913149Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "vm ls --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.917499Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "tunnel ls",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.922650Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "update status",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.926947Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "nostr status --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.931505Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "web ls --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.936888Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "config get stream.frame_rate",
+      "status": "n/a",
+      "ms": 5,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.941781Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "config get stream.max_width",
+      "status": "n/a",
+      "ms": 4,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.946134Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "config get scheduler.enabled",
+      "status": "n/a",
+      "ms": 4,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.950063Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "config set stream.frame_rate 25",
+      "status": "pass",
+      "ms": 11,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.954151Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "profile set display_name Compat E2E",
+      "status": "pass",
+      "ms": 10,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.965129Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "store put FILE --json",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.975577Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "store get CID --output FILE --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "\u001b[2m2026-12-18T02:26:46.981339Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "daemon lifecycle",
+      "status": "pass",
+      "ms": 245,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "status",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "note: external connections are OFF; chat, tunnels, the AI network and sharing with other PCs need them. Turn them on with `mistl network on`"
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "daemon status",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "build-info",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "key did",
+      "status": "pass",
+      "ms": 12,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "key list",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "profile show",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config show",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "store ls --json",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "sched ls",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "authz token list --json",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "vm ls --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "tunnel ls",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "update status",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "nostr status --json",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "web ls --json",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config get stream.frame_rate",
+      "status": "n/a",
+      "ms": 6,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "error: external connections are OFF or switching; use mistl network on"
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config get stream.max_width",
+      "status": "n/a",
+      "ms": 6,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "error: external connections are OFF or switching; use mistl network on"
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config get scheduler.enabled",
+      "status": "n/a",
+      "ms": 5,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "error: external connections are OFF or switching; use mistl network on"
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config set stream.frame_rate 25",
+      "status": "pass",
+      "ms": 12,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "profile set display_name Compat E2E",
+      "status": "pass",
+      "ms": 10,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "store put FILE --json",
+      "status": "pass",
+      "ms": 7,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "store get CID --output FILE --json",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "daemon lifecycle",
+      "status": "pass",
+      "ms": 256,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "direction": "old",
+      "check": "daemon lifecycle and HTTP setup",
+      "status": "pass",
+      "ms": 197,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "direction": "new",
+      "check": "daemon lifecycle and HTTP setup",
+      "status": "pass",
+      "ms": 207,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /?token=…",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 303,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 303,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /index.html",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /favicon.png",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/authz.js",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/authz.css",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/identity.js",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/identity.css",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/tunnel-graph.js",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/tunnel-graph.css",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/topology.js",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/topology.css",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/nostr.js",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/nostr.css",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/escrow.js",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/escrow.css",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/storage.js",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/storage.css",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/chat.js",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/chat.css",
+      "status": "pass",
+      "ms": 0,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/messenger.js",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/messenger.css",
+      "status": "pass",
+      "ms": 0,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/peers.js",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/peers.css",
+      "status": "pass",
+      "ms": 0,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/vm.js",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/vm.css",
+      "status": "pass",
+      "ms": 0,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/webhost.js",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /assets/features/webhost.css",
+      "status": "pass",
+      "ms": 0,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /api/dev/instance",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "data",
+            "ok"
+          ]
+        },
+        "new": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "data",
+            "ok"
+          ]
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /api/store/download?cid=…",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /api/store/sandbox-download?path=…",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /api/ai/media/missing/0",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 404,
+          "shape": "object",
+          "keys": [
+            "error",
+            "ok"
+          ]
+        },
+        "new": {
+          "status": 404,
+          "shape": "object",
+          "keys": [
+            "error",
+            "ok"
+          ]
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /api/escrow/export",
+      "status": "pass",
+      "ms": 9,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "undefined",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /service/v1/info",
+      "status": "pass",
+      "ms": 3,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "api",
+            "did",
+            "node_id",
+            "require_token",
+            "services"
+          ]
+        },
+        "new": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "api",
+            "did",
+            "node_id",
+            "require_token",
+            "services"
+          ]
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /service/v1/usage",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "ai",
+            "escrow"
+          ]
+        },
+        "new": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "ai",
+            "escrow"
+          ]
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /service/v1/usage/events",
+      "status": "pass",
+      "ms": 0,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "events",
+            "gap",
+            "next",
+            "oldest"
+          ]
+        },
+        "new": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "events",
+            "gap",
+            "next",
+            "oldest"
+          ]
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /service/v1/grants",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /service/v1/tokens",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /service/v1/caps",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "held",
+            "issued",
+            "presented",
+            "revoked"
+          ]
+        },
+        "new": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "held",
+            "issued",
+            "presented",
+            "revoked"
+          ]
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /service/v1/mcp/providers",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /service/v1/mcp/audit",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /service/v1/mcp/pair",
+      "status": "pass",
+      "ms": 2,
+      "detail": {
+        "old": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        },
+        "new": {
+          "status": 200,
+          "shape": "array",
+          "keys": []
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /service/v1/mcp/pair/compat-missing",
+      "status": "n/a",
+      "ms": 1,
+      "detail": {
+        "old": {
+          "status": 404,
+          "shape": "object",
+          "keys": [
+            "error"
+          ]
+        },
+        "new": {
+          "status": 404,
+          "shape": "object",
+          "keys": [
+            "error"
+          ]
+        },
+        "reason": "Missing record and missing route return the same response"
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /v1/models",
+      "status": "n/a",
+      "ms": 0,
+      "detail": {
+        "new": {
+          "status": 200,
+          "shape": "object",
+          "keys": [
+            "data",
+            "object"
+          ]
+        },
+        "reason": "Old daemon blocks ai serve start while offline"
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "check": "GET /v1/models/compat-missing",
+      "status": "n/a",
+      "ms": 1,
+      "detail": {
+        "new": {
+          "status": 404,
+          "shape": "object",
+          "keys": [
+            "error"
+          ]
+        },
+        "reason": "Old daemon blocks ai serve start while offline"
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "mcp",
+      "direction": "old client → new daemon",
+      "check": "initialize and tools/list",
+      "status": "pass",
+      "ms": 169,
+      "detail": {
+        "protocol_version": "2025-11-25",
+        "tools": 0
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "mcp",
+      "direction": "new client → old daemon",
+      "check": "initialize and tools/list",
+      "status": "pass",
+      "ms": 134,
+      "detail": {
+        "protocol_version": "2025-11-25",
+        "tools": 0
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "seed disabled scheduler job",
+      "status": "n/a",
+      "ms": 5,
+      "detail": "\u001b[2m2026-12-18T02:26:48.129183Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "old state and file hashes",
+      "status": "pass",
+      "ms": 223,
+      "detail": {
+        "state": {
+          "did": "did:key:z6MkmtqceKS53QnCqGsvjFEswsqbMsX6bzAex9rdBZhLn9ut",
+          "keys": [
+            {
+              "created_at": "2026-12-18T02:26:48.081887153+00:00",
+              "did": "did:key:z6MkmtqceKS53QnCqGsvjFEswsqbMsX6bzAex9rdBZhLn9ut"
+            }
+          ],
+          "profile": {
+            "did": "did:key:z6MkmtqceKS53QnCqGsvjFEswsqbMsX6bzAex9rdBZhLn9ut",
+            "display_name": "Compat Migration",
+            "updated_at": "2026-12-18T02:26:48.094478849+00:00"
+          },
+          "config": {
+            "stream.frame_rate": 25,
+            "stream.max_width": 640,
+            "scheduler.enabled": false
+          },
+          "store": [
+            {
+              "cid": "bafyreic7rfr44jx7wzekxy4hzsqxxypqkelozbnrqadbfmbpq6ld5he6ay",
+              "name": "compat-payload.bin",
+              "size": 8,
+              "stored_at": "2026-12-18T02:26:48.117374113Z"
+            }
+          ],
+          "tokens": [
+            {
+              "created_at": "2026-12-18T02:26:48.123540607Z",
+              "expires_at": null,
+              "id": "400bb481d283",
+              "limits": {
+                "max_output_chars": null,
+                "max_requests": null,
+                "max_stored_bytes": null,
+                "period": "day"
+              },
+              "models": [],
+              "name": "compat",
+              "revoked_at": null,
+              "scopes": [
+                "usage"
+              ]
+            }
+          ],
+          "jobs": []
+        },
+        "files": {
+          "stable/v0-4-0-beta-1-migration/config/config.toml": {
+            "sha256": "eff38bb9457926b91425019908d9b1d177c0f4caff4cc0f039a0b7efd5a7a0ad",
+            "size": 2216
+          },
+          "stable/v0-4-0-beta-1-migration/data/authz/tokens.json": {
+            "sha256": "ed7db3befff92554bb4187de31dd6b0663372b6327207151e7f25a0e456af670",
+            "size": 511
+          },
+          "stable/v0-4-0-beta-1-migration/data/autostart-decided": {
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size": 0
+          },
+          "stable/v0-4-0-beta-1-migration/data/blocks/bafkreigg5mhtndhct77s2xthuzfg3nbbje4m7p3fkbujibonwhnlvjoyhm": {
+            "sha256": "c6eb0f368ce29fff2d5e67a64a6db4214938cfbf6550689405cdb1dabaa5d83b",
+            "size": 8
+          },
+          "stable/v0-4-0-beta-1-migration/data/blocks/bafyreic7rfr44jx7wzekxy4hzsqxxypqkelozbnrqadbfmbpq6ld5he6ay": {
+            "sha256": "5f8963ce26ffb648abe387cca17be1f05116ec85b1800612b02f87963e9c9e06",
+            "size": 100
+          },
+          "stable/v0-4-0-beta-1-migration/data/dashboard-token": {
+            "sha256": "09c0b37a76b762d2a89e412d294445b9f984a10699a8e65982e3cec823a1f64a",
+            "size": 64
+          },
+          "stable/v0-4-0-beta-1-migration/data/identity/key.pkcs8.b64": {
+            "sha256": "b6e6054e97d647a0e2142217b1f667120b70146919459c9d00c91418ac49ec9f",
+            "size": 112
+          },
+          "stable/v0-4-0-beta-1-migration/data/identity/meta.json": {
+            "sha256": "250363bb5b3b5a4cc332d637e6615505323752cbb2ebf8e885a011353ff39dc7",
+            "size": 252
+          },
+          "stable/v0-4-0-beta-1-migration/data/identity/profile.json": {
+            "sha256": "8783565d1a510a9f2ea5d4a94792717fbaf2eec71b4df933fd0bbf2da1e67d79",
+            "size": 95
+          },
+          "stable/v0-4-0-beta-1-migration/data/instance.json": {
+            "sha256": "999e15bbc2305e03a92a9cd37c5ac8fd74ff48682326d341ac34e14bdba80bbf",
+            "size": 68
+          },
+          "stable/v0-4-0-beta-1-migration/data/network-state.json": {
+            "sha256": "c1fed7a4d261cd9a792bd17dc113c992fc91678bf65e182cdca922f9d1c3631e",
+            "size": 28
+          },
+          "stable/v0-4-0-beta-1-migration/data/store-index.json": {
+            "sha256": "1888dfe589349661888dfe6c84a6efd328dcaf3a212084a4b672f1624f7b59a4",
+            "size": 184
+          },
+          "stable/v0-4-0-beta-1-migration/data/ui-state.json": {
+            "sha256": "b2d2c9244643ec1636c7ca77022f05c27a40314eaf42e4b71925a444d1919f1d",
+            "size": 29
+          },
+          "stable/v0-4-0-beta-1-migration/data/web/pins.json": {
+            "sha256": "bdf57a85db2e97b6d1bde4e1ae75e5c8787fa0f4b4ae7514582a6180ade90689",
+            "size": 18
+          }
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "did",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "keys",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "profile",
+      "status": "pass",
+      "ms": 1,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "config",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "store",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "tokens",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "jobs",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "stored bytes",
+      "status": "pass",
+      "ms": 5,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "usage token GET /service/v1/info",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "http_status": 200
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "instance marker",
+      "status": "pass",
+      "ms": 1,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "new daemon rewrites config.toml",
+      "status": "pass",
+      "ms": 55,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "reopen old state with new daemon",
+      "status": "pass",
+      "ms": 229,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "migration file diff",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "added": {
+          "stable/v0-4-0-beta-1-migration/data/identity/identity.json": {
+            "sha256": "c20de1c58433f5ad909707a076257abeb21ed0d63c2a63bfc8e27b473629b04c",
+            "size": 391
+          },
+          "stable/v0-4-0-beta-1-migration/data/state-format.json": {
+            "sha256": "0502b1df1486836452bf861949fea398a2c5144de638c8168c02a32a06155266",
+            "size": 40
+          }
+        },
+        "changed": {
+          "stable/v0-4-0-beta-1-migration/config/config.toml": {
+            "before": {
+              "sha256": "eff38bb9457926b91425019908d9b1d177c0f4caff4cc0f039a0b7efd5a7a0ad",
+              "size": 2216
+            },
+            "after": {
+              "sha256": "ce68ef6ba92e5f605135fc16cc4246d9e56d8092b07e94bca239bd08f4af747f",
+              "size": 2560
+            }
+          },
+          "stable/v0-4-0-beta-1-migration/data/authz/tokens.json": {
+            "before": {
+              "sha256": "ed7db3befff92554bb4187de31dd6b0663372b6327207151e7f25a0e456af670",
+              "size": 511
+            },
+            "after": {
+              "sha256": "60db5473df955142307cb8d29dc362f96776744caf47a1140dcd724bf8953243",
+              "size": 511
+            }
+          }
+        },
+        "removed": {}
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "downgrade",
+      "check": "did",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "downgrade",
+      "check": "keys",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "downgrade",
+      "check": "profile",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "downgrade",
+      "check": "config",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "downgrade",
+      "check": "store",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "downgrade",
+      "check": "tokens",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "downgrade",
+      "check": "jobs",
+      "status": "pass",
+      "ms": 0,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "downgrade",
+      "check": "stored bytes",
+      "status": "pass",
+      "ms": 5,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "downgrade",
+      "check": "usage token GET /service/v1/info",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "http_status": 200
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "downgrade",
+      "check": "instance marker",
+      "status": "pass",
+      "ms": 1,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "downgrade",
+      "check": "reopen new state with old daemon",
+      "status": "pass",
+      "ms": 376,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "backup",
+      "direction": "old → new",
+      "check": "encrypted envelope and DID",
+      "status": "pass",
+      "ms": 440,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "backup",
+      "direction": "new → old",
+      "check": "encrypted envelope and DID",
+      "status": "pass",
+      "ms": 430,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "p2p",
+      "check": "DM exchange",
+      "status": "skipped",
+      "ms": 0,
+      "detail": "Requires --p2p"
+    }
+  ],
+  "new": {
+    "path_basename": "cand",
+    "version": "0.4.0-beta.2",
+    "build_id": "9206211005db694c08849307a38459636b44e8d3ac39cecfc7308afd09007ec1",
+    "sha256": "b335ba8aa6bb89e99f3bdaf7d6eb2d28036580a8b4e0f89f38a177f531f45c75",
+    "commit": "0d912c143127e0b9fa55124e8f201a73d497aa4a",
+    "commit_dirty": false,
+    "mistlib_commit": "8ec9705a54f309ed1b288baccd35bb502f7029bd",
+    "script_head": "0d912c143127e0b9fa55124e8f201a73d497aa4a",
+    "script_dirty": true
+  }
+}

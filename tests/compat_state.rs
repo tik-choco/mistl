@@ -9,6 +9,10 @@
 //!   of the published releases. Scripts written against them must keep
 //!   working, so none may disappear. Deprecate instead, see docs/compatibility.md.
 //!
+//! - The release workflow must not publish unless the cross-version run
+//!   passed: `release` needs the `compat` job, without a condition that would
+//!   let it run after a failure.
+//!
 //! The live cross-version run (old CLI, HTTP and MCP clients against a new
 //! daemon, P2P between versions, upgrade and downgrade) is
 //! `just test-compat-e2e`.
@@ -196,5 +200,99 @@ fn every_command_and_option_of_published_releases_still_exists() {
         missing.is_empty(),
         "removed from the CLI of published releases (keep them listed and mark them deprecated in their help, see docs/compatibility.md):\n{}",
         missing.join("\n")
+    );
+}
+
+/// The lines of job `name` under `jobs:` (two-space indent), without the
+/// header line.
+fn job(workflow: &str, name: &str) -> Vec<String> {
+    let mut lines = workflow.lines().skip_while(|line| *line != "jobs:");
+    let header = format!("  {name}:");
+    assert!(
+        lines.any(|line| line == header),
+        "job {name} missing from the workflow"
+    );
+    lines
+        .take_while(|line| {
+            line.is_empty() || line.starts_with("   ") || line.trim_start().starts_with('#')
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+fn workflow(name: &str) -> String {
+    std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(".github/workflows")
+            .join(name),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_release_is_published_only_after_the_cross_version_check_passed() {
+    let release = workflow("release.yml");
+    let compat = job(&release, "compat");
+    let has = |lines: &[String], text: &str| lines.iter().any(|line| line.trim() == text);
+    assert!(
+        has(&compat, "uses: ./.github/workflows/compat.yml"),
+        "{compat:#?}"
+    );
+    assert!(has(&compat, "if: github.ref_type == 'tag'"), "{compat:#?}");
+    let publish = job(&release, "release");
+    let needs = publish
+        .iter()
+        .find_map(|line| line.trim().strip_prefix("needs:"))
+        .expect("release job needs");
+    assert!(
+        needs.contains("compat") && needs.contains("build"),
+        "release needs {needs}"
+    );
+    // GitHub skips a job whose needed job failed or was skipped, unless its
+    // condition uses a status function.
+    for line in &publish {
+        let line = line.trim();
+        if line.starts_with("if:") {
+            assert!(
+                !["always()", "failure()", "cancelled()"]
+                    .iter()
+                    .any(|function| line.contains(function)),
+                "release job runs after a failed check: {line}"
+            );
+        }
+    }
+
+    let called = workflow("compat.yml");
+    assert!(
+        called.contains("\n  workflow_call:"),
+        "compat.yml is not callable"
+    );
+    assert!(
+        !called.contains("continue-on-error"),
+        "a failure in compat.yml must fail the job"
+    );
+    let matrix = job(&called, "matrix");
+    let run = matrix
+        .iter()
+        .position(|line| line.contains("scripts/test-compat-e2e.mjs"))
+        .expect("compat.yml runs scripts/test-compat-e2e.mjs");
+    assert!(
+        !matrix[run].contains("||"),
+        "the matrix result is ignored: {}",
+        matrix[run]
+    );
+    assert!(
+        !matrix[..run]
+            .iter()
+            .rev()
+            .take_while(|line| !line.trim_start().starts_with("- "))
+            .chain(
+                matrix[..run]
+                    .iter()
+                    .rev()
+                    .find(|line| line.trim_start().starts_with("- "))
+            )
+            .any(|line| line.trim() == "if: always()"),
+        "the matrix step has a condition that hides its result"
     );
 }

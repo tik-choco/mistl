@@ -1,0 +1,1087 @@
+{
+  "generated_at": "2026-12-18T02:26:49.775Z",
+  "host": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v22.22.1"
+  },
+  "releases": [
+    {
+      "tag": "v0.3.0",
+      "commit": "ba20778c71f60b0351008b26de5ae991f7eb3ae5",
+      "published": "2026-12-01T02:19:09Z",
+      "assets": {
+        "x86_64-unknown-linux-gnu": {
+          "name": "mistl-v0.3.0-x86_64-unknown-linux-gnu",
+          "sha256": "376a7f8cd3b0cde6250513a2ca6b308a88217a52c536200160ee13b08aa2f40d"
+        }
+      },
+      "build_id": "e438972d0c3aea3e7a526db19ab8e955525b05a1b38e18d9d289d183e0a9bbc3",
+      "actual_sha256": "376a7f8cd3b0cde6250513a2ca6b308a88217a52c536200160ee13b08aa2f40d"
+    },
+    {
+      "tag": "v0.4.0-beta.1",
+      "commit": "1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5",
+      "published": "2026-12-01T11:37:49Z",
+      "assets": {
+        "x86_64-unknown-linux-gnu": {
+          "name": "mistl-v0.4.0-beta.1-x86_64-unknown-linux-gnu",
+          "sha256": "d4254216374c68e189a1a99de4dbefa5f9755be5335e9c0caa989c19a24b2940"
+        }
+      },
+      "build_id": "a824dfea8f7443f88dad6b6ab374208c19db0863e58fc01039761ae73ccc3633",
+      "actual_sha256": "d4254216374c68e189a1a99de4dbefa5f9755be5335e9c0caa989c19a24b2940"
+    }
+  ],
+  "results": [
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "daemon lifecycle",
+      "status": "fail",
+      "ms": 128,
+      "detail": "Instance marker"
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "status",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "note: external connections are OFF; chat, tunnels, the AI network and sharing with other PCs need them. Turn them on with `mistl network on`"
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "daemon status",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "build-info",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "key did",
+      "status": "pass",
+      "ms": 10,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "key list",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "profile show",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config show",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "store ls --json",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "sched ls",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "authz token list --json",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "vm ls --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "tunnel ls",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "update status",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "nostr status --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "web ls --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config get stream.frame_rate",
+      "status": "n/a",
+      "ms": 5,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "error: external connections are OFF or switching; use mistl network on"
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config get stream.max_width",
+      "status": "n/a",
+      "ms": 5,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "error: external connections are OFF or switching; use mistl network on"
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config get scheduler.enabled",
+      "status": "n/a",
+      "ms": 5,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "error: external connections are OFF or switching; use mistl network on"
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config set stream.frame_rate 25",
+      "status": "pass",
+      "ms": 10,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "profile set display_name Compat E2E",
+      "status": "pass",
+      "ms": 9,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "store put FILE --json",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "store get CID --output FILE --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "daemon lifecycle",
+      "status": "pass",
+      "ms": 248,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "direction": "old",
+      "check": "daemon lifecycle and HTTP setup",
+      "status": "pass",
+      "ms": 247,
+      "detail": null
+    },
+    {
+      "old": "v0.3.0",
+      "case": "http",
+      "direction": "new",
+      "check": "daemon lifecycle and HTTP setup",
+      "status": "fail",
+      "ms": 123,
+      "detail": "Instance marker"
+    },
+    {
+      "old": "v0.3.0",
+      "case": "mcp",
+      "direction": "old client → new daemon",
+      "check": "initialize and tools/list",
+      "status": "fail",
+      "ms": 123,
+      "detail": "Instance marker"
+    },
+    {
+      "old": "v0.3.0",
+      "case": "mcp",
+      "direction": "new client → old daemon",
+      "check": "initialize and tools/list",
+      "status": "pass",
+      "ms": 174,
+      "detail": {
+        "protocol_version": "2025-11-25",
+        "tools": 0
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "seed disabled scheduler job",
+      "status": "n/a",
+      "ms": 4,
+      "detail": "\u001b[2m2026-12-18T02:26:51.254665Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.3.0\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"e438972d0c3a\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"ba20778c71f60b0351008b26de5ae991f7eb3ae5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.7.3\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"3e90090f5448f93afaeda4036ac257dd6c44abc2\""
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "old state and file hashes",
+      "status": "pass",
+      "ms": 226,
+      "detail": {
+        "state": {
+          "did": "did:key:z6MkgTV3vqadQ6C7xcSDJrd4TwcqaiKPd8wKbdHbC62LEahr",
+          "keys": [
+            {
+              "created_at": "2026-12-18T02:26:51.208379711+00:00",
+              "did": "did:key:z6MkgTV3vqadQ6C7xcSDJrd4TwcqaiKPd8wKbdHbC62LEahr"
+            }
+          ],
+          "profile": {
+            "did": "did:key:z6MkgTV3vqadQ6C7xcSDJrd4TwcqaiKPd8wKbdHbC62LEahr",
+            "display_name": "Compat Migration",
+            "updated_at": "2026-12-18T02:26:51.217593207+00:00"
+          },
+          "config": {
+            "stream.frame_rate": 25,
+            "stream.max_width": 640,
+            "scheduler.enabled": false
+          },
+          "store": [
+            {
+              "cid": "bafyreic7rfr44jx7wzekxy4hzsqxxypqkelozbnrqadbfmbpq6ld5he6ay",
+              "name": "compat-payload.bin",
+              "size": 8,
+              "stored_at": "2026-12-18T02:26:51.243749810Z"
+            }
+          ],
+          "tokens": [
+            {
+              "created_at": "2026-12-18T02:26:51.249729641Z",
+              "expires_at": null,
+              "id": "9ec555ad5181",
+              "limits": {
+                "max_output_chars": null,
+                "max_requests": null,
+                "max_stored_bytes": null,
+                "period": "day"
+              },
+              "models": [],
+              "name": "compat",
+              "revoked_at": null,
+              "scopes": [
+                "usage"
+              ]
+            }
+          ],
+          "jobs": []
+        },
+        "files": {
+          "stable/v0-3-0-migration/config/config.toml": {
+            "sha256": "3243b311975251ddbef79c62089bebc777a2a4538bf961b675122e4ab87bc93b",
+            "size": 2186
+          },
+          "stable/v0-3-0-migration/data/authz/tokens.json": {
+            "sha256": "e51017c0d7a8267744d344b134a65b34dcea88673fed84344fcebe1edecc82ad",
+            "size": 511
+          },
+          "stable/v0-3-0-migration/data/autostart-decided": {
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size": 0
+          },
+          "stable/v0-3-0-migration/data/blocks/bafkreigg5mhtndhct77s2xthuzfg3nbbje4m7p3fkbujibonwhnlvjoyhm": {
+            "sha256": "c6eb0f368ce29fff2d5e67a64a6db4214938cfbf6550689405cdb1dabaa5d83b",
+            "size": 8
+          },
+          "stable/v0-3-0-migration/data/blocks/bafyreic7rfr44jx7wzekxy4hzsqxxypqkelozbnrqadbfmbpq6ld5he6ay": {
+            "sha256": "5f8963ce26ffb648abe387cca17be1f05116ec85b1800612b02f87963e9c9e06",
+            "size": 100
+          },
+          "stable/v0-3-0-migration/data/dashboard-token": {
+            "sha256": "2206f8b890de59ba03ed40ad21ac3fb6bce64f99c9a91dbfd4e118499ce1e64d",
+            "size": 64
+          },
+          "stable/v0-3-0-migration/data/identity/key.pkcs8.b64": {
+            "sha256": "f8588c4f063600334aa50a708e5180f769be9efbff26f1ae57137c60fc0a9b41",
+            "size": 112
+          },
+          "stable/v0-3-0-migration/data/identity/meta.json": {
+            "sha256": "e88274dfbfaa25c9b4fac3d43927cef6ecf15cc857750fd517db2485e8a5586f",
+            "size": 252
+          },
+          "stable/v0-3-0-migration/data/identity/profile.json": {
+            "sha256": "54f44a0211ef00936c2661aef603770ce7dcaab8a40f97783b63d816ee43ecd7",
+            "size": 95
+          },
+          "stable/v0-3-0-migration/data/instance.json": {
+            "sha256": "8c2a53dc0f416c6adbbdded027a31f9210c6ad7523d1bc28f449c7bb1d6959e4",
+            "size": 61
+          },
+          "stable/v0-3-0-migration/data/network-state.json": {
+            "sha256": "c1fed7a4d261cd9a792bd17dc113c992fc91678bf65e182cdca922f9d1c3631e",
+            "size": 28
+          },
+          "stable/v0-3-0-migration/data/store-index.json": {
+            "sha256": "a8e3ea058557f5e3cb23f425e4fc0a8c7416247e1bf8068dd4a4b69bd14733f4",
+            "size": 184
+          },
+          "stable/v0-3-0-migration/data/ui-state.json": {
+            "sha256": "b2d2c9244643ec1636c7ca77022f05c27a40314eaf42e4b71925a444d1919f1d",
+            "size": 29
+          },
+          "stable/v0-3-0-migration/data/web/pins.json": {
+            "sha256": "bdf57a85db2e97b6d1bde4e1ae75e5c8787fa0f4b4ae7514582a6180ade90689",
+            "size": 18
+          }
+        }
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "reopen old state with new daemon",
+      "status": "fail",
+      "ms": 5024,
+      "detail": "daemon start — error: daemon (pid 332) did not become ready within 5s; check $ROOT/work/v0-3-0-migration/state/stable/v0-3-0-migration/data/daemon.log"
+    },
+    {
+      "old": "v0.3.0",
+      "case": "upgrade",
+      "check": "migration file diff",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "added": {},
+        "changed": {},
+        "removed": {}
+      }
+    },
+    {
+      "old": "v0.3.0",
+      "case": "downgrade",
+      "check": "reopen new state with old daemon",
+      "status": "skipped",
+      "ms": 0,
+      "detail": "Requires a completed new-daemon lifecycle"
+    },
+    {
+      "old": "v0.3.0",
+      "case": "backup",
+      "direction": "old → new",
+      "check": "encrypted envelope and DID",
+      "status": "fail",
+      "ms": 274,
+      "detail": "Instance marker"
+    },
+    {
+      "old": "v0.3.0",
+      "case": "backup",
+      "direction": "new → old",
+      "check": "encrypted envelope and DID",
+      "status": "fail",
+      "ms": 122,
+      "detail": "Instance marker"
+    },
+    {
+      "old": "v0.3.0",
+      "case": "p2p",
+      "check": "DM exchange",
+      "status": "skipped",
+      "ms": 0,
+      "detail": "Requires --p2p"
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "old client → new daemon",
+      "check": "daemon lifecycle",
+      "status": "fail",
+      "ms": 123,
+      "detail": "Instance marker"
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "status",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": "note: external connections are OFF; chat, tunnels, the AI network and sharing with other PCs need them. Turn them on with `mistl network on`"
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "daemon status",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "build-info",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "key did",
+      "status": "pass",
+      "ms": 8,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "key list",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "profile show",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config show",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "store ls --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "sched ls",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "authz token list --json",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "vm ls --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "tunnel ls",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "update status",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "nostr status --json",
+      "status": "pass",
+      "ms": 5,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "web ls --json",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config get stream.frame_rate",
+      "status": "n/a",
+      "ms": 5,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "error: external connections are OFF or switching; use mistl network on"
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config get stream.max_width",
+      "status": "n/a",
+      "ms": 6,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "error: external connections are OFF or switching; use mistl network on"
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config get scheduler.enabled",
+      "status": "n/a",
+      "ms": 4,
+      "detail": {
+        "exit_code": 1,
+        "ok": false,
+        "stderr": "error: external connections are OFF or switching; use mistl network on"
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "config set stream.frame_rate 25",
+      "status": "pass",
+      "ms": 11,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "profile set display_name Compat E2E",
+      "status": "pass",
+      "ms": 10,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "store put FILE --json",
+      "status": "pass",
+      "ms": 6,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "store get CID --output FILE --json",
+      "status": "pass",
+      "ms": 7,
+      "detail": {
+        "exit_code": 0,
+        "ok": true,
+        "stderr": ""
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "cli",
+      "direction": "new client → old daemon",
+      "check": "daemon lifecycle",
+      "status": "pass",
+      "ms": 251,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "direction": "old",
+      "check": "daemon lifecycle and HTTP setup",
+      "status": "pass",
+      "ms": 200,
+      "detail": null
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "http",
+      "direction": "new",
+      "check": "daemon lifecycle and HTTP setup",
+      "status": "fail",
+      "ms": 122,
+      "detail": "Instance marker"
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "mcp",
+      "direction": "old client → new daemon",
+      "check": "initialize and tools/list",
+      "status": "fail",
+      "ms": 124,
+      "detail": "Instance marker"
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "mcp",
+      "direction": "new client → old daemon",
+      "check": "initialize and tools/list",
+      "status": "pass",
+      "ms": 130,
+      "detail": {
+        "protocol_version": "2025-11-25",
+        "tools": 0
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "seed disabled scheduler job",
+      "status": "n/a",
+      "ms": 5,
+      "detail": "\u001b[2m2026-12-18T02:26:57.847661Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mmistl\u001b[0m\u001b[2m:\u001b[0m mistl starting \u001b[3mversion\u001b[0m\u001b[2m=\u001b[0m\"0.4.0-beta.1\" \u001b[3mchannel\u001b[0m\u001b[2m=\u001b[0m\"stable\" \u001b[3mbuild\u001b[0m\u001b[2m=\u001b[0m\"a824dfea8f74\" \u001b[3mcommit\u001b[0m\u001b[2m=\u001b[0m\"1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5\" \u001b[3mmistlib_version\u001b[0m\u001b[2m=\u001b[0m\"0.8.0-beta.6\" \u001b[3mmistlib_commit\u001b[0m\u001b[2m=\u001b[0m\"fdf974c4898eba069327ea3bbf28a63972477ecf\""
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "old state and file hashes",
+      "status": "pass",
+      "ms": 210,
+      "detail": {
+        "state": {
+          "did": "did:key:z6MkgYoEewW6Bvrd4cWhK7cjq6qtbqQJcDY7agU4mGUND3Yo",
+          "keys": [
+            {
+              "created_at": "2026-12-18T02:26:57.804333383+00:00",
+              "did": "did:key:z6MkgYoEewW6Bvrd4cWhK7cjq6qtbqQJcDY7agU4mGUND3Yo"
+            }
+          ],
+          "profile": {
+            "did": "did:key:z6MkgYoEewW6Bvrd4cWhK7cjq6qtbqQJcDY7agU4mGUND3Yo",
+            "display_name": "Compat Migration",
+            "updated_at": "2026-12-18T02:26:57.812484700+00:00"
+          },
+          "config": {
+            "stream.frame_rate": 25,
+            "stream.max_width": 640,
+            "scheduler.enabled": false
+          },
+          "store": [
+            {
+              "cid": "bafyreic7rfr44jx7wzekxy4hzsqxxypqkelozbnrqadbfmbpq6ld5he6ay",
+              "name": "compat-payload.bin",
+              "size": 8,
+              "stored_at": "2026-12-18T02:26:57.836422957Z"
+            }
+          ],
+          "tokens": [
+            {
+              "created_at": "2026-12-18T02:26:57.842552601Z",
+              "expires_at": null,
+              "id": "42976e4ba33a",
+              "limits": {
+                "max_output_chars": null,
+                "max_requests": null,
+                "max_stored_bytes": null,
+                "period": "day"
+              },
+              "models": [],
+              "name": "compat",
+              "revoked_at": null,
+              "scopes": [
+                "usage"
+              ]
+            }
+          ],
+          "jobs": []
+        },
+        "files": {
+          "stable/v0-4-0-beta-1-migration/config/config.toml": {
+            "sha256": "e6e0ce18cd658b954ffec0bc4612985419773a6b565973af4d03533f07ba118f",
+            "size": 2216
+          },
+          "stable/v0-4-0-beta-1-migration/data/authz/tokens.json": {
+            "sha256": "763b0fc9de15fc5aa90c3e0d431a938c8c8b325cd217f26e807f893bce18c1bc",
+            "size": 511
+          },
+          "stable/v0-4-0-beta-1-migration/data/autostart-decided": {
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size": 0
+          },
+          "stable/v0-4-0-beta-1-migration/data/blocks/bafkreigg5mhtndhct77s2xthuzfg3nbbje4m7p3fkbujibonwhnlvjoyhm": {
+            "sha256": "c6eb0f368ce29fff2d5e67a64a6db4214938cfbf6550689405cdb1dabaa5d83b",
+            "size": 8
+          },
+          "stable/v0-4-0-beta-1-migration/data/blocks/bafyreic7rfr44jx7wzekxy4hzsqxxypqkelozbnrqadbfmbpq6ld5he6ay": {
+            "sha256": "5f8963ce26ffb648abe387cca17be1f05116ec85b1800612b02f87963e9c9e06",
+            "size": 100
+          },
+          "stable/v0-4-0-beta-1-migration/data/dashboard-token": {
+            "sha256": "b3445b8725be51d6a6ec9a8acae959940264ca0d04c9f8e31b6c219e9c8ebebf",
+            "size": 64
+          },
+          "stable/v0-4-0-beta-1-migration/data/identity/key.pkcs8.b64": {
+            "sha256": "58104e9dfa29b987318053e4aea130ea25874a22f9d1d6535808ece685a8ee8a",
+            "size": 112
+          },
+          "stable/v0-4-0-beta-1-migration/data/identity/meta.json": {
+            "sha256": "cc58ea81ddbcacde2b0a6b6af05389962045863a4e81cae1cbbf2a53a30c1904",
+            "size": 252
+          },
+          "stable/v0-4-0-beta-1-migration/data/identity/profile.json": {
+            "sha256": "ebcbedb81869e2dfbf9f78cd2833c04c9d45e5cc733d2e6ae17bf1e8701010da",
+            "size": 95
+          },
+          "stable/v0-4-0-beta-1-migration/data/instance.json": {
+            "sha256": "999e15bbc2305e03a92a9cd37c5ac8fd74ff48682326d341ac34e14bdba80bbf",
+            "size": 68
+          },
+          "stable/v0-4-0-beta-1-migration/data/network-state.json": {
+            "sha256": "c1fed7a4d261cd9a792bd17dc113c992fc91678bf65e182cdca922f9d1c3631e",
+            "size": 28
+          },
+          "stable/v0-4-0-beta-1-migration/data/store-index.json": {
+            "sha256": "12f5297c8a57520fa3fc21a3a6468c3566a49b499647336894b9b2f49732ac92",
+            "size": 184
+          },
+          "stable/v0-4-0-beta-1-migration/data/ui-state.json": {
+            "sha256": "b2d2c9244643ec1636c7ca77022f05c27a40314eaf42e4b71925a444d1919f1d",
+            "size": 29
+          },
+          "stable/v0-4-0-beta-1-migration/data/web/pins.json": {
+            "sha256": "bdf57a85db2e97b6d1bde4e1ae75e5c8787fa0f4b4ae7514582a6180ade90689",
+            "size": 18
+          }
+        }
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "reopen old state with new daemon",
+      "status": "fail",
+      "ms": 5024,
+      "detail": "daemon start — error: daemon (pid 768) did not become ready within 5s; check $ROOT/work/v0-4-0-beta-1-migration/state/stable/v0-4-0-beta-1-migration/data/daemon.log"
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "upgrade",
+      "check": "migration file diff",
+      "status": "pass",
+      "ms": 4,
+      "detail": {
+        "added": {},
+        "changed": {},
+        "removed": {}
+      }
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "downgrade",
+      "check": "reopen new state with old daemon",
+      "status": "skipped",
+      "ms": 0,
+      "detail": "Requires a completed new-daemon lifecycle"
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "backup",
+      "direction": "old → new",
+      "check": "encrypted envelope and DID",
+      "status": "fail",
+      "ms": 278,
+      "detail": "Instance marker"
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "backup",
+      "direction": "new → old",
+      "check": "encrypted envelope and DID",
+      "status": "fail",
+      "ms": 125,
+      "detail": "Instance marker"
+    },
+    {
+      "old": "v0.4.0-beta.1",
+      "case": "p2p",
+      "check": "DM exchange",
+      "status": "skipped",
+      "ms": 0,
+      "detail": "Requires --p2p"
+    }
+  ],
+  "new": {
+    "path_basename": "broken",
+    "version": "0.4.0-beta.2",
+    "build_id": "b6ee2efe7a6b78f61fed727d554bd250db39645e287cd393cbf4f1180b2829af",
+    "sha256": "799b7352d3d8743ee1e07c2db13f4c94997de4468ad8fef11526fb910ec25ecc",
+    "commit": "0d912c143127e0b9fa55124e8f201a73d497aa4a",
+    "commit_dirty": true,
+    "mistlib_commit": "8ec9705a54f309ed1b288baccd35bb502f7029bd",
+    "script_head": "0d912c143127e0b9fa55124e8f201a73d497aa4a",
+    "script_dirty": true
+  }
+}

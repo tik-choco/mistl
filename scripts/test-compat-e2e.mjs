@@ -38,7 +38,9 @@ const t0 = Date.now();
 const log = message => console.log('[' + ((Date.now() - t0) / 1000).toFixed(1) + 's] ' + message);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
-const redact = value => value
+// Set once the temporary root exists, so reports carry no local paths.
+let redactRoot = null;
+const redact = value => (redactRoot ? value.replaceAll(redactRoot, '$ROOT') : value)
   .replace(/(\btoken=)[^\s&#"'<>]+/gi, '$1***')
   .replace(/(\bmistl_session_\d+=)[^\s;"']+/g, '$1***')
   .replace(/\bmst_[A-Za-z0-9_-]+/g, 'mst_***')
@@ -919,7 +921,7 @@ function writeReports(dir, matrix, strict) {
   if (!failures.length) lines.push('None.');
   writeFileSync(path.join(dir, 'matrix.json'), JSON.stringify(matrix, null, 2) + '\n', { mode: 0o600 });
   writeFileSync(path.join(dir, 'matrix.md'), lines.join('\n') + '\n', { mode: 0o600 });
-  log('Reports in ' + redact(dir));
+  log('Reports in ' + dir);
   return failures.length ? 1 : 0;
 }
 
@@ -934,6 +936,7 @@ async function main() {
   const inputs = releaseInputs(opts.old);
   const triple = targetTriple();
   const root = mkdtempSync(path.join(tmpdir(), 'mistl-compat-e2e-'));
+  redactRoot = root;
   const work = path.join(root, 'work');
   const out = opts.out ? path.resolve(opts.out) : path.join(root, 'out');
   const cache = path.resolve(opts.cache);
@@ -953,8 +956,12 @@ async function main() {
     const sha256 = stageBinary(source, bin);
     const info = versionInfo(bin, env);
     const git = (...args) => checked(run('git', args, { cwd: repo }), 'git ' + args[0]).trim();
+    // What the binary was built from, as it reports itself; the checkout
+    // running this script may differ.
+    const built = JSON.parse(checked(run(bin, ['build-info'], { env }), 'build-info'));
     matrix.new = { path_basename: redact(path.basename(source)), ...info, sha256,
-      git_head: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain').length > 0 };
+      commit: built.commit, commit_dirty: built.dirty, mistlib_commit: built.mistlib?.commit ?? null,
+      script_head: git('rev-parse', 'HEAD'), script_dirty: git('status', '--porcelain').length > 0 };
     const newer = { bin, info };
     log('Stable build ' + info.version + ' (' + info.build_id.slice(0, 12) + ')');
     const releases = [];

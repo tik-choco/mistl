@@ -28,9 +28,13 @@ For every release pinned in [`tests/compat/releases.json`](../tests/compat/relea
 
 A tag runs the cross-version check before anything is published: `release.yml`
 calls `compat.yml` and the release job waits for it. A failure stops the
-release. The weekly run uses `--p2p` and the default branch, since GitHub runs
-schedules only there. Each run uploads `matrix.json` and `matrix.md` as the
-`compat-matrix` artifact.
+release: GitHub skips a job whose needed job failed, and the release job has no
+condition that would run it anyway. `tests/compat_state.rs` fails on every push
+if that chain is broken (`compat` no longer needed, `always()`, `failure()` or
+`cancelled()` on the release job, `continue-on-error` or `|| true` in
+`compat.yml`). The weekly run uses `--p2p` and the default branch, since GitHub
+runs schedules, and offers the manual run, only for workflows on that branch.
+Each run uploads `matrix.json` and `matrix.md` as the `compat-matrix` artifact.
 
 Run it locally with a stable-channel build:
 
@@ -55,6 +59,34 @@ tokens. If the release added commands or options, regenerate the CLI list from
 its `--help` output.
 
 ## Results
+
+### Release candidate `0d912c1`
+
+2026-12-18, x86_64 Linux, in an isolated network namespace (bubblewrap
+`--unshare-net`: loopback only, no route to any relay or signaling server) with
+its own home and state directories. The candidate was built from a clean
+checkout of develop `0d912c1` the way `compat.yml` builds it (stable channel,
+`lab` profile, stamped `0.4.0-beta.2`, mistlib `8ec9705`):
+
+| Binary | Commit | SHA-256 |
+| --- | --- | --- |
+| Candidate | `0d912c1`, clean | `b335ba8aa6bb89e99f3bdaf7d6eb2d28036580a8b4e0f89f38a177f531f45c75` |
+| v0.3.0 (published) | `ba20778` | `376a7f8cd3b0cde6250513a2ca6b308a88217a52c536200160ee13b08aa2f40d` |
+| v0.4.0-beta.1 (published) | `1a58ae8` | `d4254216374c68e189a1a99de4dbefa5f9755be5335e9c0caa989c19a24b2940` |
+
+Every check passed against both releases, with the same `n/a` as below
+([matrix](compat/matrix-2026-12-18-0d912c1.md), [`.json`](compat/matrix-2026-12-18-0d912c1.json)).
+P2P was **not** run: without a network there is no signaling server, and the
+published releases cannot use a local one.
+
+To see the gate stop, the same commit was built with one change: `instance.json`
+written with `"schema":2`. The run exited with 1 and 12 failures: each old
+client and old state against that build, for example "Instance marker" and the
+new daemon not starting on old state
+([report](compat/broken-marker-2026-12-18.md)). In CI that exit fails the
+`compat` job, so the release job is skipped.
+
+### Develop before the commit
 
 2026-12-18, x86_64 Linux: a build of develop (`0b96723` plus the changes of that
 day) stamped `0.4.0-beta.2`, against the published binaries. Full matrix:
