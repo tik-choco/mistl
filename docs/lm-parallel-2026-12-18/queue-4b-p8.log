@@ -1,0 +1,9 @@
+{"t":1797567869412,"method":"GET","path":"/v1/models","outcome":"ok","status":200,"queue_ms":0,"run_ms":0,"slots":8,"waiting":0}
+{"t":1797567869579,"method":"POST","path":"/v1/chat/completions","outcome":"ok","status":200,"queue_ms":0,"run_ms":37752,"slots":8,"waiting":0}
+{"t":1797567869585,"method":"POST","path":"/v1/chat/completions","outcome":"ok","status":200,"queue_ms":0,"run_ms":37844,"slots":8,"waiting":0}
+{"t":1797567869587,"method":"POST","path":"/v1/chat/completions","outcome":"ok","status":200,"queue_ms":0,"run_ms":37843,"slots":8,"waiting":0}
+{"t":1797567869587,"method":"POST","path":"/v1/chat/completions","outcome":"ok","status":200,"queue_ms":0,"run_ms":37843,"slots":8,"waiting":0}
+{"t":1797567869588,"method":"POST","path":"/v1/chat/completions","outcome":"ok","status":200,"queue_ms":0,"run_ms":37843,"slots":8,"waiting":0}
+{"t":1797567869588,"method":"POST","path":"/v1/chat/completions","outcome":"ok","status":200,"queue_ms":0,"run_ms":37843,"slots":8,"waiting":0}
+{"t":1797567869588,"method":"POST","path":"/v1/chat/completions","outcome":"ok","status":200,"queue_ms":0,"run_ms":37843,"slots":8,"waiting":0}
+{"t":1797567869588,"method":"POST","path":"/v1/chat/completions","outcome":"ok","status":200,"queue_ms":0,"run_ms":37842,"slots":8,"waiting":0}

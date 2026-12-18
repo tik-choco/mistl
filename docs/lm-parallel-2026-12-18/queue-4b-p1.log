@@ -1,0 +1,9 @@
+{"t":1797567791344,"method":"GET","path":"/v1/models","outcome":"ok","status":200,"queue_ms":0,"run_ms":0,"slots":1,"waiting":0}
+{"t":1797567791522,"method":"POST","path":"/v1/chat/completions","outcome":"queue_full","status":503,"queue_ms":0,"run_ms":0,"slots":1,"waiting":4}
+{"t":1797567791522,"method":"POST","path":"/v1/chat/completions","outcome":"queue_full","status":503,"queue_ms":0,"run_ms":0,"slots":1,"waiting":4}
+{"t":1797567791522,"method":"POST","path":"/v1/chat/completions","outcome":"queue_full","status":503,"queue_ms":0,"run_ms":0,"slots":1,"waiting":4}
+{"t":1797567791513,"method":"POST","path":"/v1/chat/completions","outcome":"ok","status":200,"queue_ms":0,"run_ms":18370,"slots":1,"waiting":0}
+{"t":1797567791520,"method":"POST","path":"/v1/chat/completions","outcome":"ok","status":200,"queue_ms":18364,"run_ms":18471,"slots":1,"waiting":0}
+{"t":1797567791520,"method":"POST","path":"/v1/chat/completions","outcome":"ok","status":200,"queue_ms":36835,"run_ms":18335,"slots":1,"waiting":0}
+{"t":1797567791522,"method":"POST","path":"/v1/chat/completions","outcome":"queue_timeout","status":503,"queue_ms":60000,"run_ms":0,"slots":1,"waiting":3}
+{"t":1797567791521,"method":"POST","path":"/v1/chat/completions","outcome":"ok","status":200,"queue_ms":55169,"run_ms":18328,"slots":1,"waiting":2}

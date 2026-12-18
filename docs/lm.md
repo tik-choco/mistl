@@ -155,6 +155,31 @@ removes it.
 - After a crash or power loss the entry can stay behind without a model. Run
   `mistl lm stop` or `serve` again to clear it.
 
+## Parallel requests (opt-in)
+
+`mistl lm serve` handles one request at a time by default. Use
+`mistl lm serve qwen3:4b --parallel 4 --ctx 4096` for four slots with 4096
+tokens each. `--parallel` takes 1 to 8 slots. With more than one slot, mistl
+checks the RAM estimate for all slots against available RAM before starting.
+It refuses to start if available RAM is too low or unknown.
+
+In parallel mode, `--queue` sets how many requests can wait (0 to 64, default
+four per slot). `--queue-wait` sets the wait limit in seconds (1 to 600,
+default 60). Both flags require `--parallel`. A full queue returns HTTP 503
+with `queue_full` and `Retry-After: 1`. A request that reaches the wait limit
+returns HTTP 503 with `queue_timeout`. GETs such as the model list bypass the
+queue. A request that times out, or whose client goes away while it waits, is
+dropped from the queue and never reaches the engine.
+
+With more than one slot the engine decodes requests together, so an answer
+can differ from the answer to the same request alone, even at temperature 0.
+This was seen with qwen3:4b and 8 slots. Results:
+[docs/lm-parallel-2026-12-18.ja.md](lm-parallel-2026-12-18.ja.md).
+
+The loopback endpoint adds `X-Mistl-Queue-Ms` to forwarded responses. The cache
+file `logs/<session-id>.queue.log` records one JSON line per request with its
+outcome and timing, without prompts, answers or keys.
+
 ## Platforms
 
 | | Pinned | Run so far |

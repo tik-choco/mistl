@@ -678,9 +678,9 @@ fn server_command(
         "--cors-origins",
         "localhost",
         "-np",
-        "1",
+        &options.parallel.unwrap_or(1).to_string(),
         "-c",
-        &options.ctx.to_string(),
+        &options.total_context()?.to_string(),
         "-a",
         alias,
         "--log-colors",
@@ -1088,6 +1088,9 @@ mod tests {
                 ctx: 8192,
                 threads: Some(4),
                 device: gpu::Choice::Cpu,
+                parallel: None,
+                queue: None,
+                queue_wait: None,
             },
             None,
         )
@@ -1142,6 +1145,71 @@ mod tests {
             let mut command = command;
             assert!(command.status().unwrap().success());
         }
+    }
+
+    #[test]
+    fn parallel_slots_keep_the_requested_context_per_slot() {
+        let dir = cache::test_dir();
+        let mut options = EngineArgs {
+            ctx: 4096,
+            threads: Some(4),
+            device: gpu::Choice::Cpu,
+            parallel: None,
+            queue: None,
+            queue_wait: None,
+        };
+        let args = |options: &EngineArgs| {
+            server_command(
+                &dir.0,
+                Path::new("test.gguf"),
+                "qwen3:0.6b",
+                "key",
+                options,
+                None,
+            )
+            .unwrap()
+            .get_args()
+            .map(|arg| arg.to_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            args(&options),
+            [
+                "-m",
+                "test.gguf",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                "--offline",
+                "--no-ui",
+                "--no-slots",
+                "--cors-origins",
+                "localhost",
+                "-np",
+                "1",
+                "-c",
+                "4096",
+                "-a",
+                "qwen3:0.6b",
+                "--log-colors",
+                "off",
+                "--chat-template-kwargs",
+                r#"{"enable_thinking":false}"#,
+                "-t",
+                "4",
+                "--device",
+                "none",
+                "-ngl",
+                "0",
+            ]
+        );
+        options.parallel = Some(4);
+        assert!(
+            args(&options)
+                .windows(4)
+                .any(|args| args == ["-np", "4", "-c", "16384"])
+        );
     }
 
     #[test]
@@ -1331,6 +1399,9 @@ mod tests {
             ctx: 4096,
             threads: Some(2),
             device: gpu::Choice::Cpu,
+            parallel: None,
+            queue: None,
+            queue_wait: None,
         };
         let record = Record {
             id: cache::random_id(),
@@ -1342,6 +1413,7 @@ mod tests {
             device: Backend::Cpu,
             offload: None,
             note: None,
+            parallel: None,
         };
         let client = local_client().unwrap();
         let file = Path::new("test.gguf");
@@ -1351,7 +1423,10 @@ mod tests {
             .await
             .err()
             .unwrap();
-        assert!(format!("{error:#}").contains("failed to load model"), "{error:#}");
+        assert!(
+            format!("{error:#}").contains("failed to load model"),
+            "{error:#}"
+        );
 
         script(&format!(
             "echo 'srv: listening on http://127.0.0.1:{port}'\nexec /bin/sleep 60"
@@ -1364,7 +1439,11 @@ mod tests {
         let started = Instant::now();
         let mut starting = Box::pin(start(&dir, file, &record, &cache, &options, None, &client));
         let early = tokio::time::timeout(Duration::from_millis(300), &mut starting).await;
-        assert!(early.is_err(), "ready although the model was not listed: {:?}", early.map(|r| r.map(|(_, e, _)| e.base_url)));
+        assert!(
+            early.is_err(),
+            "ready although the model was not listed: {:?}",
+            early.map(|r| r.map(|(_, e, _)| e.base_url))
+        );
         loaded.store(true, Ordering::SeqCst);
         let (_process, endpoint, offload) = starting.await.unwrap();
         assert_eq!(endpoint.base_url, format!("http://127.0.0.1:{port}/v1"));
@@ -1405,6 +1484,9 @@ mod tests {
             ctx: 8192,
             threads: None,
             device: gpu::Choice::Vulkan,
+            parallel: None,
+            queue: None,
+            queue_wait: None,
         };
         let client = local_client().unwrap();
         for (layers, works) in [("37", true), ("0", false)] {
@@ -1421,6 +1503,7 @@ mod tests {
                 device: Backend::Vulkan,
                 offload: None,
                 note: None,
+                parallel: None,
             };
             let file = Path::new("test.gguf");
             let result = start(

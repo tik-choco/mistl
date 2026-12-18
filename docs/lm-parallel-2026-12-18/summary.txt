@@ -1,0 +1,20 @@
+== p06-n1: qwen3:0.6b N=1 mistl slots 1 ollama 1 pairs 2 failed 0 load 3.8,4.8
+   match 3/3 3/3 ratio 1.005,0.991
+   mistl  rounds 6 done 6/6 | total tok/s 65.29 | TTFT med 65 p95 75 ms | wall 2.4 s | peak RSS 1198/1198 MiB | finish stop
+   ollama rounds 6 done 6/6 | total tok/s 65.35 | TTFT med 61 p95 63 ms | wall 2.3 s | peak RSS 1193/1194 MiB | finish stop
+== p06-n2: qwen3:0.6b N=2 mistl slots 2 ollama 2 pairs 2 failed 0 load 6.6,6.8
+   match 6/6 6/6 ratio 1.022,0.986
+   mistl  rounds 6 done 12/12 | total tok/s 106.23 | TTFT med 109 p95 112 ms | wall 3.0 s | peak RSS 1770/1770 MiB | finish stop
+   ollama rounds 6 done 12/12 | total tok/s 106.92 | TTFT med 106 p95 116 ms | wall 3.0 s | peak RSS 1767/1767 MiB | finish stop
+== p06-n4: qwen3:0.6b N=4 mistl slots 4 ollama 4 pairs 2 failed 0 load 6.8,7.0
+   match 12/12 12/12 ratio 1.001,0.980
+   mistl  rounds 6 done 24/24 | total tok/s 174.86 | TTFT med 201 p95 216 ms | wall 3.6 s | peak RSS 2770/2770 MiB | finish stop
+   ollama rounds 6 done 24/24 | total tok/s 175.77 | TTFT med 194 p95 199 ms | wall 3.6 s | peak RSS 2767/2768 MiB | finish stop
+== p06-n8: qwen3:0.6b N=8 mistl slots 8 ollama 8 pairs 2 failed 0 load 7.4,7.7
+   match 24/24 24/24 ratio 0.987,1.009
+   mistl  rounds 6 done 48/48 | total tok/s 244.63 | TTFT med 385 p95 401 ms | wall 5.2 s | peak RSS 4772/4774 MiB | finish stop
+   ollama rounds 6 done 48/48 | total tok/s 245.20 | TTFT med 375 p95 396 ms | wall 5.4 s | peak RSS 4772/4772 MiB | finish stop
+== p4b-n8: qwen3:4b N=8 mistl slots 8 ollama 8 pairs 1 failed 0 load 8.4
+   match 8/16 ratio none
+   mistl  rounds 2 done 16/16 | total tok/s 67.77 | TTFT med 1886 p95 2140 ms | wall 37.8 s | peak RSS 9394 MiB | finish length
+   ollama rounds 2 done 16/16 | total tok/s 70.63 | TTFT med 1917 p95 1960 ms | wall 36.2 s | peak RSS 9394 MiB | finish length

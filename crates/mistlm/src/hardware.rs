@@ -12,6 +12,7 @@ use std::path::Path;
 
 const MIB: u64 = 1 << 20;
 const RAM_RESERVE: u64 = 512 * MIB;
+const PARALLEL_SLOT_ALLOWANCE: u64 = 128 * MIB;
 const DISK_RESERVE: u64 = 128 * MIB;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum, Serialize)]
@@ -408,6 +409,10 @@ impl Report {
 /// Calculate conservatively from file size, measured baseline ranges and a
 /// bounded per-token allowance. Neither estimate is a throughput measurement.
 fn estimates(model: &Model, ctx: u32) -> (u64, u64) {
+    estimates_for_tokens(model, u64::from(ctx))
+}
+
+fn estimates_for_tokens(model: &Model, tokens: u64) -> (u64, u64) {
     // Official Qwen3 configs: 8 key/value heads of 128 elements; llama.cpp
     // uses FP16 key and value caches by default. Model tensors are GGUF,
     // but their quantization does not shrink the context cache.
@@ -418,7 +423,7 @@ fn estimates(model: &Model, ctx: u32) -> (u64, u64) {
     };
     let kv_allowance_per_token = layers * 8 * 128 * 2 * 2;
     let buffers = 448 * MIB;
-    let runtime = model.size + buffers + u64::from(ctx) * kv_allowance_per_token;
+    let runtime = model.size + buffers + tokens * kv_allowance_per_token;
     // Previous Linux CPU readings at the default context (docs/lm.md). Never
     // use a low estimate in preference to measured peak usage. At a shorter
     // context, retain this floor rather than guessing how much peak RAM fell.
@@ -427,8 +432,34 @@ fn estimates(model: &Model, ctx: u32) -> (u64, u64) {
         "1.7b" => 2_800_000_000,
         "4b" => 5_400_000_000,
         _ => 0,
-    } + u64::from(ctx.saturating_sub(8192)) * kv_allowance_per_token;
+    } + tokens.saturating_sub(8192) * kv_allowance_per_token;
     (runtime.max(measured_floor) + RAM_RESERVE, runtime)
+}
+
+pub(crate) fn check_parallel_memory(
+    model: &Model,
+    ctx: u32,
+    slots: u32,
+    available: Option<u64>,
+) -> anyhow::Result<()> {
+    let alias = model.alias();
+    let available = available.ok_or_else(|| {
+        anyhow::anyhow!(
+            "--parallel {slots} cannot be used for {alias} because available RAM is unknown. Use --parallel 1."
+        )
+    })?;
+    // Each extra slot also grows the engine's compute buffers beyond its
+    // context cache: qwen3:4b with 8 slots of 4096 peaked at 9394 MiB on a
+    // Linux CPU, 3% above the cache-only estimate (docs/lm-parallel-2026-12-18.ja.md).
+    let (required, _) = estimates_for_tokens(model, u64::from(ctx) * u64::from(slots));
+    let required = required + u64::from(slots.saturating_sub(1)) * PARALLEL_SLOT_ALLOWANCE;
+    anyhow::ensure!(
+        required <= available,
+        "--parallel {slots} needs about {} of RAM for {alias} with --ctx {ctx} per slot, but only {} are available. Use fewer slots or a smaller --ctx.",
+        cache::mib(required),
+        cache::mib(available),
+    );
+    Ok(())
 }
 
 fn inspector(path: &Path) -> Cache {
@@ -821,6 +852,7 @@ pub(crate) fn recommend_for(
 
 fn cpu_model() -> Option<String> {
     #[cfg(target_arch = "x86_64")]
+    #[allow(unused_unsafe, reason = "CPUID requires unsafe on Rust 1.93")]
     {
         use std::arch::x86_64::__cpuid;
         // CPUID is available on all x86-64 CPUs. Only query extended brand
@@ -843,10 +875,11 @@ fn cpu_model() -> Option<String> {
     {
         if let Ok(cpu) = std::fs::read_to_string("/proc/cpuinfo") {
             for line in cpu.lines() {
-                if let Some((key, value)) = line.split_once(':') {
-                    if matches!(key.trim(), "model name" | "Hardware") && !value.trim().is_empty() {
-                        return Some(crate::clean(value.trim()));
-                    }
+                if let Some((key, value)) = line.split_once(':')
+                    && matches!(key.trim(), "model name" | "Hardware")
+                    && !value.trim().is_empty()
+                {
+                    return Some(crate::clean(value.trim()));
                 }
             }
         }
@@ -867,7 +900,7 @@ fn cpu_model() -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn memory() -> (Option<u64>, Option<u64>, &'static str) {
+pub(crate) fn memory() -> (Option<u64>, Option<u64>, &'static str) {
     use std::{
         fs,
         path::{Component, PathBuf},
@@ -924,7 +957,7 @@ fn memory() -> (Option<u64>, Option<u64>, &'static str) {
 }
 
 #[cfg(target_os = "macos")]
-fn memory() -> (Option<u64>, Option<u64>, &'static str) {
+pub(crate) fn memory() -> (Option<u64>, Option<u64>, &'static str) {
     use std::process::Command;
     let total = Command::new("/usr/sbin/sysctl")
         .args(["-n", "hw.memsize"])
@@ -964,7 +997,7 @@ fn memory() -> (Option<u64>, Option<u64>, &'static str) {
 }
 
 #[cfg(windows)]
-fn memory() -> (Option<u64>, Option<u64>, &'static str) {
+pub(crate) fn memory() -> (Option<u64>, Option<u64>, &'static str) {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
     status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
@@ -977,13 +1010,47 @@ fn memory() -> (Option<u64>, Option<u64>, &'static str) {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn memory() -> (Option<u64>, Option<u64>, &'static str) {
+pub(crate) fn memory() -> (Option<u64>, Option<u64>, &'static str) {
     (None, None, "not supported on this platform")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_memory_budget_accounts_for_each_slots_context() {
+        let model = catalog::resolve("qwen3:4b").unwrap();
+        let ctx = 4096;
+        let slots = 8;
+        let (single, _) = estimates(model, ctx);
+        let error = check_parallel_memory(model, ctx, slots, Some(single)).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("--parallel 8 needs about"));
+        assert!(message.contains("for qwen3:4b with --ctx 4096 per slot"));
+        assert!(check_parallel_memory(model, ctx, slots, Some(32 << 30)).is_ok());
+        let error = check_parallel_memory(model, ctx, slots, None).unwrap_err();
+        assert!(error.to_string().contains("available RAM is unknown"));
+    }
+
+    /// Peak RSS of llama-server b13358 on a Linux CPU with N slots of 4096
+    /// tokens (docs/lm-parallel-2026-12-18.ja.md). The budget must not be lower.
+    #[test]
+    fn parallel_memory_budget_covers_measured_peaks() {
+        for (alias, slots, peak_mib) in [
+            ("qwen3:0.6b", 2, 1770),
+            ("qwen3:0.6b", 4, 2770),
+            ("qwen3:0.6b", 8, 4774),
+            ("qwen3:4b", 8, 9394),
+        ] {
+            let model = catalog::resolve(alias).unwrap();
+            let peak = peak_mib * MIB;
+            assert!(
+                check_parallel_memory(model, 4096, slots, Some(peak)).is_err(),
+                "{alias} with {slots} slots fits in its measured peak"
+            );
+        }
+    }
 
     fn hw(ram: Option<u64>, disk: Option<u64>) -> Hardware {
         Hardware {
@@ -1341,6 +1408,9 @@ mod tests {
                 ctx: crate::DEFAULT_CONTEXT_TOKENS,
                 threads: None,
                 device: Choice::Cpu,
+                parallel: None,
+                queue: None,
+                queue_wait: None,
             };
             let r = crate::search_report(hw.clone(), &root.0, None, &engine, false, &filters);
             serde_json::to_value(&r.recommendation).unwrap()
@@ -1507,6 +1577,9 @@ mod tests {
             ctx: 8192,
             threads: None,
             device: Choice::Cpu,
+            parallel: None,
+            queue: None,
+            queue_wait: None,
         };
         for mode in [Mode::Balanced, Mode::Fast] {
             let report = recommend(&Hardware::probe(&path), &path, mode, &engine, true);

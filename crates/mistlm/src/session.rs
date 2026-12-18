@@ -47,6 +47,8 @@ pub(crate) struct Record {
     /// Why `auto` did not use a GPU.
     #[serde(default)]
     pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallel: Option<u32>,
 }
 
 impl Record {
@@ -102,6 +104,7 @@ impl Owner {
                 device: Backend::Cpu,
                 offload: None,
                 note: None,
+                parallel: None,
             },
             files,
             lock: Some(lock),

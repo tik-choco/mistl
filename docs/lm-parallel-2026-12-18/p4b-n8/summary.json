@@ -1,0 +1,109 @@
+{
+  "versions": {
+    "mistl": "mistl 0.1.0 dev\nbuild b88d57b3171ee04ee56d67474adf990e1cbf4a7e023b20cc68f4bf686cc03f27",
+    "ollama": "0.40.22"
+  },
+  "layout": "none",
+  "cpus": null,
+  "model": "qwen3:4b",
+  "threads": "8",
+  "context": "4096",
+  "maxTokens": "320",
+  "rounds": "2",
+  "concurrency": "8",
+  "ollamaParallel": "8",
+  "mistlParallel": "8",
+  "warm": [
+    {
+      "pair": 0,
+      "order": [
+        "mistl",
+        "ollama"
+      ],
+      "loadavg": [
+        8.44,
+        7.31,
+        5.5
+      ],
+      "engineContextSwitches": {
+        "mistl": {
+          "voluntary": 58148,
+          "involuntary": 13671
+        },
+        "ollama": {
+          "voluntary": 57471,
+          "involuntary": 10731
+        }
+      },
+      "result": [
+        {
+          "width": 1,
+          "pairs": 2,
+          "equalTokens": true,
+          "exactOutputs": 2,
+          "reasoningObserved": false,
+          "mistl": {
+            "ttftMs": {
+              "n": 2,
+              "median": 287.091974500001,
+              "p95": 290.5812760000008
+            },
+            "tokensPerSec": {
+              "n": 2,
+              "median": 17.675744943785098,
+              "p95": 17.696943605775836
+            }
+          },
+          "ollama": {
+            "ttftMs": {
+              "n": 2,
+              "median": 282.22406950000004,
+              "p95": 283.8384389999992
+            },
+            "tokensPerSec": {
+              "n": 2,
+              "median": 17.37252668966444,
+              "p95": 17.422369819428766
+            }
+          },
+          "mistlThroughputOverOllama": 1.0174538948500251
+        },
+        {
+          "width": 8,
+          "pairs": 16,
+          "equalTokens": true,
+          "exactOutputs": 8,
+          "reasoningObserved": false,
+          "mistl": {
+            "ttftMs": {
+              "n": 16,
+              "median": 1885.7102284999928,
+              "p95": 2140.3025599999964
+            },
+            "tokensPerSec": {
+              "n": 2,
+              "median": 67.77207924018182,
+              "p95": 68.47958318400279
+            }
+          },
+          "ollama": {
+            "ttftMs": {
+              "n": 16,
+              "median": 1917.026833,
+              "p95": 1959.9225290000031
+            },
+            "tokensPerSec": {
+              "n": 2,
+              "median": 70.62544794287405,
+              "p95": 70.68672857241793
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "failed": [],
+  "direct": [],
+  "cold": [],
+  "phases": []
+}

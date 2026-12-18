@@ -71,6 +71,9 @@ pub(crate) async fn run(args: BenchmarkArgs, cache: &Cache, machine: bool) -> Re
         ctx: args.ctx,
         threads: args.threads,
         device: Choice::Cpu,
+        parallel: None,
+        queue: None,
+        queue_wait: None,
     };
     let cpu_pin = engine::pin(crate::gpu::Backend::Cpu)?;
     let downloads = Downloader::new(true, Network::default())?;

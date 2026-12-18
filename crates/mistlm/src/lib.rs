@@ -11,6 +11,7 @@ mod estimate;
 mod gpu;
 mod hardware;
 mod optimize;
+mod proxy;
 mod session;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -26,7 +27,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 /// Context used by the CLI and Dashboard for local inference and fit estimates.
@@ -117,6 +118,15 @@ struct EngineArgs {
     /// Where to run. `auto` uses a GPU if one works and the CPU otherwise; the others never switch by themselves.
     #[arg(long, value_enum, default_value_t, value_name = "DEVICE")]
     device: Choice,
+    /// Enable parallel serving with this many slots, each with --ctx tokens.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=8), value_name = "N")]
+    parallel: Option<u32>,
+    /// Maximum waiting requests (default: four per slot).
+    #[arg(long, requires = "parallel", value_parser = clap::value_parser!(u32).range(0..=64), value_name = "N")]
+    queue: Option<u32>,
+    /// Maximum time to wait for a slot (default: 60 seconds).
+    #[arg(long, requires = "parallel", value_parser = clap::value_parser!(u64).range(1..=600), value_name = "SECS")]
+    queue_wait: Option<u64>,
 }
 
 impl EngineArgs {
@@ -144,6 +154,29 @@ impl EngineArgs {
         if let Some(threads) = self.threads {
             command.args(["--threads", &threads.to_string()]);
         }
+        if let Some(parallel) = self.parallel {
+            command.args(["--parallel", &parallel.to_string()]);
+        }
+        if let Some(queue) = self.queue {
+            command.args(["--queue", &queue.to_string()]);
+        }
+        if let Some(queue_wait) = self.queue_wait {
+            command.args(["--queue-wait", &queue_wait.to_string()]);
+        }
+    }
+
+    fn total_context(&self) -> Result<u32> {
+        self.ctx.checked_mul(self.parallel.unwrap_or(1)).context(
+            "The product of --ctx and --parallel is too large. Use fewer slots or a smaller --ctx.",
+        )
+    }
+
+    fn check_memory(&self, model: &Model) -> Result<()> {
+        if let Some(slots @ 2..) = self.parallel {
+            self.total_context()?;
+            hardware::check_parallel_memory(model, self.ctx, slots, hardware::memory().1)?;
+        }
+        Ok(())
     }
 }
 
@@ -370,6 +403,9 @@ pub fn local_search_report_filtered(
             ctx: context_tokens,
             threads: None,
             device: Choice::Auto,
+            parallel: None,
+            queue: None,
+            queue_wait: None,
         },
         false,
         filters,
@@ -465,9 +501,16 @@ pub trait Host {
 }
 
 pub fn run(args: LmArgs, host: &dyn Host) -> Result<()> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
+    let mut builder = match &args.command {
+        LmCommand::Supervise { serve, .. } if serve.engine.parallel.is_some() => {
+            // The host probes the proxy during synchronous registration.
+            let mut builder = tokio::runtime::Builder::new_multi_thread();
+            builder.worker_threads(1);
+            builder
+        }
+        _ => tokio::runtime::Builder::new_current_thread(),
+    };
+    let runtime = builder.enable_all().build()?;
     match runtime.block_on(dispatch(args, host)) {
         Err(error) if broken_pipe(&error) => Ok(()),
         result => result,
@@ -865,6 +908,7 @@ async fn run_chat(
         return chat::run(args, &client, &record.endpoint(), watch, &mut signals).await;
     }
 
+    args.engine.check_memory(model)?;
     let (plan, file) = tokio::select! {
         result = prepare(cache, downloads, model, args.engine.device) => result?,
         _ = signals.next() => bail!("Interrupted."),
@@ -915,6 +959,7 @@ async fn serve(
     downloads: &Downloader,
     host: &dyn Host,
 ) -> Result<()> {
+    args.engine.check_memory(model)?;
     let mut signals = Signals::new()?;
     let prepared = async {
         let _lock = cache.lock().await?;
@@ -1022,12 +1067,26 @@ async fn supervise(
         return Ok(());
     }
     let (plan, file) = prepare(cache, downloads, model, args.engine.device).await?;
+    args.engine.check_memory(model)?;
     let client = engine::local_client()?;
     let stop = owner.wait_for_stop();
     let (mut process, endpoint) = tokio::select! {
         result = start(plan, &file, &mut owner, cache, downloads, &args.engine, &client) => result?,
         _ = signals.next() => bail!("Interrupted."),
         _ = stop => return Ok(()),
+    };
+    let mut proxy_task = tokio::task::JoinSet::new();
+    let endpoint = if let Some(slots) = args.engine.parallel {
+        let queue = args.engine.queue.unwrap_or(4 * slots);
+        let queue_wait = Duration::from_secs(args.engine.queue_wait.unwrap_or(60));
+        let log = cache.logs.join(format!("{}.queue.log", owner.record.id));
+        let (proxy, endpoint) =
+            proxy::Proxy::bind(endpoint, client, slots, queue, queue_wait, &log).await?;
+        proxy_task.spawn(proxy.run());
+        owner.record.parallel = Some(slots);
+        endpoint
+    } else {
+        endpoint
     };
     host.register(&endpoint).map_err(|error| {
         anyhow::anyhow!(
@@ -1045,9 +1104,11 @@ async fn supervise(
         tokio::select! {
             end = watch.finished() => end,
             _ = signals.next() => Ok(()),
+            Some(end) = proxy_task.join_next(), if !proxy_task.is_empty() => end?,
         }
     }
     .await;
+    drop(proxy_task);
     drop(process);
     let unregister = host.unregister().map_err(|error| {
         anyhow::anyhow!(
@@ -1164,6 +1225,8 @@ struct SessionInfo<'a> {
     device: Backend,
     offload: Option<&'a gpu::Offload>,
     note: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parallel: Option<u32>,
 }
 
 fn ps(cache: &Cache, machine: bool) -> Result<()> {
@@ -1179,6 +1242,7 @@ fn ps(cache: &Cache, machine: bool) -> Result<()> {
             device: record.device,
             offload: record.offload.as_ref(),
             note: record.note.as_deref(),
+            parallel: record.parallel,
         })
         .collect();
     if machine {
@@ -1188,8 +1252,11 @@ fn ps(cache: &Cache, machine: bool) -> Result<()> {
         return output("No active mistlm sessions.");
     }
     for item in records {
+        let slots = item
+            .parallel
+            .map_or_else(String::new, |n| format!("  {n} slots"));
         output(&format!(
-            "{}  {}  {}  127.0.0.1:{}  {}",
+            "{}  {}  {}  127.0.0.1:{}  {}{slots}",
             item.id,
             item.model,
             item.kind,
@@ -1335,6 +1402,47 @@ pub(crate) mod tests {
         assert_eq!(run.engine.device, Choice::Auto);
         assert!(run.think && run.verbose);
         assert_eq!(run.system.as_deref(), Some("rules"));
+    }
+
+    #[test]
+    fn parses_and_relays_parallel_serve_settings() {
+        let LmCommand::Serve(serve) = parse(&[
+            "serve",
+            "qwen3",
+            "--parallel",
+            "1",
+            "--queue",
+            "0",
+            "--queue-wait",
+            "600",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("expected serve");
+        };
+        let mut supervisor = Command::new("mistl");
+        serve.engine.append(&mut supervisor);
+        let mut args = vec!["__supervise", "qwen3", "--session-id", "test"];
+        args.extend(supervisor.get_args().map(|arg| arg.to_str().unwrap()));
+        let LmCommand::Supervise { serve, .. } = parse(&args).unwrap().command else {
+            panic!("expected supervisor");
+        };
+        assert_eq!(serve.engine.parallel, Some(1));
+        assert_eq!(serve.engine.queue, Some(0));
+        assert_eq!(serve.engine.queue_wait, Some(600));
+
+        for options in [
+            &["--parallel", "0"][..],
+            &["--parallel", "9"],
+            &["--queue", "1"],
+            &["--queue-wait", "1"],
+            &["--parallel", "1", "--queue", "65"],
+            &["--parallel", "1", "--queue-wait", "0"],
+            &["--parallel", "1", "--queue-wait", "601"],
+        ] {
+            assert!(parse(&[&["serve", "qwen3"], options].concat()).is_err());
+        }
     }
 
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]

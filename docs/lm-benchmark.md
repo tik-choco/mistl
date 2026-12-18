@@ -73,7 +73,8 @@ times each stage of `mistl lm serve` with strace. Results:
 [2026-12-18, Ryzen 9 7950X](lm-benchmark-cpu-2026-12-18.ja.md) and
 [where its TTFT and start-up gaps come from](lm-ttft-isolation-2026-12-18.ja.md), and [1 versus 8 simultaneous requests](lm-concurrency-2026-12-18.ja.md).
 `--model`, `--concurrency N` and `--ollama-parallel N` select the model and how many
-requests are sent at once; a failed capture is recorded under `failed`.
+requests are sent at once; `--mistl-parallel N` starts `mistl lm serve --parallel N`
+([opt-in slots, results](lm-parallel-2026-12-18.ja.md)); a failed capture is recorded under `failed`.
 
 ## Recorded and not recorded
 
