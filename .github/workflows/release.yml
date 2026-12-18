@@ -3,7 +3,8 @@
 # semver prerelease suffix (`v0.2.0-beta.1`) become GitHub prereleases, which
 # only `update.prerelease = true` installs pick up. Create tags with
 # `just publish beta|stable` (scripts/publish.mjs) rather than by hand.
-# Pushes to develop only run the tests on Windows and Linux x86_64; main is
+# Pushes to develop only run the tests on Windows and Linux x86_64 (plus the
+# offline LM benchmark harness tests on Linux); main is
 # not built on push, since it only receives already-verified develop merges
 # and releases come from tags.
 #
@@ -207,6 +208,23 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Offline checks of the MISTL LM / Ollama comparison harness (stream
+  # parsing, compare rules, and a run of scripts/run-lm-ollama-cpu.mjs with
+  # fake engines that must refuse a different GGUF). No model, no Ollama, no
+  # network: the measurement with a real GGUF and Ollama is manual, see
+  # docs/lm-benchmark.md. Uses /proc and ports 21611-21615 on 127.0.0.1.
+  lm-benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The tests import only Node built-ins, so no npm install is needed.
+      - name: Test the LM benchmark harness
+        run: npm run test:lm-benchmark
+
   # Old clients, state and peers of the pinned releases against this build;
   # see compat.yml. A regression there stops the release.
   compat:
@@ -219,7 +237,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [plan, build, compat]
+    needs: [plan, build, compat, lm-benchmark]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

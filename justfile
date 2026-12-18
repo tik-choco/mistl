@@ -168,6 +168,17 @@ eval-lm-speed *args:
 bench-lm-ollama-cpu *args:
     node scripts/run-lm-ollama-cpu.mjs {{args}}
 
+# Offline checks of the LM benchmark harness with fake engines (no model, no
+# Ollama; Linux, ports 21611-21615). CI runs this in the lm-benchmark job.
+test-lm-benchmark:
+    npm run test:lm-benchmark
+
+# Model identity with the real engines, outside CI: --mistl BIN --work DIR
+# [--ollama BIN --model qwen3:0.6b]. DIR/cache must hold the model, as for
+# bench-lm-ollama-cpu; see scripts/test-lm-ollama-real.mjs
+test-lm-ollama-real *args:
+    node scripts/test-lm-ollama-real.mjs {{args}}
+
 # Self-update during real `mistl lm` inference, without internet access: needs
 # bwrap, openssl, cc, two stable-channel builds and a filled cache, see the header of the
 # script. <old-binary> <new-binary> --cache DIR

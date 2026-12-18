@@ -84,6 +84,26 @@ fails if they differ from that GGUF. Captures record the result as
 `loadedSha256`, and `compare` rejects a pair where it is missing on one side or
 differs from `ggufSha256`. Captures made by hand without it compare as before.
 
+Checks of this harness are split by what they need:
+
+- `npm run test:lm-benchmark` (`just test-lm-benchmark`) needs no model, no
+  Ollama and no network. It covers stream parsing and the `compare` rules, and
+  runs `run-lm-ollama-cpu.mjs` against fake `mistl`, `ollama` and
+  `llama-server` programs with a second GGUF in the model directory, which
+  must be refused when Ollama loads it. Linux CI runs it on every develop
+  push (`lm-benchmark` job in `.github/workflows/release.yml`), and tag
+  releases wait for it.
+- `just test-lm-ollama-real --mistl BIN --work DIR`
+  ([scripts/test-lm-ollama-real.mjs](../scripts/test-lm-ollama-real.mjs))
+  uses the real engines and a cached model, so it stays out of CI. It runs a
+  short paired run with a decoy GGUF next to the model, requires every capture
+  to have loaded the file in MISTL's `verified.json`, and then has a separate
+  Ollama instance load a different GGUF (the model with padding appended),
+  which the check must refuse. On 2026-12-18 it passed with `qwen3:0.6b`
+  (sha256 `9465e63a…043bb031`), Ollama 0.40.22 and a develop debug build of
+  mistl on Linux x86_64: Ollama starts its bundled `llama-server` with
+  `-m <blob>`, so the blob path and its hash are visible to the check.
+
 ## Recorded and not recorded
 
 - `firstRequest` separates the first API request from steady-state rounds;
