@@ -91,6 +91,15 @@ the newest 1–16 complete manifests per VM (default 3). Restore verifies and re
 the overlay against the exact base image and allocates a local SSH port. The checkpoint
 contains disk state. In-memory sessions end when the VM moves or fails over.
 
+To keep the pause short, new chunks are first staged as plaintext files (`*.pending`) in
+the VM's own `ckpt/` directory, next to the overlay that holds the same data, and
+encrypted after the guest resumes. A checkpoint that fails removes them right away. If the
+daemon is killed, they stay until its next start, which removes them along with unused
+encrypted chunks and the partly rebuilt overlay (`disk.qcow2.restore`) of a killed
+restore. Complete checkpoints are not affected. Deleting is not secure erasure:
+use disk encryption if the host's storage must not reveal guest data. Tested
+interruptions: [record of 2026-12-19](vm-checkpoint-cleanup-2026-12-19.ja.md) (Japanese).
+
 ### Moving a VM and enabling automatic failover
 
 Choose a new room and set it on every member with `mistl config set vm.room <room>`.

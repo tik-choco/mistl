@@ -129,6 +129,13 @@ test-migration-e2e *args:
 test-vm-keep *args:
     node scripts/test-vm-keep-e2e.mjs {{args}}
 
+# Checkpoints and restores interrupted by a killed daemon, failing writes and a
+# full disk, on one host and in an HA group: temporary data must go, complete
+# checkpoints must stay. Made-up data, no other machine or base image. Needs bwrap,
+# cc, prlimit and qemu: [--bin PATH] [--only local|ha] [--out FILE]
+test-vm-checkpoint *args:
+    node scripts/test-vm-checkpoint-e2e.mjs {{args}}
+
 # Does a tunnel come back without a daemon restart after a late relay, an outage
 # or a suspended machine? Two daemons, loopback only, Linux with cc and openssl.
 # [--bin [LABEL=]PATH[,PATH]]... [--cases LIST] [--trials N], see the header of

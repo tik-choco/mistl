@@ -158,8 +158,77 @@ pub(crate) struct CheckpointStore {
     key: [u8; 32],
     /// New chunks `capture` wrote as unsynced plaintext: (temporary, final) paths.
     /// `commit` encrypts and syncs them, so the guest pause covers neither. The
-    /// plaintext reveals nothing beyond the overlay next to it.
+    /// plaintext reveals nothing beyond the overlay next to it, but must not
+    /// outlive it there: dropping the store removes what `commit` did not.
     pending: Mutex<Vec<(PathBuf, PathBuf)>>,
+}
+
+impl Drop for CheckpointStore {
+    fn drop(&mut self) {
+        self.discard_pending();
+    }
+}
+
+/// Where a restore rebuilds the overlay before it replaces the disk.
+pub(super) fn restore_path(vm_dir: &Path) -> PathBuf {
+    vm_dir.join("disk.qcow2.restore")
+}
+
+/// Clean up after a daemon that died during a checkpoint or a restore. The caller
+/// holds the per-VM operation lock. Plaintext goes first: that needs neither the
+/// key nor readable manifests.
+pub(super) fn recover(root: &Path, id: &str) -> Result<()> {
+    ensure!(store::valid_server_id(id), "invalid VM server id");
+    let dir = store::vm_dir(root, id);
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    match fs::remove_file(restore_path(&dir)) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            return Err(error).context("removing stale temporary restored VM overlay");
+        }
+        _ => {}
+    }
+    let dir = dir.join("ckpt");
+    if !dir.try_exists()? {
+        return Ok(());
+    }
+    remove_staged(&dir)?;
+    CheckpointStore::open(root, id)?.collect_chunks()
+}
+
+/// Remove plaintext chunks and partly written files that no operation finished.
+fn remove_staged(dir: &Path) -> Result<()> {
+    let mut dirs = vec![dir.to_owned()];
+    dirs.extend(shards(dir)?);
+    for dir in dirs {
+        for entry in fs::read_dir(dir).context("listing VM checkpoint directory")? {
+            let path = entry?.path();
+            if path
+                .extension()
+                .is_some_and(|ext| ext == "pending" || ext == "tmp")
+            {
+                fs::remove_file(path).context("removing stale VM checkpoint file")?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn shards(dir: &Path) -> Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(dir.join("chunks")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).context("listing VM checkpoint chunks"),
+    };
+    let mut shards = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            shards.push(entry.path());
+        }
+    }
+    Ok(shards)
 }
 
 impl CheckpointStore {
@@ -171,6 +240,20 @@ impl CheckpointStore {
             key,
             pending: Mutex::new(Vec::new()),
         })
+    }
+
+    fn discard_pending(&self) {
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (temp, _) in pending.drain(..) {
+            if let Err(error) = fs::remove_file(&temp)
+                && error.kind() != ErrorKind::NotFound
+            {
+                tracing::warn!(id = %self.id, "could not remove staged VM checkpoint chunk: {error}");
+            }
+        }
     }
 
     fn manifest_path(&self, seq: u64) -> PathBuf {
@@ -412,8 +495,9 @@ impl CheckpointStore {
                 let temp = path.with_extension("pending");
                 // Unsynced on purpose: the guest may be paused right now.
                 fs::create_dir_all(path.parent().context("chunk path has no parent")?)?;
+                // Listed first, so that a failed write is removed as well.
+                pending.push((temp.clone(), path));
                 fs::write(&temp, &*plain).context("saving VM checkpoint chunk")?;
-                pending.push((temp, path));
                 pending_ids.insert(id.clone());
                 new_chunks += 1;
                 new_bytes += len as u64;
@@ -432,23 +516,35 @@ impl CheckpointStore {
     }
 
     pub(super) fn commit(&self, manifest: &Manifest) -> Result<()> {
+        let result = self.publish(manifest);
+        // Free what a failed checkpoint wrote, such as on a full disk. A manifest
+        // that did reach the disk still keeps its chunks.
+        if result.is_err() {
+            self.discard_pending();
+            if let Err(error) = self.collect_chunks() {
+                tracing::warn!(id = %self.id, "VM checkpoint cleanup failed: {error:#}");
+            }
+        }
+        result
+    }
+
+    fn publish(&self, manifest: &Manifest) -> Result<()> {
         manifest.validate(&self.id)?;
-        let pending = std::mem::take(
-            &mut *self
-                .pending
-                .lock()
-                .expect("checkpoint pending list poisoned"),
-        );
-        for (temp, path) in pending {
+        let mut pending = self
+            .pending
+            .lock()
+            .expect("checkpoint pending list poisoned");
+        while let Some((temp, path)) = pending.last() {
             let plain =
-                read_bounded(&temp, CHUNK_SIZE).context("reading staged VM checkpoint chunk")?;
+                read_bounded(temp, CHUNK_SIZE).context("reading staged VM checkpoint chunk")?;
             let id = path
                 .file_name()
                 .and_then(|name| name.to_str())
                 .context("invalid chunk path")?;
             let ciphertext = encrypt_chunk(&self.key, id, &plain)?;
-            statefile::write_bytes(&path, &ciphertext).context("saving VM checkpoint chunk")?;
-            fs::remove_file(&temp).context("removing staged VM checkpoint chunk")?;
+            statefile::write_bytes(path, &ciphertext).context("saving VM checkpoint chunk")?;
+            fs::remove_file(temp).context("removing staged VM checkpoint chunk")?;
+            pending.pop();
         }
         let bytes = encode_manifest(&self.key, manifest)?;
         let path = self.manifest_path(manifest.seq);
@@ -500,6 +596,7 @@ impl CheckpointStore {
             (1..=16).contains(&keep),
             "checkpoint_keep must be between 1 and 16"
         );
+        remove_staged(&self.dir)?;
         let sequences = self.sequences()?;
         let (retained, obsolete): (Vec<_>, Vec<_>) = sequences
             .into_iter()
@@ -513,6 +610,7 @@ impl CheckpointStore {
     }
 
     pub(super) fn collect_chunks(&self) -> Result<()> {
+        remove_staged(&self.dir)?;
         self.prune_chunks(&self.live_chunks(self.sequences()?)?)
     }
 
@@ -530,25 +628,11 @@ impl CheckpointStore {
     }
 
     fn prune_chunks(&self, live: &HashSet<String>) -> Result<()> {
-        let shards = match fs::read_dir(self.dir.join("chunks")) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error).context("listing VM checkpoint chunks"),
-        };
-        for shard in shards {
-            let shard = shard?;
-            if !shard.file_type()?.is_dir() {
-                continue;
-            }
-            for entry in fs::read_dir(shard.path())? {
+        for shard in shards(&self.dir)? {
+            for entry in fs::read_dir(&shard)? {
                 let entry = entry?;
-                // Leftovers of a capture that never committed.
-                if entry.path().extension().is_some_and(|ext| ext == "pending") {
-                    fs::remove_file(entry.path()).context("removing stale VM checkpoint chunk")?;
-                    continue;
-                }
                 if entry.file_name().to_str().is_some_and(|id| {
-                    valid_chunk_id(id) && shard.file_name() == id[..2] && !live.contains(id)
+                    valid_chunk_id(id) && shard.ends_with(&id[..2]) && !live.contains(id)
                 }) {
                     fs::remove_file(entry.path())
                         .context("pruning unreferenced VM checkpoint chunk")?;
@@ -936,5 +1020,130 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// Every file below `ckpt`, sorted.
+    fn files(store: &CheckpointStore) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut dirs = vec![store.dir.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    /// A store with one good checkpoint of `disk`, and the files it consists of.
+    fn with_checkpoint(scratch: &Scratch, disk: &Path) -> (CheckpointStore, Vec<PathBuf>) {
+        let checkpoints = scratch.store();
+        fs::write(disk, b"good").unwrap();
+        let mut manifest = checkpoints.prepare(record(), 0, Vec::new()).unwrap();
+        checkpoints.capture(disk, &mut manifest).unwrap();
+        checkpoints.commit(&manifest).unwrap();
+        let good = files(&checkpoints);
+        assert_eq!(good.len(), 2);
+        (checkpoints, good)
+    }
+
+    fn assert_restorable(checkpoints: &CheckpointStore, scratch: &Scratch) {
+        assert_eq!(checkpoints.newest_complete(1, |_| true).unwrap(), 1);
+        let restored = scratch.0.join("restored");
+        checkpoints
+            .reconstruct(&checkpoints.load_manifest(1).unwrap(), &restored)
+            .unwrap();
+        assert_eq!(fs::read(restored).unwrap(), b"good");
+    }
+
+    fn two_chunks() -> Vec<u8> {
+        let mut data = vec![1; CHUNK_SIZE];
+        data.extend_from_slice(b"second");
+        data
+    }
+
+    #[test]
+    fn a_failed_capture_leaves_no_plaintext_behind() {
+        let scratch = Scratch::new();
+        let disk = scratch.0.join("disk");
+        let (checkpoints, mut good) = with_checkpoint(&scratch, &disk);
+        fs::write(&disk, two_chunks()).unwrap();
+        // The second chunk cannot be written: its directory is a file.
+        let shard = checkpoints.chunk_path(&chunk_id(&KEY, b"second")).unwrap();
+        let shard = shard.parent().unwrap().to_owned();
+        fs::write(&shard, b"").unwrap();
+        good.push(shard);
+        good.sort();
+        let mut manifest = checkpoints.prepare(record(), 0, Vec::new()).unwrap();
+        assert!(checkpoints.capture(&disk, &mut manifest).is_err());
+        assert_eq!(files(&checkpoints).len(), good.len() + 1);
+        drop(checkpoints);
+        let checkpoints = scratch.store();
+        assert_eq!(files(&checkpoints), good);
+        assert_restorable(&checkpoints, &scratch);
+    }
+
+    #[test]
+    fn a_failed_commit_frees_its_chunks_and_keeps_the_previous_checkpoint() {
+        let scratch = Scratch::new();
+        let disk = scratch.0.join("disk");
+        let (checkpoints, good) = with_checkpoint(&scratch, &disk);
+        fs::write(&disk, two_chunks()).unwrap();
+        let mut manifest = checkpoints.prepare(record(), 0, Vec::new()).unwrap();
+        checkpoints.capture(&disk, &mut manifest).unwrap();
+        // The last staged chunk is encrypted first; the other one cannot be read.
+        let first = checkpoints.chunk_path(&manifest.chunks[0]).unwrap();
+        fs::remove_file(first.with_extension("pending")).unwrap();
+        assert!(checkpoints.commit(&manifest).is_err());
+        assert_eq!(files(&checkpoints), good);
+        assert_restorable(&checkpoints, &scratch);
+        // The next attempt works.
+        let mut manifest = checkpoints.prepare(record(), 0, Vec::new()).unwrap();
+        checkpoints.capture(&disk, &mut manifest).unwrap();
+        checkpoints.commit(&manifest).unwrap();
+        assert_eq!(checkpoints.newest_complete(2, |_| true).unwrap(), 2);
+    }
+
+    #[test]
+    fn recovery_removes_what_a_killed_daemon_left_and_nothing_else() {
+        let scratch = Scratch::new();
+        let disk = scratch.0.join("disk");
+        recover(&scratch.0, ID).unwrap();
+        let (checkpoints, mut good) = with_checkpoint(&scratch, &disk);
+        let restore = restore_path(&store::vm_dir(&scratch.0, ID));
+        let leave = || {
+            fs::write(&restore, b"plaintext").unwrap();
+            let id = chunk_id(&KEY, b"orphan");
+            let path = checkpoints.chunk_path(&id).unwrap();
+            let encrypted = encrypt_chunk(&KEY, &id, b"orphan").unwrap();
+            checkpoints.store_encrypted_chunk(&id, &encrypted).unwrap();
+            fs::write(path.with_extension("pending"), b"plaintext").unwrap();
+            fs::write(path.with_extension("0123456789abcdef.tmp"), b"part").unwrap();
+            let manifest = checkpoints.manifest_path(2);
+            fs::write(manifest.with_extension("0123456789abcdef.tmp"), b"part").unwrap();
+            path
+        };
+        leave();
+        assert_eq!(files(&checkpoints).len(), good.len() + 4);
+        recover(&scratch.0, ID).unwrap();
+        assert_eq!(files(&checkpoints), good);
+        assert!(!restore.exists());
+        assert_restorable(&checkpoints, &scratch);
+
+        // With an unreadable manifest it is unknown which encrypted chunks are
+        // in use. They stay, the plaintext does not.
+        good.push(leave());
+        let unreadable = checkpoints.manifest_path(2);
+        fs::write(&unreadable, b"unreadable").unwrap();
+        good.push(unreadable);
+        good.sort();
+        assert!(recover(&scratch.0, ID).is_err());
+        assert!(!restore.exists());
+        assert_eq!(files(&checkpoints), good);
     }
 }

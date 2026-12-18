@@ -1705,7 +1705,7 @@ async fn restore_stopped(
     )
     .await?;
 
-    let temp = RestoreFile(dir.join("disk.qcow2.restore"));
+    let temp = RestoreFile(checkpoint::restore_path(&dir));
     match std::fs::remove_file(&temp.0) {
         Ok(()) => {}
         Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -1983,12 +1983,45 @@ async fn connect(
     Ok(result)
 }
 
+/// Reclaim what interrupted checkpoints and restores left on disk, above all plaintext.
+/// Also covers group replicas, which have no VM record.
+async fn recover_checkpoints() -> Result<()> {
+    let root = crate::config::data_dir()?.join("vm");
+    if !root.try_exists()? {
+        return Ok(());
+    }
+    let ids = std::fs::read_dir(&root)?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|id| store::valid_server_id(id));
+    let recoveries = ids.map(|id| {
+        let root = &root;
+        async move {
+            let result = async {
+                let _vm = lock_vm(&id).await?;
+                let (root, id) = (root.clone(), id.clone());
+                tokio::task::spawn_blocking(move || checkpoint::recover(&root, &id)).await?
+            }
+            .await;
+            if let Err(error) = result {
+                tracing::warn!(%id, "VM checkpoint cleanup failed: {error:#}");
+            }
+        }
+    });
+    futures_util::future::join_all(recoveries).await;
+    Ok(())
+}
+
 /// Takes over running guests, then starts VMs marked `autostart` when
 /// `[vm] enabled` is set.
 pub fn spawn_background(state: Arc<AppState>) {
     if let Err(error) = ha::load(&state) {
         tracing::warn!(%error, "could not load VM groups");
     }
+    tokio::spawn(async {
+        if let Err(error) = recover_checkpoints().await {
+            tracing::warn!("could not look for interrupted VM checkpoints: {error:#}");
+        }
+    });
     tokio::spawn(async move {
         adopt_kept(&state).await;
         // Automatic protection must not see a kept guest as stopped.
