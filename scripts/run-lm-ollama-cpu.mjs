@@ -5,7 +5,8 @@
 //   node scripts/run-lm-ollama-cpu.mjs --mistl target/release/mistl --work DIR \
 //     [--ollama /usr/local/bin/ollama] [--layout pinned|split|none] [--cpus 0-7]
 //     [--threads 8] [--context 4096] [--pairs 4] [--rounds 5] [--cold 5]
-//     [--direct 2] [--phases 0] [--max-tokens 320] [--out NAME]
+//     [--direct 2] [--phases 0] [--max-tokens 320] [--out NAME] [--model qwen3:0.6b]
+//     [--concurrency 1] [--ollama-parallel 1]
 //
 // DIR gets an empty HOME, its own MISTLM_CACHE_DIR, mistl state and
 // OLLAMA_MODELS. It needs the model in DIR/cache already
@@ -19,6 +20,10 @@
 // started, the engine listened, the supervisor saw it ready, and the first
 // token arrived. Results go to DIR/NAME (default results). Ports 21611-21614
 // on 127.0.0.1 must be free.
+// --concurrency N adds N simultaneous requests per round after the single
+// ones. mistl lm serves one request at a time (-np 1, its default), so those
+// queue; --ollama-parallel sets OLLAMA_NUM_PARALLEL for the comparison. A
+// capture that fails is recorded under `failed` and the run goes on.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, openSync, readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -28,7 +33,7 @@ import { loadavg } from 'node:os';
 import { completion } from './bench-lm-ollama.mjs';
 
 const { values: v } = parseArgs({ options: Object.fromEntries(
-  ['mistl', 'ollama', 'work', 'layout', 'cpus', 'threads', 'context', 'pairs', 'rounds', 'cold', 'direct', 'phases', 'max-tokens', 'out']
+  ['mistl', 'ollama', 'work', 'layout', 'cpus', 'threads', 'context', 'pairs', 'rounds', 'cold', 'direct', 'phases', 'max-tokens', 'out', 'model', 'concurrency', 'ollama-parallel']
     .map(k => [k, { type: 'string' }])) });
 if (!v.mistl || !v.work) throw new Error('Usage: see the header of scripts/run-lm-ollama-cpu.mjs.');
 const bin = path.resolve(v.mistl), ollamaBin = v.ollama ?? '/usr/local/bin/ollama';
@@ -37,8 +42,10 @@ if (!['pinned', 'split', 'none'].includes(layout)) throw new Error('--layout is 
 const threads = v.threads ?? '8', context = v.context ?? '4096', maxTokens = v['max-tokens'] ?? '320';
 const pairs = Number(v.pairs ?? 4), rounds = v.rounds ?? '5', coldRuns = Number(v.cold ?? 5);
 const directPairs = Number(v.direct ?? 2), phaseRuns = Number(v.phases ?? 0);
-const model = 'qwen3:0.6b', imported = 'bench:imported';
-const gguf = path.join(work, 'cache/models/qwen3-0.6b/Qwen3-0.6B-Q8_0.gguf');
+const model = v.model ?? 'qwen3:0.6b', imported = 'bench:imported';
+const concurrency = v.concurrency ?? '1', ollamaParallel = v['ollama-parallel'] ?? '1';
+const modelDir = path.join(work, 'cache/models', model.replace(':', '-'));
+const gguf = path.join(modelDir, readdirSync(modelDir).find(f => f.endsWith('.gguf')));
 const engineDir = path.join(work, 'cache/engines/b13358-linux-x86_64');
 const out = path.join(work, v.out ?? 'results');
 mkdirSync(out, { recursive: true });
@@ -46,7 +53,7 @@ mkdirSync(path.join(work, 'home'), { recursive: true });
 const env = { HOME: path.join(work, 'home'), PATH: '/usr/bin:/bin' };
 const menv = { ...env, MISTLM_CACHE_DIR: path.join(work, 'cache') };
 const oenv = { ...env, OLLAMA_HOST: '127.0.0.1:21611', OLLAMA_MODELS: path.join(work, 'ollama'),
-  OLLAMA_NUM_PARALLEL: '1', OLLAMA_MAX_LOADED_MODELS: '1', OLLAMA_LLM_LIBRARY: 'cpu', OLLAMA_NOPRUNE: '1',
+  OLLAMA_NUM_PARALLEL: ollamaParallel, OLLAMA_MAX_LOADED_MODELS: '1', OLLAMA_LLM_LIBRARY: 'cpu', OLLAMA_NOPRUNE: '1',
   CUDA_VISIBLE_DEVICES: '', HIP_VISIBLE_DEVICES: '', ROCR_VISIBLE_DEVICES: '', GGML_VK_VISIBLE_DEVICES: '' };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = m => console.error(`[${new Date().toISOString()}] ${m}`);
@@ -143,7 +150,7 @@ function bench(engine, url, name, file, backend, environment) {
   const [cmd, argv] = pinned('client', [process.execPath, path.join(import.meta.dirname, 'bench-lm-ollama.mjs'), 'capture',
     '--engine', engine, '--url', url, '--model', name, '--gguf', file,
     '--context', context, '--threads', threads, '--device', 'cpu', '--backend', backend,
-    '--environment', environment, '--version', versions[engine], '--rounds', rounds, '--concurrency', '1',
+    '--environment', environment, '--version', versions[engine], '--rounds', rounds, '--concurrency', concurrency,
     '--max-tokens', maxTokens]);
   const before = switches();
   const r = spawnSync(cmd, argv, { encoding: 'utf8', timeout: 1_800_000 });
@@ -175,12 +182,18 @@ async function capture(engine, tag) {
   return file;
 }
 
-const summary = { versions, layout, cpus: layout === 'none' ? null : cpus, threads, context, maxTokens, rounds,
-  warm: [], direct: [], cold: [], phases: [] };
+const summary = { versions, layout, cpus: layout === 'none' ? null : cpus, model, threads, context, maxTokens, rounds,
+  concurrency, ollamaParallel, warm: [], failed: [], direct: [], cold: [], phases: [] };
 for (let i = 0; i < pairs; i++) {
   const order = i % 2 ? ['ollama', 'mistl'] : ['mistl', 'ollama'];
   const files = {};
-  for (const engine of order) { log(`warm pair ${i} ${engine}`); files[engine] = await capture(engine, `warm${i}`); }
+  for (const engine of order) {
+    log(`warm pair ${i} ${engine}`);
+    try { files[engine] = await capture(engine, `warm${i}`); } catch (error) {
+      summary.failed.push({ pair: i, engine, error: error.message.slice(0, 2000) });
+    }
+  }
+  if (!files.mistl || !files.ollama) continue;
   const result = compareFiles(files.mistl, files.ollama);
   const engineContextSwitches = Object.fromEntries(Object.entries(files)
     .map(([e, f]) => [e, JSON.parse(readFileSync(f, 'utf8')).engineContextSwitches]));

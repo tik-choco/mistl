@@ -1,0 +1,26 @@
+{
+  "versions": {
+    "mistl": "mistl 0.1.0 dev\nbuild 4e6fc686162fa6c622036a118f76db97bf901287278f995768355aba86956aad",
+    "ollama": "0.40.22"
+  },
+  "layout": "none",
+  "cpus": null,
+  "model": "qwen3:4b",
+  "threads": "8",
+  "context": "4096",
+  "maxTokens": "320",
+  "rounds": "1",
+  "concurrency": "8",
+  "ollamaParallel": "8",
+  "warm": [],
+  "failed": [
+    {
+      "pair": 0,
+      "engine": "mistl",
+      "error": "mistl capture: Incomplete SSE stream: missing finish reason or [DONE].\n"
+    }
+  ],
+  "direct": [],
+  "cold": [],
+  "phases": []
+}

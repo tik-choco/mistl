@@ -1,0 +1,68 @@
+{
+ "wallMs": 120062.707018,
+ "rows": [
+  {
+   "slot": 0,
+   "ok": true,
+   "ttftMs": 345.592592,
+   "totalMs": 19990.263424,
+   "tokens": 320,
+   "finish": "length",
+   "sha": "95c46284be19"
+  },
+  {
+   "slot": 1,
+   "ok": true,
+   "ttftMs": 61040.046319,
+   "totalMs": 81365.42144600001,
+   "tokens": 320,
+   "finish": "length",
+   "sha": "80e303ac0ee6"
+  },
+  {
+   "slot": 2,
+   "ok": true,
+   "ttftMs": 40818.851091,
+   "totalMs": 60745.986066,
+   "tokens": 320,
+   "finish": "length",
+   "sha": "077c3b1e1543"
+  },
+  {
+   "slot": 3,
+   "ok": true,
+   "ttftMs": 20261.653275,
+   "totalMs": 40513.419393,
+   "tokens": 320,
+   "finish": "length",
+   "sha": "d187bd867869"
+  },
+  {
+   "slot": 4,
+   "ok": false,
+   "atMs": 120058.29344699999,
+   "error": "Incomplete SSE stream: missing finish reason or [DONE]."
+  },
+  {
+   "slot": 5,
+   "ok": false,
+   "atMs": 120061.02855199999,
+   "error": "Expected a successful SSE response, got HTTP 502."
+  },
+  {
+   "slot": 6,
+   "ok": false,
+   "atMs": 120062.65338599999,
+   "error": "Expected a successful SSE response, got HTTP 502."
+  },
+  {
+   "slot": 7,
+   "ok": true,
+   "ttftMs": 81648.452141,
+   "totalMs": 101486.747431,
+   "tokens": 320,
+   "finish": "length",
+   "sha": "34a2f18068a6"
+  }
+ ]
+}

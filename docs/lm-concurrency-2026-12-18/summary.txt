@@ -1,0 +1,46 @@
+== c8-op8: model qwen3:0.6b ollamaParallel 8 conc 8 pairs 3 failed 0 load 8.7,11.5,10.4
+  width 1: matched pairs-sets 3/3, exact 3/3 3/3 3/3, ratio M/O 0.931,0.897,0.843
+    mistl  rounds 9 reqs 9 | total tok/s med 58.85 (48.7-61.2) | TTFT med 77 p95 108 max 108 ms | req total max 3.5 s | wall med 2.9 s | decode/req med 60.4 | finish stop
+    ollama rounds 9 reqs 9 | total tok/s med 63.71 (56.4-66.2) | TTFT med 69 p95 82 max 82 ms | req total max 3.0 s | wall med 2.6 s | decode/req med 65.6 | finish stop
+  width 8: matched pairs-sets 3/3, exact 24/24 24/24 24/24, ratio M/O 0.269,0.219,0.260
+    mistl  rounds 9 reqs 72 | total tok/s med 57.27 (50.1-65.7) | TTFT med 9780 p95 20390 max 23407 ms | req total max 26.4 s | wall med 22.5 s | decode/req med 58.7 | finish stop
+    ollama rounds 9 reqs 72 | total tok/s med 235.90 (204.8-254.6) | TTFT med 406 p95 440 max 441 ms | req total max 6.2 s | wall med 5.5 s | decode/req med 37.0 | finish stop
+== c8-op1: model qwen3:0.6b ollamaParallel 1 conc 8 pairs 3 failed 0 load 11.0,11.4,11.3
+  width 1: matched pairs-sets 3/3, exact 3/3 3/3 3/3, ratio M/O 0.963,1.128,0.942
+    mistl  rounds 9 reqs 9 | total tok/s med 58.04 (56.1-60.4) | TTFT med 72 p95 81 max 81 ms | req total max 3.1 s | wall med 2.6 s | decode/req med 59.8 | finish stop
+    ollama rounds 9 reqs 9 | total tok/s med 59.89 (52.2-62.4) | TTFT med 70 p95 78 max 78 ms | req total max 3.3 s | wall med 2.8 s | decode/req med 61.3 | finish stop
+  width 8: matched pairs-sets 3/3, exact 24/24 24/24 24/24, ratio M/O 1.043,1.133,0.992
+    mistl  rounds 9 reqs 72 | total tok/s med 59.30 (57.7-60.6) | TTFT med 9287 p95 19104 max 19518 ms | req total max 22.4 s | wall med 21.7 s | decode/req med 60.7 | finish stop
+    ollama rounds 9 reqs 72 | total tok/s med 57.14 (51.9-60.8) | TTFT med 10072 p95 20629 max 22178 ms | req total max 25.4 s | wall med 22.4 s | decode/req med 57.7 | finish stop
+== 4b-cand-1: model qwen3:4b ollamaParallel 1 conc 1 pairs 2 failed 0 load 10.7,17.3
+  width 1: matched pairs-sets 2/2, exact 3/3 3/3, ratio M/O 1.013,0.921
+    mistl  rounds 6 reqs 6 | total tok/s med 15.41 (12.1-16.1) | TTFT med 320 p95 492 max 492 ms | req total max 26.5 s | wall med 20.8 s | decode/req med 15.6 | finish length
+    ollama rounds 6 reqs 6 | total tok/s med 14.60 (12.8-16.0) | TTFT med 313 p95 1607 max 1607 ms | req total max 25.1 s | wall med 21.9 s | decode/req med 14.8 | finish length
+== 4b-cand-: runs 2 phases 8 errors 0 load 10-15
+  verify CLI                           27.7 27-32
+  verify supervisor                    27.7 27-38
+  model load                         1849.3 1790-1979
+  warmup→listening                    252.7 235-321
+  listening→supervisor sees ready      10.0 6-19
+  register+publish                     11.5 10-22
+  published→CLI exit                    6.6 3-23
+  CLI start→CLI exit                 2224.2 2143-2642
+  TTFT                                309.1 286-341
+  start→first token                  2533.0 2429-2981
+  cold mistl n 6 start→first 2530 2483-2804 serve 2241 2176-2517 ttft 296
+  cold ollama n 6 start→first 2386 2364-2564  ttft 2386
+  sha 47c58eedaae3
+== 4b-before-: runs 2 phases 8 errors 0 load 10-16
+  verify CLI                           27.3 27-29
+  verify supervisor                    27.9 27-29
+  model load                         1839.2 1789-1989
+  warmup→listening                    239.3 226-263
+  listening→supervisor sees ready     185.9 104-248
+  register+publish                     11.5 10-13
+  published→CLI exit                  198.8 193-201
+  CLI start→CLI exit                 2555.4 2551-2812
+  TTFT                                301.3 280-327
+  start→first token                  2854.9 2835-3132
+  cold mistl n 6 start→first 2843 2828-2870 serve 2556 2553-2571 ttft 288
+  cold ollama n 6 start→first 2374 2336-2711  ttft 2374
+  sha 47c58eedaae3
