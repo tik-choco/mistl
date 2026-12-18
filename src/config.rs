@@ -1997,6 +1997,18 @@ impl Config {
         self.network.validate()
     }
 
+    /// Read an existing config with the usual migrations, without changing it.
+    pub(crate) fn read_only(path: &std::path::Path) -> Result<Option<Self>> {
+        let Some(bytes) = crate::statefile::read_optional_file(path)? else {
+            return Ok(None);
+        };
+        std::str::from_utf8(&bytes)
+            .map_err(anyhow::Error::from)
+            .and_then(Self::parse_loaded)
+            .map(|(config, _)| Some(config))
+            .with_context(|| format!("parsing {}", path.display()))
+    }
+
     /// Load config from disk, writing defaults on first run. Runs the
     /// legacy `[ai]` migration (see `migrate_legacy`) and persists it when
     /// it changed anything, so callers always see the current shape.
@@ -2050,6 +2062,8 @@ impl Config {
         Ok(tree.get("web").and_then(|web| web.get("listen")).is_some())
     }
 
+    /// Parse, validate, and migrate the TOML in memory. The flag tells
+    /// `load` whether to persist the result.
     fn parse_loaded(text: &str) -> Result<(Self, bool)> {
         let mut tree: toml::Value = toml::from_str(text)?;
         if let Some(ai) = tree.get_mut("ai").and_then(toml::Value::as_table_mut) {

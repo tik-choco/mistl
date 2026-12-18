@@ -20,8 +20,12 @@ checked, and what is planned. Signing is covered in
 4. The new binary is written next to the current one and run the same way. If it
    cannot start here (for example because the system's glibc is too old) or
    reports another version, it is dropped.
-5. The new binary replaces the executable with a rename.
-6. With `update.auto_restart`, the daemon restarts once nothing is in use.
+5. The new binary checks the instance's owner marker, config, state format and
+   top-level JSON files. It reads the data without starting a daemon or changing
+   any files. If it reports a problem, the update is rejected. Older releases
+   without this check can still be installed.
+6. The new binary replaces the executable with a rename.
+7. With `update.auto_restart`, the daemon restarts once nothing is in use.
    Otherwise the update applies at the next daemon start.
 
 Anything that fails before the rename leaves the current version in place. If the
@@ -60,11 +64,17 @@ them too while an update is staged.
 
 ### When the new version does not work
 
-After the restart, the kept copy of the old version starts the new daemon and
-watches it for 60 s. If the new daemon crashes or exits with an error, the old
-version is put back and started. The failed version is recorded (`rejected` in
-`mistl update status`) and automatic updates skip it. The next release is tried
-as usual, and `mistl update apply` tries the same one again.
+After the old daemon stops, the kept copy of the old version saves small config
+and data files under `update-backup/state/` in the instance's data directory.
+It then starts the new daemon and watches it for 60 s. If the new daemon crashes
+or exits with an error, the old files are restored before the old version is
+put back and started. This restores files the new version changed or removed.
+Files it added stay in place and are logged. A failed snapshot is logged and
+the new daemon still starts.
+
+The failed version is recorded (`rejected` in `mistl update status`) and
+automatic updates skip it. The next release is tried as usual, and
+`mistl update apply` tries the same one again.
 
 The copy is checked again right before an automatic restart, and once more when
 the old daemon hands over. If it does not work any more, the daemon does not
@@ -85,11 +95,15 @@ This does not cover:
   left alone, because stopping it could interrupt real work.
 - The first start after a reboot, a login or `mistl daemon stop`. Only a
   restart of the running daemon is watched.
-- State files that a new version has already converted.
+- Files over 8 MiB, files skipped once the snapshot would exceed 64 MiB, and
+  excluded files such as daemon logs, VM disks, model caches, and store blocks.
 
-To go back by hand, stop the daemon and copy `update-backup/mistl` (`mistl.exe`
-on Windows) over the executable (`exe_path` in `mistl update status`). The copy
-uses as much disk space as the executable and is replaced by each update.
+To go back by hand, stop the daemon and run `mistl update restore-state`. It
+restores the latest snapshot and reports the versions and file counts. Use
+`--json` for a JSON summary. To put the old executable back too, copy
+`update-backup/mistl` (`mistl.exe` on Windows) over the executable (`exe_path`
+in `mistl update status`). The copy uses as much disk space as the executable
+and is replaced by each update.
 
 ### Moving from an older release
 
@@ -102,6 +116,7 @@ earlier):
 | Checksums, and signature if the old build has a key | Yes | Yes |
 | Download | Raw binary | Archive |
 | Trial run, copy of the old version, return after a crash | **No** | Yes |
+| Pre-update data check and state snapshot | **No** | Yes, once the running version supports them |
 | Automatic restart waits for | Streams and tunnel connections only. **Running VMs are shut down** | Everything listed above |
 
 The new release cannot add this afterwards, so do the first move by hand. With the
@@ -221,6 +236,20 @@ running QEMU guest (TCG) with a file in it.
 | New version broken, noticed in step 3 | Old file put back, daemon and guest not interrupted |
 | New version broken, restarted anyway | Daemon stayed down until the copy was put back. Guest starts with its file |
 | Back to v0.4.0-beta.1 after the new version had used the same state | Starts, guest starts with its file |
+
+The data check and the state snapshot, on 2026-12-18: two builds of this checkout,
+`0.4.0-beta.2` updating itself to `0.4.0-beta.3` from the same stand-in for GitHub
+(`just test-migration-e2e` with `ONLY=state`, no VM).
+
+| Case | Result |
+| --- | --- |
+| `state-format.json` says format 99 | `update apply` refused with "cannot use this instance's data: ... state format 99", executable unchanged, version recorded as rejected. After format 1 was put back, `update apply` staged it |
+| Restart into the new version | Snapshot with `config.toml` in `update-backup/state/`, new version runs |
+| Next release changes `config.toml` and `ui-state.json`, then exits with an error | Previous version back by itself, both files byte for byte as before (2 restored, 11 unchanged) |
+| `mistl update restore-state` | Refused while the daemon runs. Once stopped, it put back a damaged `config.toml` |
+
+Which old clients and which old state the new version accepts is in
+[compatibility.md](compatibility.md).
 
 Under a running guest with `[vm] keep_on_restart`, on 2026-12-17: two builds of this
 checkout, `0.9.0` and `0.9.1`, with the same stand-in for GitHub (`just

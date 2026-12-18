@@ -207,9 +207,19 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Old clients, state and peers of the pinned releases against this build;
+  # see compat.yml. A regression there stops the release.
+  compat:
+    if: github.ref_type == 'tag'
+    needs: plan
+    uses: ./.github/workflows/compat.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+    secrets: inherit
+
   release:
     if: github.ref_type == 'tag'
-    needs: [plan, build]
+    needs: [plan, build, compat]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

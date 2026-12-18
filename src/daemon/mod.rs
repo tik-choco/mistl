@@ -254,6 +254,7 @@ impl AppState {
 /// from another device on the LAN) without touching the persisted config.
 pub fn run_foreground(host_override: Option<String>) -> Result<()> {
     crate::runtime::acquire_daemon_lock()?;
+    crate::update::state_format::record();
     let runtime = tokio::runtime::Runtime::new()?;
     let result = runtime.block_on(daemon_main(host_override));
     runtime.shutdown_timeout(Duration::from_secs(2));

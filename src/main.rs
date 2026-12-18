@@ -49,6 +49,9 @@ use tracing_subscriber::{EnvFilter, Layer};
 fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) if error.is::<update::state_format::InvalidState>() => {
+            std::process::ExitCode::from(3)
+        }
         Err(error) => {
             eprintln!("error: {error:#}");
             std::process::ExitCode::FAILURE
@@ -106,6 +109,17 @@ fn run() -> Result<()> {
         "mistl starting"
     );
 
-    runtime::initialize(args.instance.clone(), args.state_dir.clone(), args.no_tray)?;
+    let initialized =
+        runtime::initialize(args.instance.clone(), args.state_dir.clone(), args.no_tray);
+    if matches!(
+        args.command,
+        Some(cli::Command::Daemon {
+            action: cli::DaemonAction::StateCheck
+        })
+    ) && let Err(error) = &initialized
+    {
+        return update::state_format::print_report(vec![format!("{error:#}")], true);
+    }
+    initialized?;
     cli::dispatch(args)
 }

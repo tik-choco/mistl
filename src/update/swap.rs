@@ -4,16 +4,19 @@
 //!    is run once with `--version`. Without it an automatic update stops here.
 //! 2. The candidate is written next to the executable, synced, and run the same
 //!    way. A binary that cannot start here (wrong libc, damaged, wrong version)
-//!    is dropped before anything is replaced.
+//!    or cannot read the instance's data is dropped before anything is replaced.
 //! 3. The candidate replaces the executable with a rename.
 //! 4. On restart the copy from step 1 supervises the first start of the new
-//!    version ([`watch`]) and puts itself back if that daemon crashes.
+//!    version ([`watch`]), with a snapshot of small state files to restore if
+//!    that daemon crashes.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
@@ -155,27 +158,10 @@ fn sweep(dir: &Path) {
 /// Run `exe --version` and require it to report `version`.
 fn probe(exe: &Path, version: &str, timeout: Duration) -> Result<()> {
     let bad = |why: String| anyhow::Error::new(BadCandidate(why));
+    let mut command = Command::new(exe);
+    command.arg("--version").stderr(Stdio::null());
     let started = Instant::now();
-    let mut child = loop {
-        let mut command = Command::new(exe);
-        command
-            .arg("--version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        hide_window(&mut command);
-        match command.spawn() {
-            Ok(child) => break child,
-            // Another thread forked while the file was open for writing.
-            Err(error)
-                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && started.elapsed() < Duration::from_secs(5) =>
-            {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(error) => return Err(bad(format!("v{version} cannot run here: {error}"))),
-        }
-    };
+    let mut child = spawn_probe(command, version, started)?;
     let status = loop {
         if let Some(status) = child.try_wait().context("update: waiting for --version")? {
             break status;
@@ -189,7 +175,6 @@ fn probe(exe: &Path, version: &str, timeout: Duration) -> Result<()> {
     };
     let mut output = String::new();
     if let Some(stdout) = child.stdout.take() {
-        use std::io::Read;
         let _ = stdout.take(4096).read_to_string(&mut output);
     }
     if !status.success() {
@@ -204,6 +189,118 @@ fn probe(exe: &Path, version: &str, timeout: Duration) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+fn spawn_probe(mut command: Command, version: &str, started: Instant) -> Result<Child> {
+    command.stdin(Stdio::null()).stdout(Stdio::piped());
+    hide_window(&mut command);
+    loop {
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            // Another thread forked while the file was open for writing.
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && started.elapsed() < Duration::from_secs(5) =>
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => {
+                return Err(BadCandidate(format!("v{version} cannot run here: {error}")).into());
+            }
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum StateCheck {
+    Compatible,
+    Unsupported,
+    Incompatible(Vec<String>),
+    Failed,
+}
+
+fn state_check_outcome(code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> StateCheck {
+    #[derive(Deserialize)]
+    struct Report {
+        problems: Vec<String>,
+    }
+
+    match code {
+        Some(0) => StateCheck::Compatible,
+        Some(3) => serde_json::from_slice::<Report>(stdout).map_or(StateCheck::Failed, |report| {
+            StateCheck::Incompatible(report.problems)
+        }),
+        Some(2) if String::from_utf8_lossy(stderr).contains("unrecognized subcommand") => {
+            StateCheck::Unsupported
+        }
+        _ => StateCheck::Failed,
+    }
+}
+
+fn collect_output(
+    mut pipe: impl Read + Send + 'static,
+) -> mpsc::Receiver<std::io::Result<Vec<u8>>> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = pipe.read_to_end(&mut bytes).map(|_| bytes);
+        let _ = sender.send(result);
+    });
+    receiver
+}
+
+fn check_candidate_state(exe: &Path, version: &str, timeout: Duration) -> Result<()> {
+    let mut command = Command::new(exe);
+    crate::runtime::child_args(&mut command);
+    command
+        .args(["daemon", "state-check"])
+        .stderr(Stdio::piped());
+    let started = Instant::now();
+    let mut child = spawn_probe(command, version, started)?;
+    // Both pipes must be drained while the child runs. A long problem list
+    // can fill the stdout pipe before the child exits.
+    let stdout = collect_output(child.stdout.take().expect("piped stdout"));
+    let stderr = collect_output(child.stderr.take().expect("piped stderr"));
+    let timed_out = || anyhow::anyhow!("update: v{version} did not answer state-check in time");
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < timeout => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                result.context("update: waiting for state-check")?;
+                return Err(timed_out());
+            }
+        }
+    };
+    let read = |rx: mpsc::Receiver<std::io::Result<Vec<u8>>>| -> Result<Vec<u8>> {
+        rx.recv_timeout(timeout.saturating_sub(started.elapsed()))
+            .map_err(|error| match error {
+                mpsc::RecvTimeoutError::Timeout => timed_out(),
+                mpsc::RecvTimeoutError::Disconnected => {
+                    anyhow::anyhow!("update: state-check output unavailable")
+                }
+            })?
+            .context("update: reading state-check output")
+    };
+    match state_check_outcome(status.code(), &read(stdout)?, &read(stderr)?) {
+        StateCheck::Compatible => Ok(()),
+        StateCheck::Unsupported => {
+            info!(version, "update: candidate does not support state-check");
+            Ok(())
+        }
+        StateCheck::Incompatible(problems) => Err(BadCandidate(format!(
+            "v{version} cannot use this instance's data: {}",
+            problems.join("; ")
+        ))
+        .into()),
+        StateCheck::Failed => {
+            Err(BadCandidate(format!("v{version} state-check failed ({status})")).into())
+        }
+    }
 }
 
 fn hide_window(_command: &mut Command) {
@@ -275,6 +372,7 @@ pub(super) fn install(bytes: &[u8], version: &str, exe: &Path) -> Result<()> {
     sweep(dir);
     let temp = Temp::write(dir, &mut &bytes[..])?;
     probe(&temp.0, version, PROBE_TIMEOUT)?;
+    check_candidate_state(&temp.0, version, PROBE_TIMEOUT)?;
     // On Unix rename directly: `self_replace` there resolves
     // `std::env::current_exe`, which Linux reports as `mistl (deleted)` once an
     // earlier staged update replaced the file.
@@ -312,10 +410,17 @@ pub(super) fn spawn_watch(
 /// A daemon that stays up but misbehaves is left alone.
 pub fn watch(exe: &Path, version: &str, host: Option<&str>) -> Result<()> {
     let data_dir = crate::config::data_dir()?;
-    ensure!(
-        crate::runtime::daemon_lock_free(LOCK_WAIT)?,
-        "another daemon is running; not starting v{version}"
-    );
+    let idle = crate::runtime::lock_daemon_idle(&data_dir, LOCK_WAIT)?
+        .with_context(|| format!("another daemon is running; not starting v{version}"))?;
+    let snapshot = crate::config::config_dir().and_then(|config| {
+        let generation =
+            super::state::snapshot(&config, &data_dir, super::CURRENT_VERSION, version)?;
+        Ok((config, generation))
+    });
+    if let Err(error) = &snapshot {
+        warn!(snapshot = false, reason = %format_args!("{error:#}"), "update: could not save instance state");
+    }
+    drop(idle);
     let failure = match crate::daemon::spawn_daemon_from(exe, host) {
         Err(error) => format!("did not start: {error:#}"),
         Ok(mut child) => match wait_for_crash(&mut child, WATCH)? {
@@ -327,20 +432,28 @@ pub fn watch(exe: &Path, version: &str, host: Option<&str>) -> Result<()> {
         },
     };
     // It may have failed only because another daemon holds the instance.
-    if !crate::runtime::daemon_lock_free(Duration::from_secs(1))? {
-        bail!("v{version} {failure}, but another daemon is running; nothing restored");
-    }
+    let idle = crate::runtime::lock_daemon_idle(&data_dir, Duration::from_secs(1))?.with_context(
+        || format!("v{version} {failure}, but another daemon is running; nothing restored"),
+    )?;
     warn!(
         version,
         "update: new version {failure}; restoring v{}",
         super::CURRENT_VERSION
     );
+    if let Ok((config, generation)) = snapshot {
+        match super::state::restore(&config, &data_dir, Some(&generation)) {
+            Ok(summary) => summary.log(),
+            Err(error) => warn!("update: could not restore instance state: {error:#}"),
+        }
+    }
     set_rejected(&data_dir, version, &failure);
-    if let Err(error) = restore(
+    let restored = restore(
         &crate::runtime::running_image()?,
         exe,
         super::CURRENT_VERSION,
-    ) {
+    );
+    drop(idle);
+    if let Err(error) = restored {
         // Better the old version from its backup location than no daemon.
         warn!("update: could not put the old version back: {error:#}");
         crate::daemon::spawn_daemon_from(&std::env::current_exe()?, host)?;
@@ -402,6 +515,47 @@ fn crashed(status: &ExitStatus) -> bool {
         }
     }
     !status.success()
+}
+
+#[cfg(test)]
+#[test]
+fn maps_candidate_state_check_exit_and_output() {
+    assert_eq!(
+        state_check_outcome(Some(0), b"", b""),
+        StateCheck::Compatible
+    );
+    assert_eq!(
+        state_check_outcome(
+            Some(3),
+            br#"{"ok":false,"problems":["bad config","new format"]}"#,
+            b""
+        ),
+        StateCheck::Incompatible(vec!["bad config".into(), "new format".into()])
+    );
+    assert_eq!(
+        state_check_outcome(
+            Some(2),
+            b"",
+            b"error: unrecognized subcommand 'state-check'"
+        ),
+        StateCheck::Unsupported
+    );
+    for (code, output, stderr) in [
+        (None, b"".as_slice(), b"".as_slice()),
+        (Some(3), b"broken JSON".as_slice(), b"".as_slice()),
+        (Some(3), b"{}".as_slice(), b"".as_slice()),
+        (Some(2), b"".as_slice(), b"unknown argument".as_slice()),
+        (
+            Some(1),
+            b"".as_slice(),
+            b"unrecognized subcommand".as_slice(),
+        ),
+    ] {
+        assert_eq!(
+            state_check_outcome(code, output, stderr),
+            StateCheck::Failed
+        );
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -530,6 +684,29 @@ mod tests {
         dir.put("hang", "#!/bin/sh\nexec sleep 30\n");
         let error = probe(&dir.0.join("hang"), "2.0.0", Duration::from_millis(200)).unwrap_err();
         assert!(!error.is::<BadCandidate>(), "{error:#}");
+        let error = check_candidate_state(&dir.0.join("hang"), "2.0.0", Duration::from_millis(200))
+            .unwrap_err();
+        assert!(!error.is::<BadCandidate>(), "{error:#}");
+    }
+
+    #[test]
+    fn a_candidate_that_cannot_read_state_leaves_the_executable_in_place() {
+        let dir = Dir::new();
+        let candidate = r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+    echo 'mistl 2.0.0 stable'
+    exit 0
+fi
+echo '{"problems":["bad config","new format"]}'
+exit 3
+"#;
+        let error = dir.install(candidate, "2.0.0").unwrap_err();
+        assert!(error.is::<BadCandidate>());
+        assert_eq!(
+            error.to_string(),
+            "v2.0.0 cannot use this instance's data: bad config; new format"
+        );
+        assert_eq!(std::fs::read_to_string(dir.exe()).unwrap(), script("1.0.0"));
     }
 
     #[test]

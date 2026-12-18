@@ -1,0 +1,108 @@
+# Cross-version check against the published releases pinned in
+# tests/compat/releases.json (tag, commit and SHA-256 of each binary): their
+# CLI, HTTP and MCP clients against a daemon of this commit and the other way
+# round, upgrade and downgrade of the state they wrote, identity backups, and
+# with `p2p` DMs between the versions over public signaling.
+#
+# - Weekly (GitHub runs schedules on the default branch) and by hand on any
+#   branch (Actions > compat > Run workflow).
+# - Called by release.yml for every tag: a failing check stops the release.
+#
+# The lighter offline part (state of those releases, their commands and
+# options) runs with the other tests on every push: tests/compat_state.rs.
+# Results are uploaded as the `compat-matrix` artifact (matrix.json, matrix.md).
+
+name: compat
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      p2p:
+        description: Also exchange DMs between versions over public signaling
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      version:
+        description: Version to stamp into the build (the tag without v)
+        type: string
+        default: ""
+      p2p:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  MISTL_BUILD_CHANNEL: stable
+  # Keep in step with release.yml.
+  MISTLIB_REPO: tik-choco-lab/mistlib
+  MISTLIB_REF: 8ec9705a54f309ed1b288baccd35bb502f7029bd
+  MISTLIB_CONSENSUS_REPO: tik-choco-lab/mistlib-consensus
+  MISTLIB_CONSENSUS_REF: a80f80b22de5466387fd9f93e63a3e793ff2f456
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MISTLIB_REPO }}
+          ref: ${{ env.MISTLIB_REF }}
+          token: ${{ secrets.MISTLIB_DEV_TOKEN || github.token }}
+          path: .mistlib-src
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MISTLIB_CONSENSUS_REPO }}
+          ref: ${{ env.MISTLIB_CONSENSUS_REF }}
+          token: ${{ secrets.MISTLIB_DEV_TOKEN || github.token }}
+          path: .mistlib-consensus-src
+
+      - name: Install Linux build deps
+        run: sudo apt-get update && sudo apt-get install -y cmake nasm pkg-config libssl-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: compat-lab
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Stamp the version
+        if: inputs.version != ''
+        run: sed -i -E 's/^version = "[^"]*"/version = "${{ inputs.version }}"/' Cargo.toml
+
+      - name: Build a stable-channel binary
+        run: cargo build --profile lab --bin mistl
+
+      - name: Run the cross-version matrix
+        run: |
+          args=(--new target/lab/mistl --out compat-out --cache "$RUNNER_TEMP/compat-cache")
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.p2p }}" = "true" ]; then
+            args+=(--p2p)
+          fi
+          node scripts/test-compat-e2e.mjs "${args[@]}"
+        shell: bash
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f compat-out/matrix.md ]; then cat compat-out/matrix.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compat-matrix
+          path: compat-out/
+          if-no-files-found: warn

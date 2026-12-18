@@ -436,6 +436,12 @@ pub enum UpdateAction {
     },
     /// Show updater status (current version, target, auto-update settings)
     Status,
+    /// Restore the last pre-update state snapshot while the daemon is stopped
+    RestoreState {
+        /// Print the restore summary as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -499,6 +505,9 @@ pub enum DaemonAction {
     },
     /// Show daemon status
     Status,
+    /// Check whether this binary can read the instance state
+    #[command(hide = true)]
+    StateCheck,
     /// Started by the daemon itself to supervise the first start of an update
     #[command(hide = true)]
     UpdateWatch {
@@ -2012,6 +2021,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             DaemonAction::Stop => client_call("daemon.stop", json!({})),
             DaemonAction::Restart { no_wait } => daemon_restart_cli(no_wait),
             DaemonAction::Status => client_call("daemon.status", json!({})),
+            DaemonAction::StateCheck => crate::update::state_format::cmd_check(),
             DaemonAction::UpdateWatch { release, exe, host } => {
                 crate::update::watch(&exe, &release, host.as_deref())
             }
@@ -3006,6 +3016,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             UpdateAction::Apply { version, restart } => update_apply_cli(version, restart),
             UpdateAction::Install { version, restart } => update_apply_cli(Some(version), restart),
             UpdateAction::Status => client_call("update.status", json!({})),
+            UpdateAction::RestoreState { json } => crate::update::cmd_restore_state(json),
         },
         Command::Install {
             no_autostart,

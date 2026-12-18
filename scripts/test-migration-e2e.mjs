@@ -11,10 +11,12 @@
 // ONLY=unprepared,guided,late,broken picks cases, KEEP=1 keeps the files.
 // ONLY=kept is separate: updates under a running guest ([vm] keep_on_restart),
 // for two builds of this checkout, e.g. stamped 0.9.0 and 0.9.1. 3 minutes.
+// ONLY=state checks state compatibility and restore without a guest. Use two
+// stable-channel builds of this checkout stamped 0.4.0-beta.2 and 0.4.0-beta.3.
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -44,6 +46,7 @@ const log = msg => console.log(`[${((Date.now() - t0) / 1000).toFixed(0)}s] ${ms
 const sha = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 const versionOf = bin => spawnSync(bin, ['--version'], { encoding: 'utf8' }).stdout.split(/\s+/)[1];
 const [from, to, crashing] = [versionOf(old), versionOf(next), '99.0.0'];
+const only = process.env.ONLY?.split(',');
 async function waitFor(what, fn, ms, every = 1000) {
   const deadline = Date.now() + ms;
   let last;
@@ -56,6 +59,7 @@ async function waitFor(what, fn, ms, every = 1000) {
 
 // What "GitHub" currently offers as the newest release, and what was fetched.
 let published = from;
+let crashFixture = crashing;
 const requests = [];
 async function releases() {
   const dir = path.join(root, 'release');
@@ -79,10 +83,41 @@ int main(int n, char **v) {
 }
 `);
   run('cc', ['-o', 'crash', 'crash.c']);
+  const binaries = [[from, old], [to, next], [crashing, path.join(dir, 'crash')]];
+  if (only?.includes('state')) {
+    // Pass the probes, then change two saved files and fail at daemon startup.
+    writeFileSync(path.join(dir, 'crash-state.c'), `#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static int write_state(const char *name, const char *mode, const char *text) {
+  const char *path = getenv(name);
+  if (!path) return 0;
+  FILE *file = fopen(path, mode);
+  if (!file) return 0;
+  int written = fputs(text, file) != EOF;
+  return fclose(file) == 0 && written;
+}
+int main(int n, char **v) {
+  if (n > 1 && !strcmp(v[1], "--version")) return puts("mistl ${crashing} stable") < 0;
+  for (int i = 1; i + 1 < n; i++) {
+    if (!strcmp(v[i], "daemon") && !strcmp(v[i + 1], "state-check"))
+      return puts("{\\\"ok\\\":true,\\\"problems\\\":[]}") < 0;
+  }
+  if (!write_state("MISTL_E2E_CRASH_CONFIG", "a", "\\n# written by ${crashing}\\n[broken") ||
+      !write_state("MISTL_E2E_CRASH_UI_STATE", "w", "{}")) {
+    fputs("crash-state could not change both files\\n", stderr);
+    return 2;
+  }
+  return 1;
+}
+`);
+    run('cc', ['-o', 'crash-state-bin', 'crash-state.c']);
+    binaries.push([crashing, path.join(dir, 'crash-state-bin'), 'crash-state']);
+  }
   const offers = {};
-  for (const [version, bin] of [[from, old], [to, next], [crashing, path.join(dir, 'crash')]]) {
+  for (const [version, bin, fixture = version] of binaries) {
     const name = `mistl-v${version}-x86_64-unknown-linux-gnu`;
-    const at = path.join(dir, version);
+    const at = path.join(dir, fixture);
     mkdirSync(path.join(at, 'pack'), { recursive: true });
     copyFileSync(bin, path.join(at, name));
     copyFileSync(bin, path.join(at, 'pack', 'mistl'));
@@ -91,15 +126,17 @@ int main(int n, char **v) {
     const files = [name, `${name}.tar.gz`];
     writeFileSync(path.join(at, 'SHA256SUMS.txt'), files.map(f => `${sha(path.join(at, f))}  ${f}\n`).join(''));
     const url = `https://github.com/tik-choco/mistl/releases`;
-    offers[version] = { tag_name: `v${version}`, name: `v${version}`, draft: false, prerelease: true, html_url: `${url}/tag/v${version}`,
+    offers[fixture] = { tag_name: `v${version}`, name: `v${version}`, draft: false, prerelease: true, html_url: `${url}/tag/v${version}`,
       assets: [...files, 'SHA256SUMS.txt'].map(f => ({ name: f, size: statSync(path.join(at, f)).size, browser_download_url: `${url}/download/v${version}/${f}` })) };
   }
+  const fixtureFor = version => version === crashing ? crashFixture : version;
   const server = createServer({ key: readFileSync(path.join(dir, 'tls.key')), cert: readFileSync(path.join(dir, 'tls.pem')) }, (req, res) => {
     requests.push(req.url);
     const [, version, file] = req.url.match(/^\/tik-choco\/mistl\/releases\/download\/v([^/]+)\/([^/]+)$/) ?? [];
-    if (req.url.startsWith('/repos/tik-choco/mistl/releases?')) return res.end(JSON.stringify([offers[published]]));
-    if (req.url === '/repos/tik-choco/mistl/releases/latest') return res.end(JSON.stringify(offers[published]));
-    if (offers[version]?.assets.some(a => a.name === file)) return res.end(readFileSync(path.join(dir, version, file)));
+    const fixture = fixtureFor(version);
+    if (req.url.startsWith('/repos/tik-choco/mistl/releases?')) return res.end(JSON.stringify([offers[fixtureFor(published)]]));
+    if (req.url === '/repos/tik-choco/mistl/releases/latest') return res.end(JSON.stringify(offers[fixtureFor(published)]));
+    if (offers[fixture]?.assets.some(a => a.name === file)) return res.end(readFileSync(path.join(dir, fixture, file)));
     res.statusCode = 404;
     res.end('{}');
   });
@@ -138,11 +175,12 @@ class Box {
     copyFileSync(old, this.bin);
     this.state = path.join(root, name, 'state');
     this.args = ['--state-dir', this.state, '--instance', name, '--no-tray'];
+    this.env = env;
   }
   log(msg) { log(`${this.name}: ${msg}`); }
   // Not spawnSync: the release server lives in this process.
   cli(args, timeout = 120000) {
-    return new Promise((resolve, reject) => execFile(this.bin, [...this.args, ...args], { env, timeout }, (error, stdout, stderr) =>
+    return new Promise((resolve, reject) => execFile(this.bin, [...this.args, ...args], { env: this.env, timeout }, (error, stdout, stderr) =>
       error ? reject(new Error(`mistl ${args.join(' ')}: ${stderr || error}`)) : resolve(stdout)));
   }
   async json(args, timeout) { const out = await this.cli(args, timeout); return JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1)); }
@@ -157,7 +195,7 @@ class Box {
     return walk(path.join(root, this.name));
   }
   async start() {
-    spawn(this.bin, [...this.args, 'daemon', 'run'], { env, stdio: 'ignore' });
+    spawn(this.bin, [...this.args, 'daemon', 'run'], { env: this.env, stdio: 'ignore' });
     await waitFor('the daemon', () => this.daemon(), 20000);
     // Instances other than the installed one start offline, with updates off.
     await this.cli(['network', 'on']);
@@ -402,11 +440,131 @@ async function kept() {
   await box.end();
 }
 
+// Reject incompatible data, then exercise automatic and manual state restore.
+async function state() {
+  const box = new Box('state');
+  const instance = path.join(box.state, 'stable', box.name);
+  const config = path.join(instance, 'config', 'config.toml');
+  const data = path.join(instance, 'data');
+  const format = path.join(data, 'state-format.json');
+  const uiState = path.join(data, 'ui-state.json');
+  const manifestPath = path.join(data, 'update-backup', 'state', 'manifest.json');
+  box.env = { ...env, MISTL_E2E_CRASH_CONFIG: config, MISTL_E2E_CRASH_UI_STATE: uiState };
+  const manifest = () => JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const configEntry = snapshot => snapshot.files.find(f => f.root === 'config' && f.path === 'config.toml');
+  const stop = async () => {
+    const { pid } = await box.daemon();
+    await box.cli(['daemon', 'stop']);
+    await waitFor(`daemon ${pid} to exit`, () => !existsSync(`/proc/${pid}/exe`), 30000);
+  };
+  let configBefore, exeBefore, rollbackConfigSha;
+  const steps = [
+    ['Start old daemon', async () => {
+      assert.deepEqual([from, to], ['0.4.0-beta.2', '0.4.0-beta.3']);
+      await box.start();
+      for (const key of ['auto_check', 'auto_apply', 'auto_restart']) await box.set(key, false);
+      const status = await box.update();
+      assert.deepEqual([status.auto_check, status.auto_apply, status.auto_restart], [false, false, false]);
+      assert.deepEqual(JSON.parse(readFileSync(format, 'utf8')), { format: 1, written_by: from });
+      configBefore = sha(config);
+      exeBefore = sha(box.bin);
+      assert.equal(exeBefore, sha(old));
+      box.log(`v${from} running with networking on and automatic updates off, config ${configBefore}, executable ${exeBefore}`);
+    }],
+    ['Reject incompatible data and retry', async () => {
+      writeFileSync(format, JSON.stringify({ format: 99, written_by: crashing }));
+      published = to;
+      await assert.rejects(box.cli(['update', 'apply'], 300000), /cannot use this instance's data: .*state format 99/);
+      assert.equal(sha(box.bin), exeBefore, 'executable after rejection');
+      assert.equal((await box.update()).rejected?.version, to);
+      assert.equal((await box.daemon()).pid, box.before.pid);
+
+      writeFileSync(format, JSON.stringify({ format: 1, written_by: from }));
+      await box.move();
+      const status = await box.update();
+      assert.equal(status.staged, to);
+      assert.equal(status.rejected, null);
+      box.log(`format 99 rejected v${to} before replacement, and the manual retry staged it after restoring format 1`);
+    }],
+    ['Restart and check the snapshot', async () => {
+      await box.cli(['daemon', 'restart']);
+      await box.arrived(to, 60000);
+      const snapshot = manifest();
+      assert.deepEqual([snapshot.from, snapshot.to], [from, to]);
+      assert.equal(configEntry(snapshot)?.sha256, configBefore, 'saved config.toml checksum');
+      box.log(`v${to} running with a v${from} to v${to} snapshot containing config.toml`);
+    }],
+    ['Restore state after a crash', async () => {
+      const before = sha(config);
+      const uiBefore = readFileSync(uiState);
+      assert.notEqual(uiBefore.toString(), '{}', 'ui-state.json must differ from the crashing release’s bytes');
+      published = crashing;
+      // Invoke the working CLI while the on-disk executable is the crash fixture.
+      const exe = box.bin;
+      box.bin = next;
+      try {
+        // The CLI reports a version mismatch after a successful rollback.
+        await box.cli(['update', 'apply', '--restart'], 300000).catch(e => box.log(e.message.trim().split('\n').pop()));
+        await box.arrived(to, 60000);
+        const rejected = await waitFor(`v${crashing} to be rejected`, async () => {
+          const { rejected } = await box.update();
+          return rejected?.version === crashing && rejected;
+        }, 120000);
+        assert.match(rejected.reason, /crashed while starting \(exit status: 1\)/);
+      } finally {
+        box.bin = exe;
+      }
+      assert.equal(sha(box.bin), sha(next), 'executable after rollback');
+      assert.equal(sha(config), before, 'config.toml after rollback');
+      assert.deepEqual(readFileSync(uiState), uiBefore, 'ui-state.json after rollback');
+      const snapshot = manifest();
+      assert.deepEqual([snapshot.from, snapshot.to], [to, crashing]);
+      rollbackConfigSha = configEntry(snapshot)?.sha256;
+      assert.equal(rollbackConfigSha, before, 'latest saved config.toml checksum');
+      const summary = readFileSync(path.join(data, 'daemon.log'), 'utf8').split('\n').findLast(line => line.includes('update: state restore'));
+      assert(summary, 'restore summary in daemon.log');
+      box.log(`v${to} recovered and both files match their earlier bytes\n${summary}`);
+    }],
+    ['Restore state by hand', async () => {
+      await stop();
+      appendFileSync(config, '\n[manual corruption\n');
+      const summary = await box.json(['update', 'restore-state', '--json']);
+      assert.deepEqual([summary.from, summary.to], [to, crashing]);
+      assert(summary.restored >= 1, 'manual restore must write at least one file');
+      assert.equal(sha(config), rollbackConfigSha, 'config.toml after manual restore');
+      await box.cli(['daemon', 'start']);
+      await box.arrived(to, 30000);
+      await assert.rejects(box.cli(['update', 'restore-state']), /stop the daemon before restoring instance state/);
+      await stop();
+      box.log(`manual restore wrote ${summary.restored} file(s) and refused to run while the daemon was up`);
+    }],
+  ];
+
+  const results = steps.map(([step]) => ({ step, result: 'SKIP', seconds: '-' }));
+  try {
+    for (const [i, [step, run]] of steps.entries()) {
+      const at = Date.now();
+      try {
+        await run();
+        results[i].result = 'PASS';
+      } catch (error) {
+        results[i].result = 'FAIL';
+        box.log(`${step} failed: ${error.message}`);
+        throw error;
+      } finally {
+        results[i].seconds = ((Date.now() - at) / 1000).toFixed(2);
+      }
+    }
+  } finally {
+    console.table(results);
+  }
+}
+
 log(`v${from} (${sha(old).slice(0, 12)}) -> v${to} (${sha(next).slice(0, 12)})`);
-const only = process.env.ONLY?.split(',');
-for (const test of [unprepared, guided, late, broken, kept]) {
+for (const test of [unprepared, guided, late, broken, kept, state]) {
   published = from;
-  if (only ? only.includes(test.name) : test !== kept) await test();
+  crashFixture = test === state ? 'crash-state' : crashing;
+  if (only ? only.includes(test.name) : test !== kept && test !== state) await test();
 }
 console.log('\nPASS');
 process.exit(0);

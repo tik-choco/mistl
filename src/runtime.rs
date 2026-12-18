@@ -1,5 +1,5 @@
 //! Resolved before config access and forwarded to every child daemon.
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     fs::File,
@@ -137,31 +137,57 @@ pub fn daemon_lock_free(wait: Duration) -> Result<bool> {
         }
     }
 }
-pub fn acquire_daemon_lock() -> Result<()> {
+/// Keep the instance idle while taking or restoring an update snapshot.
+pub(crate) fn lock_daemon_idle(data_dir: &Path, wait: Duration) -> Result<Option<File>> {
     let file = File::options()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(dirs(false)?.join("daemon.lock"))?;
+        .open(data_dir.join("daemon.lock"))?;
     let start = Instant::now();
     loop {
         match file.try_lock() {
-            Ok(()) => break,
-            Err(std::fs::TryLockError::WouldBlock) if start.elapsed() < Duration::from_secs(8) => {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) if start.elapsed() < wait => {
                 std::thread::sleep(Duration::from_millis(50))
             }
-            Err(err) => bail!(
-                "instance {} already running or lock unavailable: {err}",
-                context().instance
-            ),
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::fs::TryLockError::Error(err)) => {
+                return Err(err).context("daemon lock unavailable");
+            }
         }
     }
+}
+
+fn expected_instance_marker() -> Value {
+    json!({"schema":1,"channel":CHANNEL,"instance":context().instance})
+}
+
+/// Validate a present marker. Return the marker to write on first start.
+pub(crate) fn missing_instance_marker(data_dir: &Path) -> Result<Option<Value>> {
+    let path = data_dir.join("instance.json");
+    let expected = expected_instance_marker();
+    if let Some(actual) = crate::statefile::read_optional_json::<Value>(&path)? {
+        ensure!(
+            actual == expected,
+            "incompatible instance owner/schema at {}",
+            path.display()
+        );
+        return Ok(None);
+    }
+    Ok(Some(expected))
+}
+
+pub fn acquire_daemon_lock() -> Result<()> {
+    let data_dir = dirs(false)?;
+    let file = lock_daemon_idle(&data_dir, Duration::from_secs(8))?
+        .with_context(|| format!("instance {} already running", context().instance))?;
     DAEMON_LOCK
         .set(file)
         .map_err(|_| anyhow::anyhow!("daemon lock already held"))?;
     // Old releases have no lock/handshake. Refuse a live legacy discovery entry.
-    if let Ok(bytes) = std::fs::read(dirs(false)?.join("daemon.json"))
+    if let Ok(bytes) = std::fs::read(data_dir.join("daemon.json"))
         && let Ok(info) = serde_json::from_slice::<Value>(&bytes)
         && info["ipc_version"].as_u64() != Some(IPC_VERSION as u64)
         && let Some(port) = info["port"].as_u64().and_then(|p| u16::try_from(p).ok())
@@ -173,15 +199,11 @@ pub fn acquire_daemon_lock() -> Result<()> {
     {
         bail!("legacy daemon is still running; stop it with its original binary before migration");
     }
-    let marker = dirs(false)?.join("instance.json");
-    let expected = json!({"schema":1,"channel":CHANNEL,"instance":context().instance});
-    if marker.exists() {
-        let actual: Value = serde_json::from_slice(&std::fs::read(&marker)?)?;
-        if actual != expected {
-            bail!("incompatible instance owner/schema at {}", marker.display());
-        }
-    } else {
-        crate::statefile::write_bytes(&marker, &serde_json::to_vec(&expected)?)?;
+    if let Some(expected) = missing_instance_marker(&data_dir)? {
+        crate::statefile::write_bytes(
+            &data_dir.join("instance.json"),
+            &serde_json::to_vec(&expected)?,
+        )?;
     }
     Ok(())
 }

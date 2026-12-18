@@ -110,6 +110,11 @@ test-connect-eval-report:
 test-update-e2e *args:
     node scripts/test-update-e2e.mjs {{args}}
 
+# Periodic cross-version matrix with isolated stable-channel daemons.
+# Uses cached published binaries offline after fetching them. --p2p enables live DM checks.
+test-compat-e2e *args:
+    node scripts/test-compat-e2e.mjs {{args}}
+
 # First move from a published release without rollback protection, with a real
 # QEMU guest: the unmodified old release updates itself from a local stand-in
 # for GitHub. Needs bwrap, openssl, cc, qemu and a newer stable-channel build,

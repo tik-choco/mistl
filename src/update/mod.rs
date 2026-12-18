@@ -24,6 +24,8 @@
 //! checksum can't be verified is never written over the exe.
 
 mod archive;
+mod state;
+pub(crate) mod state_format;
 mod swap;
 
 use std::path::PathBuf;
@@ -31,7 +33,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tracing::{debug, info, warn};
@@ -48,6 +50,32 @@ pub const TARGET: &str = env!("MISTL_TARGET");
 /// Version baked into this binary. CI stamps it to the release tag, so it
 /// equals the tag minus the leading `v`.
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub(crate) fn cmd_restore_state(json: bool) -> Result<()> {
+    let wait = Duration::from_secs(1);
+    ensure!(
+        crate::runtime::daemon_lock_free(wait)?,
+        "stop the daemon before restoring instance state"
+    );
+    let data = crate::config::data_dir()?;
+    let _idle = crate::runtime::lock_daemon_idle(&data, Duration::ZERO)?
+        .context("stop the daemon before restoring instance state")?;
+    let summary = state::restore(&crate::config::config_dir()?, &data, None)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+    } else {
+        println!(
+            "Snapshot v{} → v{}. Restored {} files, {} unchanged, {} added since the snapshot.",
+            summary.from, summary.to, summary.restored, summary.unchanged, summary.added_by_new
+        );
+    }
+    summary.log();
+    ensure!(
+        summary.errors.is_empty(),
+        "instance state was only partially restored"
+    );
+    Ok(())
+}
 
 /// Minisign public key (the base64 line of `minisign.pub`, `RW...`) that
 /// release checksums must be signed with. Baked in at build time from the

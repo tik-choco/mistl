@@ -1,0 +1,28 @@
+{
+  "releases": [
+    {
+      "tag": "v0.3.0",
+      "commit": "ba20778c71f60b0351008b26de5ae991f7eb3ae5",
+      "published": "2026-12-01T02:19:09Z",
+      "assets": {
+        "x86_64-unknown-linux-gnu": {
+          "name": "mistl-v0.3.0-x86_64-unknown-linux-gnu",
+          "sha256": "376a7f8cd3b0cde6250513a2ca6b308a88217a52c536200160ee13b08aa2f40d"
+        }
+      },
+      "build_id": "e438972d0c3aea3e7a526db19ab8e955525b05a1b38e18d9d289d183e0a9bbc3"
+    },
+    {
+      "tag": "v0.4.0-beta.1",
+      "commit": "1a58ae86ca3dd3ba6dfe06376e5305adaf371ed5",
+      "published": "2026-12-01T11:37:49Z",
+      "assets": {
+        "x86_64-unknown-linux-gnu": {
+          "name": "mistl-v0.4.0-beta.1-x86_64-unknown-linux-gnu",
+          "sha256": "d4254216374c68e189a1a99de4dbefa5f9755be5335e9c0caa989c19a24b2940"
+        }
+      },
+      "build_id": "a824dfea8f7443f88dad6b6ab374208c19db0863e58fc01039761ae73ccc3633"
+    }
+  ]
+}

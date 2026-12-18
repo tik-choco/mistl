@@ -1,0 +1,139 @@
+# Compatibility with published releases
+
+What a new version of mistl keeps working for clients and data of the
+published releases, how that is checked, and what is deprecated. Updating the
+binary itself is covered in [updates.md](updates.md).
+
+## What is kept
+
+For every release pinned in [`tests/compat/releases.json`](../tests/compat/releases.json)
+(today v0.3.0 and v0.4.0-beta.1):
+
+| Surface | Kept |
+| --- | --- |
+| CLI | Every command and long option stays. The old CLI works against a new daemon, the new CLI against an old daemon |
+| HTTP | Dashboard pages and assets, `/api/*` downloads, Service API `/service/v1/*`, the OpenAI-compatible `/v1/*`: same status codes and top-level JSON keys |
+| MCP | `mistl mcp` (stdio) of either version against the daemon of the other: `initialize` and `tools/list` |
+| State | A new version opens the state an old one wrote: identity (same DID), profile, settings, stored content, API tokens, scheduled jobs. The old version opens it again afterwards, also after the new one saved its settings |
+| Identity backup | `key export` of one version imports into the other, same DID |
+| P2P | DMs between versions |
+
+## How it is checked
+
+| Check | When | Covers |
+| --- | --- | --- |
+| `cargo test --test compat_state` ([`tests/compat_state.rs`](../tests/compat_state.rs)) | Every push, with the other tests (`just ci`, `release.yml`) | The state files the releases wrote ([`tests/compat/fixtures/`](../tests/compat/fixtures)) pass `daemon state-check` unchanged; a newer state format and a damaged file are refused; every command and option in [`tests/compat/cli-v0.4.0-beta.1.txt`](../tests/compat/cli-v0.4.0-beta.1.txt) still exists. Offline, a few seconds |
+| `just test-compat-e2e` ([`scripts/test-compat-e2e.mjs`](../scripts/test-compat-e2e.mjs)) | By hand; weekly and before every release in CI ([`compat.yml`](../.github/workflows/compat.yml)) | Everything in the table above with the real release binaries, each SHA-256 checked against the pin. Offline except `--p2p` (public signaling). About 10 s, 20 s with `--p2p` |
+| `ONLY=state just test-migration-e2e <old> <new>` | By hand | The updater's data check and state snapshot, see [updates.md](updates.md#what-was-checked) |
+
+A tag runs the cross-version check before anything is published: `release.yml`
+calls `compat.yml` and the release job waits for it. A failure stops the
+release. The weekly run uses `--p2p` and the default branch, since GitHub runs
+schedules only there. Each run uploads `matrix.json` and `matrix.md` as the
+`compat-matrix` artifact.
+
+Run it locally with a stable-channel build:
+
+```sh
+MISTL_BUILD_CHANNEL=stable cargo build --profile lab --bin mistl
+just test-compat-e2e --new target/lab/mistl [--p2p] [--out DIR]
+```
+
+It downloads the pinned binaries once into `$TMPDIR/mistl-compat-cache` (or
+`--cache DIR`), or takes local copies with `--old TAG=PATH`. Every daemon runs in
+its own home and state directory, offline unless `--p2p` is given. Only Linux
+x86_64 binaries are pinned.
+
+### After a release
+
+Add the release to `tests/compat/releases.json` (tag, commit, SHA-256 of the
+Linux x86_64 binary from `SHA256SUMS.txt`, build id from `mistl --version`), and
+add a fixture: start the release on a fresh instance, set a setting, stop it,
+and copy `config/config.toml`, `data/ui-state.json` and `data/network-state.json`
+to `tests/compat/fixtures/<tag>/`. Never add identity keys, dashboard or API
+tokens. If the release added commands or options, regenerate the CLI list from
+its `--help` output.
+
+## Results
+
+2026-12-18, x86_64 Linux: a build of develop (`0b96723` plus the changes of that
+day) stamped `0.4.0-beta.2`, against the published binaries. Full matrix:
+[compat/matrix-2026-12-18.md](compat/matrix-2026-12-18.md) and
+[`.json`](compat/matrix-2026-12-18.json).
+
+| | v0.3.0 | v0.4.0-beta.1 |
+| --- | --- | --- |
+| Pinned commit | `ba20778` | `1a58ae8` |
+| Binary SHA-256 | `376a7f8c…` | `d4254216…` |
+| Old CLI → new daemon, 22 commands | Pass (3 `n/a`) | Pass (3 `n/a`) |
+| New CLI → old daemon, 22 commands | Pass (3 `n/a`) | Pass (3 `n/a`) |
+| HTTP, 45 requests | Pass (3 `n/a`, see below) | Pass (same) |
+| MCP both ways | Pass | Pass |
+| Upgrade, then downgrade | Pass | Pass |
+| Identity backup both ways | Pass | Pass |
+| DM old → new, new → old | Pass, discovery 3.7 s, delivery 3 to 8 ms | Pass, discovery 4.4 s, delivery 3 ms |
+| Commands and options removed since | None of 255 commands and 1,352 options | None (same set) |
+
+`n/a` in the matrix: `config get` refuses to run offline in all three versions,
+old daemons do not start the local AI API offline so `/v1/*` was only checked on
+the new one, a missing MCP pairing and a missing route answer alike (404), and
+old releases cannot add a scheduler job offline.
+
+### What a new version changes in old state
+
+From the upgrade run, files under the instance directory:
+
+| File | Change | Old versions afterwards |
+| --- | --- | --- |
+| `data/identity/identity.json` | Added: the identity in one file. The old key files stay as they were | Use the old files, same DID |
+| `data/state-format.json` | Added: `{"format":1,"written_by":...}` | Ignore it |
+| `data/authz/tokens.json` | Rewritten when a token is used (last use) | Read it, the token still works |
+| `config/config.toml` | Rewritten in the new shape when a setting is saved, with every new section | Ignore the sections they do not know |
+
+## Deprecated
+
+Nothing of the CLI, the HTTP routes or MCP has been removed or deprecated since
+v0.3.0. These settings are still read but are moved to their new place the first
+time a config is loaded, and are no longer written:
+
+| Old setting | Now |
+| --- | --- |
+| `[ai] upstream_url`, `upstream_api_key`, `default_model`, `temperature` | An entry of `[[ai.providers]]` and a preset |
+| `[ai] room_id`, `presets`, `default_preset_id`, `tts_preset_id`, `stt_preset_id`, `advertised_models` | `[ai] default_ref`, `tts`, `stt` and the providers' `shared` models |
+| `[stream] relay_room`, `share_room` | `[stream] room` |
+| `[mailbox] chat_rooms`, `chat_relay` | `[chat_relay] rooms`, `enabled` |
+| `[storage] room_id = "a"` | `room_ids = ["a"]` (the old form is still accepted) |
+
+A config moved this way cannot go back to the old fields. v0.3.0 and
+v0.4.0-beta.1 already read the new ones, so this does not stop a downgrade.
+
+Rules for later changes:
+
+- A command or option stays listed and working. Say in its help that it is
+  deprecated and what replaces it, and add it to the table above.
+  `tests/compat_state.rs` fails when one disappears.
+- A setting that changes its name is read under both names and written under the
+  new one.
+- `data/instance.json` stays exactly `{"schema":1,"channel":...,"instance":...}`.
+  Published releases refuse to start on any other content, an extra field too.
+- A release that writes state the previous releases cannot read raises
+  `STATE_FORMAT` (`src/update/state_format.rs`). Releases with the data check
+  then refuse to update to an older version on that data, and the cross-version
+  check shows the break.
+
+## Incompatible or not checked
+
+- **Updating from v0.4.0-beta.1 and earlier.** Their updater has neither the data
+  check nor the snapshot; the first move runs it. Follow
+  [the manual steps](updates.md#moving-from-an-older-release).
+- **Going back after a new version kept running.** The snapshot is restored only
+  after a crash at startup, or with `mistl update restore-state`. An old version
+  reads the new state as shown above, but nothing guarantees it for a later
+  `STATE_FORMAT`.
+- **Not run:** Windows, macOS and aarch64 binaries; P2P over a local relay (the
+  old releases have no `[network] signaling_relays`); tunnels, VMs and inference
+  between versions; MCP with a paired provider; storage folder sync, escrow and
+  web hosting between versions; settings and state of features not used in the
+  runs (for example VM definitions, bot pipelines, Nostr events), and setting
+  values that only the new version knows (an old version may refuse such a
+  `config.toml`).
