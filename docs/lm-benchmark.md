@@ -75,6 +75,14 @@ times each stage of `mistl lm serve` with strace. Results:
 `--model`, `--concurrency N` and `--ollama-parallel N` select the model and how many
 requests are sent at once; `--mistl-parallel N` starts `mistl lm serve --parallel N`
 ([opt-in slots, results](lm-parallel-2026-12-18.ja.md)); a failed capture is recorded under `failed`.
+It benchmarks the GGUF that `mistl lm serve MODEL` itself loads (read from
+the engine's command line in a probe start), not the first `.gguf` in the
+model directory, and imports that file into Ollama. While each engine is
+still running, every capture, cold run and traced start hashes the files its
+`llama-server` actually loaded (`-m` argument and mapped GGUF/blob files) and
+fails if they differ from that GGUF. Captures record the result as
+`loadedSha256`, and `compare` rejects a pair where it is missing on one side or
+differs from `ggufSha256`. Captures made by hand without it compare as before.
 
 ## Recorded and not recorded
 

@@ -3,7 +3,7 @@
   "private": true,
   "description": "Development-only DOM checks for the embedded dashboard; production builds need only Cargo.",
   "scripts": {
-    "test:lm-benchmark": "node --test scripts/test-bench-lm-ollama.mjs",
+    "test:lm-benchmark": "node --test scripts/test-bench-lm-ollama.mjs scripts/test-lm-ollama-identity.mjs",
     "test": "node scripts/test-ui.mjs && node scripts/test-runtime-ui.mjs && node scripts/test-topology-ui.mjs && node scripts/test-storage-ui.mjs && node scripts/test-escrow-ui.mjs && node scripts/test-nostr-ui.mjs && node scripts/test-chat-ui.mjs && node scripts/test-tunnel-graph-ui.mjs && node scripts/test-dashboard.mjs && node scripts/test-ai-setup-ui.mjs && node scripts/test-vm-ui.mjs"
   },
   "devDependencies": {

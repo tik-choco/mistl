@@ -26,6 +26,12 @@
 // capture that fails is recorded under `failed` and the run goes on.
 // --mistl-parallel N starts `mistl lm serve --parallel N` (opt-in slots).
 // Each capture also records the engine's peak RSS (VmHWM of llama-server).
+// The GGUF is the one `mistl lm serve MODEL` itself loads (read from the
+// engine's command line in a probe start), not the first file in the model
+// directory. Ollama imports that file, and every capture, cold run and traced
+// start checks the SHA-256 of what the running llama-server actually loaded
+// (scripts/lm-loaded-model.mjs); a mismatch fails that capture instead of
+// being compared.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, openSync, readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -33,6 +39,7 @@ import { performance } from 'node:perf_hooks';
 import { parseArgs } from 'node:util';
 import { loadavg } from 'node:os';
 import { completion } from './bench-lm-ollama.mjs';
+import { checkLoaded, engineProcesses, fileSha256, modelPaths } from './lm-loaded-model.mjs';
 
 const { values: v } = parseArgs({ options: Object.fromEntries(
   ['mistl', 'ollama', 'work', 'layout', 'cpus', 'threads', 'context', 'pairs', 'rounds', 'cold', 'direct', 'phases', 'max-tokens', 'out', 'model', 'concurrency', 'ollama-parallel', 'mistl-parallel']
@@ -48,7 +55,7 @@ const model = v.model ?? 'qwen3:0.6b', imported = 'bench:imported';
 const concurrency = v.concurrency ?? '1', ollamaParallel = v['ollama-parallel'] ?? '1';
 const mistlParallel = v['mistl-parallel'] ?? null;
 const modelDir = path.join(work, 'cache/models', model.replace(':', '-'));
-const gguf = path.join(modelDir, readdirSync(modelDir).find(f => f.endsWith('.gguf')));
+const ggufsInDir = readdirSync(modelDir).filter(f => f.endsWith('.gguf'));
 const engineDir = path.join(work, 'cache/engines/b13358-linux-x86_64');
 const out = path.join(work, v.out ?? 'results');
 mkdirSync(out, { recursive: true });
@@ -117,6 +124,20 @@ const versions = {
   ollama: spawnSync(ollamaBin, ['--version'], { encoding: 'utf8' }).stdout.trim().replace(/^ollama version is /, ''),
 };
 
+// Ask MISTL which file it loads for the model name: start it once and read
+// the engine's model path. Picking a file from the directory could choose a
+// different GGUF lying next to the real one.
+await startMistlFront();
+let probed;
+try {
+  lmServe();
+  probed = [...new Set(engineProcesses(work).flatMap(p => modelPaths(p)))];
+} finally { await stopMistl(); }
+if (probed.length !== 1) throw new Error(`mistl lm serve ${model} loaded ${probed.length ? probed.join(', ') : 'no model file'}; expected exactly one GGUF.`);
+const gguf = probed[0];
+const ggufSha256 = await fileSha256(gguf);
+if (ggufsInDir.length > 1) log(`${modelDir} holds ${ggufsInDir.join(', ')}; MISTL loads ${gguf}, so that file is benchmarked.`);
+
 // Import the very file MISTL uses. Ollama copies it into a blob with the same hash.
 writeFileSync(path.join(work, 'Modelfile'), [`FROM ${gguf}`, `PARAMETER num_ctx ${context}`,
   `PARAMETER num_thread ${threads}`, 'PARAMETER num_batch 2048', 'PARAMETER use_mmap true', ''].join('\n'));
@@ -124,18 +145,12 @@ await startOllama();
 const created = spawnSync(ollamaBin, ['create', imported, '-f', path.join(work, 'Modelfile')], { env: oenv, encoding: 'utf8' });
 if (created.status !== 0) throw new Error(created.stderr);
 await stopOllama();
-const blob = path.join(work, 'ollama/blobs', `sha256-${spawnSync('sha256sum', [gguf], { encoding: 'utf8' }).stdout.split(' ')[0]}`);
+const blob = path.join(work, 'ollama/blobs', `sha256-${ggufSha256}`);
+if (!existsSync(blob) || await fileSha256(blob) !== ggufSha256) throw new Error(`ollama create did not store ${gguf} as ${blob}.`);
 
 // Context switches of the engine's threads. Involuntary ones mean the kernel
 // took a CPU away from llama.cpp while it wanted to run.
-function enginePids() {
-  return readdirSync('/proc').filter(p => /^\d+$/.test(p)).filter(p => {
-    try {
-      const cmd = readFileSync(`/proc/${p}/cmdline`, 'utf8');
-      return cmd.includes('llama-server') && cmd.includes(work);
-    } catch { return false; }
-  });
-}
+const enginePids = () => engineProcesses(work).map(p => p.pid);
 function switches() {
   let voluntary = 0, involuntary = 0;
   for (const pid of enginePids()) {
@@ -150,7 +165,7 @@ function switches() {
   return { voluntary, involuntary };
 }
 
-function bench(engine, url, name, file, backend, environment) {
+async function bench(engine, url, name, file, backend, environment) {
   const [cmd, argv] = pinned('client', [process.execPath, path.join(import.meta.dirname, 'bench-lm-ollama.mjs'), 'capture',
     '--engine', engine, '--url', url, '--model', name, '--gguf', file,
     '--context', context, '--threads', threads, '--device', 'cpu', '--backend', backend,
@@ -164,6 +179,11 @@ function bench(engine, url, name, file, backend, environment) {
   }, 0);
   if (r.status !== 0) throw new Error(`${engine} capture: ${r.stderr}`);
   const capture = JSON.parse(r.stdout);
+  if (capture.ggufSha256 !== ggufSha256) throw new Error(`${engine} capture hashed ${file}, not the benchmark GGUF.`);
+  // While the engine still runs: the file it really loaded, not the one we named.
+  const loaded = await checkLoaded(work, ggufSha256, `${engine} capture`);
+  capture.loadedSha256 = loaded.sha256;
+  capture.loadedModelPaths = loaded.paths;
   capture.layout = layout;
   capture.enginePeakRssBytes = peakRssBytes;
   capture.slots = engine === 'mistl' ? Number(mistlParallel ?? 1) : Number(ollamaParallel);
@@ -181,7 +201,7 @@ async function capture(engine, tag) {
   else { await startMistlFront(); lmServe(); }
   let text;
   try {
-    text = bench(engine, urls[engine], names[engine], engine === 'mistl' ? gguf : blob,
+    text = await bench(engine, urls[engine], names[engine], engine === 'mistl' ? gguf : blob,
       engine === 'mistl' ? 'llama.cpp' : 'ollama-runner', environment);
   } finally {
     if (engine === 'ollama') await stopOllama(); else await stopMistl();
@@ -191,7 +211,7 @@ async function capture(engine, tag) {
   return file;
 }
 
-const summary = { versions, layout, cpus: layout === 'none' ? null : cpus, model, threads, context, maxTokens, rounds,
+const summary = { versions, gguf, ggufSha256, layout, cpus: layout === 'none' ? null : cpus, model, threads, context, maxTokens, rounds,
   concurrency, ollamaParallel, mistlParallel, warm: [], failed: [], direct: [], cold: [], phases: [] };
 for (let i = 0; i < pairs; i++) {
   const order = i % 2 ? ['ollama', 'mistl'] : ['mistl', 'ollama'];
@@ -226,7 +246,7 @@ async function direct(engine, tag) {
   let text;
   try {
     await until(`http://127.0.0.1:${port}/health`);
-    text = bench(engine, `http://127.0.0.1:${port}/v1`, model, gguf, `llama-server direct`, 'direct');
+    text = await bench(engine, `http://127.0.0.1:${port}/v1`, model, gguf, `llama-server direct`, 'direct');
   } finally {
     child.kill('SIGTERM');
     await exited;
@@ -262,10 +282,15 @@ for (let i = 0; i < coldRuns; i++) {
       lmServe();
       serveMs = performance.now() - t0;
     }
-    first = await completion(urls[engine], names[engine], prompt, Number(maxTokens), 300_000);
-    const second = await completion(urls[engine], names[engine], prompt, Number(maxTokens), 300_000);
-    if (engine === 'ollama') await stopOllama(); else await stopMistl();
-    summary.cold.push({ run: i, engine, loadavg: loadavg(), serveMs,
+    let second, loaded;
+    try {
+      first = await completion(urls[engine], names[engine], prompt, Number(maxTokens), 300_000);
+      second = await completion(urls[engine], names[engine], prompt, Number(maxTokens), 300_000);
+      loaded = await checkLoaded(work, ggufSha256, `cold ${i} ${engine}`);
+    } finally {
+      if (engine === 'ollama') await stopOllama(); else await stopMistl();
+    }
+    summary.cold.push({ run: i, engine, loadavg: loadavg(), serveMs, loadedSha256: loaded.sha256,
       coldTtftMs: first.ttftMs, startToFirstTokenMs: (serveMs ?? 0) + first.ttftMs,
       coldCompletionTokens: first.completionTokens, warmCachedPromptTokens: second.cachedPromptTokens, coldOutputSha256: first.outputSha256,
       warmTtftMs: second.ttftMs, warmOutputSha256: second.outputSha256 });
@@ -327,6 +352,7 @@ for (let i = 0; i < phaseRuns; i++) {
   if (!done) throw new Error('mistl lm serve did not finish under strace.');
   const sent = wall();
   const first = await completion(urls.mistl, model, prompt, Number(maxTokens), 300_000);
+  const loaded = await checkLoaded(work, ggufSha256, `phases ${i}`).catch(async error => { await stopMistl(); throw error; });
   mistl('front', 'lm', 'stop');
   await traced;
   const logDir = path.join(work, 'cache/logs');
@@ -335,7 +361,7 @@ for (let i = 0; i < phaseRuns; i++) {
   try {
     const { cliT0, ...p } = phasesFromTrace(readFileSync(traceFile, 'utf8'), readFileSync(engineLog, 'utf8'));
     summary.phases.push({ run: i, loadavg: loadavg(), ...p, requestSent: sent - cliT0,
-      firstToken: sent - cliT0 + first.ttftMs, ttftMs: first.ttftMs, outputSha256: first.outputSha256 });
+      firstToken: sent - cliT0 + first.ttftMs, ttftMs: first.ttftMs, loadedSha256: loaded.sha256, outputSha256: first.outputSha256 });
   } catch (error) {
     summary.phases.push({ run: i, error: error.message });
   }

@@ -94,6 +94,12 @@ export function compare(a, b) {
         .some(k => JSON.stringify(a[k]) !== JSON.stringify(b[k]))) {
     throw new Error('Captures must be MISTL and Ollama with identical artifact, workload and shared settings.');
   }
+  // run-lm-ollama-cpu.mjs records what the running engine really loaded.
+  // Captures from that driver must both carry it, equal to the declared GGUF.
+  if ((a.loadedSha256 !== undefined || b.loadedSha256 !== undefined) &&
+      [a, b].some(c => c.loadedSha256 !== c.ggufSha256)) {
+    throw new Error('The engines did not both load the declared GGUF.');
+  }
   const mistl = a.engine === 'mistl' ? a : b, ollama = a.engine === 'ollama' ? a : b;
   const pairs = mistl.trials.map((x, i) => [x, ollama.trials[i]]);
   if (pairs.length !== ollama.trials.length || pairs.some(([x, y]) => !y || x.width !== y.width ||
