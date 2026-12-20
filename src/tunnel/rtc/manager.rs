@@ -24,8 +24,7 @@
 //!    node id, an opaque string on the wire, so this is fully
 //!    wire-compatible with a `p2p` peer's random per-install uuid).
 //! 2. **Room-filtered, room-tagged event registration.** Upstream registered
-//!    one process-wide `mistlib::register_raw_handler` (mistlib, as `p2p`
-//!    used it, only ever had one room at a time). mistl's `crate::net`
+//!    one process-wide `mistlib::register_raw_handler`. mistl's `crate::net`
 //!    supports many concurrently-joined rooms sharing one dispatch fan-out,
 //!    so `new` registers via `crate::net::register_room_handler` instead,
 //!    and the registered closure ignores every event whose room doesn't
@@ -44,18 +43,11 @@
 //!    silence *every* module sharing the process (ai, chat_relay, stream
 //!    relay, every other tunnel room). There is deliberately no
 //!    `clear_room_handler` call here or anywhere else in this file.
-//! 5. **The room lives on the manager, behind a lock**, so `switch_room` can
-//!    swap it and a new `current_room()` accessor can read it -- upstream
-//!    kept the room entirely outside `RTCManagerHandle` because mistlib (as
-//!    `p2p` used it) only ever addressed one.
-//!
-//! `RTCManagerHandle::new`'s signature is therefore
-//! `new(&Arc<AppState>, room, is_server) -> Result<Self>` (upstream:
-//! `new(self_id, room_id, is_server) -> Self`, infallible), `switch_room`
-//! additionally takes `&Arc<AppState>` and returns `Result<()>`, and there is
-//! a new `current_room()` accessor.
+//! 5. Each manager stays in its original room. Switching primary rooms
+//!    replaces the manager so old callbacks cannot address new peers.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, RwLock, Weak};
 
 use anyhow::Result;
 
@@ -65,6 +57,32 @@ use super::state::{PeerRole, RTCManagerInner, RoutePin};
 use crate::daemon::AppState;
 use crate::net::RoomUse;
 use crate::tunnel::forward_args::{node_scoped_target, split_node_scope};
+
+// One permanent net callback. Removing a room drops its sender and stops
+// its FIFO worker even if other services keep the transport room alive.
+struct Route {
+    manager: Weak<RTCManagerInner>,
+    tx: event::RawEventSender,
+    worker: tokio::task::JoinHandle<()>,
+}
+
+static ROUTES: LazyLock<RwLock<HashMap<String, Route>>> = LazyLock::new(|| {
+    crate::net::register_room_handler(route_event);
+    RwLock::new(HashMap::new())
+});
+
+fn route_event(kind: u32, room: &str, from: &str, data: &[u8]) {
+    let routes = ROUTES.read().expect("tunnel routes poisoned");
+    if let Some(route) = routes.get(room) {
+        dispatch_event(
+            &route.manager,
+            &route.tx,
+            kind,
+            from.to_string(),
+            data.to_vec(),
+        );
+    }
+}
 
 /// A peer's proposal to establish a forward: the peer wants to reach
 /// `remote_addr` on this node, multiplexed under `target`.
@@ -175,60 +193,24 @@ impl RTCManagerHandle {
             inner: Arc::new(RTCManagerInner::new(self_id, role, room)),
         };
 
-        let weak = Arc::downgrade(&handle.inner);
-        // Single FIFO worker for EVENT_PEER_CONNECTED/EVENT_PEER_DISCONNECTED/EVENT_RAW/EVENT_OVERLAY:
-        // events reach `dispatch_event` (via the room-filter closure below)
-        // in strict order from mistlib's one dispatch thread, and this
-        // worker processes each to completion before the next, preserving
-        // that order end to end (see `event::dispatch_event` and
-        // `event::run_payload_worker`, and the ordering/routing/membership
-        // tests under `tests/`).
-        let (tx, rx) = event::raw_event_channel();
-        tokio::spawn(event::run_payload_worker(weak.clone(), rx));
-
-        // `crate::net::register_room_handler` fans every event out to every
-        // registered handler for *every* room this process has joined --
-        // ai, chat_relay, stream relay, and every other `RTCManagerHandle`'s
-        // room all share this one fan-out. A manager for one room must
-        // ignore another room's traffic, so this closure reads
-        // `inner.room` on every single event and drops anything that
-        // doesn't match before ever calling `dispatch_event`. `try_read`
-        // (not `.read().await`) because this closure runs synchronously on
-        // mistlib's dispatch thread with no tokio runtime available; a
-        // momentary failure to acquire the lock (e.g. a `switch_room` write
-        // in flight) just drops that one event rather than blocking the
-        // dispatch thread -- an acceptable trade-off, since `switch_room`
-        // re-sends this manager's role once it completes.
-        //
-        // Bytes that pass the room filter but aren't this manager's own
-        // wire shape (tc-chat JSON tagged `type`, ai JSON with `v`+`type`) are
-        // still silently ignored one layer down, in
-        // `event::handle_payload`'s `P2pPayload` deserialize -- ported
-        // unchanged from upstream.
-        let handler_weak = weak.clone();
-        crate::net::register_room_handler(move |event_type, event_room, from, data| {
-            let Some(inner) = handler_weak.upgrade() else {
-                return;
-            };
-            let Ok(current_room) = inner.room.try_read() else {
-                return;
-            };
-            if event_room != current_room.as_str() {
-                return;
-            }
-            drop(current_room);
-            dispatch_event(
-                &handler_weak,
-                &tx,
-                event_type,
-                from.to_string(),
-                data.to_vec(),
-            );
-        });
-
+        handle.register_route();
         handle.send_role_to_all().await;
-
         Ok(handle)
+    }
+
+    /// One FIFO worker per room keeps joins, leaves and payloads in order.
+    fn register_route(&self) {
+        let manager = Arc::downgrade(&self.inner);
+        let (tx, rx) = event::raw_event_channel();
+        let worker = tokio::spawn(event::run_payload_worker(manager.clone(), rx));
+        ROUTES.write().expect("tunnel routes poisoned").insert(
+            self.inner.room.clone(),
+            Route {
+                manager,
+                tx,
+                worker,
+            },
+        );
     }
 
     pub fn self_id(&self) -> &str {
@@ -240,7 +222,7 @@ impl RTCManagerHandle {
     /// entirely outside `RTCManagerHandle` (mistlib, as `p2p` used it, only
     /// ever had one).
     pub async fn current_room(&self) -> String {
-        self.inner.room.read().await.clone()
+        self.inner.room.clone()
     }
 
     pub async fn get_server_peers(&self) -> Vec<String> {
@@ -460,6 +442,14 @@ impl RTCManagerHandle {
     /// peer in the tunnel room. Not subject to the graph traffic policy: it
     /// carries UI state only, never tunneled data.
     pub async fn send_aux_to(&self, peer_id: &str, message: &serde_json::Value) -> Result<()> {
+        anyhow::ensure!(
+            !self
+                .inner
+                .graph
+                .closed
+                .load(std::sync::atomic::Ordering::Acquire),
+            "tunnel session stopped"
+        );
         let data = serde_json::to_vec(message)?;
         let room = self.current_room().await;
         crate::net::send_direct(&room, peer_id, data).await
@@ -510,6 +500,14 @@ impl RTCManagerHandle {
     /// `src/tunnel/`, so this goes through `crate::net` instead (see this
     /// module's doc comment, seam 3).
     async fn send_payload(&self, peer_id: &str, payload: P2pPayload) -> Result<()> {
+        anyhow::ensure!(
+            !self
+                .inner
+                .graph
+                .closed
+                .load(std::sync::atomic::Ordering::Acquire),
+            "tunnel session stopped"
+        );
         if matches!(
             &payload,
             P2pPayload::Tunnel { .. } | P2pPayload::Stdio { .. }
@@ -528,70 +526,31 @@ impl RTCManagerHandle {
         }
     }
 
-    /// Releases this manager's interest in its current room via
-    /// `crate::net::leave_room` -- refcounted, so the underlying mistlib
-    /// session is only actually torn down once every other holder of that
-    /// room (if any; e.g. ai/chat_relay sharing it) has also released it.
-    ///
-    /// Deliberately **never** calls anything like upstream's
-    /// `mistlib::clear_raw_handler()`: mistl's raw handler slot is
-    /// process-wide and shared by every module (ai, chat_relay, stream relay,
-    /// every other tunnel room), so clearing it here would silence all of
-    /// them, not just this manager's traffic. There is no equivalent
-    /// `clear_room_handler` to call either -- the room-filter closure
-    /// registered in `new` simply stops matching anything once nothing is
-    /// joined here, which is sufficient.
+    /// Unregister only this room and break callbacks that hold manager clones.
     pub async fn close(&self) {
         self.inner
             .graph
             .closed
             .store(true, std::sync::atomic::Ordering::Release);
-        let room = self.current_room().await;
-        let _ = crate::net::leave_room(RoomUse::Tunnel, &room).await;
-    }
-
-    /// Switches this manager to a different room without tearing down the
-    /// rest of its state (registered handlers, peer role, self_id).
-    ///
-    /// Upstream achieved the equivalent by pairing `mistlib::leave_room()`/
-    /// `join_room()` directly rather than rebuilding a fresh
-    /// `RTCManagerHandle`: rebuilding would have called `mistlib::init`
-    /// again, which initializes mistlib's process-wide singleton engine and
-    /// is not meant to run more than once per process. The same constraint
-    /// holds here, one layer further down -- `crate::net::ensure_started` is
-    /// what now owns that one-time `mistlib::init`, and it happily reuses
-    /// the already-initialized engine on every call -- so there's still no
-    /// need to rebuild `RTCManagerHandle`. This instead joins the new room
-    /// with `RoomUse::Tunnel`, updates `inner.room`, and releases the old
-    /// room with the same feature. The refcount keeps the old mistlib session
-    /// alive if another holder still needs it. Both `current_room()` and the
-    /// room-filter closure registered in `new` then use the new room.
-    ///
-    /// Every handler registered via `on_*` stays wired (they live on this
-    /// same `inner`, untouched here). Only per-room membership state is
-    /// reset: leaving/rejoining tears the underlying session down directly
-    /// rather than emitting a real `EVENT_PEER_DISCONNECTED` per peer (see
-    /// `event::handle_leave`), so `peers`/`peer_roles`/`peer_forward_keys`/
-    /// `peer_epochs` are cleared by hand here instead. Callers that need the
-    /// equivalent of a per-peer leave notification (e.g.
-    /// `SessionContext::switch_room`, which purges pending auth/forward
-    /// state scoped to peers about to become unreachable) must snapshot
-    /// `connected_peers()` before calling this.
-    pub async fn switch_room(&self, state: &Arc<AppState>, room: String) -> Result<()> {
-        let old_room = self.current_room().await;
-        if old_room == room {
-            return Ok(());
+        let route = ROUTES
+            .write()
+            .expect("tunnel routes poisoned")
+            .remove(&self.inner.room);
+        if let Some(route) = route {
+            route.worker.abort();
+            let _ = route.worker.await;
         }
-        crate::net::ensure_started(state, RoomUse::Tunnel, room.clone()).await?;
-        *self.inner.room.write().await = room;
-
-        self.inner.peers.write().await.clear();
-        self.inner.peer_roles.write().await.clear();
-        self.inner.peer_forward_keys.write().await.clear();
-        self.inner.peer_epochs.write().await.clear();
-        let _ = crate::net::leave_room(RoomUse::Tunnel, &old_room).await;
-        self.send_role_to_all().await;
-        Ok(())
+        self.inner.forward_request_handlers.write().await.clear();
+        self.inner.forward_response_handlers.write().await.clear();
+        self.inner.peer_leave_handlers.write().await.clear();
+        self.inner.aux_handlers.write().await.clear();
+        self.inner.tunnel_msg_handlers.write().await.clear();
+        self.inner.tunnel_open_handlers.write().await.clear();
+        self.inner.tunnel_close_handlers.write().await.clear();
+        self.inner.stdio_msg_handlers.write().await.clear();
+        self.inner.stdio_open_handlers.write().await.clear();
+        self.inner.stdio_close_handlers.write().await.clear();
+        let _ = crate::net::leave_room(RoomUse::Tunnel, &self.inner.room).await;
     }
 }
 
@@ -599,3 +558,65 @@ impl RTCManagerHandle {
 /// `rtc::RTCManager` name for the same type, kept so ported call sites (and
 /// this port's frozen API surface) can use either name.
 pub type RTCManager = RTCManagerHandle;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn same_peer_tunnel_and_stdio_stay_in_their_own_room_after_leave() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut managers = Vec::new();
+        for room in ["route-a", "route-b"] {
+            let manager = RTCManagerHandle {
+                inner: Arc::new(RTCManagerInner::new(
+                    "self".into(),
+                    PeerRole::Client,
+                    room.into(),
+                )),
+            };
+            let tunnel = tx.clone();
+            manager
+                .on_tunnel_message(move |_, data| {
+                    let _ = tunnel.send((room, "tunnel", data));
+                })
+                .await;
+            let stdio = tx.clone();
+            manager
+                .on_stdio_message(move |_, data| {
+                    let _ = stdio.send((room, "stdio", data));
+                })
+                .await;
+            manager.register_route();
+            managers.push(manager);
+        }
+        let send = |room: &str, byte| {
+            for payload in [
+                P2pPayload::Tunnel { data: vec![byte] },
+                P2pPayload::Stdio { data: vec![byte] },
+            ] {
+                route_event(
+                    mistlib::EVENT_RAW,
+                    room,
+                    "peer",
+                    &serde_json::to_vec(&payload).unwrap(),
+                );
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            for (room, byte) in [("route-a", 1), ("route-b", 2)] {
+                send(room, byte);
+                assert_eq!(rx.recv().await, Some((room, "tunnel", vec![byte])));
+                assert_eq!(rx.recv().await, Some((room, "stdio", vec![byte])));
+            }
+            managers[0].close().await;
+            send("route-a", 3);
+            send("route-b", 4);
+            assert_eq!(rx.recv().await, Some(("route-b", "tunnel", vec![4])));
+            assert_eq!(rx.recv().await, Some(("route-b", "stdio", vec![4])));
+            managers[1].close().await;
+        })
+        .await
+        .unwrap();
+    }
+}

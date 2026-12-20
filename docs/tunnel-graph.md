@@ -1,6 +1,8 @@
 # Tunnel Node Graph
 
-Open **Join room** in the Tunnel panel, enter a room ID or invite link, and click **Connect**. The current room card shows the one room this session uses. Recent rooms are shortcuts for switching. The graph shows peers in the current room and lets you configure permissions and TCP/UDP port forwarding.
+Open **Join room** in the Tunnel panel, enter a room ID or invite link, and click **Connect**. Each joined room has a card. Joining another room keeps existing connections open. Filter forwards by room to distinguish services with the same target.
+
+The graph shows overlapping room circles. A peer can belong to more than one room. Links, permissions, approvals and traffic are separate in each room. Remembered trust decisions and automatic proposal rules apply across rooms.
 
 ## Operation
 
@@ -52,7 +54,7 @@ connection authorization and is still managed with `mistl tunnel trust`.
 
 ### Approval notices (when connecting)
 
-When a service owner puts a connection on hold for approval, the owner sends the connecting node a small notice `{"t":"mistl-tunnel-auth-v1","state":"pending|allowed|denied","forward_key":..,"target":..,"proto":..,"ts":..}`. Waits from the same connecting node, forward, and destination are grouped into one row, so a notice is sent once while pending and once when resolved. This message uses a `t` tag and has no `kind` / `type` / `v`, so existing `P2pPayload`, tc-chat, and mistai handlers, as well as older mistl and `p2p`, ignore it.
+When a service owner puts a connection on hold for approval, the owner sends the connecting node a small notice `{"t":"mistl-tunnel-auth-v1","state":"pending|allowed|denied","forward_key":..,"target":..,"proto":..,"ts":..}`. Within each room, waits from the same connecting node, forward, and destination are grouped into one row, so a notice is sent once while pending and once when resolved. This message uses a `t` tag and has no `kind` / `type` / `v`, so existing `P2pPayload`, tc-chat, and mistai handlers, as well as older mistl and `p2p`, ignore it.
 
 - Notices are display-only. The receiver accepts one only if the transport sender is the peer of one of its `connect` forwards and `forward_key` identifies that same forward (`…@<peer>` with a node scope must match the sender; without a scope, the sender must be a peer that could actually be the destination of that forward). A notice from another node cannot put a different forward into “Waiting for approval”.
 - State is retained with count and time limits (pending approvals for the owner's 180-second decision window plus a margin; denied notices for 120 seconds) and appears in `tunnel.status` `forwards[]` (`connect`) as `awaiting_approval` / `awaiting_since_ms` / `approval_peer_id` / `denied_at_ms`.
@@ -66,7 +68,7 @@ If the profile feature (`window.MistlPeers`) is available, the graph, proposal w
 
 Room chat (`tunnel.chat.send`, `mistl tunnel chat`, the dashboard chat tab, and TUI `c`) has been replaced by direct messaging and removed. Messages `{"kind":"chat"}` from older mistl or `p2p` are still received and ignored (`P2pPayload::Chat` remains for parsing). **Remembered decisions** and **Audit log** are tabs below the graph, alongside **Automatic approval rules**.
 
-Node positions stay in memory for the current room and reset on reload or room change. Connection permissions, link edit permissions, edit locks, and forwards added from the graph are saved per room in the daemon data directory at `tunnel/graphs/<room-hash>.json`. Forwards are restored when the session resumes.
+Node positions stay in memory until reload. Connection permissions, link edit permissions, edit locks, and forwards added from the graph are saved per room in the daemon data directory at `tunnel/graphs/<room-hash>.json`. Forwards are restored when the session resumes.
 
 ## Broadcast and locking
 

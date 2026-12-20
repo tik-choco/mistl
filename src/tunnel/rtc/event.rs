@@ -185,12 +185,7 @@ pub(super) fn dispatch_event(
 
 /// Drains `rx` and processes one event to completion (`.await`) before
 /// starting the next, preserving mistlib's original delivery order across
-/// join/leave/payload events alike. Exits once `weak` can no longer be
-/// upgraded (the manager was dropped without calling `close`); the channel
-/// itself is never explicitly closed the way upstream's could be via
-/// `mistlib::clear_raw_handler` (see `manager.rs`'s "never clears the room
-/// handler" seam), so this liveness check is the only way the worker task
-/// ever stops.
+/// join/leave/payload events alike. Closing the room stops this worker.
 pub(super) async fn run_payload_worker(weak: Weak<RTCManagerInner>, mut rx: RawEventReceiver) {
     while let Some(event) = rx.recv().await {
         let Some(inner) = weak.upgrade() else {
@@ -236,7 +231,7 @@ pub(super) async fn handle_join(inner: Arc<RTCManagerInner>, peer_id: String) {
         Ok(data) => data,
         Err(_) => return,
     };
-    let room = inner.room.read().await.clone();
+    let room = inner.room.clone();
     let _ = crate::net::send_direct(&room, &peer_id, data).await;
     send_capabilities_to_peer(&inner, &room, peer_id).await;
 }
@@ -292,8 +287,7 @@ pub(super) async fn handle_payload(inner: Arc<RTCManagerInner>, peer_id: String,
 
     match payload {
         P2pPayload::Graph { room, message } => {
-            let current_room = inner.room.read().await;
-            if *current_room != room
+            if inner.room != room
                 || inner
                     .graph
                     .suspended
@@ -312,7 +306,7 @@ pub(super) async fn handle_payload(inner: Arc<RTCManagerInner>, peer_id: String,
             // A peer announces its role when it joins or (re)starts its tunnel.
             // It may have missed or, up to 0.4.0-beta.1, just dropped what we
             // advertised before. Capabilities are not answered, so this ends here.
-            let room = inner.room.read().await.clone();
+            let room = inner.room.clone();
             send_capabilities_to_peer(&inner, &room, peer_id).await;
         }
         P2pPayload::Capabilities { forwards } => {

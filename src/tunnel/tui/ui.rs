@@ -106,7 +106,7 @@ fn draw_header(f: &mut Frame, area: Rect, app: &App) {
     let text = format!(
         " tunnel [{}] — self: {}   room: {}   {}   serve: {} / conn: {}   pending: {} ",
         status,
-        short_id(&snap.self_id),
+        short_id(snap.self_id.as_deref().unwrap_or("-")),
         snap.room,
         peers,
         serve,
@@ -115,6 +115,14 @@ fn draw_header(f: &mut Frame, area: Rect, app: &App) {
     );
     let p = Paragraph::new(text).style(Style::default().add_modifier(Modifier::BOLD));
     f.render_widget(p, area);
+}
+
+fn room_label(app: &App, room: &str, text: String) -> String {
+    if app.snapshot.rooms.len() > 1 {
+        format!("[{room}] {text}")
+    } else {
+        text
+    }
 }
 
 fn draw_forwards(f: &mut Frame, area: Rect, app: &App) {
@@ -134,7 +142,7 @@ fn draw_forwards(f: &mut Frame, area: Rect, app: &App) {
         rows.push(
             Row::new(vec![
                 Cell::from(role_label(&s.direction)),
-                Cell::from(s.target.clone()),
+                Cell::from(room_label(app, &s.room, s.target.clone())),
                 Cell::from(proto_name(&s.proto)),
                 Cell::from(endpoint(s)),
                 Cell::from(state_name(&s.state).to_string()),
@@ -176,7 +184,7 @@ fn draw_forwards(f: &mut Frame, area: Rect, app: &App) {
 
     let widths = [
         Constraint::Length(6),
-        Constraint::Length(12),
+        Constraint::Length(if app.snapshot.rooms.len() > 1 { 26 } else { 12 }),
         Constraint::Length(5),
         Constraint::Min(14),
         Constraint::Length(9),
@@ -224,7 +232,12 @@ fn draw_pending(f: &mut Frame, area: Rect, app: &App) {
                 } else {
                     Style::default()
                 };
-                ListItem::new(text).style(style)
+                let room = match row {
+                    PendingRow::Forward(r) => &r.room,
+                    PendingRow::Conn(r) => &r.room,
+                    PendingRow::Outgoing(r) => &r.room,
+                };
+                ListItem::new(room_label(app, room, text)).style(style)
             })
             .collect()
     };
@@ -247,7 +260,7 @@ fn draw_events(f: &mut Frame, area: Rect, app: &App) {
         .iter()
         .rev()
         .take(max)
-        .map(|e| ListItem::new(format_event(e)))
+        .map(|e| ListItem::new(room_label(app, &e.room, format_event(e))))
         .collect();
     let list = List::new(items).block(Block::default().borders(Borders::ALL).title(" Audit log "));
     f.render_widget(list, area);
@@ -264,7 +277,11 @@ fn draw_notice(f: &mut Frame, area: Rect, app: &App) {
     } else {
         Style::default().fg(Color::Yellow)
     };
-    let p = Paragraph::new(format!(" {} ", format_notice(notice))).style(style);
+    let p = Paragraph::new(format!(
+        " {} ",
+        room_label(app, &notice.room, format_notice(notice))
+    ))
+    .style(style);
     f.render_widget(p, area);
 }
 

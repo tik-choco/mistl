@@ -62,7 +62,12 @@ impl UdpManager {
                 } else if let Some(addr) = uc.client_addr {
                     // Replies go only to the local client that opened this
                     // session, never to an address supplied by the remote.
-                    let sock = self.local_socket.read().await.clone();
+                    let sock = self
+                        .local_socket
+                        .read()
+                        .await
+                        .as_ref()
+                        .and_then(std::sync::Weak::upgrade);
                     sock.map(|sock| SendTarget::Local(sock, addr, uc.metrics.clone()))
                 } else {
                     None

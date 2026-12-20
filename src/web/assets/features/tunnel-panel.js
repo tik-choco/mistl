@@ -46,8 +46,40 @@
     element.addEventListener('click', action);
     return element;
   }
+  const roomColors = new Map();
+  function normalize(data) {
+    data ||= {};
+    const rooms = data.rooms || (data.room ? [{
+      room: data.room, primary: true, running: !!data.running, graph: data.graph,
+      self_id: data.self_id, peers: data.peers, join_error: data.join_error,
+      join_state: data.join_state || 'joined'
+    }] : []);
+    for (const {room} of rooms) {
+      if (!roomColors.has(room)) roomColors.set(room, roomColors.size);
+    }
+    const result = {...data, rooms};
+    for (const key of ['forwards', 'pending_auth', 'pending_forwards', 'pending_outgoing']) {
+      result[key] = (data[key] || []).map(item => item.room ? item : {...item, room: data.room});
+    }
+    return result;
+  }
+  function colorRoom(element, room) {
+    const index = roomColors.get(room) ?? 0;
+    element.setAttribute('data-room-color', index);
+    // A session can visit more rooms than it can hold at once. Keep earlier
+    // assignments and generate additional shades after the initial palette.
+    if (index >= 8) {
+      const hue = Math.round((index * 137.508) % 360);
+      const saturation = 48 + (index % 3) * 9;
+      const lightness = 32 + (index % 3) * 3;
+      element.style.setProperty('--room-solid', `hsl(${hue} ${saturation}% ${lightness}%)`);
+      element.style.setProperty('--room-ink', `hsl(${hue} ${saturation}% 30%)`);
+      element.style.setProperty('--room-dark', `hsl(${hue} ${saturation + 10}% 76%)`);
+    }
+    return element;
+  }
   function roomChip(room) {
-    return node('span', 'tn-room-chip', room);
+    return colorRoom(node('span', 'tn-room-chip', room), room);
   }
   function portNumber(addr) {
     return /(?:^|:)(\d{1,5})$/.exec(addr || '')?.[1] || '';
@@ -115,7 +147,8 @@
         openMenu = {wrapper, trigger, popup};
         popup.hidden = false;
         trigger.setAttribute('aria-expanded', 'true');
-        items[last ? items.length - 1 : 0].focus();
+        const enabled = items.filter(item => !item.disabled);
+        enabled[last ? enabled.length - 1 : 0]?.focus();
       }
       trigger.addEventListener('click', () => popup.hidden ? show(false) : closeMenu(true));
       wrapper.addEventListener('keydown', event => {
@@ -131,10 +164,11 @@
           closeMenu(true);
         } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) {
           event.preventDefault();
-          const i = items.indexOf(document.activeElement);
-          const next = key === 'Home' ? 0 : key === 'End' ? items.length - 1
-            : (i + (key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-          items[next].focus();
+          const enabled = items.filter(item => !item.disabled);
+          const i = enabled.indexOf(document.activeElement);
+          const next = key === 'Home' ? 0 : key === 'End' ? enabled.length - 1
+            : (i + (key === 'ArrowDown' ? 1 : -1) + enabled.length) % enabled.length;
+          enabled[next]?.focus();
         }
       });
       return () => { if (openMenu?.popup === popup) closeMenu(false); };
@@ -167,28 +201,135 @@
     }};
   }
 
+  function roomCards({tile, t, menus, select, join, leave, invite, copy}) {
+    const grid = tile.parentElement, cards = new Map();
+    function makeCard(room, recent) {
+      const card = colorRoom(node('div', 'tn-room-card ' + (recent ? 'tn-recent-room' : 'tn-current-room')), room);
+      card.dataset.room = room;
+      const heading = node('div', 'tn-room-heading');
+      const name = node('strong', 'tn-room-chip', room);
+      const state = node('span', 'tn-room-state');
+      const counts = node('div', 'tn-room-counts');
+      const actions = node('div', 'tn-room-actions');
+      const model = {card, state, counts, recent};
+      heading.append(name, state);
+      card.append(heading, counts, actions);
+      if (recent) {
+        model.join = button('', '', event => join(event.currentTarget, room));
+        actions.append(model.join);
+      } else {
+        const filter = button('', 'tn-room-select', () => select(room));
+        filter.setAttribute('aria-pressed', 'false');
+        card.prepend(filter);
+        model.filter = filter;
+        const targets = node('select', 'tn-invite-target');
+        const inviteButton = button('', 'tn-invite', () => invite(inviteButton, room, targets.value));
+        const wrapper = node('div', 'tn-room-menu'), trigger = menus.more(), popup = node('div', 'tn-popup');
+        const copyRoom = button('', '', () => copy(room));
+        const copyNode = button('', '', () => copy(model.entry.self_id || ''));
+        const leaveRoom = button('', 'danger', () => leave(leaveRoom, model.entry));
+        model.close = menus.menu(wrapper, trigger, popup, [copyRoom, copyNode, leaveRoom]);
+        wrapper.append(trigger, popup);
+        actions.append(targets, inviteButton, wrapper);
+        Object.assign(model, {targets, inviteButton, trigger, copyNode, labels: [
+          [copyRoom, 'tunnel.ui.copyRoom'], [copyNode, 'tunnel.ui.copyNode'], [leaveRoom, 'tunnel.room.leave']
+        ]});
+      }
+      return model;
+    }
+    return function render(data, recentRooms, selected) {
+      const ids = new Set(data.rooms.map(entry => entry.room));
+      const entries = [
+        ...data.rooms.map(entry => [entry, false]),
+        ...recentRooms.filter(entry => !ids.has(entry.room)).slice(0, 2).map(entry => [entry, true])
+      ];
+      const keys = entries.map(([entry, recent]) => JSON.stringify([entry.room, recent]));
+      const wanted = new Set(keys);
+      for (const [key, model] of cards) {
+        if (wanted.has(key)) continue;
+        model.close?.();
+        model.card.remove();
+        cards.delete(key);
+      }
+      entries.forEach(([entry, recent], index) => {
+        const key = keys[index], room = entry.room;
+        if (!cards.has(key)) cards.set(key, makeCard(room, recent));
+        const model = cards.get(key);
+        model.entry = entry;
+        const running = data.running && entry.running;
+        model.card.classList.toggle('tn-running-room', !!running);
+        model.card.classList.toggle('tn-selected-room', selected === room);
+        if (!recent) colorRoom(model.card, room);
+        const error = !!entry.error || (running && ['error', 'failed'].includes(entry.join_state));
+        const connected = running && entry.join_state === 'joined';
+        const stateKey = recent ? 'tunnel.ui.disconnected' : error ? 'tunnel.ui.roomError' : connected
+          ? 'tunnel.ui.connected' : running ? (entry.join_error ? 'tunnel.ui.reconnecting' : 'roomJoin.waiting') : 'tunnel.state.stopped';
+        const stateText = t(stateKey);
+        if (model.state.dataset.state !== stateKey || model.state.textContent !== stateText) {
+          model.state.dataset.state = stateKey;
+          model.state.dataset.tone = error ? 'error' : connected ? 'green' : running ? 'warm' : '';
+          model.state.replaceChildren(...(recent ? [] : [icon(error ? 'shield' : connected ? 'connected' : running ? 'clock' : 'idle')]), stateText);
+        }
+        model.state.title = entry.error || (running ? entry.join_error || '' : '');
+        if (recent) {
+          model.counts.textContent = t('tunnel.ui.recent');
+          model.join.textContent = t('tunnel.room.joinAction');
+        } else {
+          model.filter.setAttribute('aria-label', t('tunnel.room.filter', {room}));
+          model.filter.setAttribute('aria-pressed', String(selected === room));
+          model.filter.hidden = !running;
+          const forwards = data.forwards.filter(f => f.room === room);
+          const peers = new Set(entry.peers || []);
+          const pending = [...data.pending_auth, ...data.pending_forwards].filter(f => f.room === room).length;
+          const labels = [
+            t('tunnel.peerCount', {count: peers.size}),
+            t('tunnel.ui.forwardCount', {count: forwards.length}),
+            pending ? t('tunnel.ui.pendingCount', {count: pending}) : ''
+          ].filter(Boolean);
+          const signature = JSON.stringify(labels);
+          if (signature !== model.countSignature) {
+            model.countSignature = signature;
+            model.counts.replaceChildren(...labels.map((label, i) => {
+              const span = node('span', '', label);
+              if (i === 2) span.dataset.tone = 'warm';
+              return span;
+            }));
+          }
+          model.counts.hidden = !data.running;
+          model.inviteButton.hidden = !running;
+          model.copyNode.disabled = !entry.self_id;
+          model.trigger.setAttribute('aria-label', t('tunnel.ui.actions'));
+          model.targets.setAttribute('aria-label', t('tunnel.invite.target'));
+          if (model.lang !== document.documentElement.lang) {
+            model.lang = document.documentElement.lang;
+            model.inviteButton.replaceChildren(icon('link'), t('tunnel.ui.invite'));
+            model.labels.forEach(([element, label]) => { element.textContent = t(label); });
+          }
+          const targets = [...new Set(forwards.filter(f => f.direction === 'serve')
+            .map(f => String(f.target || '').split('@')[0]).filter(target => /^(tcp|udp):\d+$/.test(target)))];
+          model.targets.hidden = !running || targets.length < 2;
+          if (JSON.stringify(targets) !== model.targetSignature) {
+            model.targetSignature = JSON.stringify(targets);
+            const selected = model.targets.value;
+            model.targets.replaceChildren(...targets.map(target => node('option', '', target)));
+            if (targets.includes(selected)) model.targets.value = selected;
+          }
+        }
+        if (grid.children[index] !== model.card) grid.insertBefore(model.card, grid.children[index] || tile);
+      });
+    };
+  }
+
   function forwards(options) {
-    const {host, t, graph, menus, copy, add, peerLabel} = options;
-    const filters = [...host.querySelectorAll('[data-direction]')];
+    const {host, t, graph, menus, copy, add, peerLabel, select} = options;
+    const filterGroup = host.querySelector('.tn-filters'), filters = new Map();
     const sections = ['connect', 'serve'].map(dir => ({
       dir, section: host.querySelector('[data-forward-section="' + dir + '"]'), rows: new Map()
     }));
     const empty = host.querySelector('.tn-forward-empty');
-    let direction = 'all', counts = {connect: 0, serve: 0};
-    function filter() {
-      const total = counts.connect + counts.serve;
-      for (const chip of filters) {
-        const dir = chip.dataset.direction;
-        chip.setAttribute('aria-pressed', String(dir === direction));
-        chip.textContent = t('tunnel.ui.filter.' + dir) + ' ' + (dir === 'all' ? total : counts[dir]);
-      }
-      sections.forEach(({dir, section}) => { section.hidden = !counts[dir] || (direction !== 'all' && direction !== dir); });
-      empty.hidden = Boolean(direction === 'all' ? total : counts[direction]);
-    }
-    filters.forEach(chip => chip.addEventListener('click', () => { direction = chip.dataset.direction; filter(); }));
     empty.querySelector('button').addEventListener('click', add);
 
-    function makeRow(pending) {
+    function makeRow(pending, serving, members) {
       const row = node('div', 'tn-forward-row');
       const tile = node('span', 'tn-service-tile');
       const text = node('div', 'tn-forward-text');
@@ -204,7 +345,7 @@
         const cancel = button('', 'tn-cancel', event => {
           const trigger = event.currentTarget;
           trigger.disabled = true;
-          Promise.resolve(graph.cancelProposal(model.forward.req_id)).finally(() => { trigger.disabled = false; });
+          Promise.resolve(graph.cancelProposal(model.forward.req_id, model.forward.room)).finally(() => { trigger.disabled = false; });
         });
         actions.append(cancel);
         model.cancel = cancel;
@@ -212,19 +353,27 @@
         const trigger = menus.more();
         const popup = node('div', 'tn-popup');
         const copyAddress = button('', '', () => copy(model.copyAddress));
-        const remove = button('', 'danger', () => graph.removeLocalForward(model.forward));
-        model.close = menus.menu(actions, trigger, popup, [copyAddress, remove]);
+        const removals = members.map((f, index) => {
+          const remove = button('', 'danger', () => graph.removeLocalForward(model.members[index]));
+          remove.dataset.room = f.room || '';
+          return remove;
+        });
+        model.close = menus.menu(actions, trigger, popup, [copyAddress, ...removals]);
         model.trigger = trigger;
-        model.labels = [[copyAddress, 'copyAddress'], [remove, 'removeForward']];
+        model.labels = [[copyAddress, 'tunnel.ui.copyAddress'], ...removals.map(remove => [
+          remove, serving && members.length > 1 ? 'tunnel.ui.removeInRoom' : 'tunnel.ui.removeForward'
+        ])];
         actions.append(trigger, popup);
       }
       return model;
     }
-    function updateRow(row, data, forward, pending) {
+    function updateRow(row, roomGraph, members, pending) {
+      const forward = members[0];
       row.forward = forward;
+      row.members = members;
       const serving = forward.direction === 'serve';
       const destination = pending ? {peer: forward.peer_id, address: forward.remote_addr}
-        : serving ? {} : connectDestination(forward, data.graph);
+        : serving ? {} : connectDestination(forward, roomGraph);
       const raw = pending ? forward.local_addr || String(forward.listen_port || '') : forward.addr;
       const endpoint = !serving && /^(?::)?\d+$/.test(raw || '') ? 'localhost:' + portNumber(raw) : raw;
       const local = serving ? raw : (endpoint || '').replace(/^(?:127(?:\.\d+){3}|\[::1\]):/, 'localhost:');
@@ -236,30 +385,32 @@
       const ssh = !serving && kind === 'ssh' && local.startsWith('localhost:') && forward.proto === 'tcp'
         ? 'ssh -p ' + portNumber(local) + ' localhost' : '';
       const peer = destination.peer && peerLabel(destination.peer);
+      const rooms = [...new Set(members.map(f => f.room).filter(Boolean))];
       const labels = {address: local || '–', peer, target: destination.address || (!serving ? forward.target : ''),
-        room: data.room, kind, name, proto: String(forward.proto || '').toUpperCase(), age, ssh};
+        rooms, colors: rooms.map(room => roomColors.get(room)), kind, name, proto: String(forward.proto || '').toUpperCase(), age, ssh};
       const signature = JSON.stringify(labels);
       if (signature !== row.signature) {
         row.signature = signature;
         row.tile.dataset.service = kind;
-        row.tile.replaceChildren(icon(kind));
-        row.main.replaceChildren(node('code', '', labels.address));
-        row.main.append(node('span', 'tn-arrow', '→'));
-        if (serving && data.room) row.main.append(roomChip(data.room));
+        row.tile.replaceChildren(icon(serving ? 'broadcast' : kind));
+        row.tile.classList.toggle('tn-service-serve', serving);
+        row.main.replaceChildren(node('code', '', labels.address), node('span', 'tn-arrow', '→'));
+        if (serving) row.main.append(...rooms.map(roomChip));
         if (peer) row.main.append(node('strong', '', peer));
         if (labels.target) row.main.append(node('code', 'tn-address', labels.target));
         row.meta.replaceChildren();
-        if (data.room && !serving) row.meta.append(roomChip(data.room), document.createTextNode(' · '));
+        if (forward.room && !serving) row.meta.append(roomChip(forward.room), document.createTextNode(' · '));
         row.meta.append([name, labels.proto, age].filter(Boolean).join(' · '));
         if (ssh) row.meta.append(' · ', node('code', '', ssh));
       }
-      const count = Number(forward.active_conns) || 0;
-      const [key, glyph, tone] = forward.state === 'error' ? ['error', 'shield', 'error']
+      const count = members.reduce((sum, f) => sum + (Number(f.active_conns) || 0), 0);
+      const error = members.find(f => f.state === 'error');
+      const [key, glyph, tone] = error ? ['error', 'shield', 'error']
         : pending || forward.awaiting_approval ? ['waiting', 'clock', 'warm']
         : forward.denied_at_ms ? ['denied', 'close', 'error']
-        : forward.state === 'stopped' ? ['stopped', 'idle', '']
+        : members.every(f => f.state === 'stopped') ? ['stopped', 'idle', '']
         : serving ? ['published', 'broadcast', 'green'] : count ? ['active', 'activity', 'green'] : ['idle', 'idle', 'green'];
-      const label = t('tunnel.ui.status.' + key, {count, error: forward.error || ''});
+      const label = t('tunnel.ui.status.' + key, {count, error: error?.error || ''});
       if (row.status.dataset.state !== key || row.details.textContent !== label) {
         row.status.dataset.state = key;
         row.status.dataset.tone = tone;
@@ -271,38 +422,75 @@
         row.lang = lang;
         if (row.trigger) row.trigger.setAttribute('aria-label', t('tunnel.ui.actions'));
         if (row.cancel) row.cancel.replaceChildren(icon('close'), document.createTextNode(t('tunnel.ui.cancel')));
-        row.labels?.forEach(([element, key]) => { element.textContent = t('tunnel.ui.' + key); });
+        row.labels?.forEach(([element, key]) => { element.textContent = t(key, {room: element.dataset.room}); });
       }
     }
-    function render(data) {
-      const active = data?.running ? data.forwards || [] : [];
-      const outgoing = data?.running ? data.pending_outgoing || [] : [];
+    function render(data, selected) {
+      const active = data.running ? data.forwards : [];
+      const outgoing = data.running ? data.pending_outgoing : [];
+      const roomGraphs = new Map(data.rooms.map(room => [room.room, room.graph]));
+      const roomOrder = new Map(data.rooms.map((entry, index) => [entry.room, index]));
+      const counts = new Map([['', 0], ...data.rooms.filter(room => room.running).map(room => [room.room, 0])]);
+      const serveGroups = new Map();
+      for (const f of active.filter(f => f.direction === 'serve')) {
+        const key = JSON.stringify([f.proto, f.addr]);
+        if (!serveGroups.has(key)) serveGroups.set(key, []);
+        serveGroups.get(key).push(f);
+      }
       for (const {dir, section, rows} of sections) {
         const list = section.querySelector('.tn-forward-rows');
-        const entries = active.filter(f => f.direction === dir).map(f => [JSON.stringify([data.room, f.key || f.target]), f, false]);
-        if (dir === 'connect') outgoing.forEach(f => entries.push([JSON.stringify([data.room, 'pending', f.req_id]), f, true]));
-        const keys = new Set(entries.map(([key]) => key));
-        for (const [key, row] of rows) {
-          if (!keys.has(key)) {
-            row.close?.();
-            row.row.remove();
-            rows.delete(key);
-          }
-        }
-        entries.forEach(([key, forward, pending], index) => {
-          if (!rows.has(key)) rows.set(key, makeRow(pending));
+        const entries = dir === 'serve'
+          ? [...serveGroups.values()].map(group => [group, false])
+          : [...active.filter(f => f.direction === 'connect').map(f => [[f], false]), ...outgoing.map(f => [[f], true])];
+        const keys = new Set();
+        let shown = 0;
+        entries.forEach(([group, pending], index) => {
+          const members = [...group].sort((a, b) => (roomOrder.get(a.room) ?? 0) - (roomOrder.get(b.room) ?? 0) || (a.key || a.target || '').localeCompare(b.key || b.target || ''));
+          const key = JSON.stringify([dir, pending, members.map(f => [f.room, pending ? f.req_id : f.key || f.target, f.addr, f.proto])]);
+          keys.add(key);
+          if (!rows.has(key)) rows.set(key, makeRow(pending, dir === 'serve', members));
           const row = rows.get(key);
-          updateRow(row, data, forward, pending);
-          const current = list.children[index];
-          if (current !== row.row) list.insertBefore(row.row, current || null);
+          updateRow(row, roomGraphs.get(members[0].room), members, pending);
+          const rooms = new Set(members.map(f => f.room));
+          row.row.hidden = !!selected && !rooms.has(selected);
+          if (!row.row.hidden) shown++;
+          counts.set('', counts.get('') + 1);
+          rooms.forEach(room => { if (room && counts.has(room)) counts.set(room, counts.get(room) + 1); });
+          if (list.children[index] !== row.row) list.insertBefore(row.row, list.children[index] || null);
         });
-        counts[dir] = entries.length;
+        for (const [key, row] of rows) {
+          if (keys.has(key)) continue;
+          row.close?.();
+          row.row.remove();
+          rows.delete(key);
+        }
+        section.hidden = !shown;
       }
-      filter();
-      return counts.connect + counts.serve;
+      let index = 0;
+      for (const [room, count] of counts) {
+        if (!filters.has(room)) {
+          const chip = button('', '', () => select(room));
+          if (room) chip.dataset.roomFilter = room;
+          else chip.dataset.direction = 'all';
+          filters.set(room, chip);
+        }
+        const chip = filters.get(room);
+        chip.setAttribute('aria-pressed', String(room === selected));
+        const label = (room || t('tunnel.ui.filter.all')) + ' ' + count;
+        if (chip.textContent !== label) chip.textContent = label;
+        if (filterGroup.children[index] !== chip) filterGroup.insertBefore(chip, filterGroup.children[index] || null);
+        index++;
+      }
+      for (const [room, chip] of filters) {
+        if (counts.has(room)) continue;
+        chip.remove();
+        filters.delete(room);
+      }
+      empty.hidden = Boolean(counts.get(selected));
+      return counts.get('');
     }
     return {render};
   }
 
-  root.MistlTunnelPanel = {icon, roomChip, service, portNumber, connectDestination, controls, forwards};
+  root.MistlTunnelPanel = {icon, roomChip, colorRoom, roomColor: room => roomColors.get(room) ?? 0, normalize, roomCards, service, portNumber, connectDestination, controls, forwards};
 })(window);

@@ -90,6 +90,16 @@
       ourForwards:'与本节点之间的转发', peerForwards:'对方节点上的转发', addRemote:'+ 在对方节点添加转发', toNode:'→ {peer}',
     }
   };
+  const roomWords = {
+    en: { pickRoom: 'Which room?', publishRooms: 'Which rooms should publish this service?', noCommonRoom: 'These nodes share no room.',
+      rooms: 'Rooms', partialPublish: 'Published in {rooms}. Could not finish: {error}' },
+    ja: { pickRoom: 'どのルームを使いますか？', publishRooms: 'どのルームにサービスを公開しますか？', noCommonRoom: 'このノード同士に共通するルームがありません。',
+      rooms: 'ルーム', partialPublish: '{rooms} に公開しました。残りのルームに公開できませんでした: {error}' },
+    zh: { pickRoom: '要使用哪个房间？', publishRooms: '要在哪些房间发布此服务？', noCommonRoom: '这些节点没有共同的房间。',
+      rooms: '房间', partialPublish: '已在 {rooms} 发布。未能完成：{error}' },
+    'zh-TW': { pickRoom: '要使用哪個房間？', publishRooms: '要在哪些房間發布此服務？', noCommonRoom: '這些節點沒有共同的房間。',
+      rooms: '房間', partialPublish: '已在 {rooms} 發布。未能完成：{error}' }
+  };
   const ADDR = /^\S+:\d{1,5}$/;
   // A bare port ("22" or ":22") is shorthand for loopback.
   const fullAddr = value => { value=String(value||'').trim(); return /^:?\d{1,5}$/.test(value)?'127.0.0.1:'+value.replace(/^:/,''):value; };
@@ -99,10 +109,11 @@
     const doc = options.document, host = options.host, win = options.window || doc.defaultView;
     const panel = root.MistlTunnelPanel;
     let noticeSeen = null, subscribed = false;
-    let snapshot = null, models = [], source = null, drag = null, busy = false, signature = '', room = '', language = '';
+    let snapshot = null, models = [], source = null, drag = null, busy = false, signature = '', language = '';
+    let rooms = [], roomModels = new Map(), roomZones = [], roomFrame = null;
     const statsEls = new Map(), shapes = new Map();
     let layout, nodeDetail = null, detailSignature = '', traffic = new Map(), graphSnapshot = {nodes:[],edges:[]};
-    function statKey(f) { return f.target || f.addr; }
+    function statKey(f) { return JSON.stringify([f.room, f.target || f.addr]); }
     function formatBytes(n) {
       n = Number(n) || 0; const units = ['B','KB','MB','GB','TB']; let i = 0;
       while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
@@ -110,8 +121,8 @@
     }
     function statsText(f) { return (f.state || '') + ' · ' + (f.active_conns || 0) + ' ' + t('conns') + ' · ↑' + formatBytes(f.bytes_out) + ' ↓' + formatBytes(f.bytes_in); }
     function updateStats(forwards) { (forwards || []).forEach(f => { const e = statsEls.get(statKey(f)); if (e) e.textContent = statsText(f); }); }
-    const lang = () => { const l = String(doc.documentElement.lang || '').slice(0, 2); return l === 'ja' || l === 'zh' ? l : 'en'; };
-    const t = key => (words[lang()][key] || words.en[key] || key);
+    const lang = () => doc.documentElement.lang || 'en';
+    const t = key => roomWords[lang()]?.[key] || words[lang().slice(0, 2)]?.[key] || words.en[key] || key;
     const fmt = (key, vars) => t(key).replace(/\{(\w+)\}/g, (m, name) => (vars && vars[name] != null ? String(vars[name]) : m));
     // Peer names are self-claimed display text; ids stay visible next to them.
     const peersApi = () => root.MistlPeers && typeof root.MistlPeers.label === 'function' ? root.MistlPeers : null;
@@ -147,7 +158,7 @@
     const dialogBody = el('div', 'tg-dialog-body'), dialogStatus = el('p', 'tg-dialog-status'); dialogStatus.setAttribute('role', 'status');
     dialogHead.append(dialogTitle, dialogClose); dialog.append(dialogHead, dialogBody, dialogStatus); overlay.append(dialog);
     (doc.body || host).append(overlay);
-    let opener = null, wizard = null;
+    let opener = null, wizard = null, roomSelector = null;
     overlay.addEventListener('pointerdown', e => { if (e.target === overlay) closeModal(); });
     overlay.addEventListener('keydown', e => {
       if (e.key !== 'Tab') return;
@@ -161,20 +172,21 @@
       if (overlay.hidden) { opener = doc.activeElement; overlay.hidden = false; }
       dialogTitle.textContent = titleText; dialogClose.setAttribute('aria-label', t('close')); dialogClose.title = t('close');
       nodeDetail=null; detailSignature=''; statsEls.clear();
-      delete dialogBody.dataset.nodeId; delete dialogBody.dataset.step;
+      roomSelector=null;
+      delete dialogBody.dataset.nodeId; delete dialogBody.dataset.step; delete dialogBody.dataset.room;
       dialogBody.replaceChildren(); dialogStatus.textContent = ''; dialogStatus.classList.remove('tg-error');
       return dialogBody;
     }
     function focusFirst(preferred) { (preferred || dialogBody.querySelector('input,.tg-chosen') || focusables().find(e => e !== dialogClose) || dialogClose).focus(); }
     function closeModal() {
       if (overlay.hidden) return;
-      overlay.hidden = true; wizard = null; nodeDetail=null; detailSignature=''; statsEls.clear(); dialogBody.replaceChildren();
+      overlay.hidden = true; wizard = null; roomSelector=null; nodeDetail=null; detailSignature=''; statsEls.clear(); dialogBody.replaceChildren();
       if (opener && opener.isConnected && opener.focus) opener.focus({preventScroll:true});
       opener = null;
       if(layout) markSource();
     }
 
-    function can(model, permission) { return model.self || !!(model.node && !model.node.locked && model.node.permissions[permission]); }
+    function can(model, permission) { return model.self || !!(model.node && !model.node.locked && model.node.permissions?.[permission]); }
     function notice(text, error) {
       message.textContent = text; message.classList.toggle('tg-error', !!error);
       if (!overlay.hidden) { dialogStatus.textContent = text; dialogStatus.classList.toggle('tg-error', !!error); }
@@ -188,8 +200,54 @@
     }
     function command(model, action) { return options.api('tunnel.graph.command', {node_id:model.id, room:model.room, action}); }
     function modelById(id) { return models.find(m => m.id === id); }
+    const inRoom = (id, room) => roomModels.get(room)?.get(id);
+    const selfIn = room => inRoom(rooms.find(entry => entry.room === room)?.self_id, room);
+    const chooseModel = (id, room) => inRoom(id, room || modelById(id)?.memberships[0]);
+    function selectRooms(pane, id, selected, change) {
+      const group = el('div', 'tg-room-select');
+      group.setAttribute('role', 'group');
+      pane.append(group);
+      roomSelector = {id,group,selected,change,buttons:new Map()};
+      updateRoomSelector();
+    }
+    function updateRoomSelector() {
+      if (!roomSelector) return;
+      const {id, group, selected, change, buttons} = roomSelector;
+      const ids = modelById(id)?.memberships || [];
+      group.hidden = ids.length < 2;
+      group.setAttribute('aria-label', t('rooms'));
+      for (const [room, chip] of buttons) {
+        if (ids.includes(room)) continue;
+        chip.remove();
+        buttons.delete(room);
+      }
+      ids.forEach((room,index) => {
+        if (!buttons.has(room)) {
+          const chip = button('', '', () => change(room));
+          chip.dataset.room = room;
+          chip.append(panel.roomChip(room));
+          chip.setAttribute('aria-pressed', String(room === selected));
+          buttons.set(room,chip);
+        }
+        const chip = buttons.get(room);
+        if (group.children[index] !== chip) group.insertBefore(chip,group.children[index] || null);
+      });
+    }
+    function linkNodes(a, b) {
+      if (!a || !b || a.id === b.id) return;
+      const common = a.memberships.filter(room => b.memberships.includes(room));
+      if (!common.length) { notice(t('noCommonRoom'), true); return; }
+      const connect = room => link(inRoom(a.id, room), inRoom(b.id, room), true);
+      if (common.length === 1) { connect(common[0]); return; }
+      const pane = modal(t('pickRoom'));
+      const choices = el('div', 'tg-wizard');
+      common.forEach(room => choices.append(choice(room, '', room, false, () => { closeModal(); connect(room); })));
+      pane.append(choices);
+      focusFirst();
+    }
     async function link(a, b, connected) {
       if (!a || !b || a.id === b.id) return;
+      if (!a.node || !b.node) { notice(t('unavailable'), true); return; }
       const changing = [a,b].filter((m,i) => !!m.node?.links.includes([b,a][i].id) !== connected);
       if (changing.some(m => !m.node || !can(m,'edit_links'))) { notice(t('denied'), true); return; }
       await perform(async () => {
@@ -209,14 +267,14 @@
       layout.highlight(source||nodeDetail);
     }
     function choose(id) {
-      if(!modelById(id)?.node)return;
+      if(!modelById(id)?.node && !source)return;
       if (!source) { source=id; notice(t('choose')); markSource(); return; }
       const from=source; source=null; markSource();
-      if(from!==id) link(modelById(from),modelById(id),true);
+      if(from!==id) linkNodes(modelById(from),modelById(id));
     }
     function activate(id) {
       if(layout.suppressClick())return;
-      if(source)choose(id); else showNode(modelById(id));
+      if(source)choose(id); else showNode(chooseModel(id));
     }
     function makeNode(parent,model,radius) {
       const group=ns('g',{'data-topology-key':model.key,'data-node-id':model.key,tabindex:0,role:'button','aria-haspopup':'dialog'},parent);
@@ -248,6 +306,8 @@
       return {el:group,cx:0,cy:0};
     }
     layout=root.MistlTopology.createGraph({document:doc,window:win,graph:svg,card:viewport,pinDragged:true,fitMax:2.2,linkDistance:165,makeNode,makeEdgeLabel,
+      fitBounds: () => roomFrame,
+      decorateEdge: (edge, model) => panel.colorRoom(edge,model.room),
       nodeRadius:model=>model.kind==='self'?42:23,
       initialPosition:(model,index,count)=>{
         if(model.kind==='self')return {x:0,y:0};
@@ -262,8 +322,7 @@
     }},()=>{});
     const decoration = ns('g',{'aria-hidden':'true','pointer-events':'none'});
     svg.querySelector('.topology-viewport').prepend(decoration);
-    const roomOutline = ns('ellipse',{class:'tg-room-outline'},decoration);
-    const roomLabel = ns('text',{class:'tg-room-label','text-anchor':'middle'},decoration);
+    const roomLayer = ns('g',{},decoration);
     const wireLayer = ns('g',{},decoration);
     let decorations = [];
     const bubbleShapes = new Map();
@@ -271,7 +330,9 @@
     function showNode(model) {
       if(!model)return;
       const pane=modal(nodeLabel(model)); nodeDetail=model.id;
+      pane.dataset.room=model.room;
       pane.dataset.nodeId=model.id;
+      selectRooms(pane, model.id, model.room, room => showNode(inRoom(model.id,room)));
       pane.append(el('p','tg-full-id',model.id));
       detailSignature=nodeSignature(model);
       // A peer opens on what this node can do with it: its published
@@ -288,9 +349,9 @@
         if (!model.self && model.node.forwards.length) pane.append(el('h4','tg-section',t('peerForwards')));
         if (list.childNodes.length) pane.append(list);
         const foot=el('div','tg-dialog-foot');
-        if(can(model,'add_forwards'))foot.append(button(t(model.self?'add':'addRemote'),'tg-add',()=>showForward(modelById(model.id)||model)));
+        if(can(model,'add_forwards'))foot.append(button(t(model.self?'add':'addRemote'),'tg-add',()=>showForward(inRoom(model.id,model.room)||model)));
         foot.append(button(t('connect'),'tg-link',()=>{closeModal();choose(model.id);}));
-        if(model.self)foot.append(button(t('settings'),'tg-gear',()=>showSettings(modelById(model.id)||model)));
+        if(model.self)foot.append(button(t('settings'),'tg-gear',()=>showSettings(inRoom(model.id,model.room)||model)));
         pane.append(foot);
       } else pane.append(el('p','tg-empty',t('legacy')));
       markSource();focusFirst();
@@ -299,7 +360,7 @@
     // one-click entries for the peer's published services, and a proposal
     // for any port on the peer (works with legacy peers too).
     function showPeerUse(pane,peer) {
-      const self=models.find(m=>m.self);
+      const self=selfIn(peer.room);
       if(!self?.node)return;
       const ours=el('div','tg-forwards');
       (self.node.outgoing||[]).filter(o=>o.peer_id===peer.id).forEach(o=>ours.append(outgoingRow(o)));
@@ -326,7 +387,7 @@
       if (f.awaiting_approval) text.append(pill('tg-wait',fmt('waitApprove',{peer:peerLabel(f.approval_peer_id||'')}),f.approval_peer_id));
       else if (f.denied_at_ms) text.append(pill('tg-denied','✕ '+fmt('deniedBy',{peer:peerLabel(f.approval_peer_id||'')}),f.approval_peer_id));
       if (f.state === 'error') text.append(el('small','tg-error', t('error') + ': ' + f.error));
-      if (model.self) { const stats = el('small','tg-stats'); stats.textContent = statsText(f); text.append(stats); statsEls.set(statKey(f), stats); }
+      if (model.self) { const stats = el('small','tg-stats'); stats.textContent = statsText(f); text.append(stats); statsEls.set(statKey({...f,room:model.room}), stats); }
       row.append(text);
       if (model.self || f.graph_managed) {
         const remove = button('×','tg-remove',()=>removeForward(model,f));
@@ -340,17 +401,17 @@
       if (!model?.node || !can(model,'remove_forwards') || !(model.self || f.graph_managed)) return;
       if (!(options.confirm || root.confirm)(t('removeConfirm').replace('{target}', () => f.target))) return;
       return perform(() => f.graph_managed ? command(model,{type:'remove_forward',target:f.target})
-        : options.api('tunnel.forward.remove',{target:f.target}));
+        : options.api('tunnel.forward.remove',{target:f.target,room:model.room}));
     }
-    function cancelProposal(reqId) {
+    function cancelProposal(reqId, room) {
       if (!reqId) return;
       return perform(async () => {
-        await options.api('tunnel.forward.propose.cancel',{req_id:reqId});
+        await options.api('tunnel.forward.propose.cancel',{req_id:reqId,room});
         return t('cancelled');
       });
     }
     function nodeSignature(model) {
-      return JSON.stringify([model.id,model.node?{...model.node,forwards:model.node.forwards.map(({active_conns,bytes_in,bytes_out,peers,...f})=>f)}:null,peerName(model.id),lang()]);
+      return JSON.stringify([model.id,model.room,model.node?{...model.node,forwards:model.node.forwards.map(({active_conns,bytes_in,bytes_out,peers,...f})=>f)}:null,peerName(model.id),lang()]);
     }
     // A status pill; the full peer id stays reachable next to a claimed name.
     function pill(cls, text, peerId) {
@@ -366,14 +427,14 @@
       text.append(pill('tg-wait',fmt('waitAccept',{peer:peerLabel(o.peer_id)}),o.peer_id));
       row.append(text);
       if (o.req_id) {
-        const cancel = button('×','tg-remove',() => cancelProposal(o.req_id));
+        const cancel = button('×','tg-remove',() => cancelProposal(o.req_id,o.room));
         cancel.title = t('cancel'); cancel.setAttribute('aria-label',t('cancel')+' '+(o.local_addr || '')); row.append(cancel);
       }
       return row;
     }
     // Peers this node is waiting on: an unanswered proposal, or a connection the owner parked for approval.
-    function waitingPeers() {
-      const self = models.find(m => m.self), set = new Set();
+    function waitingPeers(room) {
+      const self = selfIn(room), set = new Set();
       if (!self || !self.node) return set;
       (self.node.outgoing || []).forEach(o => o.peer_id && set.add(o.peer_id));
       self.node.forwards.forEach(f => { if (f.awaiting_approval && f.approval_peer_id) set.add(f.approval_peer_id); });
@@ -387,36 +448,39 @@
       const host=match[1].replace(/^\[|\]$/g,'').toLowerCase();
       return !host||['localhost','loopback','::1','0.0.0.0'].includes(host)||/^127\.\d+\.\d+\.\d+$/.test(host)?':'+match[2]:addr;
     }
-    const edgeKey=(a,b)=>JSON.stringify([a,b].sort());
+    const edgeKey=(room,a,b)=>JSON.stringify([room,...[a,b].sort()]);
     function portMappings() {
       const pairs=new Map();
-      function add(from,to,proto,local,remote,pending=false,serving=false) {
-        if(from===to||!modelById(from)||!modelById(to)||!remote)return;
-        const key=edgeKey(from,to),list=pairs.get(key)||[];
-        const mapping={from,to,proto:String(proto||'tcp').toUpperCase(),local,remote,pending,serving};
+      function add(room,from,to,proto,local,remote,pending=false,serving=false) {
+        if(from===to||!inRoom(from,room)||!inRoom(to,room)||!remote)return;
+        const key=edgeKey(room,from,to),list=pairs.get(key)||[];
+        const mapping={room,from,to,proto:String(proto||'tcp').toUpperCase(),local,remote,pending,serving};
         if(!list.some(m=>JSON.stringify(m)===JSON.stringify(mapping)))list.push(mapping);
         pairs.set(key,list);
       }
-      models.forEach(model=>{
-        (model.node?.forwards||[]).forEach(f=>{
-          if(f.direction!=='connect')return;
-          const {peer,address}=panel.connectDestination(f,{nodes:models});
-          const local=compactAddr(f.addr),remote=compactAddr(address);
-          if(local)add(model.id,peer,f.proto,local,remote,!!f.awaiting_approval);
+      for (const [room, members] of roomModels) {
+        const graph = {nodes:[...members.values()]};
+        for (const model of members.values()) {
+          (model.node?.forwards||[]).forEach(f=>{
+            if(f.direction!=='connect')return;
+            const {peer,address}=panel.connectDestination(f,graph);
+            const local=compactAddr(f.addr),remote=compactAddr(address);
+            if(local)add(room,model.id,peer,f.proto,local,remote,!!f.awaiting_approval);
+          });
+          (model.node?.outgoing||[]).forEach(o=>{
+            const local=compactAddr(o.local_addr||o.listen_port);
+            if(local)add(room,model.id,o.peer_id,o.proto,local,compactAddr(o.remote_addr),true);
+          });
+        }
+        const self=selfIn(room);
+        (self?.node?.forwards||[]).filter(f=>f.direction==='serve').forEach(f=>{
+          const remote=compactAddr(f.addr),proto=String(f.proto||'tcp').toUpperCase();
+          (f.peers||[]).filter(p=>p.active_conns>0).forEach(p=>{
+            const known=pairs.get(edgeKey(room,p.peer_id,self.id))||[];
+            if(!known.some(m=>m.from===p.peer_id&&m.to===self.id&&m.proto===proto&&m.remote===remote))add(room,p.peer_id,self.id,proto,'',remote,false,true);
+          });
         });
-        (model.node?.outgoing||[]).forEach(o=>{
-          const local=compactAddr(o.local_addr||o.listen_port);
-          if(local)add(model.id,o.peer_id,o.proto,local,compactAddr(o.remote_addr),true);
-        });
-      });
-      const self=models.find(m=>m.self);
-      (self?.node?.forwards||[]).filter(f=>f.direction==='serve').forEach(f=>{
-        const remote=compactAddr(f.addr),proto=String(f.proto||'tcp').toUpperCase();
-        (f.peers||[]).filter(p=>p.active_conns>0).forEach(p=>{
-          const known=pairs.get(edgeKey(p.peer_id,self.id))||[];
-          if(!known.some(m=>m.from===p.peer_id&&m.to===self.id&&m.proto===proto&&m.remote===remote))add(p.peer_id,self.id,proto,'',remote,false,true);
-        });
-      });
+      }
       pairs.forEach(list=>list.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
       return pairs;
     }
@@ -442,7 +506,7 @@
       return label;
     }
     function activateEdge(edge) {
-      const a=modelById(edge.source),b=modelById(edge.target);
+      const a=inRoom(edge.source,edge.room),b=inRoom(edge.target,edge.room);
       if(a?.node&&b?.node)showEdge(a,b,edge.explicit,edge.allowed);
     }
 
@@ -454,27 +518,27 @@
         shapes.get(model.id).bubbles.replaceChildren();
         bubbleShapes.set(model.id, []);
       }
-      function addBubble(id, address, kind, other) {
+      function addBubble(id, address, kind, other, room) {
         const port = panel.portNumber(address);
         if (!port) return null;
         const list = bubbleShapes.get(id);
         if (!other) {
-          const attached = list.find(b => b.port === port);
+          const attached = list.find(b => b.port === port && (b.room === room || kind === 'neutral' && b.kind === 'neutral' && !b.other));
           if (attached) return attached;
         }
-        const bubble = {id, port, kind, other};
+        const bubble = {id, port, kind, other, room};
         list.push(bubble);
         return bubble;
       }
-      const edgeByPair=new Map(edges.map(edge=>[edgeKey(edge.source,edge.target),edge]));
+      const edgeByPair=new Map(edges.map(edge=>[edge.key,edge]));
       for (const [key,list] of mappings) {
         list.forEach(mapping => {
           const style = mapping.pending ? 'warm' : mapping.serving ? 'neutral' : 'active';
-          const from = addBubble(mapping.from,mapping.local,style,mapping.to);
-          const to = addBubble(mapping.to,mapping.remote,style,mapping.from);
-          const wire = ns('line',{class:'tg-port-wire tg-port-'+style},wireLayer);
+          const from = addBubble(mapping.from,mapping.local,style,mapping.to,mapping.room);
+          const to = addBubble(mapping.to,mapping.remote,style,mapping.from,mapping.room);
+          const wire = panel.colorRoom(ns('line',{class:'tg-port-wire tg-port-'+style},wireLayer),mapping.room);
           const edge=edgeByPair.get(key);
-          if(modelById(edge.source)?.node&&modelById(edge.target)?.node){
+          if(inRoom(edge.source,edge.room)?.node&&inRoom(edge.target,edge.room)?.node){
             wire.classList.add('tg-port-hit');
             wire.addEventListener('click',()=>{ if(!layout.suppressClick())activateEdge(edge); });
             wire.addEventListener('mouseenter',()=>layout.highlight(source||mapping.from));
@@ -484,9 +548,11 @@
         });
       }
       models.forEach(model => {
-        (model.node?.forwards||[]).forEach(f=>{
-          addBubble(model.id,f.addr,f.direction==='serve'?'neutral':f.awaiting_approval?'warm':'active');
-        });
+        for (const room of model.memberships) {
+          for (const f of inRoom(model.id,room).node?.forwards || []) {
+            addBubble(model.id,f.addr,f.direction==='serve'?'neutral':f.awaiting_approval?'warm':'active',null,room);
+          }
+        }
         const shape=shapes.get(model.id), all=bubbleShapes.get(model.id);
         const cap=model.self?6:4;
         const visible=all.slice(0,cap);
@@ -496,41 +562,38 @@
           visible[cap-1]=overflow;
         }
         visible.forEach(bubble=>{
-          const group=ns('g',{class:'tg-port-bubble tg-port-'+bubble.kind},shape.bubbles);
+          const group=panel.colorRoom(ns('g',{class:'tg-port-bubble tg-port-'+bubble.kind},shape.bubbles),bubble.room);
           ns('circle',{r:13},group);
           ns('text',{'text-anchor':'middle',dy:'.34em'},group).textContent=bubble.port;
           bubble.element=group;
         });
       });
-      roomLabel.textContent=Array.from(room).slice(0,46).join('')+(Array.from(room).length>46?'…':'');
       positionDecorations();
     }
 
     function positionDecorations() {
       const positions=new Map();
-      let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
       for(const model of models){
-        const p=layout.position(model.id),shape=shapes.get(model.id);
-        if(!p||!shape)continue;
-        const padding=shape.radius+18;
-        left=Math.min(left,p.x-padding); right=Math.max(right,p.x+padding);
-        top=Math.min(top,p.y-padding); bottom=Math.max(bottom,p.y+padding);
-        positions.set(model.id,p);
+        const p=layout.position(model.id);
+        if(p && shapes.has(model.id)) positions.set(model.id,p);
       }
-      roomOutline.toggleAttribute('hidden',!room||!positions.size);
-      roomLabel.toggleAttribute('hidden',!room||!positions.size);
       if(!positions.size)return;
-      const cx=(left+right)/2,cy=(top+bottom)/2;
-      const rx=(right-left)/2,ry=(bottom-top)/2;
-      // Expand just enough to enclose the nodes, including diagonal placements.
-      let expansion=1;
-      positions.forEach((p,id)=>{
-        const r=shapes.get(id).radius+8;
-        expansion=Math.max(expansion,Math.hypot((Math.abs(p.x-cx)+r)/rx,(Math.abs(p.y-cy)+r)/ry));
-      });
-      roomOutline.setAttribute('cx',cx); roomOutline.setAttribute('cy',cy);
-      roomOutline.setAttribute('rx',rx*expansion); roomOutline.setAttribute('ry',ry*expansion);
-      roomLabel.setAttribute('x',cx); roomLabel.setAttribute('y',cy-ry*expansion-8);
+      if (roomZones.length === 1) {
+        let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+        positions.forEach((p,id)=>{
+          const padding=shapes.get(id).radius+18;
+          left=Math.min(left,p.x-padding); right=Math.max(right,p.x+padding);
+          top=Math.min(top,p.y-padding); bottom=Math.max(bottom,p.y+padding);
+        });
+        const cx=(left+right)/2,cy=(top+bottom)/2,rx=(right-left)/2,ry=(bottom-top)/2;
+        let expansion=1;
+        positions.forEach((p,id)=>{
+          const r=shapes.get(id).radius+8;
+          expansion=Math.max(expansion,Math.hypot((Math.abs(p.x-cx)+r)/rx,(Math.abs(p.y-cy)+r)/ry));
+        });
+        drawZone(roomZones[0],cx,cy,rx*expansion,ry*expansion,cx,cy-ry*expansion-8);
+        if (positions.size > 1) roomFrame = {minX:cx-rx*expansion,minY:cy-ry*expansion-21,maxX:cx+rx*expansion,maxY:cy+ry*expansion};
+      }
 
       // Lines run toward this node, so names go on the far side of each peer.
       const self=models.find(m=>m.self),center=self&&positions.get(self.id);
@@ -538,7 +601,13 @@
         if(!center||id===self.id)return;
         const {label,radius}=shapes.get(id);
         // The shared layout owns `y`, so move the label with a transform.
-        label.setAttribute('transform','translate(0,'+(p.y<center.y-radius?-2*radius-24:0)+')');
+        if (roomZones.length > 1 && Math.abs(p.x-center.x)<52 && p.y<center.y-54) {
+          label.setAttribute('text-anchor','start');
+          label.setAttribute('transform','translate('+(radius+8)+','+(-radius-11)+')');
+        } else {
+          label.setAttribute('text-anchor','middle');
+          label.setAttribute('transform','translate(0,'+(p.y<center.y-radius?-2*radius-24:0)+')');
+        }
       });
 
       bubbleShapes.forEach((all,id)=>{
@@ -568,73 +637,154 @@
       });
     }
 
-    let peerListSignature='';
+    const peerEntries = new Map();
     function renderPeers(data, unresolved) {
-      if(!options.translate)return;
-      const ui=options.translate;
-      const connected=new Set(data?.peers||[]);
-      const ids=[...new Set([...connected,...unresolved])].filter(id=>id&&id!==data?.self_id);
-      const counts=new Map(ids.map(id=>[id,0]));
-      (data?.forwards||[]).forEach(f=>{
-        const peers = f.direction==='connect' ? [panel.connectDestination(f,data.graph).peer]
-          : (f.peers||[]).filter(p=>p.active_conns>0).map(p=>p.peer_id);
-        new Set(peers).forEach(id=>{ if(counts.has(id))counts.set(id,counts.get(id)+1); });
+      if (!options.translate) return;
+      const ui = options.translate, connected = new Set(data?.peers || []);
+      const peers = models.filter(model => !model.self).sort((a,b)=>Number(unresolved.has(a.id))-Number(unresolved.has(b.id)));
+      const counts = new Map(peers.map(model => [model.id, 0]));
+      for (const f of data?.forwards || []) {
+        const ids = f.direction === 'connect' ? [panel.connectDestination(f).peer]
+          : (f.peers || []).filter(p => p.active_conns > 0).map(p => p.peer_id);
+        new Set(ids).forEach(id => { if (counts.has(id)) counts.set(id, counts.get(id) + 1); });
+      }
+      for (const {peer_id} of data?.pending_outgoing || []) {
+        if (counts.has(peer_id)) counts.set(peer_id, counts.get(peer_id) + 1);
+      }
+      for (const [id, entry] of peerEntries) {
+        if (counts.has(id)) continue;
+        entry.li.remove();
+        peerEntries.delete(id);
+      }
+      peerList.setAttribute('aria-label', ui('tunnel.ui.peers'));
+      peers.forEach(({id, memberships}, index) => {
+        if (!peerEntries.has(id)) {
+          const li = el('li'), entry = button('', 'tg-peer-entry', () => showNode(chooseModel(id)));
+          entry.dataset.tunnelPeer = id;
+          entry.setAttribute('aria-haspopup','dialog');
+          li.append(entry);
+          peerEntries.set(id, {li, entry});
+        }
+        const row = peerEntries.get(id), pending = unresolved.has(id), name = peerLabel(id);
+        const fact = ui(pending ? 'tunnel.ui.unapproved' : 'tunnel.ui.peerRoomCount', {rooms:memberships.length,count:counts.get(id)});
+        const colors = memberships.map(room => panel.roomColor(room));
+        const next = JSON.stringify([name, connected.has(id), pending, memberships, colors, fact]);
+        if (next !== row.signature) {
+          row.signature = next;
+          row.entry.title = peerText(id);
+          const squares = el('span', 'tn-peer-rooms');
+          for (const room of memberships) {
+            const square = panel.colorRoom(el('span', 'tn-peer-room'), room);
+            square.title = room;
+            squares.append(square);
+          }
+          row.entry.replaceChildren(el('span','tn-peer-dot'+(connected.has(id)&&!pending?' is-connected':'')),
+            el('span','tn-peer-name',name), squares, el('span','tn-peer-fact',fact));
+        }
+        if (peerList.children[index] !== row.li) peerList.insertBefore(row.li, peerList.children[index] || null);
       });
-      (data?.pending_outgoing||[]).forEach(({peer_id})=>{
-        if(counts.has(peer_id))counts.set(peer_id,counts.get(peer_id)+1);
-      });
-      const next=JSON.stringify([lang(),doc.documentElement.lang,ids.map(id=>[id,peerLabel(id),connected.has(id),unresolved.has(id),counts.get(id)])]);
-      if(next===peerListSignature)return;
-      peerListSignature=next;
-      peerList.setAttribute('aria-label',ui('tunnel.ui.peers'));
-      const focused=doc.activeElement?.dataset.tunnelPeer;
-      let restore;
-      peerList.replaceChildren();
-      ids.forEach(id=>{
-        const isPending=unresolved.has(id);
-        const entry=button('', 'tg-peer-entry', ()=>showNode(modelById(id)));
-        entry.dataset.tunnelPeer=id;
-        entry.title=peerText(id);
-        entry.setAttribute('aria-haspopup','dialog');
-        entry.append(el('span','tn-peer-dot'+(connected.has(id)&&!isPending?' is-connected':'')),
-          el('span','tn-peer-name',peerLabel(id)),el('span','tn-peer-room'),
-          el('span','tn-peer-fact',ui(isPending?'tunnel.ui.unapproved':'tunnel.ui.forwardCount',{count:counts.get(id)})));
-        peerList.append(el('li'));
-        peerList.lastElementChild.append(entry);
-        if(focused===id)restore=entry;
-      });
-      if(restore)restore.focus({preventScroll:true});
     }
 
-    function drawGraph(mappings, unresolved, connected) {
-      const waiting=waitingPeers(), edges=[];
-      models.forEach((a,i)=>models.slice(i+1).forEach(b=>{
-        const awaiting=(a.self&&waiting.has(b.id))||(b.self&&waiting.has(a.id));
-        const ab=!!a.node?.links.includes(b.id),ba=!!b.node?.links.includes(a.id),explicit=ab||ba;
-        const allowed=!!a.node&&!!b.node&&(a.node.broadcast||ab)&&(b.node.broadcast||ba);
-        const ports=mappings.get(edgeKey(a.id,b.id))||[];
-        const approval=(a.self&&unresolved.has(b.id))||(b.self&&unresolved.has(a.id));
-        if(!approval&&!awaiting&&!ports.length&&(!a.node||!b.node))return;
-        if(!approval&&!explicit&&!allowed&&!awaiting&&!ports.length)return;
-        edges.push({key:JSON.stringify([a.id,b.id]),source:a.id,target:b.id,explicit,allowed,mappings:ports,
-          className:'tg-wire '+(explicit?(allowed?'tg-direct':'tg-pending'):'tg-broadcast')+(awaiting?' tg-awaiting':'')+(ports.length?' tg-mapped':'')+(approval?' tg-unresolved-wire':''),
-          label:nodeLabel(a)+' ↔ '+nodeLabel(b)+' · '+(approval&&options.translate?options.translate('tunnel.ui.unapproved'):awaiting?t('proposalWire'):t(explicit?(allowed?'direct':'pending'):(allowed?'room':'connect')))+(ports.length?' · '+ports.map(mappingText).join('; '):'')});
-      }));
-      graphSnapshot={nodes:models.map(m=>({key:m.id,kind:m.self?'self':'peer',labelY:m.self?4:undefined,rawState:m.self||connected.has(m.id)?'connected':'idle'})),edges};
+    function drawZone(zone,cx,cy,rx,ry,lx,ly) {
+      for (const [key,value] of Object.entries({cx,cy,rx,ry})) zone.outline.setAttribute(key,value);
+      zone.label.setAttribute('x',lx);
+      zone.label.setAttribute('y',ly);
+    }
+
+    function layoutRooms() {
+      roomLayer.replaceChildren();
+      roomFrame = null;
+      roomZones = rooms.map((entry,index) => {
+        const count = rooms.length;
+        const angle = Math.PI + index * 2 * Math.PI / count;
+        const x = count <= 3 ? [-57,57,0][index] : 68 * Math.cos(angle);
+        const y = count === 2 ? 0 : count === 3 ? [-16,-16,43][index] : 64 * Math.sin(angle);
+        const rx = count <= 3 ? 132 : 114, ry = count <= 3 ? 145 : 120;
+        const outline = panel.colorRoom(ns('ellipse',{class:'tg-room-outline','data-room':entry.room},roomLayer),entry.room);
+        const label = panel.colorRoom(ns('text',{class:'tg-room-label','text-anchor':'middle'},roomLayer),entry.room);
+        const name = Array.from(entry.room);
+        const maxName = count > 3 ? 12 : count > 1 ? 18 : 32;
+        label.textContent = name.slice(0,maxName).join('') + (name.length > maxName ? '…' : '');
+        ns('title',{},outline).textContent = entry.room;
+        const zone = {room:entry.room,x,y,rx,ry,outline,label};
+        if (count > 1) {
+          const lx = x * 2.27, ly = count <= 3 && y < 22 ? y - ry + 24 : y * 2.1 + 13;
+          drawZone(zone,x,y,rx,ry,lx,ly);
+          const bounds = {minX:Math.min(x-rx,lx-56),maxX:Math.max(x+rx,lx+56),minY:Math.min(y-ry,ly-16),maxY:Math.max(y+ry,ly+8)};
+          if (!roomFrame) roomFrame = bounds;
+          else for (const key of Object.keys(bounds)) roomFrame[key] = key.startsWith('min') ? Math.min(roomFrame[key],bounds[key]) : Math.max(roomFrame[key],bounds[key]);
+        }
+        return zone;
+      });
+      if (roomZones.length < 2) return new Map();
+
+      // Score grid seats by room membership and clearance from nearby nodes.
+      // Place shared peers first because the overlap has fewer usable seats.
+      const seats = new Map(), occupied = [];
+      const ordered = [...models].sort((a,b) => Number(b.self)-Number(a.self) ||
+        b.memberships.length-a.memberships.length || a.id.localeCompare(b.id));
+      for (const model of ordered) {
+        const member = zone => model.memberships.includes(zone.room);
+        let best = null, score = -Infinity;
+        for (let y=-144; y<=156; y+=12) for (let x=-168; x<=168; x+=12) {
+          const radius = model.self ? 46 : 28;
+          let value = 0;
+          for (const zone of roomZones) {
+            const distance = Math.hypot((x-zone.x)/zone.rx,(y-zone.y)/zone.ry);
+            value -= member(zone) ? 185*Math.max(0,distance-(1-radius/zone.rx)) : 111*Math.max(0,1-distance);
+          }
+          for (const seat of occupied) {
+            value -= 3*Math.max(0,seat.radius+radius+18-Math.hypot(seat.x-x,seat.y-y));
+          }
+          const aimY = model.self ? 12 : model.memberships.length > 1 ? -88 : 55;
+          value -= Math.hypot(x,y-aimY) * (model.self ? .5 : .16);
+          if (value > score) { score = value; best = {x,y,radius}; }
+        }
+        seats.set(model.id,best);
+        occupied.push(best);
+      }
+      return seats;
+    }
+
+    function drawGraph(mappings, unresolved, connected, pendingByRoom) {
+      const waiting = new Set(), edges = [];
+      for (const [room, members] of roomModels) {
+        const roomWaiting = waitingPeers(room), roomPending = pendingByRoom.get(room) || new Set();
+        roomWaiting.forEach(id => waiting.add(id));
+        const nodes = [...members.values()];
+        nodes.forEach((a,i)=>nodes.slice(i+1).forEach(b=>{
+          const awaiting=(a.self&&roomWaiting.has(b.id))||(b.self&&roomWaiting.has(a.id));
+          const ab=!!a.node?.links.includes(b.id),ba=!!b.node?.links.includes(a.id),explicit=ab||ba;
+          const allowed=!!a.node&&!!b.node&&(a.node.broadcast||ab)&&(b.node.broadcast||ba);
+          const key=edgeKey(room,a.id,b.id),ports=mappings.get(key)||[];
+          const approval=(a.self&&roomPending.has(b.id))||(b.self&&roomPending.has(a.id));
+          if(!approval&&!explicit&&!allowed&&!awaiting&&!ports.length)return;
+          edges.push({key,room,source:a.id,target:b.id,explicit,allowed,mappings:ports,
+            className:'tg-wire '+(explicit?(allowed?'tg-direct':'tg-pending'):'tg-broadcast')+(awaiting?' tg-awaiting':'')+(ports.length?' tg-mapped':'')+(approval?' tg-unresolved-wire':''),
+            label:(rooms.length>1?room+' · ':'')+nodeLabel(a)+' ↔ '+nodeLabel(b)+' · '+(approval&&options.translate?options.translate('tunnel.ui.unapproved'):awaiting?t('proposalWire'):t(explicit?(allowed?'direct':'pending'):(allowed?'room':'connect')))+(ports.length?' · '+ports.map(mappingText).join('; '):'')});
+        }));
+      }
+      const seats = layoutRooms();
+      graphSnapshot={nodes:models.map(m=>({key:m.id,kind:m.self?'self':'peer',labelY:m.self?4:undefined,
+        seat:seats.get(m.id),rawState:m.self||connected.has(m.id)?'connected':'idle'})),edges};
       layout.update(graphSnapshot);
       models.forEach(model=>{
-        const shape=shapes.get(model.id),node=model.node;
+        const shape=shapes.get(model.id), node=model.node;
         const label=model.self?selfLabel():peerLabel(model.id);
-        shape.label.textContent=Array.from(label).slice(0,18).join('')+(Array.from(label).length>18?'…':'');
+        const letters=Array.from(label);
+        shape.label.textContent=letters.slice(0,18).join('')+(letters.length>18?'…':'');
         shape.services.setAttribute('transform','translate(0,'+(shape.radius+29)+')');
-        portLines(shape.services,(node?.forwards||[]).filter(f=>f.direction==='serve').map(f=>({text:'↑ '+String(f.proto||'tcp').toUpperCase()+' '+(compactAddr(f.addr)||f.addr)})));
+        portLines(shape.services,model.memberships.flatMap(room=>
+          (inRoom(model.id,room).node?.forwards||[]).filter(f=>f.direction==='serve').map(f=>({
+            text:(rooms.length>1 ? room+' ' : '')+'↑ '+String(f.proto||'tcp').toUpperCase()+' '+(compactAddr(f.addr)||f.addr)
+          }))));
         shape.el.setAttribute('aria-label',label);
         shape.title.textContent=peerText(model.id);
         shape.el.classList.toggle('tg-self',model.self);
         shape.el.classList.toggle('tg-unresolved',unresolved.has(model.id));
         shape.el.classList.toggle('tg-legacy',!node);
         shape.el.classList.toggle('tg-waiting',waiting.has(model.id));
-        shape.el.classList.toggle('tg-has-error',!!node?.forwards.some(f=>f.state==='error'||f.denied_at_ms));
+        shape.el.classList.toggle('tg-has-error',model.memberships.some(room => inRoom(model.id,room).node?.forwards.some(f=>f.state==='error'||f.denied_at_ms)));
         shape.el.querySelector('.tg-link-handle').setAttribute('visibility',node?'visible':'hidden');
       });
       buildDecorations(mappings, edges);
@@ -642,6 +792,8 @@
     }
     function showEdge(a,b,explicit,allowed) {
       const pane=modal(t(explicit?(allowed?'direct':'pending'):(allowed?'room':'connect')));
+      pane.dataset.room=a.room;
+      if (rooms.length > 1) pane.append(panel.roomChip(a.room));
       pane.append(flow([nodeLabel(a),''],[nodeLabel(b),''],'↔'));
       if (a.node.broadcast||b.node.broadcast) pane.append(el('p','tg-help',t('broadcastDisconnect')));
       const foot=el('div','tg-dialog-foot');
@@ -664,23 +816,23 @@
     // ---- port-forward wizard: one question per step ----
     function wizardSteps(w) {
       // A preset from a peer's dialog already answers "what" and "with whom".
-      const steps=w.fixed?[]:['type'];
+      const steps=w.fixed?[]:w.roomChoices.length>1?['room','type']:['type'];
       if (w.type==='propose') { if (!w.fixed&&peersFor(w.model).length!==1) steps.push('peer'); steps.push('remote','local'); }
       if (w.type==='connect') { if (!w.fixed) steps.push('service'); steps.push('local'); }
-      if (w.type==='serve') steps.push('serve');
+      if (w.type==='serve') { if (w.roomChoices.length>1) steps.push('publishRooms'); steps.push('serve'); }
       if (w.type) steps.push('confirm');
       return steps;
     }
-    function peersFor(model) { return models.filter(m=>m.id!==model.id); }
+    function peersFor(model) { return [...(roomModels.get(model.room)?.values() || [])].filter(m=>m.id!==model.id); }
     function servicesFor(model) {
       const out=[];
-      models.filter(m=>m.id!==model.id&&m.node).forEach(m=>m.node.forwards.filter(f=>f.direction==='serve').forEach(f=>{
+      peersFor(model).filter(m=>m.node).forEach(m=>m.node.forwards.filter(f=>f.direction==='serve').forEach(f=>{
         out.push({node:m.id,proto:f.proto,addr:f.addr,target:f.target.includes('@')?f.target:f.target+'@'+m.id});
       }));
       return out;
     }
     function showForward(model,preset) {
-      wizard={model,type:'',peer:'',service:null,proto:'tcp',remote:'',local:'127.0.0.1:8080',addr:'127.0.0.1:8080',index:0,fixed:'',...preset};
+      wizard={model,roomChoices:[],publishRooms:[model.room],completedRooms:new Set(),type:'',peer:'',service:null,proto:'tcp',remote:'',local:'127.0.0.1:8080',addr:'127.0.0.1:8080',index:0,fixed:'',...preset};
       renderStep();
     }
     function go(delta) { wizard.index=Math.max(0,wizard.index+delta); renderStep(); }
@@ -710,7 +862,29 @@
       const ask=key=>form.append(el('h4','tg-question',t(key)));
       const foot=el('div','tg-dialog-foot');
       let input=null,submitText=t('next'),onNext=null,nextButton=null;
-      if (step==='type') {
+      if (step==='room') {
+        ask('pickRoom');
+        w.roomChoices.forEach(room=>form.append(choice(room,'',room,model.room===room,()=>{
+          const selected = selfIn(room);
+          if (!selected?.node) { notice(t('unavailable'),true); return; }
+          if (w.model.room!==room) Object.assign(w,{model:selected,peer:'',service:null,publishRooms:[room]});
+          go(1);
+        })));
+      } else if (step==='publishRooms') {
+        ask('publishRooms');
+        const choices=el('div','tg-publish-rooms');
+        for (const room of w.roomChoices) {
+          const label=el('label'), input=el('input');
+          input.type='checkbox'; input.value=room; input.checked=w.publishRooms.includes(room);
+          input.addEventListener('change',()=>{
+            w.publishRooms=[...choices.querySelectorAll('input:checked')].map(item=>item.value);
+            nextButton.disabled=!w.publishRooms.length;
+          });
+          label.append(input,panel.roomChip(room)); choices.append(label);
+        }
+        form.append(choices);
+        onNext=()=>{if(w.publishRooms.length)go(1);};
+      } else if (step==='type') {
         ask('askType');
         const types=model.self?['propose','connect','serve']:['serve','connect'];
         const keys={propose:'typePropose',connect:'typeConnect',serve:'typeServe'};
@@ -751,15 +925,15 @@
         const proto=String(w.proto).toUpperCase(),self=nodeLabel(model);
         if (w.type==='propose') { const peer=w.peer||peersFor(model)[0]?.id||'';w.peer=peer;form.append(flow([self,w.local],[peerText(peer),w.remote])); }
         else if (w.type==='connect') form.append(flow([self,w.local],[peerText(w.service.node),w.service.addr]));
-        else form.append(flow([self,w.addr],[t('published'),'']));
+        else form.append(flow([self,w.addr],[t('published'),rooms.length>1?w.publishRooms.join(', '):'']));
         form.append(el('p','tg-summary-proto',t('proto')+': '+proto));
         if (w.type==='propose') form.append(el('p','tg-help',t('proposeNote')));
         submitText=t(w.type==='propose'?'sendProposal':'save');
         onNext=()=>submitForward(w);
       }
-      if (w.index>0) foot.append(button(t('back'),'tg-back',()=>go(-1)));
-      else if (w.fixed) foot.append(button(t('back'),'tg-back',()=>showNode(modelById(w.fixed))));
-      if (onNext) { nextButton=el('button','primary',submitText);nextButton.type='submit';foot.append(nextButton); }
+      if (w.index>0 && !w.completedRooms.size) foot.append(button(t('back'),'tg-back',()=>go(-1)));
+      else if (w.fixed) foot.append(button(t('back'),'tg-back',()=>showNode(inRoom(w.fixed,model.room))));
+      if (onNext) { nextButton=el('button','primary',submitText);nextButton.type='submit';nextButton.disabled=step==='publishRooms'&&!w.publishRooms.length;foot.append(nextButton); }
       form.append(foot);
       form.addEventListener('submit',e=>{e.preventDefault();if(onNext&&!busy)onNext();});
       focusFirst(input||(step==='confirm'?foot.querySelector('.primary'):null));
@@ -795,19 +969,38 @@
     function submitForward(w) {
       if (w.type==='propose') {
         perform(async()=>{
-          const result=await options.api('tunnel.forward.propose',{proto:w.proto,local:w.local,remote:w.remote,peer_id:w.peer});
+          const result=await options.api('tunnel.forward.propose',{proto:w.proto,local:w.local,remote:w.remote,peer_id:w.peer,room:w.model.room});
           closeModal();
           return (result&&result.message)||t('proposeSent');
         });
         return;
       }
       const addr=w.type==='serve'?w.addr:w.local,target=w.type==='connect'?w.service.target:'';
-      perform(async()=>{await command(w.model,{type:'add_forward',direction:w.type,proto:w.proto,addr,target});closeModal();});
+      perform(async()=>{
+        const destinations = w.type==='serve' ? w.publishRooms : [w.model.room];
+        try {
+          for (const room of destinations) {
+            if (w.completedRooms.has(room)) continue;
+            const model = inRoom(w.model.id,room);
+            if (!model?.node) throw new Error(t('unavailable'));
+            await command(model,{type:'add_forward',direction:w.type,proto:w.proto,addr,target});
+            w.completedRooms.add(room);
+          }
+        } catch (error) {
+          if (w.completedRooms.size) {
+            dialogBody.querySelector('.tg-back')?.remove();
+            throw new Error(fmt('partialPublish',{rooms:[...w.completedRooms].join(', '),error:error.message||error}));
+          }
+          throw error;
+        }
+        closeModal();
+      });
     }
 
     // ---- node settings: switches first, permissions one level deeper ----
     function showSettings(model) {
-      const pane=modal(t('settings'));
+      const pane=modal(t('settings')); pane.dataset.room=model.room;
+      selectRooms(pane,model.id,model.room,room=>{const self=selfIn(room);if(self?.node)showSettings(self);});
       pane.append(setting(model,'broadcast',t('broadcast'),t('broadcastHelp')),setting(model,'locked',t('lock'),t('lockHelp')));
       pane.append(choice(t('permissions'),t('permissionHelp'),'permissions',false,()=>showPermissions(model)));
       focusFirst(pane.querySelector('input'));
@@ -820,24 +1013,26 @@
       input.addEventListener('change',async()=>{
         const value=input.checked;input.checked=!!model.node[key];
         await perform(()=>command(model,key==='broadcast'?{type:'broadcast',enabled:value}:{type:'lock',locked:value}));
-        const now=modelById(model.id);if(now?.node){model=now;input.checked=!!now.node[key];}
+        const now=inRoom(model.id,model.room);if(now?.node){model=now;input.checked=!!now.node[key];}
       });
       return wrap;
     }
     function showPermissions(model) {
-      const pane=modal(t('permissions'));pane.append(el('p','tg-help',t('permissionHelp')));
-      const ids=[...new Set([...models.filter(m=>!m.self).map(m=>m.id),...Object.keys(snapshot.graph.policy.permissions)])];
+      const pane=modal(t('permissions')); pane.dataset.room=model.room;
+      selectRooms(pane,model.id,model.room,room=>{const self=selfIn(room);if(self?.node)showPermissions(self);});
+      pane.append(el('p','tg-help',t('permissionHelp')));
+      const ids=[...new Set([...peersFor(model).map(m=>m.id),...Object.keys(model.node.permissions || {})])];
       const rows=el('div','tg-grant-list');pane.append(rows);
       ids.forEach(id=>permissionRow(rows,model,id));
       const form=el('form','tg-grant-add'),input=el('input');input.type='text';input.required=true;input.placeholder=t('peerId');input.setAttribute('aria-label',t('peerId'));
       const add=el('button','',t('grant'));add.type='submit';form.append(input,add);pane.append(form);
       form.addEventListener('submit',e=>{e.preventDefault();const id=input.value.trim();if(id&&id!==model.id&&!ids.includes(id)){ids.push(id);permissionRow(rows,model,id);input.value='';}});
-      const foot=el('div','tg-dialog-foot');foot.append(button(t('back'),'tg-back',()=>showSettings(modelById(model.id)||model)));pane.append(foot);
+      const foot=el('div','tg-dialog-foot');foot.append(button(t('back'),'tg-back',()=>showSettings(inRoom(model.id,model.room)||model)));pane.append(foot);
       focusFirst(pane.querySelector('input'));
     }
     function permissionRow(pane,model,id) {
       const row=el('fieldset','tg-grants');row.append(el('legend','tg-full-id',id));
-      const grants={...(snapshot.graph.policy.permissions[id]||{})};
+      const grants={...(model.node.permissions?.[id]||{})};
       [['edit_links','links'],['add_forwards','addGrant'],['remove_forwards','removeGrant']].forEach(([key,label])=>{
         const wrap=el('label','switch-control'),input=el('input');input.type='checkbox';input.setAttribute('role','switch');input.checked=!!grants[key];
         const control=el('span','toggle-switch');control.append(input,el('span','slider'));wrap.append(el('span','',t(label)),control);row.append(wrap);
@@ -863,7 +1058,7 @@
       if(ended.moved){
         const target=doc.elementFromPoint(e.clientX,e.clientY)?.closest('[data-node-id]');
         cancelLink();suppressLinkUntil=win.performance.now()+400;
-        if(target&&host.contains(target))link(modelById(ended.id),modelById(target.dataset.nodeId),true);
+        if(target&&host.contains(target))linkNodes(modelById(ended.id),modelById(target.dataset.nodeId));
       } else drag=null;
     });
     svg.addEventListener('click',e=>{if(win.performance.now()<suppressLinkUntil){e.stopImmediatePropagation();e.preventDefault();}},true);
@@ -888,10 +1083,11 @@
     // proposal -- denied, timed out, accepted -- thus never goes unnoticed.
     function announce(list) {
       list=Array.isArray(list)?list.filter(n=>n&&typeof n==='object'):[];
-      const keys=new Set(list.map(n=>(n.timestamp_ms||0)+'|'+(n.text||'')));
+      const noticeKey=n=>JSON.stringify([n.room,n.timestamp_ms,n.text]);
+      const keys=new Set(list.map(noticeKey));
       if (noticeSeen===null) { noticeSeen=keys; return; }
       list.forEach(n=>{
-        if (noticeSeen.has((n.timestamp_ms||0)+'|'+(n.text||''))) return;
+        if (noticeSeen.has(noticeKey(n))) return;
         const text=noticeText(n),bad=n.kind==='error';
         notice(text,bad);
         if (options.toast) options.toast(text,bad?'error':'success');
@@ -905,55 +1101,91 @@
       (data.forwards||[]).forEach(f=>{
         const metrics=f.peers?.length?f.peers:[{...f,peer_id:f.approval_peer_id||(f.direction==='connect'&&f.target?.includes('@')?f.target.slice(f.target.lastIndexOf('@')+1):'')}];
         metrics.forEach(p=>{
-          if(!p.peer_id||p.peer_id===data.self_id)return;
+          const self=selfIn(f.room);
+          if(!self||!p.peer_id||p.peer_id===self.id||!inRoom(p.peer_id,f.room))return;
           const key=JSON.stringify([statKey(f),p.peer_id]),last=traffic.get(key);
           const current={in:Number(p.bytes_in)||0,out:Number(p.bytes_out)||0,conns:Number(p.active_conns)||0};next.set(key,current);
           if(!last||current.in<last.in||current.out<last.out)return;
           const count=Math.max(1,current.conns-last.conns);
-          if(current.out>last.out)layout.activity([data.self_id,p.peer_id],count,current.out-last.out);
-          if(current.in>last.in)layout.activity([p.peer_id,data.self_id],count,current.in-last.in);
+          if(current.out>last.out)layout.activity([self.id,p.peer_id],count,current.out-last.out);
+          if(current.in>last.in)layout.activity([p.peer_id,self.id],count,current.in-last.in);
         });
       });
       traffic=next;
     }
     function render(data) {
-      const nextRoom=data?.room||'';
-      if(room!==nextRoom){room=nextRoom;cancelLink();closeModal();signature='';traffic.clear();noticeSeen=null;layout.reset();}
-      announce(data&&data.notices); snapshot=data;
+      data = panel.normalize(data);
+      if (snapshot?.rooms.length===1 && data.rooms.length===1 && snapshot.rooms[0].room!==data.rooms[0].room) {
+        cancelLink(); closeModal(); signature=''; traffic.clear(); noticeSeen=null; layout.reset();
+      }
+      announce(data.notices); snapshot=data;
       fit.setAttribute('aria-label',t('fit'));fit.title=t('fit');
       maximize.refresh();
-      if(!data?.running)maximize.restore();
-      viewport.hidden=!data?.running;
-      if(!data?.running||!data.graph){
-        models=[];signature='';cancelLink();closeModal();traffic.clear();layout.reset();layout.isVisible();
+      if(!data.running)maximize.restore();
+      viewport.hidden=!data.running;
+      rooms = data.running ? data.rooms.filter(entry=>entry.running) : [];
+      if (!rooms.length) {
+        models=[];roomModels.clear();signature='';roomFrame=null;
+        cancelLink();closeModal();traffic.clear();layout.reset();layout.isVisible();
+        roomLayer.replaceChildren();wireLayer.replaceChildren();
         renderPeers(null,new Set());
-        if(data?.running)notice(t('unavailable'),true);
         return;
       }
-      const policy=data.graph.policy;
       if(!subscribed&&peersApi()&&typeof peersApi().subscribe==='function'){subscribed=true;peersApi().subscribe(()=>{signature='';if(snapshot)render(snapshot);});}
-      models=[{id:data.self_id,self:true,node:{...policy,forwards:data.forwards||[],outgoing:data.pending_outgoing||[]}},...(data.graph.nodes||[]).map(m=>({...m,self:false}))].map(m=>({...m,room,node:m.node?{...m.node,forwards:(m.node.forwards||[]).filter(f=>f&&typeof f.addr==='string'&&typeof f.target==='string')}:null}));
-      const unresolved=new Set([...(data.pending_auth||[]),...(data.pending_forwards||[])].map(item=>item.peer_id).filter(Boolean));
-      const connected=new Set(data.peers||[]);
-      for(const id of new Set([...connected,...unresolved])){
-        if(!modelById(id))models.push({id,room,self:false,node:null});
+
+      const all=new Map(), pendingByRoom=new Map(), connected=new Set(), unresolved=new Set();
+      roomModels=new Map();
+      for (const {room,self_id,graph,peers} of rooms) {
+        const pending=new Set([...data.pending_auth,...data.pending_forwards].filter(item=>item.room===room).map(item=>item.peer_id).filter(Boolean));
+        pendingByRoom.set(room,pending);
+        const members = new Map();
+        roomModels.set(room,members);
+        const add = (id,self,node) => {
+          if (!id) return;
+          const model={id,room,self,node:node ? {...node,links:node.links || [],
+            forwards:(node.forwards || []).filter(f=>f&&typeof f.addr==='string'&&typeof f.target==='string')} : null};
+          members.set(id,model);
+          if (!all.has(id)) all.set(id,{id,self,node:null,memberships:[]});
+          const aggregate = all.get(id);
+          aggregate.node ||= model.node;
+          aggregate.memberships.push(room);
+        };
+        add(self_id,true,graph?.policy ? {...graph.policy,forwards:data.forwards.filter(f=>f.room===room),
+          outgoing:data.pending_outgoing.filter(f=>f.room===room)} : null);
+        for (const m of graph?.nodes || []) if (!members.has(m.id)) add(m.id,false,m.node);
+        for (const id of new Set([...(peers||[]),...pending])) if (!members.has(id)) add(id,false,null);
+        for (const id of peers || []) connected.add(id);
+        for (const id of pending) unresolved.add(id);
       }
+      models=[...all.values()];
       if(source&&!modelById(source))cancelLink();
-      const mappings=portMappings(),next=JSON.stringify([models.map(nodeSignature),[...mappings],[...unresolved],[...connected]]),languageNow=doc.documentElement.lang;
-      renderPeers(data,unresolved);
+      if(dialogBody.dataset.room&&!roomModels.has(dialogBody.dataset.room))closeModal();
+      if(wizard&&!roomModels.has(wizard.model.room))closeModal();
+      const mappings=portMappings(),next=JSON.stringify([
+        rooms.map(({room})=>[room,panel.roomColor(room)]),
+        [...roomModels.values()].map(members=>[...members.values()].map(nodeSignature)),
+        [...mappings],[...pendingByRoom].map(([room,ids])=>[room,[...ids]]),[...connected]
+      ]),languageNow=doc.documentElement.lang;
+      renderPeers({...data,peers:[...connected]},unresolved);
+      updateRoomSelector();
       updateStats(data.forwards);
       if(next!==signature||languageNow!==language){
-        signature=next;language=languageNow;drawGraph(mappings,unresolved,connected);
+        signature=next;language=languageNow;drawGraph(mappings,unresolved,connected,pendingByRoom);
         if(nodeDetail){
-          const model=modelById(nodeDetail);
+          const model=inRoom(nodeDetail,dialogBody.dataset.room);
           if(!model)closeModal();
           else if(nodeSignature(model)!==detailSignature)showNode(model);
         }
       } else layout.update(graphSnapshot);
       layout.isVisible();animateTraffic(data);
     }
-    return {render, cancelProposal, removeLocalForward: f => removeForward(models.find(m=>m.self),f),
-      openAddForward: () => { const self=models.find(m=>m.self); if (self?.node) showForward(self); } };
+    return {render, cancelProposal, removeLocalForward: f => removeForward(selfIn(f.room || rooms[0]?.room),f),
+      openAddForward: selected => {
+        const eligible=rooms.map(entry=>entry.room).filter(room=>selfIn(room)?.node);
+        const self=selfIn(eligible.includes(selected)?selected:eligible[0]);
+        if (self?.node) showForward(self,{roomChoices:eligible});
+        else notice(t('unavailable'),true);
+      } };
   }
   root.MistlTunnelGraph={create};
 })(window);

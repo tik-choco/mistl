@@ -109,19 +109,28 @@ $ mistl nostr query --filter '{"kinds":[1],"since":1700000000}' --json
 $ mistl nostr stop            # stop the relay and clear the enabled setting
 
 # Tunnel (P2P port forwarding)
-$ mistl tunnel start          # join the configured room (generates one on first run)
-$ mistl tunnel room           # show the room id to hand to the other side
-$ mistl tunnel room --new     # issue a fresh room id and switch to it
+$ mistl tunnel start          # join all saved rooms and restore their forwards
+$ mistl tunnel room           # list rooms (* marks the primary when there are several)
+$ mistl tunnel room team      # switch the primary to team or promote it if joined
+$ mistl tunnel room --join    # create and join another room
+$ mistl tunnel room --join lab    # join lab alongside the other rooms
+$ mistl tunnel room --leave lab   # close lab connections and save its forwards
+$ mistl tunnel room --new     # replace only the primary room with a new one
 $ mistl tunnel room --list    # recently used rooms
-$ mistl tunnel serve 22       # offer local port 22 to peers in the room
-$ mistl tunnel connect <room> 10022:22   # from the other machine: local 10022 -> peer's 22
+$ mistl tunnel serve 22       # offer local port 22 in the primary room
+$ mistl tunnel serve --room team 22      # offer it in team
+$ mistl tunnel invite --room team 22     # print a link for that room
+$ mistl tunnel propose --room team <peer> 10022:22
+$ mistl tunnel rm --room team tcp:22     # choose a room if the target occurs in several
+$ mistl tunnel connect <room> 10022:22   # join alongside existing rooms, local 10022 -> peer's 22
 $ mistl tunnel invite 22 --name "My PC"  # serve port 22 if needed and print a link to share
-$ mistl tunnel join <link>    # from the other machine: prints the local address to open
+$ mistl tunnel join <link>    # join another room and print the local address
 $ mistl tunnel ls             # forwards and their state (waiting for approval, denied, connected)
 $ mistl tunnel status         # peers, forwards, pending approvals, trust list (JSON)
 $ mistl tunnel approve        # list connection requests waiting for you
 $ mistl tunnel approve <id> --remember   # allow a peer's connection, and remember it
 $ mistl tunnel tui            # interactive terminal UI (talks to the daemon)
+$ mistl tunnel stop           # stop all rooms and keep them saved
 
 # Agent board (see board.md)
 $ mistl agent register researcher

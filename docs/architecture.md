@@ -49,7 +49,7 @@ mistl <subcommand>  --(JSON over loopback TCP)-->  mistl daemon run
                                                      ├─ board     (agent bulletin board and tasks, synced over agentnet, kept in escrow)
                                                      ├─ diag      (independent checks of single features)
                                                      ├─ web       (embedded dashboard + /api/call bridge into the same router)
-                                                     └─ net       (shared mistlib WebRTC/Nostr transport: one engine, one room)
+                                                     └─ net       (shared mistlib WebRTC/Nostr transport: one engine, multiple rooms)
 ```
 
 - IPC discovery info is written to `data\daemon.json` (port + random token); only the
@@ -72,6 +72,18 @@ mistl <subcommand>  --(JSON over loopback TCP)-->  mistl daemon run
   mistai consumers and providers in the same room interoperate; the `net` module
   multiplexes `ai`, `chat_relay`, and the other room protocols over mistlib's
   single raw-message handler by message shape
+
+## Tunnel rooms
+
+The daemon runs one tunnel session per room, up to eight. Each has its own
+transport handle, forwards, approval queues, graph and stdio executor. All
+sessions share the trust store, proposal rules and one forward store keyed
+by room and target. The first start assigns older untagged forwards to the
+primary room. Leaving one room releases only its transport reference.
+
+`tunnel.status` lists rooms with the primary first. It combines the peers,
+forwards, requests, events and notices across sessions. The top-level room,
+identity, join state and graph describe the primary.
 
 ## Storage block exchange
 

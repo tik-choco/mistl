@@ -56,6 +56,7 @@ impl TcpManager {
     async fn wait_for_tunnel_ready(&self, timeout: std::time::Duration) -> Result<String> {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
+            anyhow::ensure!(!self.runtime.is_cancelled(), "forward stopped");
             if let Some(peer_id) = self.rtc_manager.select_server_peer_for(&self.target).await {
                 debug!("Selected server peer: {}", peer_id);
                 return Ok(peer_id);
@@ -83,6 +84,10 @@ impl TcpManager {
         // redelivered payload instead of treating it as new data.
         let mut next_seq: u64 = 1;
         loop {
+            if *shutdown.borrow() {
+                self.close_conn(&conn_id, false).await;
+                return;
+            }
             tokio::select! {
                 read = read_half.read(&mut buf) => {
                     match read {

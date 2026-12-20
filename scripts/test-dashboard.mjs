@@ -105,8 +105,28 @@ window.fetch = async (url, options) => {
   else if (request.cmd === 'mcp.revoke_all') {
     fixtures['mcp.pair.status'] = []; fixtures['mcp.providers'] = []; data = {epoch:2};
   }
-  else if (request.cmd === 'tunnel.room.set') { fixtures['tunnel.status'].room = request.args.room; data = {room:request.args.room}; }
-  else if (request.cmd === 'tunnel.start') { Object.assign(fixtures['tunnel.status'], {running:true,self_id:'self',graph:{policy:{broadcast:true,locked:false,links:[],permissions:{}},nodes:[]}}); data = {running:true}; }
+  else if (request.cmd === 'tunnel.room.join') {
+    const status = fixtures['tunnel.status'], room = request.args.room || 'generated-room';
+    const graph = {policy:{broadcast:true,locked:false,links:[],permissions:{}},nodes:[]};
+    const already_joined = status.rooms?.some(entry => entry.room === room) || status.room === room;
+    if (!status.room) Object.assign(status, {room,running:true,self_id:'self',join_state:'joined',graph});
+    else {
+      status.rooms ??= [{room:status.room, primary:true, running:true, self_id:'self', join_state:'joined', graph:status.graph, peers:status.peers}];
+      if (!already_joined) status.rooms.push({room,running:true,self_id:'self',join_state:'joined',graph,peers:[]});
+    }
+    data = {room,already_joined,rooms:status.rooms || [room]};
+  }
+  else if (request.cmd === 'tunnel.room.leave') {
+    const status = fixtures['tunnel.status'];
+    status.rooms = status.rooms.filter(entry => entry.room !== request.args.room);
+    data = {room:request.args.room,left:true,rooms:status.rooms,running:status.running};
+  }
+  else if (['tunnel.start','tunnel.stop'].includes(request.cmd)) {
+    const status = fixtures['tunnel.status'];
+    status.running = request.cmd === 'tunnel.start';
+    status.rooms?.forEach(entry => { entry.running = status.running; });
+    data = {running:status.running};
+  }
   else if (request.cmd === 'ai.upstream_models') {
     const p=fixtures['config.show'].ai.providers.find(p=>p.id===request.args.provider_id);
     assert.ok(p && p.enabled!==false,'disabled providers are never queried');
@@ -317,7 +337,7 @@ try {
         chat: document.querySelector('.mc-room-status').textContent.split(' ·')[0],
         green: document.querySelectorAll('#chat-relay-app .is-connected').length,
         strip: strip().className.includes('not-joined'),
-        tunnel: [document.getElementById('tunnel-state-pill').dataset.tone, document.getElementById('tunnel-state-label').textContent],
+        tunnel: [document.querySelector('.tn-room-state').dataset.tone, document.querySelector('.tn-room-state').textContent],
         ai: aiRoom().textContent.split(' ·')[0],
         daemon: [document.getElementById('daemon-pill').className, document.getElementById('daemon-pill').textContent],
       };
@@ -325,8 +345,8 @@ try {
     const waiting = {chat:'接続待ち', green:0, strip:true, tunnel:['warm','接続待ち'], ai:'接続待ち', daemon:['pill warn','接続待ち（参加済みルーム 0/2）']};
     const joined = {chat:'参加済み', green:2, strip:false, tunnel:['green','接続中'], ai:'参加済み', daemon:['pill ok','接続中']};
     assert.deepEqual(await look('connecting', null, 0), waiting);
-    assert.deepEqual(await look('waiting', 'no relay', 0), waiting);
-    assert.ok(document.getElementById('tunnel-state-pill').title.includes('no relay'), 'the reason is available');
+    assert.deepEqual(await look('waiting', 'no relay', 0), {...waiting,tunnel:['warm','再接続中']});
+    assert.ok(document.querySelector('.tn-room-state').title.includes('no relay'), 'the reason is available');
     assert.deepEqual(await look('joined', null, 2), joined);
     assert.deepEqual(await look(undefined, undefined, 2), joined, 'a daemon without join_state looks as before');
     fixtures['tunnel.status'] = tunnelBefore;
@@ -343,7 +363,7 @@ try {
   document.getElementById('tunnel-room-input').value = 'graph-room';
   document.getElementById('tunnel-room-connect-form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
   await flush();
-  assert.deepEqual(calls.filter(c=>['tunnel.room.set','tunnel.start'].includes(c.cmd)).map(c=>c.cmd),['tunnel.room.set','tunnel.start']);
+  assert.deepEqual(calls.filter(c=>c.cmd.startsWith('tunnel.room.')&&c.cmd!=='tunnel.room.list'),[{cmd:'tunnel.room.join',args:{room:'graph-room'}}]);
   assert.equal(document.querySelectorAll('#tunnel-graph .tg-node').length,1,'room Connect starts the session and displays the graph');
   const roomForm = document.getElementById('tunnel-room-connect-form');
   assert.equal(roomForm.hidden, true, 'a running session folds the room form behind Join room');
@@ -354,7 +374,7 @@ try {
   const inviteConfirm = window.confirm, inviteClipboard = window.navigator.clipboard.writeText;
   const inviteCopies = [], invitePrompts = [];
   window.navigator.clipboard.writeText = async value => { inviteCopies.push(value); };
-  const inviteButton = document.getElementById('btn-tunnel-invite');
+  const inviteButton = document.querySelector('.tn-invite');
   // Nothing served yet: the button asks for the port, serves it and copies.
   assert.equal(inviteButton.hidden, false, 'a first-time host can invite right away');
   fixtures['tunnel.invite.create'] = {link:'mistl://tunnel/dummy'};
@@ -369,20 +389,20 @@ try {
   inviteButton.click();
   await flush();
   window.prompt = invitePrompt;
-  assert.deepEqual(addCalls(), [{direction:'serve', proto:'udp', addr:'9000', listen_port:-1, target:'udp:9000'}]);
-  assert.deepEqual(calls.filter(c => c.cmd === 'tunnel.invite.create').map(c => c.args), [{targets:['udp:9000']}]);
+  assert.deepEqual(addCalls(), [{room:'graph-room', direction:'serve', proto:'udp', addr:'9000', listen_port:-1, target:'udp:9000'}]);
+  assert.deepEqual(calls.filter(c => c.cmd === 'tunnel.invite.create').map(c => c.args), [{room:'graph-room',targets:['udp:9000']}]);
   assert.deepEqual(inviteCopies, ['mistl://tunnel/dummy']);
   fixtures['tunnel.status'].forwards = ['tcp:8080', 'udp:9000'].map(target => ({direction:'serve', proto:target.slice(0, 3), addr:'127.0.0.1:' + target.slice(4), target, state:'listening', peers:[]}));
   document.querySelector('[data-target="tunnel"]').click();
   await flush();
   assert.equal(inviteButton.hidden, false);
-  document.getElementById('tunnel-invite-target').value = 'tcp:8080';
+  document.querySelector('.tn-invite-target').value = 'tcp:8080';
   inviteButton.click();
   await flush();
   assert.equal(addCalls().length, 1, 'a served port is not served again');
-  assert.deepEqual(calls.filter(c => c.cmd === 'tunnel.invite.create').map(c => c.args), [{targets:['udp:9000']}, {targets:['tcp:8080']}]);
+  assert.deepEqual(calls.filter(c => c.cmd === 'tunnel.invite.create').map(c => c.args), [{room:'graph-room',targets:['udp:9000']}, {room:'graph-room',targets:['tcp:8080']}]);
   assert.deepEqual(inviteCopies, ['mistl://tunnel/dummy', 'mistl://tunnel/dummy']);
-  fixtures['tunnel.invite.parse'] = {room:'other', peer:'host-node', name:'<img src=x>', services:[{proto:'tcp', port:8080}], current_room:'graph-room', switches_room:true};
+  fixtures['tunnel.invite.parse'] = {room:'graph-room', already_joined:true, peer:'host-node', name:'<img src=x>', services:[{proto:'tcp', port:8080}], current_room:'graph-room', switches_room:true};
   fixtures['tunnel.invite.join'] = {services:[{proto:'tcp', port:8080, target:'tcp:8080@host-node', local:'127.0.0.1:8081'}]};
   const submitInvite = async accept => {
     window.confirm = text => { invitePrompts.push(text); return accept; };
@@ -392,7 +412,7 @@ try {
   };
   await submitInvite(false);
   assert.deepEqual(inviteCalls(), ['create', 'create', 'parse'], 'declining joins nothing');
-  for (const part of ['host-node', 'TCP 8080', 'graph-room']) assert.ok(invitePrompts[0].includes(part), part);
+  for (const part of ['host-node', 'TCP 8080', 'graph-room にはすでに参加しています。']) assert.ok(invitePrompts[0].includes(part), part);
   const inviteJoined = document.getElementById('tunnel-invite-joined');
   assert.equal(inviteJoined.hidden, true);
   await submitInvite(true);
@@ -413,7 +433,7 @@ try {
   document.querySelector('[data-target="tunnel"]').click();
   await flush();
   assert.equal(inviteJoined.hidden, true, 'the box goes once its forwards are removed');
-  assert.equal(calls.filter(c => c.cmd === 'tunnel.room.set').length, 1, 'a link is never used as a room id');
+  assert.equal(calls.filter(c => c.cmd === 'tunnel.room.set').length, 0, 'a link is never used as a room id');
   window.confirm = inviteConfirm; window.navigator.clipboard.writeText = inviteClipboard;
   fixtures['tunnel.status'].forwards = [];
   // One pending card for decisions this user must make; ids stay full and literal.
@@ -435,7 +455,7 @@ try {
   assert.equal(pendingRows[0].querySelector('input[type=checkbox]').disabled, true, 'unverified peers cannot be remembered');
   pendingRows[0].querySelector('button.primary').click();
   await flush();
-  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.auth.approve').map(c=>c.args), [{id:7, remember:false}]);
+  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.auth.approve').map(c=>c.args), [{id:7, room:'graph-room', remember:false}]);
   document.querySelector('#tunnel-graph [data-node-id="self"]').dispatchEvent(new window.Event('click',{bubbles:true}));
   const waiting = document.querySelector('.tg-modal .tg-outgoing .tg-wait');
   assert.ok(waiting && waiting.textContent.includes('peer-two'), 'the own node dialog lists the unanswered proposal');
@@ -474,7 +494,7 @@ try {
   assert.equal(verifiedRow.isConnected, true);
   verifiedRow.querySelector('button.primary').click();
   await flush();
-  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.auth.approve').at(-1).args, {id:8, remember:true});
+  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.auth.approve').at(-1).args, {id:8, room:'graph-room', remember:true});
   const list = document.getElementById('tunnel-forwards');
   assert.equal(list.querySelectorAll('.tn-forward-row').length, 4);
   assert.equal(list.querySelector('[data-direction=all]').textContent, 'すべて 4');
@@ -482,10 +502,7 @@ try {
   assert.ok(list.textContent.includes('0.0.0.0:8081'));
   assert.ok(list.textContent.includes('<img src=x>'));
   assert.equal(list.querySelector('img'), null);
-  list.querySelector('[data-direction=serve]').click();
-  assert.equal(list.querySelector('[data-forward-section=connect]').hidden, true);
-  assert.equal(list.querySelector('[data-forward-section=serve]').hidden, false);
-  list.querySelector('[data-direction=all]').click();
+  assert.equal(list.querySelector('[data-direction=serve]'), null);
   const ssh = [...list.querySelectorAll('.tn-forward-row')].find(row => row.textContent.includes('localhost:2222'));
   const more = ssh.querySelector('.tn-more');
   more.dispatchEvent(new window.KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));
@@ -519,7 +536,7 @@ try {
   more.click();
   menu.lastElementChild.click();
   await flush();
-  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.forward.remove').at(-1).args, {target:'tcp:127.0.0.1:22@peer-two'});
+  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.forward.remove').at(-1).args, {target:'tcp:127.0.0.1:22@peer-two',room:'graph-room'});
   const served = list.querySelector('[data-forward-section=serve] .tn-forward-row');
   served.querySelector('.tn-more').click();
   served.querySelector('[role=menuitem].danger').click();
@@ -528,7 +545,7 @@ try {
     {node_id:'self', room:tunnel.room, action:{type:'remove_forward',target:'graph:web@self'}});
   list.querySelector('.tn-cancel').click();
   await flush();
-  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.forward.propose.cancel').at(-1).args, {req_id:'out-1'});
+  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.forward.propose.cancel').at(-1).args, {req_id:'out-1',room:'graph-room'});
   const history = document.getElementById('tunnel-history');
   const tabs = [...history.querySelectorAll('[role=tab]')];
   assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
@@ -543,16 +560,92 @@ try {
   document.getElementById('btn-tunnel-add-forward').click();
   assert.equal(document.querySelector('.tg-modal:not([hidden]) .tg-dialog-body').dataset.step, 'type');
   document.querySelector('.tg-modal:not([hidden]) .modal-close').click();
-  const recentTunnelRoom = document.querySelector('.tn-recent-room button');
-  window.confirm = () => false;
-  recentTunnelRoom.click();
-  assert.equal(tunnel.room, 'graph-room');
-  window.confirm = () => true;
-  recentTunnelRoom.click();
+  let roomConfirms = 0;
+  window.confirm = () => { roomConfirms++; return false; };
+  document.querySelector('.tn-recent-room button').click();
   await flush();
-  assert.equal(tunnel.room, 'home-lab');
-  assert.equal(document.querySelectorAll('.tn-running-room').length, 1);
-  assert.equal(document.getElementById('tunnel-room-value').textContent, 'home-lab');
+  assert.equal(roomConfirms, 0, 'joining a recent room never asks to disconnect');
+  assert.equal(tunnel.room, 'graph-room', 'joining keeps the primary');
+  const home = tunnel.rooms.find(entry => entry.room === 'home-lab');
+  home.peers = ['peer-two','nas'];
+  tunnel.rooms.push({room:'game-night',running:true,join_state:'waiting',join_error:'Reconnecting',peers:[],self_id:'self',graph:home.graph});
+  tunnel.forwards.push({...tunnel.forwards[1],room:'home-lab',key:'publish-in-lab',target:'graph:lab@self'});
+  tunnel.pending_auth[0].room = 'home-lab';
+  tunnel.pending_forwards[0].room = 'home-lab';
+  await refreshTunnel();
+  const roomCard = room => [...document.querySelectorAll('.tn-current-room')].find(card => card.dataset.room===room);
+  assert.equal(document.querySelectorAll('.tn-running-room').length,3);
+  assert.equal(new Set(tunnel.rooms.map(({room}) => roomCard(room).dataset.roomColor)).size,3);
+  assert.match(roomCard('game-night').textContent,/再接続中/);
+  assert.match(document.getElementById('tunnel-room-summary').textContent,/3 ルーム · ピア 2 · 転送 4/);
+  assert.equal(served.isConnected,false,'a new membership updates the publication identity');
+  const merged = list.querySelector('[data-forward-section=serve] .tn-forward-row');
+  assert.equal(list.querySelectorAll('[data-forward-section=serve] .tn-forward-row').length,1);
+  assert.equal(merged.querySelectorAll('.tn-room-chip').length,2);
+  roomCard('home-lab').querySelector('.tn-room-select').click();
+  assert.equal(roomCard('home-lab').classList.contains('tn-selected-room'),true);
+  assert.equal(list.querySelector('[data-forward-section=connect]').hidden,true);
+  assert.equal(list.querySelector('[data-forward-section=serve]').hidden,false);
+  document.getElementById('btn-tunnel-add-forward').click();
+  assert.equal(document.querySelector('.tg-modal:not([hidden]) .tg-dialog-body').dataset.step,'room');
+  assert.equal(document.querySelector('.tg-modal .tg-chosen').dataset.value,'home-lab');
+  document.querySelector('.tg-modal .modal-close').click();
+  list.querySelector('[data-direction=all]').click();
+  assert.equal(roomCard('home-lab').classList.contains('tn-selected-room'),false);
+  assert.equal(list.querySelector('[data-forward-section=connect]').hidden,false);
+
+  window.confirm = () => true;
+  merged.querySelector('.tn-more').click();
+  merged.querySelector('[role=menuitem][data-room=home-lab]').click();
+  await flush();
+  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.graph.command').at(-1).args,
+    {node_id:'self',room:'home-lab',action:{type:'remove_forward',target:'graph:lab@self'}});
+  const roomPending = document.querySelector('.tn-pending-row');
+  assert.equal(roomPending.querySelector('.tn-room-chip').textContent,'home-lab');
+  assert.equal(roomPending.querySelector('.tn-room-chip').dataset.roomColor,roomCard('home-lab').dataset.roomColor);
+  roomPending.querySelector('.primary').click();
+  await flush();
+  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.auth.approve').at(-1).args,{id:8,room:'home-lab',remember:false});
+
+  fixtures['tunnel.forward.accept'] = {ok:true};
+  document.querySelectorAll('.tn-pending-row')[1].querySelector('.primary').click();
+  await flush();
+  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.forward.accept').at(-1).args,{req_id:'r1',room:'home-lab'});
+
+  const promptBefore = window.prompt;
+  window.prompt = () => '8088';
+  roomCard('home-lab').querySelector('.tn-invite').click();
+  await flush();
+  assert.deepEqual(addCalls().at(-1),{room:'home-lab',direction:'serve',proto:'tcp',addr:'8088',listen_port:-1,target:'tcp:8088'});
+  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.invite.create').at(-1).args,{room:'home-lab',targets:['tcp:8088']});
+  window.prompt = promptBefore;
+  const leave = room => roomCard(room).querySelector('.tn-popup .danger');
+  const openMenu = room => roomCard(room).querySelector('.tn-room-menu .tn-more').click();
+  openMenu('home-lab');
+  const openRoomMenu = roomCard('home-lab').querySelector('.tn-popup');
+  await refreshTunnel();
+  assert.equal(openRoomMenu.hidden,false,'polls preserve the room menu');
+  window.confirm = () => { roomConfirms++; return false; };
+  leave('home-lab').click();
+  assert.equal(roomConfirms,1);
+  assert.equal(calls.some(c=>c.cmd==='tunnel.room.leave'),false);
+  openMenu('game-night');
+  leave('game-night').click();
+  await flush();
+  assert.equal(roomConfirms,1,'leaving an empty room asks for no confirmation');
+  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.room.leave').at(-1).args,{room:'game-night'});
+  openMenu('home-lab');
+  window.confirm = () => true;
+  leave('home-lab').click();
+  await flush();
+  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.room.leave').at(-1).args,{room:'home-lab'});
+  document.getElementById('btn-tunnel-stop').click();
+  await flush();
+  assert.match(roomCard('graph-room').textContent,/停止/);
+  document.getElementById('btn-tunnel-start').click();
+  await flush();
+  assert.equal(tunnel.running,true);
+  assert.equal(calls.some(c=>c.cmd==='tunnel.room.set'),false);
   window.confirm = actionConfirm;
   // Model references, room cards and bot transforms share one picker.
   const aiCfg=fixtures['config.show'].ai;

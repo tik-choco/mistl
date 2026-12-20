@@ -19,10 +19,12 @@ $ mistl tunnel invite 8080 --name "Demo"    # shares local port 8080 and prints 
 
 `invite` starts the tunnel and serves the port if that was not done yet, the
 same as `mistl tunnel serve 8080`. Use `udp://9000` for UDP, and name several
-services to put them in one link: `mistl tunnel invite 8080 udp://9000`.
+services in one link with `mistl tunnel invite 8080 udp://9000`.
+Use `mistl tunnel invite --room team 8080` to share in a specific room.
+Without `--room`, the link uses the primary room.
 
 In the dashboard, turn on **External connections** at the top, then press
-**Invite link** on the current room card. Use **Join room** to connect or create a room first if needed. If nothing is shared yet, it asks for
+**Invite link** on the card for the room you want to share. Use **Join room** to connect or create a room first if needed. If nothing is shared yet, it asks for
 the port (`8080`, or `udp:9000`). With several shared services, pick one first.
 
 Send the link privately. When the guest first connects, approve them in the
@@ -63,7 +65,12 @@ and `mistl tunnel ls` shows the same in its STATE column:
 
 **Next time**, open the same address. MISTL restores the tunnel when its daemon
 starts, so there is nothing to join again. If the tunnel was stopped or you
-changed rooms, use the same link again. It keeps the local address.
+left the room, use the same link again. It reuses the listener if available.
+
+You can join up to eight rooms at once. Opening another link leaves your other
+connections open. `mistl tunnel room` shows all rooms and marks the primary
+with `*` when there are several. Use `mistl tunnel room --leave team` to
+disconnect just that room. Its forwards return when you rejoin.
 
 The local port is the service's port (ports below 1024 move up by 10000). If it
 is in use, the next free one is chosen. `--port` picks one yourself.
@@ -74,12 +81,13 @@ is in use, the next free one is chosen. `--port` picks one yourself.
   name. It is encoded, not encrypted. Anyone who has it can enter the room.
 - It approves nobody. The host's usual approval applies to each connection,
   including `tunnel.auto_accept` and `tunnel.allow_peers` if you set them.
+  A remembered decision for a verified peer and service applies across rooms.
 - The guest's connection is pinned to the host's node id, and listens on
   `127.0.0.1` only.
-- Links do not expire. To stop sharing, remove the service (`mistl tunnel rm tcp:8080`).
+- Links do not expire. To stop sharing, remove the service with `mistl tunnel rm --room team tcp:8080`.
   To keep someone out, also revoke their remembered approval
   (`mistl tunnel trust --revoke <peer>@tcp:8080`). `mistl tunnel room --new`
-  moves to a new room, and everyone then needs a new link.
+  replaces only the primary room. Send a fresh link to users of that room.
 
 ## Use from another application
 
@@ -97,10 +105,12 @@ and its own user interface belong to the application. Call the `mistl` command:
 | Stop sharing | `mistl tunnel rm tcp:<port>` |
 
 `invite --json` returns `link`, `room`, `peer`, `services` and `name`.
-`join --json` returns `room`, `peer`, `name`, `previous_room` (set when the
-tunnel left another room) and, for each service, `proto`, `port`, `target`,
+`join --json` returns `room`, `peer`, `name`, `previous_room` (always `null`) and, for each service, `proto`, `port`, `target`,
 `local` (the address to open) and `already_connected` (the local listener
-already existed; it does not mean that the host is online).
+already existed). The listener can exist while the host is offline.
+`tunnel.invite.parse` reports `already_joined` and always returns
+`switches_room: false`. Use the `room` field on forwards and approval requests
+to tell rooms apart.
 
 The format is `mistl://tunnel/` followed by unpadded base64url JSON:
 
@@ -114,10 +124,13 @@ becomes incompatible.
 ## Limitations
 
 - The operating system does not open `mistl://` links yet. Paste them.
-- MISTL is in one tunnel room at a time. Joining an invite for another room
-  leaves the current one. MISTL shows how to go back.
+- Each listener needs a free local address and port for its protocol, even
+  when a listener in another room serves the same target.
 
 ## Checking it
+
+`just test-tunnel-multi-room-e2e` uses three local daemons and a loopback
+relay to check simultaneous traffic, approvals, leave, rejoin and restart.
 
 `just test-tunnel-invite-e2e` runs the whole flow with two isolated daemons on
 one machine: share with one `tunnel invite <port>`, list and approve once, then reconnect after the application, the guest and

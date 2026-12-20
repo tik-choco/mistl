@@ -112,16 +112,28 @@ impl AppState {
         Ok(())
     }
 
-    /// Persists `[tunnel] room_id` without re-validating unrelated sections.
-    pub fn set_tunnel_room(&self, room: &str) -> Result<()> {
+    /// Save a whole ordered membership change in one config write.
+    pub fn set_tunnel_rooms(&self, room: &str, rooms: &[String]) -> Result<()> {
         let mut config = self.config.write().expect("config lock poisoned");
-        if config.tunnel.room_id == room {
+        if config.tunnel.room_id == room && config.tunnel.rooms == rooms {
             return Ok(());
         }
         let mut updated = config.clone();
         updated.tunnel.room_id = room.into();
+        updated.tunnel.rooms = rooms.to_vec();
         updated.save()?;
         *config = updated;
+        Ok(())
+    }
+
+    pub fn set_tunnel_enabled(&self, enabled: bool) -> Result<()> {
+        let mut config = self.config.write().expect("config lock poisoned");
+        if config.tunnel.enabled != enabled {
+            let mut updated = config.clone();
+            updated.tunnel.enabled = enabled;
+            updated.save()?;
+            *config = updated;
+        }
         Ok(())
     }
 
@@ -208,8 +220,7 @@ impl AppState {
     /// no web server, nothing spawned. Exists because every field here is
     /// private and the only other constructor is [`daemon_main`], which
     /// stands up the whole daemon -- far too much for a test that just needs
-    /// something to hand to a service function taking `&Arc<AppState>` (e.g.
-    /// `tunnel::session::SessionContext::switch_room`). The returned state's
+    /// something to hand to a service function taking `&Arc<AppState>`. The returned state's
     /// shutdown channel has no receiver driving it, so `request_shutdown`
     /// is a no-op rather than actually stopping anything.
     #[cfg(test)]
@@ -1313,6 +1324,7 @@ mod tests {
             "ai.default_ref",
             "bot.pipelines",
             "tunnel.room_id",
+            "tunnel.rooms",
             "identity.display_name",
         ] {
             authorize(REMOTE, "config.set", &json!({"path": path, "value": 1}))

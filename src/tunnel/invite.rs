@@ -230,21 +230,33 @@ impl Plan {
 pub fn plan(
     invite: &Invite,
     current: &[ForwardStatus],
+    other_rooms: &[ForwardStatus],
     listen_port: Option<u16>,
+) -> Result<Vec<Plan>> {
+    plan_with_probe(invite, current, other_rooms, listen_port, |proto, port| {
+        check_listen_port(proto, "", port)
+    })
+}
+
+fn plan_with_probe(
+    invite: &Invite,
+    current: &[ForwardStatus],
+    other_rooms: &[ForwardStatus],
+    listen_port: Option<u16>,
+    probe: impl Fn(Proto, i32) -> Result<()>,
 ) -> Result<Vec<Plan>> {
     ensure!(
         listen_port.is_none() || invite.services.len() == 1,
         "a local port can only be chosen for an invite with one service"
     );
-    // Restored listeners bind in the background, so a bind probe alone can
-    // miss ports that our own forwards are about to take.
+    // Other rooms reserve ports, but only this room can reuse a target.
     let mut taken: Vec<(Proto, i32)> = Vec::new();
     let targets: Vec<String> = invite
         .services
         .iter()
         .map(|service| node_scoped_target(&service.key(), &invite.peer))
         .collect();
-    for forward in current {
+    for forward in current.iter().chain(other_rooms) {
         let failed = matches!(forward.state, ForwardState::Error(_));
         if forward.spec.direction == Direction::Connect && !failed {
             taken.push((forward.spec.proto, forward.spec.listen_port));
@@ -268,7 +280,7 @@ pub fn plan(
                 !taken.contains(&(proto, port)),
                 "127.0.0.1:{port} is already used by another forward; choose a different port"
             );
-            check_listen_port(proto, "", port)
+            probe(proto, port)
         };
         let port = match listen_port {
             Some(port) => {
@@ -422,26 +434,45 @@ mod tests {
     fn joining_again_keeps_the_address_and_replaces_a_failed_forward() {
         let port = free_port();
         let invite = invite(vec![service("tcp", port)]);
-        let plans = plan(&invite, &[], None).unwrap();
+        let plans = plan(&invite, &[], &[], None).unwrap();
         let spec = plans[0].spec().clone();
         assert_eq!(spec.target, format!("tcp:{port}@0123456789abcdef"));
         assert!(plans[0].local().starts_with("127.0.0.1:"));
 
         let listening = status(spec.clone(), ForwardState::Listening);
         assert_eq!(
-            plan(&invite, std::slice::from_ref(&listening), None).unwrap(),
+            plan(&invite, std::slice::from_ref(&listening), &[], None).unwrap(),
             vec![Plan::Keep(spec.clone())]
         );
         let other = free_port();
         assert!(matches!(
-            &plan(&invite, &[listening], Some(other)).unwrap()[0],
+            &plan(&invite, &[listening], &[], Some(other)).unwrap()[0],
             Plan::Add { spec, replace: true } if spec.listen_port == i32::from(other)
         ));
         let failed = status(spec, ForwardState::Error("busy".into()));
         assert!(matches!(
-            plan(&invite, &[failed], None).unwrap()[0],
+            plan(&invite, &[failed], &[], None).unwrap()[0],
             Plan::Add { replace: true, .. }
         ));
+    }
+
+    #[test]
+    fn another_rooms_identical_forward_reserves_its_port_but_is_never_reused() {
+        let link = invite(vec![service("tcp", 18080)]);
+        let other = status(
+            ForwardSpec {
+                direction: Direction::Connect,
+                proto: Proto::Tcp,
+                addr: "127.0.0.1:18080".into(),
+                listen_port: 18080,
+                target: node_scoped_target("tcp:18080", &link.peer),
+            },
+            ForwardState::Listening,
+        );
+        assert!(plan(&link, &[], std::slice::from_ref(&other), Some(18080)).is_err());
+        let plans = plan_with_probe(&link, &[], &[other], None, |_, _| Ok(())).unwrap();
+        assert!(matches!(&plans[0], Plan::Add { replace: false, .. }));
+        assert_eq!(plans[0].spec().listen_port, 18081);
     }
 
     #[test]
@@ -450,15 +481,15 @@ mod tests {
         let port = held.local_addr().unwrap().port();
         let one = invite(vec![service("tcp", port)]);
         assert_ne!(
-            plan(&one, &[], None).unwrap()[0].spec().listen_port,
+            plan(&one, &[], &[], None).unwrap()[0].spec().listen_port,
             i32::from(port)
         );
-        assert!(plan(&one, &[], Some(port)).is_err());
+        assert!(plan(&one, &[], &[], Some(port)).is_err());
 
         // 22 moves to 10022, so the second service has to give way.
         let two = invite(vec![service("tcp", 22), service("tcp", 10022)]);
-        let plans = plan(&two, &[], None).unwrap();
+        let plans = plan(&two, &[], &[], None).unwrap();
         assert_ne!(plans[0].spec().listen_port, plans[1].spec().listen_port);
-        assert!(plan(&two, &[], Some(free_port())).is_err());
+        assert!(plan(&two, &[], &[], Some(free_port())).is_err());
     }
 }

@@ -40,10 +40,10 @@ async fn connect_side_with_session(
     conn_id: &str,
     owner: &str,
     client: std::net::SocketAddr,
-) -> Arc<UdpManager> {
+) -> (Arc<UdpManager>, Arc<UdpSocket>) {
     let mgr = test_manager("");
     let local = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
-    *mgr.local_socket.write().await = Some(local);
+    *mgr.local_socket.write().await = Some(Arc::downgrade(&local));
     mgr.conns.write().await.insert(
         conn_id.to_string(),
         UdpConn {
@@ -55,7 +55,7 @@ async fn connect_side_with_session(
             did: None,
         },
     );
-    mgr
+    (mgr, local)
 }
 
 /// T-02: the conn id is never parsed as a destination address. Remote data
@@ -65,7 +65,8 @@ async fn remote_conn_id_is_never_used_as_a_send_target() {
     let victim = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let victim_addr = victim.local_addr().unwrap();
     let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let mgr = connect_side_with_session("legit", "peer-a", client.local_addr().unwrap()).await;
+    let (mgr, _socket) =
+        connect_side_with_session("legit", "peer-a", client.local_addr().unwrap()).await;
 
     // Unknown conn id that happens to be a socket address: dropped.
     mgr.handle_data("peer-a", &data(&victim_addr.to_string(), b"payload"))
@@ -80,7 +81,8 @@ async fn remote_conn_id_is_never_used_as_a_send_target() {
 #[tokio::test]
 async fn replies_go_to_recorded_client_from_owner_only() {
     let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let mgr = connect_side_with_session("legit", "peer-a", client.local_addr().unwrap()).await;
+    let (mgr, _socket) =
+        connect_side_with_session("legit", "peer-a", client.local_addr().unwrap()).await;
 
     mgr.handle_data("peer-evil", &data("legit", b"spoof")).await;
     let mut buf = [0u8; 16];

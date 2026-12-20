@@ -2445,6 +2445,8 @@
         <button type="button" data-role="refresh" data-target="tunnel" data-i18n="common.refresh">Refresh</button>
       </h2>
       <div class="tn-actions">
+        <button type="button" id="btn-tunnel-start" hidden data-i18n="tunnel.room.connect">Connect</button>
+        <button type="button" id="btn-tunnel-stop" hidden data-i18n="tunnel.stop">Stop tunnel</button>
         <button type="button" id="btn-tunnel-room-toggle" aria-expanded="false" aria-controls="tunnel-room-connect-form" data-tn-icon="join"><span data-i18n="tunnel.ui.join">Join room</span></button>
         <button type="button" class="primary" id="btn-tunnel-add-forward" data-tn-icon="plus"><span data-i18n="tunnel.ui.forwards">Port forwarding</span></button>
       </div>
@@ -2456,29 +2458,6 @@
         <span class="muted" id="tunnel-room-summary"></span>
       </div>
       <div class="tn-room-grid">
-        <div class="tn-room-card tn-current-room" id="tunnel-current-room" hidden>
-          <div class="tn-room-heading">
-            <strong id="tunnel-room-value" class="tn-room-chip"></strong>
-            <span id="tunnel-state-pill"><span id="tunnel-state-icon"></span><span id="tunnel-state-label"></span></span>
-          </div>
-          <div class="tn-room-counts" id="tunnel-room-counts">
-            <span id="tunnel-peer-count"></span><span id="tunnel-forward-count"></span><span id="tunnel-room-pending" data-tone="warm" hidden></span>
-          </div>
-          <div class="tn-room-actions">
-            <select id="tunnel-invite-target" hidden data-i18n-aria-label="tunnel.invite.target" aria-label="Service to invite to"></select>
-            <button type="button" id="btn-tunnel-invite" data-tn-icon="link"><span data-i18n="tunnel.ui.invite">Invite link</span></button>
-            <button type="button" id="btn-tunnel-room-reconnect" hidden data-i18n="tunnel.room.connect">Connect</button>
-            <div class="tn-room-menu">
-              <button type="button" id="btn-tunnel-room-menu" class="tn-more" data-tn-icon="more" data-i18n-aria-label="tunnel.ui.actions" aria-label="More actions"></button>
-              <div class="tn-popup" id="tunnel-room-popup" hidden>
-                <button type="button" id="tunnel-room-chip" data-i18n="tunnel.ui.copyRoom">Copy room id</button>
-                <button type="button" id="tunnel-node-chip" data-i18n="tunnel.ui.copyNode">Copy node id</button>
-                <button type="button" id="btn-tunnel-room-switch" data-i18n="tunnel.room.switchTitle">Switch room</button>
-                <button type="button" class="danger" id="btn-tunnel-stop" data-i18n="tunnel.stop">Disconnect</button>
-              </div>
-            </div>
-          </div>
-        </div>
         <button type="button" class="tn-room-card tn-join-tile" id="btn-tunnel-room-tile">
           <strong data-tn-icon="plus"><span data-i18n="tunnel.ui.join">Join room</span></strong>
           <span class="muted" data-i18n="tunnel.ui.joinTile">Room ID, invite link, or a new room</span>
@@ -2492,7 +2471,7 @@
           <input type="text" id="tunnel-room-input" list="tunnel-room-datalist" data-i18n-placeholder="tunnel.room.joinPlaceholder" placeholder="room id or mistl://…" autocomplete="off">
           <datalist id="tunnel-room-datalist"></datalist>
         </div>
-        <button type="submit" class="primary" id="btn-tunnel-room-connect" data-i18n="tunnel.room.connect">Connect</button>
+        <button type="submit" class="primary" id="btn-tunnel-room-connect" data-i18n="tunnel.room.joinAction">Join</button>
         <button type="button" id="btn-tunnel-room-new" data-i18n="tunnel.room.new">Start a new room</button>
       </form>
       <p class="muted tunnel-room-hint" id="tunnel-room-hint" data-i18n="tunnel.room.hint">Nodes that enter the same room id can see each other. Share the id only with people you trust.</p>
@@ -2510,9 +2489,6 @@
         <div class="tn-card-heading">
           <h3 id="tunnel-forwards-title" data-i18n="tunnel.ui.forwards">Port forwarding</h3>
           <div class="tn-filters" role="group" data-i18n-aria-label="tunnel.ui.filter">
-            <button type="button" data-direction="all" aria-pressed="true"></button>
-            <button type="button" data-direction="connect" aria-pressed="false"></button>
-            <button type="button" data-direction="serve" aria-pressed="false"></button>
           </div>
         </div>
         <section data-forward-section="connect" hidden>
@@ -2771,6 +2747,16 @@
       "tunnel.ui.deny": "Deny",
       "tunnel.ui.join": "Join room",
       "tunnel.ui.joinTile": "Room ID, invite link, or a new room",
+      "tunnel.room.joinAction": "Join",
+      "tunnel.room.leave": "Leave room",
+      "tunnel.room.leaveConfirm": "Leave {room}? Its connections and active forwards will close.",
+      "tunnel.room.filter": "Filter forwards by {room}",
+      "tunnel.room.joined": "Joined room {room}.",
+      "tunnel.room.alreadyJoined": "You are already in {room}.",
+      "tunnel.ui.reconnecting": "Reconnecting",
+      "tunnel.ui.roomError": "Error",
+      "tunnel.ui.removeInRoom": "Remove from {room}",
+      "tunnel.ui.peerRoomCount": "{rooms} rooms · {count} forwards",
       "tunnel.ui.rooms": "Joined rooms",
       "tunnel.ui.roomCount": "Rooms {count}",
       "tunnel.ui.forwardCount": "Forwards {count}",
@@ -2779,7 +2765,6 @@
       "tunnel.ui.connected": "Connected",
       "tunnel.ui.disconnected": "Disconnected",
       "tunnel.ui.recent": "Recently used room",
-      "tunnel.ui.switch": "Switch",
       "tunnel.ui.invite": "Invite link",
       "tunnel.ui.actions": "More actions",
       "tunnel.ui.pending": "Waiting for your decision",
@@ -2790,8 +2775,6 @@
       "tunnel.ui.remember": "Remember this decision",
       "tunnel.ui.filter": "Filter forwards",
       "tunnel.ui.filter.all": "All",
-      "tunnel.ui.filter.connect": "Use",
-      "tunnel.ui.filter.serve": "Publish",
       "tunnel.ui.useSection": "Used by this node",
       "tunnel.ui.serveSection": "Published by this node",
       "tunnel.ui.noForwards": "No forwards here yet.",
@@ -4053,8 +4036,6 @@
       "tunnel.rules.acceptFailed": "The rule was added, but the proposal could not be accepted: {error}",
       "tunnel.rules.alwaysAllow": "Approve & always allow",
       "tunnel.rules.unverifiedHint": "Auto-approval does not apply to an unverified peer.",
-      "tunnel.room.switch": "Switch",
-      "tunnel.room.switchNew": "Switch to a new room",
       "tunnel.room.hint": "Nodes that enter the same room id can see each other. Share the id only with people you trust.",
       "tunnel.pending.hint": "Before approving, check that the peer id and the target are exactly what you expect.",
       "tunnel.pending.kind.auth": "Connect to this node",
@@ -4065,20 +4046,16 @@
       "tunnel.state.unknown": "unknown",
       "tunnel.state.running": "running",
       "tunnel.state.stopped": "stopped",
-      "tunnel.stop": "Disconnect",
+      "tunnel.stop": "Stop tunnel",
       "tunnel.peerCount": "{count} peers",
-      "tunnel.room.label": "room",
-      "tunnel.room.copyTitle": "Click to copy room id",
       "tunnel.node.label": "node",
       "tunnel.node.copyTitle": "Click to copy node id",
-      "tunnel.room.switchTitle": "Switch room",
       "tunnel.room.joinLabel": "Room id or invite link",
       "tunnel.room.joinPlaceholder": "room id or mistl://…",
       "tunnel.invite.copy": "Copy invite link",
       "tunnel.invite.target": "Service to invite to",
       "tunnel.invite.unnamed": "(no name)",
       "tunnel.invite.confirm": "Join this invite?\n\nName: {name}\nHost node: {peer}\nServices: {services}\n\nOnly continue if you trust the person who sent it.",
-      "tunnel.invite.confirmSwitch": "This leaves the current tunnel room ({room}).",
       "tunnel.invite.joined": "Joined. Open this address in your app:",
       "tunnel.invite.approval": "The host may have to approve your first connection.",
       "tunnel.invite.askPort": "Which port on this PC should the guest reach?\nFor example 8080, or udp:9000 for UDP.",
@@ -4093,8 +4070,6 @@
       "tunnel.room.connect": "Connect",
       "tunnel.room.new": "Start a new room",
       "tunnel.room.enterIdError": "Enter a room id.",
-      "tunnel.room.switched": "Joined room {room}.",
-      "tunnel.room.switchConfirm": "Switching rooms disconnects {count} connected peer(s) and leaves existing forwards without their peer. Continue?",
       "tunnel.pending.title": "Waiting for your decision",
       "tunnel.trust.heading": "Remembered decisions",
       "tunnel.trust.hint": "Saved when you approve or deny with \"Remember\" checked. Revoking forgets the decision; it does not close a forward that is already open.",
@@ -4131,6 +4106,16 @@
       "tunnel.ui.deny": "拒否",
       "tunnel.ui.join": "ルームに参加",
       "tunnel.ui.joinTile": "ルーム ID・招待リンク、または新規作成",
+      "tunnel.room.joinAction": "参加",
+      "tunnel.room.leave": "ルームから退出",
+      "tunnel.room.leaveConfirm": "{room} から退出しますか？このルームの接続と稼働中の転送が終了します。",
+      "tunnel.room.filter": "{room} の転送を表示",
+      "tunnel.room.joined": "ルーム {room} に入りました。",
+      "tunnel.room.alreadyJoined": "{room} にはすでに参加しています。",
+      "tunnel.ui.reconnecting": "再接続中",
+      "tunnel.ui.roomError": "エラー",
+      "tunnel.ui.removeInRoom": "{room} から削除",
+      "tunnel.ui.peerRoomCount": "{rooms} ルーム · 転送 {count}",
       "tunnel.ui.rooms": "参加中のルーム",
       "tunnel.ui.roomCount": "{count} ルーム",
       "tunnel.ui.forwardCount": "転送 {count}",
@@ -4139,7 +4124,6 @@
       "tunnel.ui.connected": "接続中",
       "tunnel.ui.disconnected": "未接続",
       "tunnel.ui.recent": "最近使ったルーム",
-      "tunnel.ui.switch": "切り替え",
       "tunnel.ui.invite": "招待リンク",
       "tunnel.ui.actions": "その他の操作",
       "tunnel.ui.pending": "判断待ち",
@@ -4150,8 +4134,6 @@
       "tunnel.ui.remember": "この判断を記憶",
       "tunnel.ui.filter": "転送を絞り込む",
       "tunnel.ui.filter.all": "すべて",
-      "tunnel.ui.filter.connect": "使う",
-      "tunnel.ui.filter.serve": "公開",
       "tunnel.ui.useSection": "このノードから使う",
       "tunnel.ui.serveSection": "このノードが公開",
       "tunnel.ui.noForwards": "ここにはまだ転送がありません。",
@@ -5413,8 +5395,6 @@
       "tunnel.rules.acceptFailed": "ルールは追加されましたが、提案を承認できませんでした: {error}",
       "tunnel.rules.alwaysAllow": "承認して今後も自動承認",
       "tunnel.rules.unverifiedHint": "未検証のピアには自動承認が適用されません。",
-      "tunnel.room.switch": "切り替え",
-      "tunnel.room.switchNew": "新しいルームへ切り替え",
       "tunnel.room.hint": "同じルームIDに入ったノード同士がつながります。IDは信頼できる相手とだけ共有してください。",
       "tunnel.pending.hint": "承認する前に、ピアIDと接続先が意図したものか必ず確認してください。",
       "tunnel.pending.kind.auth": "このノードへの接続",
@@ -5425,20 +5405,16 @@
       "tunnel.state.unknown": "不明",
       "tunnel.state.running": "稼働中",
       "tunnel.state.stopped": "停止中",
-      "tunnel.stop": "切断",
+      "tunnel.stop": "トンネルを停止",
       "tunnel.peerCount": "ピア {count}",
-      "tunnel.room.label": "ルーム",
-      "tunnel.room.copyTitle": "クリックしてルームIDをコピー",
       "tunnel.node.label": "ノード",
       "tunnel.node.copyTitle": "クリックしてノードIDをコピー",
-      "tunnel.room.switchTitle": "ルームを切り替え",
       "tunnel.room.joinLabel": "ルームIDまたは招待リンク",
       "tunnel.room.joinPlaceholder": "ルームID または mistl://…",
       "tunnel.invite.copy": "招待リンクをコピー",
       "tunnel.invite.target": "招待するサービス",
       "tunnel.invite.unnamed": "（名前なし）",
       "tunnel.invite.confirm": "この招待に参加しますか？\n\n名前: {name}\nホストのノード: {peer}\nサービス: {services}\n\n送り主を信頼できる場合だけ続けてください。",
-      "tunnel.invite.confirmSwitch": "現在のトンネルのルーム（{room}）から離れます。",
       "tunnel.invite.joined": "参加しました。アプリでこのアドレスを開いてください:",
       "tunnel.invite.approval": "最初の接続では、ホストの承認が必要な場合があります。",
       "tunnel.invite.askPort": "相手につなげる、この PC のポート番号は？\n例: 8080（UDP なら udp:9000）",
@@ -5453,8 +5429,6 @@
       "tunnel.room.connect": "接続",
       "tunnel.room.new": "新しいルームで開始",
       "tunnel.room.enterIdError": "ルームIDを入力してください。",
-      "tunnel.room.switched": "ルーム {room} に入りました。",
-      "tunnel.room.switchConfirm": "ルームを切り替えると接続中の {count} 台のピアが切断され、既存のフォワードは相手を失います。続行しますか？",
       "tunnel.pending.title": "あなたの判断が必要です",
       "tunnel.trust.heading": "記憶した判断",
       "tunnel.trust.hint": "「記憶する」にチェックして承認・拒否したものが保存されます。取り消すと判断を忘れますが、すでに開いている転送は閉じません。",
@@ -5491,6 +5465,16 @@
       "tunnel.ui.deny": "拒绝",
       "tunnel.ui.join": "加入房间",
       "tunnel.ui.joinTile": "输入房间 ID、邀请链接，或新建房间",
+      "tunnel.room.joinAction": "加入",
+      "tunnel.room.leave": "离开房间",
+      "tunnel.room.leaveConfirm": "要离开 {room} 吗？此房间的连接和正在运行的转发将关闭。",
+      "tunnel.room.filter": "按 {room} 筛选转发",
+      "tunnel.room.joined": "已加入房间 {room}。",
+      "tunnel.room.alreadyJoined": "你已加入 {room}。",
+      "tunnel.ui.reconnecting": "正在重新连接",
+      "tunnel.ui.roomError": "错误",
+      "tunnel.ui.removeInRoom": "从 {room} 移除",
+      "tunnel.ui.peerRoomCount": "{rooms} 个房间 · {count} 个转发",
       "tunnel.ui.rooms": "已加入的房间",
       "tunnel.ui.roomCount": "房间 {count}",
       "tunnel.ui.forwardCount": "转发 {count}",
@@ -5499,7 +5483,6 @@
       "tunnel.ui.connected": "已连接",
       "tunnel.ui.disconnected": "未连接",
       "tunnel.ui.recent": "最近使用的房间",
-      "tunnel.ui.switch": "切换",
       "tunnel.ui.invite": "邀请链接",
       "tunnel.ui.actions": "更多操作",
       "tunnel.ui.pending": "等待确认",
@@ -5510,8 +5493,6 @@
       "tunnel.ui.remember": "记住此决定",
       "tunnel.ui.filter": "筛选转发",
       "tunnel.ui.filter.all": "全部",
-      "tunnel.ui.filter.connect": "使用",
-      "tunnel.ui.filter.serve": "发布",
       "tunnel.ui.useSection": "此节点使用",
       "tunnel.ui.serveSection": "此节点发布",
       "tunnel.ui.noForwards": "此处暂无转发。",
@@ -6773,8 +6754,6 @@
       "tunnel.rules.acceptFailed": "规则已添加，但无法接受提议：{error}",
       "tunnel.rules.alwaysAllow": "批准并始终自动允许",
       "tunnel.rules.unverifiedHint": "自动批准不适用于未验证的节点。",
-      "tunnel.room.switch": "切换",
-      "tunnel.room.switchNew": "切换到新房间",
       "tunnel.room.hint": "进入同一房间 ID 的节点可以互相看到。请只与信任的人分享该 ID。",
       "tunnel.pending.hint": "批准前，请确认节点 ID 和目标与预期完全一致。",
       "tunnel.pending.kind.auth": "连接到此节点",
@@ -6785,20 +6764,16 @@
       "tunnel.state.unknown": "未知",
       "tunnel.state.running": "运行中",
       "tunnel.state.stopped": "已停止",
-      "tunnel.stop": "断开",
+      "tunnel.stop": "停止隧道",
       "tunnel.peerCount": "{count} 个节点",
-      "tunnel.room.label": "房间",
-      "tunnel.room.copyTitle": "点击复制房间 ID",
       "tunnel.node.label": "节点",
       "tunnel.node.copyTitle": "点击复制节点 ID",
-      "tunnel.room.switchTitle": "切换房间",
       "tunnel.room.joinLabel": "房间 ID 或邀请链接",
       "tunnel.room.joinPlaceholder": "房间 ID 或 mistl://…",
       "tunnel.invite.copy": "复制邀请链接",
       "tunnel.invite.target": "要邀请的服务",
       "tunnel.invite.unnamed": "（无名称）",
       "tunnel.invite.confirm": "要加入此邀请吗？\n\n名称：{name}\n主机节点：{peer}\n服务：{services}\n\n仅在信任发送者时继续。",
-      "tunnel.invite.confirmSwitch": "这将离开当前的隧道房间（{room}）。",
       "tunnel.invite.joined": "已加入。请在应用中打开此地址：",
       "tunnel.invite.approval": "首次连接可能需要主机批准。",
       "tunnel.invite.askPort": "要让对方连接到本机的哪个端口？\n例如 8080（UDP 则为 udp:9000）",
@@ -6813,8 +6788,6 @@
       "tunnel.room.connect": "连接",
       "tunnel.room.new": "新建房间并连接",
       "tunnel.room.enterIdError": "请输入房间 ID。",
-      "tunnel.room.switched": "已进入房间 {room}。",
-      "tunnel.room.switchConfirm": "切换房间会断开 {count} 个已连接的对端，现有转发将失去对应的对端。是否继续？",
       "tunnel.pending.title": "需要你的决定",
       "tunnel.trust.heading": "已记住的决定",
       "tunnel.trust.hint": "勾选“记住”后批准或拒绝的决定会被保存。撤销只会忘记该决定，不会关闭已经打开的转发。",
@@ -6854,6 +6827,17 @@
     "tunnel.ui.deny": "拒絕",
     "tunnel.ui.join": "加入房間",
     "tunnel.ui.joinTile": "輸入房間 ID、邀請連結，或建立房間",
+    "tunnel.room.joinAction": "加入",
+    "tunnel.room.leave": "離開房間",
+    "tunnel.room.leaveConfirm": "要離開 {room} 嗎？此房間的連線和運作中的轉送將關閉。",
+    "tunnel.room.filter": "依 {room} 篩選轉送",
+    "tunnel.room.joined": "已加入房間 {room}。",
+    "tunnel.room.alreadyJoined": "你已加入 {room}。",
+    "tunnel.ui.reconnecting": "正在重新連線",
+    "tunnel.ui.roomError": "錯誤",
+    "tunnel.ui.removeInRoom": "從 {room} 移除",
+    "tunnel.ui.peerRoomCount": "{rooms} 個房間 · {count} 個轉送",
+    "tunnel.stop": "停止隧道",
     "tunnel.ui.rooms": "已加入的房間",
     "tunnel.peerCount": "{count} 個節點",
     "tunnel.ui.roomCount": "房間 {count}",
@@ -6863,7 +6847,6 @@
     "tunnel.ui.connected": "已連線",
     "tunnel.ui.disconnected": "未連線",
     "tunnel.ui.recent": "最近使用的房間",
-    "tunnel.ui.switch": "切換",
     "tunnel.ui.invite": "邀請連結",
     "tunnel.ui.actions": "更多操作",
     "tunnel.ui.pending": "等待確認",
@@ -6874,8 +6857,6 @@
     "tunnel.ui.remember": "記住這項決定",
     "tunnel.ui.filter": "篩選轉送",
     "tunnel.ui.filter.all": "全部",
-    "tunnel.ui.filter.connect": "使用",
-    "tunnel.ui.filter.serve": "發布",
     "tunnel.ui.useSection": "此節點使用",
     "tunnel.ui.serveSection": "此節點發布",
     "tunnel.ui.noForwards": "此處尚無轉送。",
@@ -10765,16 +10746,9 @@
     return new Date(ms).toLocaleString();
   }
 
-  var tunnelStatePill = document.getElementById("tunnel-state-pill");
-  var tunnelStateLabel = document.getElementById("tunnel-state-label");
+  var tunnelStartBtn = document.getElementById("btn-tunnel-start");
   var tunnelStopBtn = document.getElementById("btn-tunnel-stop");
-  var tunnelPeerCountEl = document.getElementById("tunnel-peer-count");
-  var tunnelRoomValueEl = document.getElementById("tunnel-room-value");
-  var tunnelRoomChipBtn = document.getElementById("tunnel-room-chip");
-  var tunnelNodeChipBtn = document.getElementById("tunnel-node-chip");
   var tunnelRoomToggleBtn = document.getElementById("btn-tunnel-room-toggle");
-  var tunnelInviteBtn = document.getElementById("btn-tunnel-invite");
-  var tunnelInviteTarget = document.getElementById("tunnel-invite-target");
   var tunnelInviteJoined = document.getElementById("tunnel-invite-joined");
   var tunnelNetworkHint = document.getElementById("tunnel-network-hint");
   // The last invite joined from this page, kept so its addresses stay on
@@ -10798,18 +10772,12 @@
   var tunnelNoticesEmpty = document.getElementById("tunnel-notices-empty");
   var tunnelEventsTbody = document.querySelector("#tunnel-events-table tbody");
   var tunnelEventsEmpty = document.getElementById("tunnel-events-empty");
-  // While running, the room form is only shown after "Switch room".
   var tunnelRoomFormOpen = false;
 
   var tunnelPanel = window.MistlTunnelPanel;
   var tunnelMenus = tunnelPanel.controls(document.getElementById("panel-tunnel"), t);
-  var tunnelRoomCard = document.getElementById("tunnel-current-room");
   var tunnelRoomTile = document.getElementById("btn-tunnel-room-tile");
-  var tunnelRoomMenu = document.getElementById("btn-tunnel-room-menu");
-  var tunnelRoomPopup = document.getElementById("tunnel-room-popup");
-  var tunnelReconnect = document.getElementById("btn-tunnel-room-reconnect");
   var tunnelRoomFormWrap = document.getElementById("tunnel-room-form-wrap");
-  var closeTunnelRoomMenu = tunnelMenus.menu(tunnelRoomMenu.parentElement, tunnelRoomMenu, tunnelRoomPopup, Array.from(tunnelRoomPopup.children));
 
   function tunnelPendingRow(room, item, proposal) {
     var peerId = item.peer_id || "-";
@@ -10893,7 +10861,7 @@
       withBusy(btn, function () {
         return api("tunnel.rules.add", args).then(function (result) {
           if (Number(result.applied) === 0) {
-            return api("tunnel.forward.accept", { req_id: item.req_id }).then(function () { return result; }, function (err) {
+            return api("tunnel.forward.accept", { req_id: item.req_id, room: item.room }).then(function () { return result; }, function (err) {
               throw new Error(t("tunnel.rules.acceptFailed", { error: err.message || String(err) }));
             });
           }
@@ -10914,11 +10882,11 @@
   }
 
   var tunnelPendingRows = new Map();
-  function renderTunnelPending(room, auth, incoming) {
+  function renderTunnelPending(auth, incoming) {
     var entries = auth.map(function (item) { return [item, false]; })
       .concat(incoming.map(function (item) { return [item, true]; }));
     var keys = entries.map(function (entry) {
-      return JSON.stringify([room, currentLang, entry]);
+      return JSON.stringify([currentLang, entry]);
     });
     var wanted = new Set(keys);
     tunnelPendingRows.forEach(function (row, key) {
@@ -10930,9 +10898,9 @@
       var signature = keys[index];
       if (!tunnelPendingRows.has(signature)) {
         var item = entry[0], proposal = entry[1];
-        var row = tunnelPendingRow(room, item, proposal);
+        var row = tunnelPendingRow(item.room, item, proposal);
         if (proposal) {
-          var args = { req_id: item.req_id };
+          var args = { req_id: item.req_id, room: item.room };
           if (item.verified === true) row.actionCell.append(tunnelAlwaysAllowButton(item));
           row.actionCell.append(
             tunnelDecisionButton("tunnel.action.reject", "danger", "tunnel.forward.reject", args, "tunnel.toast.rejected", "close"),
@@ -10944,7 +10912,7 @@
           rememberInput.disabled = item.verified !== true;
           var rememberLabel = el("label", {}, [rememberInput, el("span", { text: t("tunnel.ui.remember") })]);
           if (rememberInput.disabled) rememberLabel.title = t("tunnel.table.unverifiedHint");
-          var decision = function () { return { id: item.id, remember: !rememberInput.disabled && rememberInput.checked }; };
+          var decision = function () { return { id: item.id, room: item.room, remember: !rememberInput.disabled && rememberInput.checked }; };
           row.actionCell.append(rememberLabel,
             tunnelDecisionButton("tunnel.action.deny", "danger", "tunnel.auth.deny", decision, "tunnel.toast.denied", "close"),
             tunnelDecisionButton("tunnel.action.approve", "primary", "tunnel.auth.approve", decision, "tunnel.toast.approved", "check")
@@ -10954,6 +10922,8 @@
       }
       var element = tunnelPendingRows.get(signature), current = tunnelPendingTbody.children[index];
       var name = tunnelRulePeerName(entry[0].peer_id) || entry[0].peer_id || "-";
+      var chip = element.querySelector(".tn-room-chip");
+      if (chip) tunnelPanel.colorRoom(chip, entry[0].room);
       var nameEl = element.querySelector(".tn-pending-sentence strong");
       if (nameEl && nameEl.textContent !== name) nameEl.textContent = name;
       if (current !== element) tunnelPendingTbody.insertBefore(element, current || null);
@@ -11323,34 +11293,29 @@
     });
   }
 
-  var tunnelRecentRooms = [], tunnelRecentSignature = "";
+  var tunnelRecentRooms = [], tunnelRecentSignature = "", tunnelRoomFilter = "";
+  var renderTunnelCards = tunnelPanel.roomCards({
+    tile: tunnelRoomTile, t: t, menus: tunnelMenus, copy: copyToClipboard,
+    select: selectTunnelRoom, join: tunnelEnterRoom, leave: tunnelLeaveRoom, invite: tunnelCreateInvite
+  });
+
   function renderTunnelRoomList(rooms) {
     tunnelRecentRooms = rooms.filter(function (r) { return r && r.room; });
-    tunnelRoomDatalist.replaceChildren();
-    tunnelRecentRooms.forEach(function (r) {
-      tunnelRoomDatalist.append(el("option", { value: r.room, label: r.last_used_ms ? fmtEpochMs(r.last_used_ms) : "" }));
-    });
-    renderTunnelRecent();
+    var signature = JSON.stringify(tunnelRecentRooms);
+    if (signature !== tunnelRecentSignature) {
+      tunnelRecentSignature = signature;
+      tunnelRoomDatalist.replaceChildren();
+      tunnelRecentRooms.forEach(function (r) {
+        tunnelRoomDatalist.append(el("option", { value: r.room, label: r.last_used_ms ? fmtEpochMs(r.last_used_ms) : "" }));
+      });
+    }
+    renderTunnelCards(state.tunnel || tunnelPanel.normalize(), tunnelRecentRooms, tunnelRoomFilter);
   }
 
-  function renderTunnelRecent() {
-    var last = state.tunnel && state.tunnel.room;
-    var rooms = tunnelRecentRooms.filter(function (r) { return r.room !== last; }).slice(0, 2);
-    var signature = JSON.stringify([currentLang, rooms.map(function (r) { return r.room; })]);
-    if (signature === tunnelRecentSignature) return;
-    tunnelRecentSignature = signature;
-    var grid = tunnelRoomTile.parentElement;
-    grid.querySelectorAll(".tn-recent-room").forEach(function (card) { card.remove(); });
-    rooms.forEach(function (r) {
-      var button = el("button", { type: "button", text: t("tunnel.ui.switch") });
-      button.addEventListener("click", function () { tunnelEnterRoom(button, "tunnel.room.set", { room: r.room }, r.room); });
-      grid.insertBefore(el("div", { class: "tn-room-card tn-recent-room" }, [
-        el("div", { class: "tn-room-heading" }, [el("strong", { class: "tn-room-chip", text: r.room }),
-          el("span", { class: "muted", text: t("tunnel.ui.disconnected") })]),
-        el("span", { class: "muted", text: t("tunnel.ui.recent") }),
-        el("div", { class: "tn-room-actions" }, [button])
-      ]), tunnelRoomTile);
-    });
+  function selectTunnelRoom(room) {
+    tunnelRoomFilter = tunnelRoomFilter === room ? "" : room;
+    renderTunnelCards(state.tunnel, tunnelRecentRooms, tunnelRoomFilter);
+    tunnelForwards.render(state.tunnel, tunnelRoomFilter);
   }
 
   function setTunnelRoomFormOpen(open) {
@@ -11360,63 +11325,18 @@
     else tunnelRoomToggleBtn.focus();
   }
 
-  // Services an invite link can carry: `tcp:port` / `udp:port` this node serves.
-  function renderTunnelInvite(data) {
-    var targets = [];
-    ((data && data.running && data.forwards) || []).forEach(function (f) {
-      var base = String(f.target || "").split("@")[0];
-      if (f.direction === "serve" && /^(tcp|udp):\d+$/.test(base) && targets.indexOf(base) < 0) targets.push(base);
-    });
-    // With nothing served yet the button asks for the port to share.
-    tunnelInviteBtn.hidden = !(data && data.running);
-    tunnelInviteTarget.hidden = targets.length < 2;
-    // Rebuild only on change, so polling does not close an open list.
-    if (Array.from(tunnelInviteTarget.options).map(function (o) { return o.value; }).join() === targets.join()) return;
-    var selected = tunnelInviteTarget.value;
-    tunnelInviteTarget.textContent = "";
-    targets.forEach(function (target) {
-      var option = el("option", { value: target });
-      option.textContent = target;
-      tunnelInviteTarget.appendChild(option);
-    });
-    if (targets.indexOf(selected) >= 0) tunnelInviteTarget.value = selected;
-  }
-
   function renderTunnelSession(data) {
-    renderTunnelInvite(data);
     var network = state.daemon && state.daemon.network;
     tunnelNetworkHint.hidden = !network || network.state === "on";
-    var running = !!(data && data.running);
-    var waiting = running && roomWaiting(data);
-    var room = data && data.room;
-    tunnelRoomCard.hidden = !room;
-    tunnelRoomCard.classList.toggle("tn-running-room", running);
-    if (tunnelRoomValueEl.textContent !== (room || "")) closeTunnelRoomMenu();
-    tunnelRoomValueEl.textContent = room || "";
-    var tone = waiting ? "warm" : running ? "green" : "";
-    tunnelStatePill.dataset.tone = tone;
-    tunnelStatePill.title = waiting ? roomWaitingTitle(data) : "";
-    tunnelStateLabel.textContent = t(waiting ? "roomJoin.waiting" : running ? "tunnel.ui.connected" : "tunnel.state.stopped");
-    var stateIcon = document.getElementById("tunnel-state-icon");
-    if (stateIcon.dataset.tone !== tone) {
-      stateIcon.dataset.tone = tone;
-      stateIcon.replaceChildren(tunnelPanel.icon(waiting ? "clock" : running ? "connected" : "idle"));
-    }
-    if (!running) closeTunnelRoomMenu();
-    tunnelRoomMenu.parentElement.hidden = !running;
-    tunnelReconnect.hidden = running;
-    document.getElementById("tunnel-room-counts").hidden = !running;
-    var formShown = tunnelRoomFormOpen || (!running && !room);
+    var running = !!data?.running;
+    var hasRooms = !!data?.rooms?.length;
+    tunnelStartBtn.hidden = running || !hasRooms;
+    tunnelStopBtn.hidden = !running;
+    var formShown = tunnelRoomFormOpen || (!running && !hasRooms);
     tunnelRoomConnectForm.hidden = !formShown;
     tunnelRoomHint.hidden = !formShown;
     tunnelRoomFormWrap.hidden = !formShown && tunnelNetworkHint.hidden && tunnelInviteJoined.hidden;
     tunnelRoomToggleBtn.setAttribute("aria-expanded", String(formShown));
-    tunnelRoomConnectBtn.textContent = t(running ? "tunnel.room.switch" : "tunnel.room.connect");
-    tunnelRoomNewBtn.textContent = t(running ? "tunnel.room.switchNew" : "tunnel.room.new");
-    // Offer the last room again when stopped, unless the user is typing.
-    if (!running && data && data.room && !tunnelRoomConnectInput.value && document.activeElement !== tunnelRoomConnectInput) {
-      tunnelRoomConnectInput.value = data.room;
-    }
   }
 
   var tunnelGraphHost = document.getElementById("tunnel-graph");
@@ -11431,22 +11351,27 @@
 
   function tunnelAddForward() {
     if (!state.tunnel || !state.tunnel.running) setTunnelRoomFormOpen(true);
-    else tunnelGraph.openAddForward();
+    else tunnelGraph.openAddForward(tunnelRoomFilter);
   }
 
   var tunnelForwards = tunnelPanel.forwards({
     host: document.getElementById("tunnel-forwards"), t: t, graph: tunnelGraph, menus: tunnelMenus,
-    copy: copyToClipboard, add: tunnelAddForward, peerLabel: function (id) { return tunnelRulePeerName(id) || id; }
+    copy: copyToClipboard, add: tunnelAddForward, select: selectTunnelRoom, peerLabel: function (id) { return tunnelRulePeerName(id) || id; }
   });
 
   function renderTunnel(data) {
+    data = tunnelPanel.normalize(data);
     state.tunnel = data;
-    tunnelGraphHost.hidden = !(data && data.running);
+    if (!data.running || !data.rooms.some(function (room) { return room.room === tunnelRoomFilter && room.running; })) tunnelRoomFilter = "";
+    tunnelGraphHost.hidden = !data.running;
     tunnelGraph.render(data);
-    var forwardCount = tunnelForwards.render(data);
-    var peerCount = data && data.running ? (data.peers || []).length : 0;
-    var roomCount = data && data.running && data.room && !roomWaiting(data) ? 1 : 0;
-    data = data || {};
+    var forwardCount = tunnelForwards.render(data, tunnelRoomFilter);
+    var peerCount = data.running ? new Set([
+      ...(data.peers || []),
+      ...data.rooms.flatMap(function (room) { return room.peers || []; }),
+      ...data.pending_auth.concat(data.pending_forwards).map(function (item) { return item.peer_id; }).filter(Boolean)
+    ]).size : 0;
+    var roomCount = data.rooms.length;
     var pendingAuth = data.pending_auth || [];
     var pendingForwards = data.pending_forwards || [];
     var actionable = pendingAuth.length + pendingForwards.length;
@@ -11457,17 +11382,12 @@
     navBadge.hidden = !actionable;
     navBadge.textContent = String(actionable);
     navBadge.setAttribute("aria-label", pendingText);
-    var roomPending = document.getElementById("tunnel-room-pending");
-    roomPending.hidden = !actionable;
-    roomPending.textContent = pendingText;
     var peers = t("tunnel.peerCount", { count: peerCount }), forwards = t("tunnel.ui.forwardCount", { count: forwardCount });
-    tunnelPeerCountEl.textContent = peers;
-    document.getElementById("tunnel-forward-count").textContent = forwards;
     document.getElementById("tunnel-room-summary").textContent = [
       t("tunnel.ui.roomCount", { count: roomCount }), peers, forwards
     ].join(" · ");
-    renderTunnelPending(data.room, pendingAuth, pendingForwards);
-    renderTunnelRecent();
+    renderTunnelPending(pendingAuth, pendingForwards);
+    renderTunnelCards(data, tunnelRecentRooms, tunnelRoomFilter);
     renderTunnelInviteJoined();
     renderTunnelSession(state.tunnel);
     var rules = data.proposal_rules || [], trust = data.trust || [];
@@ -11505,12 +11425,8 @@
     });
   });
 
-  tunnelRoomChipBtn.addEventListener("click", function () {
-    copyToClipboard(tunnelRoomValueEl.textContent || "");
-  });
-
-  tunnelNodeChipBtn.addEventListener("click", function () {
-    copyToClipboard((state.tunnel && state.tunnel.self_id) || "");
+  tunnelStartBtn.addEventListener("click", function () {
+    runAction(tunnelStartBtn, "tunnel.start", {}, pollTunnelStatus);
   });
 
   function openTunnelRoomForm() {
@@ -11519,47 +11435,32 @@
   }
   tunnelRoomToggleBtn.addEventListener("click", openTunnelRoomForm);
   tunnelRoomTile.addEventListener("click", openTunnelRoomForm);
-  document.getElementById("btn-tunnel-room-switch").addEventListener("click", openTunnelRoomForm);
   document.getElementById("btn-tunnel-add-forward").addEventListener("click", tunnelAddForward);
-  tunnelReconnect.addEventListener("click", function () {
-    var room = state.tunnel && state.tunnel.room;
-    if (room) tunnelEnterRoom(tunnelReconnect, "tunnel.room.set", { room: room }, room);
-  });
   tunnelRoomConnectForm.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && tunnelRoomFormOpen) setTunnelRoomFormOpen(false);
   });
 
-  // Switching rooms drops every currently-connected peer and leaves existing
-  // forwards without the peer that served them, so confirm it the same way
-  // removing a forward or revoking trust is confirmed -- but only when there
-  // is actually something to lose.
-  function tunnelConfirmRoomChange() {
-    var peers = (state.tunnel && state.tunnel.peers) || [];
-    if (!peers.length) return true;
-    return confirm(t("tunnel.room.switchConfirm", { count: peers.length }));
-  }
-
-  // Join (or switch to) a room and make sure the session runs: tunnel.start
-  // is a no-op when a session is already up, so one path serves both the
-  // stopped "Connect" and the running "Switch".
-  function tunnelEnterRoom(button, roomCmd, roomArgs, fallbackRoom) {
-    if (!tunnelConfirmRoomChange()) return;
-    withBusy(button, function () {
-      return api(roomCmd, roomArgs).then(function (data) {
-        return api("tunnel.start", {}).then(function () { return data; });
-      });
-    }).then(function (data) {
-      var room = (data && data.room) || fallbackRoom || "";
-      tunnelJoined = null;
-      tunnelInviteJoined.hidden = true;
-      tunnelRoomConnectInput.value = "";
-      tunnelRoomFormOpen = false;
-      showToast(t("tunnel.room.switched", { room: room }), "success");
+  function tunnelLeaveRoom(button, entry) {
+    var room = entry.room;
+    var forwards = state.tunnel.forwards.some(function (f) {
+      return f.room === room && (f.state === "listening" || f.active_conns > 0);
+    });
+    if (state.tunnel.running && (entry.peers?.length || forwards) && !confirm(t("tunnel.room.leaveConfirm", { room: room }))) return;
+    runAction(button, "tunnel.room.leave", { room: room }, function () {
+      if (tunnelJoined?.room === room) renderTunnelInviteJoined(null);
       pollTunnelStatus();
       pollTunnelRoomList();
-    }, function (err) {
-      showToast(err.message || String(err), "error");
+    });
+  }
+
+  function tunnelEnterRoom(button, requestedRoom) {
+    var args = requestedRoom ? { room: requestedRoom } : {};
+    runAction(button, "tunnel.room.join", args, function (data) {
+      tunnelRoomConnectInput.value = "";
+      tunnelRoomFormOpen = false;
+      showToast(t(data.already_joined ? "tunnel.room.alreadyJoined" : "tunnel.room.joined", { room: data.room }), "success");
       pollTunnelStatus();
+      pollTunnelRoomList();
     });
   }
 
@@ -11570,31 +11471,21 @@
     return port >= 1 && port <= 65535 ? (match[1] || "tcp").toLowerCase() + ":" + port : null;
   }
 
-  // One click for a first-time host: start the session, serve the port when
-  // nothing is served yet (the same forward `mistl tunnel serve` adds), and
-  // copy the link. Each connection still waits for approval here.
-  tunnelInviteBtn.addEventListener("click", function () {
-    var key = tunnelInviteTarget.value;
+  function tunnelCreateInvite(button, room, servedKey) {
+    var key = servedKey;
     if (!key) {
       var answer = prompt(t("tunnel.invite.askPort"), "");
       if (answer === null) return;
       key = tunnelServiceKey(answer);
       if (!key) { showToast(t("tunnel.invite.badPort"), "error"); return; }
     }
-    var served = !!tunnelInviteTarget.value;
-    withBusy(tunnelInviteBtn, function () {
-      return api("tunnel.start", {}).then(function () {
-        return served ? null : api("tunnel.status", {});
-      }).then(function (status) {
-        // Starting may have restored this very forward from disk.
-        var restored = status && (status.forwards || []).some(function (f) {
-          return f.direction === "serve" && String(f.target || "").split("@")[0] === key;
-        });
-        if (!status || restored) return null;
-        var parts = key.split(":");
-        return api("tunnel.forward.add", { direction: "serve", proto: parts[0], addr: parts[1], listen_port: -1, target: key });
-      }).then(function () {
-        return api("tunnel.invite.create", { targets: [key] });
+    withBusy(button, function () {
+      var parts = key.split(":");
+      var prepare = servedKey ? Promise.resolve() : api("tunnel.forward.add", {
+        room: room, direction: "serve", proto: parts[0], addr: parts[1], listen_port: -1, target: key
+      });
+      return prepare.then(function () {
+        return api("tunnel.invite.create", { room: room, targets: [key] });
       });
     }).then(function (data) {
       copyToClipboard(data.link, function () { showToast(t("tunnel.invite.copied"), "success"); });
@@ -11603,7 +11494,7 @@
       showToast(err.message || String(err), "error");
       pollTunnelStatus();
     });
-  });
+  }
 
   // What the guest sees for one joined service, from its connect forward.
   function tunnelJoinedState(forward) {
@@ -11614,12 +11505,13 @@
     return { key: "ready", text: t("tunnel.invite.state.ready") };
   }
 
+  var tunnelJoinedSignature = "";
   function renderTunnelInviteJoined(data) {
     if (data !== undefined) tunnelJoined = data;
     var joined = tunnelJoined;
     var forwards = (state.tunnel && state.tunnel.running && state.tunnel.forwards) || null;
     var services = joined ? joined.services.map(function (service) {
-      var forward = forwards && forwards.filter(function (f) { return f.direction === "connect" && f.target === service.target; })[0];
+      var forward = forwards && forwards.filter(function (f) { return f.room === joined.room && f.direction === "connect" && f.target === service.target; })[0];
       return { service: service, forward: forward };
     }) : [];
     // Forget the box once the session no longer has these forwards (a
@@ -11627,6 +11519,12 @@
     if (joined && services.some(function (s) { return s.forward; })) joined.seen = true;
     else if (joined && joined.seen && forwards) tunnelJoined = null;
     if (!tunnelJoined) { tunnelInviteJoined.hidden = true; return; }
+    var signature = JSON.stringify([currentLang, joined.room, services.map(function (item) {
+      return [item.service, item.forward && tunnelJoinedState(item.forward)];
+    })]);
+    tunnelInviteJoined.hidden = false;
+    if (signature === tunnelJoinedSignature) return;
+    tunnelJoinedSignature = signature;
     tunnelInviteJoined.textContent = "";
     var title = el("strong");
     title.textContent = t("tunnel.invite.joined");
@@ -11655,8 +11553,11 @@
           peer: invite.peer,
           services: invite.services.map(function (s) { return s.proto.toUpperCase() + " " + s.port; }).join(", ")
         });
-        if (invite.switches_room) text += "\n\n" + t("tunnel.invite.confirmSwitch", { room: invite.current_room });
-        return confirm(text) ? api("tunnel.invite.join", { link: link }) : null;
+        if (invite.already_joined) text += "\n\n" + t("tunnel.room.alreadyJoined", { room: invite.room });
+        if (!confirm(text)) return null;
+        return api("tunnel.invite.join", { link: link }).then(function (joined) {
+          return Object.assign({ room: invite.room }, joined);
+        });
       });
     }).then(function (data) {
       if (!data) return;
@@ -11673,7 +11574,7 @@
   }
 
   tunnelRoomNewBtn.addEventListener("click", function (e) {
-    tunnelEnterRoom(e.currentTarget, "tunnel.room.new", {}, "");
+    tunnelEnterRoom(e.currentTarget);
   });
 
   tunnelRoomConnectForm.addEventListener("submit", function (e) {
@@ -11687,12 +11588,7 @@
       tunnelJoinInvite(room);
       return;
     }
-    var current = state.tunnel || {};
-    if (current.running && current.room === room) {
-      setTunnelRoomFormOpen(false);
-      return;
-    }
-    tunnelEnterRoom(tunnelRoomConnectBtn, "tunnel.room.set", { room: room }, room);
+    tunnelEnterRoom(tunnelRoomConnectBtn, room);
   });
 
   /* ---------- profile ---------- */

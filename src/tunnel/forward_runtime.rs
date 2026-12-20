@@ -120,7 +120,7 @@ impl ForwardRuntime {
     }
 
     pub fn cancel(&self) {
-        let _ = self.shutdown_tx.send(true);
+        self.shutdown_tx.send_replace(true);
     }
 
     pub fn is_cancelled(&self) -> bool {

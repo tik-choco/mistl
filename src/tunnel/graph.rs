@@ -333,13 +333,14 @@ impl SessionContext {
     pub async fn restore_graph_forwards(&self) {
         for entry in self.manager.graph().saved.read().await.forwards.clone() {
             if let Ok(spec) = entry.to_spec()
-                && let Err(error) = self.controller.add_forward(spec).await
+                && let Err(error) = self.controller.restore_forward(spec).await
             {
                 tracing::warn!(%error, "restoring graph forward");
             }
         }
     }
 
+    #[cfg(test)]
     pub async fn graph_remove_room_forwards(&self) {
         for entry in self.manager.graph().saved.read().await.forwards.clone() {
             let _ = self.controller.remove_forward(&entry.target).await;
@@ -530,6 +531,9 @@ impl SessionContext {
     pub async fn graph_tick(&self) {
         let graph = self.manager.graph();
         let _guard = graph.mutation.lock().await;
+        if graph.closed.load(Ordering::Acquire) {
+            return;
+        }
         let commands = std::mem::take(&mut *graph.inbox.lock().await);
         let changed = !commands.is_empty();
         for (peer, id, action) in commands {
@@ -627,7 +631,7 @@ pub(crate) mod tests {
         };
         let dir = std::env::temp_dir().join(format!("mistl-graph-test-{}", uuid::Uuid::new_v4()));
         let ctx = SessionContext {
-            room: Arc::new(Mutex::new("test-room".into())),
+            room: "test-room".into(),
             manager: RTCManager::for_test("self"),
             controller: ForwardController::new_inert(),
             trust_store: TrustStore::load(dir.join("trust.json")).await.unwrap(),

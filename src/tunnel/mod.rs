@@ -55,11 +55,7 @@
 //! `src/daemon/mod.rs::dispatch`). This top-level module owns the *daemon
 //! integration* around it:
 //!
-//! - the process-wide "is a tunnel session running right now" slot (at most
-//!   one at a time, unlike ai/chat_relay/stream which each hold their own
-//!   independent long-lived singleton -- a tunnel's room/forwards/trust
-//!   state is one coherent thing a user starts and stops as a unit, not
-//!   several independent per-command services);
+//! - one session per joined room, primary first, sharing trust and forward storage;
 //! - [`spawn_background`], the `[tunnel] enabled` autostart hook called from
 //!   `daemon::daemon_main`, mirroring `crate::ai::spawn_provide_autoresume`'s
 //!   posture: never fails daemon startup, just logs and leaves the tunnel
@@ -90,6 +86,11 @@ pub(crate) mod origin;
 pub mod proposal_rules;
 pub mod proxy;
 pub mod room_store;
+mod rooms;
+mod status;
+pub(crate) use rooms::set_room_if_unset;
+use rooms::{SESSIONS, Sessions, room_join, room_leave, room_set, start, stop};
+use status::status;
 pub mod rtc;
 pub mod session;
 pub mod stdio;
@@ -98,13 +99,14 @@ pub mod tui;
 pub mod udp;
 pub mod wire;
 
-use std::sync::{Arc, LazyLock};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
-use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 use crate::daemon::AppState;
@@ -124,65 +126,29 @@ use crate::tunnel::session::{SessionContext, SessionError};
 /// channel the way upstream's WebSocket clients did.
 const DRAIN_INTERVAL: Duration = Duration::from_millis(500);
 
-/// The one running tunnel session, plus the handle to its background
-/// outcome-drain loop so [`stop`] can cleanly tear down both together.
-struct RunningSession {
-    ctx: SessionContext,
-    drain_task: JoinHandle<()>,
-    /// The remote-command executor serving inbound stdio sessions, present
-    /// only when `[tunnel] stdio_enabled` is set *and* `stdio_command` is
-    /// non-empty (see `session::maybe_start_stdio_executor`). Held here so
-    /// it lives exactly as long as the session and gets shut down by
-    /// [`stop`] rather than lingering as an orphaned task able to run
-    /// commands for peers after the tunnel was stopped.
-    stdio_executor: Option<Arc<crate::tunnel::proxy::Executor>>,
+const STOPPED: &str = "tunnel session is not running; run `mistl tunnel start` first";
+
+fn next_pending_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Process-wide tunnel session slot: `None` until a `tunnel.start` (manual,
-/// or automatic via [`spawn_background`]) succeeds, `None` again after a
-/// `tunnel.stop`. A `LazyLock<Mutex<..>>`, matching `crate::net`'s own
-/// `ROOMS` bookkeeping pattern. Unlike ai/stream (each lazily
-/// started by its own first matching IPC call, and then kept running for
-/// the rest of the process), the tunnel deliberately does *not* auto-start
-/// on an arbitrary `tunnel.*` command -- starting means joining a mistlib
-/// room and potentially opening listen sockets, which should only happen
-/// when asked for explicitly (`tunnel.start`) or via `[tunnel] enabled` at
-/// daemon startup. See [`running_ctx`] for the error every other mutating
-/// command gives while this is `None`.
-static SESSION: LazyLock<Mutex<Option<RunningSession>>> = LazyLock::new(|| Mutex::new(None));
-
-/// Number of active connections across the running session's forwards.
 pub async fn active_conns() -> usize {
-    let guard = SESSION.lock().await;
-    match guard.as_ref() {
-        Some(session) => session
-            .ctx
+    let sessions = SESSIONS.read().await;
+    let mut total = 0;
+    for ctx in sessions.live() {
+        total += ctx
             .controller
             .list_forwards()
             .await
             .iter()
-            .map(|forward| forward.active_conns)
-            .sum(),
-        None => 0,
+            .map(|f| f.active_conns)
+            .sum::<usize>();
     }
+    total
 }
 
-// Room ids come from `session::generate_room_id` (4 random bytes, hex-encoded
-// -- byte-for-byte upstream `p2p`'s `app::generate_room_id` scheme, so a
-// generated id looks the same to a human copying it into a `p2p` client on the
-// other end). Imported rather than duplicated here so the CLI, the daemon's
-// autostart path, and `tunnel.room.set` all mint ids identically.
-use crate::tunnel::session::generate_room_id;
-
-/// Autostart hook for `daemon::daemon_main`: joins `[tunnel] room_id`
-/// (generating and persisting one first if blank) and restores persisted
-/// forwards when `[tunnel] enabled = true`; a no-op (quiet debug log)
-/// otherwise. Never fails daemon startup -- mirrors
-/// `crate::ai::spawn_provide_autoresume`'s posture exactly: any problem here
-/// (data dir unreadable, network join failure, ...) is logged via `warn!`
-/// and simply leaves the tunnel not running, exactly as if `mistl tunnel
-/// start` had been run by hand and failed. The daemon keeps running either
-/// way.
+/// Resume all configured rooms without failing daemon startup.
 pub fn spawn_background(state: Arc<AppState>) {
     if !state.config().tunnel.enabled {
         info!("tunnel: disabled via config; not auto-starting (run `mistl tunnel start` manually)");
@@ -205,56 +171,34 @@ pub fn spawn_background(state: Arc<AppState>) {
     });
 }
 
-/// Clones the running session's [`SessionContext`] (cheap: every field is an
-/// `Arc`-backed handle, see that struct's own doc comment), or a clear error
-/// naming the exact command to run instead. Every mutating `tunnel.*`
-/// command below needs a live session; see [`SESSION`]'s doc comment for why
-/// this never auto-starts one.
-async fn running_ctx() -> Result<SessionContext> {
-    SESSION
-        .lock()
-        .await
-        .as_ref()
-        .map(|session| session.ctx.clone())
-        .context("tunnel session is not running; run `mistl tunnel start` first")
+fn room_arg(args: &Value) -> Result<Option<&str>> {
+    match args.get("room") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(room)) => Ok(Some(room.trim())),
+        _ => bail!("room must be a string"),
+    }
 }
 
-/// Persists `room` as `[tunnel] room_id` (only writing/saving the config
-/// when it actually changed) and records it in the on-disk room-history
-/// store used by `tunnel.room.list`. Called by both [`start`] (first join)
-/// and `tunnel.room.set` (explicit switch, live or not), so both paths keep
-/// the persisted config and the recent-rooms list in sync the same way.
-async fn persist_room(state: &Arc<AppState>, room: &str) -> Result<()> {
-    state
-        .set_tunnel_room(room)
-        .context("tunnel: persisting room_id")?;
-    // Best-effort: a room switch that otherwise succeeded must not fail just
-    // because the recent-rooms bookkeeping couldn't write to disk.
-    let recorded = async {
-        let store = RoomStore::load(default_room_store_path()).await?;
-        store.record_use(room).await
+fn candidates<'a>(sessions: &'a Sessions, args: &Value) -> Result<Vec<&'a SessionContext>> {
+    if let Some(room) = room_arg(args)? {
+        return Ok(vec![sessions.ctx(Some(room))?]);
     }
-    .await;
-    if let Err(error) = recorded {
-        warn!(%error, %room, "tunnel: failed to record room in the recent-rooms store");
-    }
-    Ok(())
+    anyhow::ensure!(sessions.running(), "{STOPPED}");
+    Ok(sessions.live().collect())
 }
 
-/// Persists `[tunnel] enabled` so the next daemon start resumes whatever
-/// state the user last chose explicitly: `tunnel.start` sets it, `tunnel.stop`
-/// clears it. Best-effort, like the room-history write in [`persist_room`]:
-/// the live start/stop already happened and must not be reported as failed.
-fn persist_enabled(state: &Arc<AppState>, enabled: bool) {
-    let mut cfg = state.config();
-    if cfg.tunnel.enabled == enabled {
-        return;
-    }
-    cfg.tunnel.enabled = enabled;
-    match cfg.save() {
-        Ok(()) => state.set_config(cfg),
-        Err(error) => {
-            warn!(%error, enabled, "tunnel: failed to persist [tunnel] enabled; the session state will not survive a restart")
+fn unique_room<'a>(rooms: &[&'a str], item: &str, primary: Option<&str>) -> Result<&'a str> {
+    match rooms {
+        [] => bail!("not found: {item}"),
+        [only] => Ok(only),
+        _ => {
+            if let Some(room) = rooms.iter().find(|room| Some(**room) == primary) {
+                return Ok(room);
+            }
+            bail!(
+                "{item} is in multiple rooms ({}); specify a room",
+                rooms.join(", ")
+            )
         }
     }
 }
@@ -269,229 +213,6 @@ fn session_err(err: SessionError) -> anyhow::Error {
         SessionError::NotFound(msg) => anyhow::anyhow!("not found: {msg}"),
         SessionError::Invalid(msg) => anyhow::anyhow!("{msg}"),
     }
-}
-
-/// `tunnel.start {} -> {"running":true, "already_running":bool, "room":".."}`
-///
-/// Starts the tunnel session if one isn't already running: resolves the
-/// room (persisted `[tunnel] room_id`, generating and persisting a fresh one
-/// if blank), builds a [`SessionContext`] (which itself restores any
-/// forwards saved under `<data_dir>/tunnel/`), and spawns the background
-/// outcome-drain loop (see [`DRAIN_INTERVAL`]). Idempotent: calling it again
-/// while already running just reports the current room instead of erroring.
-async fn start(state: &Arc<AppState>) -> Result<Value> {
-    let mut guard = SESSION.lock().await;
-    if let Some(session) = guard.as_ref() {
-        let room = session.ctx.room.lock().await.clone();
-        return Ok(json!({ "running": true, "already_running": true, "room": room }));
-    }
-
-    let cfg = state.config().tunnel;
-    let room = if cfg.room_id.trim().is_empty() {
-        generate_room_id()
-    } else {
-        cfg.room_id.clone()
-    };
-
-    // `is_server: true` unconditionally. Upstream picked `is_server` from
-    // which short-lived, single-purpose CLI subcommand was running (`p2p
-    // serve` -> true, `p2p connect` -> false); this daemon's tunnel session
-    // is instead one long-lived thing shared by the dashboard, the TUI, and
-    // every `tunnel.*` CLI invocation for its whole lifetime, and can hold
-    // both `serve` and `connect` forwards side by side at once (direction
-    // lives per-forward on `ForwardSpec`, not on the session). That matches
-    // upstream's own always-`true` interactive session (`p2p`'s
-    // `app::run_tui`) -- the one upstream front end that was likewise a
-    // single long-lived session rather than a one-shot process.
-    let ctx = SessionContext::build(state, room.clone(), true)
-        .await
-        .context("tunnel: starting session")?;
-
-    persist_room(state, &room).await?;
-    persist_enabled(state, true);
-
-    // Remote command execution for peers, off unless `[tunnel]
-    // stdio_enabled` is set and `stdio_command` is configured. Started here
-    // (rather than inside `SessionContext::build`) so its lifetime is tied
-    // to the session slot below, which `stop` tears down.
-    let stdio_executor = crate::tunnel::session::maybe_start_stdio_executor(state, &ctx);
-    if stdio_executor.is_some() {
-        tracing::info!(
-            "tunnel: stdio remote execution is ENABLED; approved peers can run the configured command"
-        );
-    }
-
-    let drain_ctx = ctx.clone();
-    let drain_task = tokio::spawn(async move {
-        loop {
-            drain_ctx.drain_and_apply_outcomes().await;
-            drain_ctx.graph_tick().await;
-            tokio::time::sleep(DRAIN_INTERVAL).await;
-        }
-    });
-
-    *guard = Some(RunningSession {
-        ctx,
-        drain_task,
-        stdio_executor,
-    });
-    Ok(json!({ "running": true, "already_running": false, "room": room }))
-}
-
-/// `tunnel.stop {} -> {"running":false, "was_running":bool}`
-///
-/// Leaves the room (`RTCManagerHandle::close`, which only ever calls
-/// `net::leave_room` -- see that method's own doc comment on why it must
-/// never touch `clear_raw_handler`) and aborts the background drain loop.
-/// A no-op (still reports `"running": false`) if nothing was running.
-/// Either way `[tunnel] enabled` is cleared so the next daemon start stays
-/// stopped too.
-async fn stop(state: &Arc<AppState>) -> Result<Value> {
-    persist_enabled(state, false);
-    let mut guard = SESSION.lock().await;
-    match guard.take() {
-        Some(session) => {
-            session.drain_task.abort();
-            let graph = session.ctx.manager.graph();
-            let _graph_guard = graph.mutation.lock().await;
-            graph
-                .closed
-                .store(true, std::sync::atomic::Ordering::Release);
-            for forward in session.ctx.controller.list_forwards().await {
-                let _ = session.ctx.controller.remove_forward(&forward.key).await;
-            }
-            // Before dropping the transport, so no peer's stdio session
-            // outlives the tunnel that authorized it.
-            if let Some(executor) = session.stdio_executor.as_ref() {
-                executor.close();
-            }
-            session.ctx.manager.close().await;
-            Ok(json!({ "running": false, "was_running": true }))
-        }
-        None => Ok(json!({ "running": false, "was_running": false })),
-    }
-}
-
-/// Placeholder snapshot shape for `tunnel.status` while no session is
-/// running: every key `Snapshot::to_json` would emit, empty/defaulted, so
-/// dashboard/TUI code can read the same field set either way and only needs
-/// to special-case the top-level `running` flag itself, not the presence of
-/// every other field.
-fn empty_snapshot_json(room_id: &str) -> Value {
-    json!({
-        "self_id": Value::Null,
-        "room": room_id,
-        "peers": [],
-        "forwards": [],
-        "pending_auth": [],
-        "pending_forwards": [],
-        "pending_outgoing": [],
-        "trust": [],
-        "events": [],
-        "notices": [],
-    })
-}
-
-/// `tunnel.status {} -> Snapshot::to_json() + {"enabled":bool,"running":bool,
-/// "join_state":..,"join_error":..}`. `running` is the session; whether its
-/// room was really joined is `join_state` (see `net::add_join_state`).
-///
-/// Never starts a session as a side effect (see [`SESSION`]'s doc comment):
-/// while nothing is running this returns [`empty_snapshot_json`] instead of
-/// `Snapshot`'s real fields, still carrying `enabled`/`running` so a caller
-/// can distinguish "not running" from "running with nothing going on yet".
-async fn status(state: &Arc<AppState>) -> Result<Value> {
-    let cfg = state.config().tunnel;
-    let guard = SESSION.lock().await;
-    let mut value = match guard.as_ref() {
-        Some(session) => {
-            let mut value = session.ctx.snapshot().await.to_json();
-            value["graph"] = session.ctx.graph_snapshot().await;
-            let targets = session.ctx.graph_managed_targets().await;
-            if let Some(forwards) = value["forwards"].as_array_mut() {
-                for forward in forwards {
-                    forward["graph_managed"] =
-                        json!(targets.iter().any(|key| forward["target"] == *key));
-                }
-            }
-            value
-        }
-        None => empty_snapshot_json(&cfg.room_id),
-    };
-    value["enabled"] = json!(cfg.enabled);
-    value["running"] = json!(guard.is_some());
-    let room = value["room"].as_str().unwrap_or_default().to_string();
-    crate::net::add_join_state(&mut value, &room);
-    // A rules file that cannot be read must not take the whole status down.
-    value["proposal_rules"] = match proposal_rules::store().await {
-        Ok(store) => json!(store.list().await),
-        Err(error) => {
-            warn!(%error, "tunnel: could not load proposal rules");
-            json!([])
-        }
-    };
-    Ok(value)
-}
-
-/// `tunnel.room.set {"room":"abc12345"} -> {"room":".."}`
-///
-/// Works whether or not a session is currently running: if one is, switches
-/// it live (`SessionContext::switch_room`, which purges pending
-/// auth/negotiation state scoped to the peers left behind); either way
-/// persists the room via [`persist_room`] so it's what the *next*
-/// `tunnel.start` joins. A blank/whitespace-only (or omitted) `room`
-/// generates a fresh one, matching `tunnel.start`'s own "blank -> generate"
-/// rule.
-async fn room_set(state: &Arc<AppState>, args: Value) -> Result<Value> {
-    let requested = args
-        .get("room")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let room = set_room(state, requested.unwrap_or_else(generate_room_id), false).await?;
-    Ok(json!({ "room": room }))
-}
-
-/// Defaults the tunnel room while keeping a room the user already configured.
-pub(crate) async fn set_room_if_unset(state: &Arc<AppState>, room: &str) -> Result<String> {
-    set_room(state, room.to_owned(), true).await
-}
-
-async fn set_room(state: &Arc<AppState>, room: String, only_if_unset: bool) -> Result<String> {
-    let guard = SESSION.lock().await;
-    if only_if_unset {
-        let configured = state.config().tunnel.room_id;
-        if !configured.trim().is_empty() {
-            return Ok(configured);
-        }
-    }
-    if let Some(session) = guard.as_ref() {
-        // A live session has to actually leave the old room and join the
-        // new one; `switch_room` needs `state` because rejoining goes
-        // through `net::ensure_started`, which owns the shared engine.
-        session
-            .ctx
-            .switch_room(state, room.clone())
-            .await
-            .context("tunnel.room.set: switching the live session's room")?;
-    }
-    persist_room(state, &room).await?;
-    Ok(room)
-}
-
-/// `tunnel.room.new {} -> {"room":"a1b2c3d4"}`
-///
-/// The dashboard's "new room" button: always mints a fresh room id and
-/// switches to it, rather than `tunnel.room.set`'s "blank means generate"
-/// convenience which a caller could only reach by omitting `room` --
-/// unambiguous for a UI action that must never accidentally re-adopt
-/// whatever room happens to already be configured. Ported from p2p's `POST
-/// /api/room` with a null `room_id` (`post_room` in `p2p/src/web/routes.rs`).
-/// Delegates to [`room_set`] with an empty body so both entry points persist
-/// and switch identically.
-async fn room_new(state: &Arc<AppState>) -> Result<Value> {
-    room_set(state, json!({})).await
 }
 
 /// `tunnel.room.list {} -> {"rooms":[{"room":"..","last_used_ms":0}]}`
@@ -519,10 +240,10 @@ async fn room_list() -> Result<Value> {
 /// serve`/`p2p connect`'s own direct `controller.add_forward` calls), not
 /// the peer-negotiated "ask a peer to let me forward through them" path
 /// (that's `tunnel.forward.accept`/`tunnel.forward.reject`, the other side
-/// of `SessionContext::resolve_forward`). Requires a running session (see
-/// [`running_ctx`]).
+/// of `SessionContext::resolve_forward`). Requires a running session.
 async fn forward_add(args: Value) -> Result<Value> {
-    let ctx = running_ctx().await?;
+    let sessions = SESSIONS.write().await;
+    let ctx = sessions.ctx(room_arg(&args)?)?;
 
     let direction = match args.get("direction").and_then(Value::as_str) {
         Some("serve") => Direction::Serve,
@@ -559,12 +280,14 @@ async fn forward_add(args: Value) -> Result<Value> {
         listen_port,
         target,
     };
-    add_local_forward(&ctx, spec).await?;
+    add_local_forward(ctx, spec).await?;
     Ok(json!({ "added": true }))
 }
 
 /// Adds and persists a forward the local user asked for.
 async fn add_local_forward(ctx: &SessionContext, spec: ForwardSpec) -> Result<()> {
+    let graph = ctx.manager.graph();
+    let _guard = graph.mutation.lock().await;
     crate::tunnel::controller::check_listen_available(&spec)?;
     ctx.controller
         .add_forward(spec.clone())
@@ -575,7 +298,7 @@ async fn add_local_forward(ctx: &SessionContext, spec: ForwardSpec) -> Result<()
     // it just won't be restored automatically on the next `tunnel.start`,
     // exactly like `SessionContext::apply_forward_outcome` treats its own
     // `forward_store.add` call upstream.
-    if let Err(error) = ctx.forward_store.add(&spec).await {
+    if let Err(error) = ctx.forward_store.add(&ctx.room, &spec).await {
         warn!(%error, forward_target = %spec.target, "tunnel: forward added but failed to persist; it will not survive a restart");
     }
     Ok(())
@@ -595,7 +318,8 @@ fn invite_arg(args: &Value) -> Result<Invite> {
 /// `targets` may be omitted while exactly one service is served. Forwards a
 /// remote peer created through a graph grant are never offered.
 async fn invite_create(args: Value) -> Result<Value> {
-    let ctx = running_ctx().await?;
+    let sessions = SESSIONS.read().await;
+    let ctx = sessions.ctx(room_arg(&args)?)?;
     let targets: Vec<String> = match args.get("targets") {
         None | Some(Value::Null) => Vec::new(),
         Some(targets) => serde_json::from_value(targets.clone())
@@ -610,7 +334,7 @@ async fn invite_create(args: Value) -> Result<Value> {
             served.push(forward.spec.target);
         }
     }
-    let room = ctx.room.lock().await.clone();
+    let room = ctx.room.clone();
     let invite = Invite::new(
         room,
         ctx.manager.self_id().to_string(),
@@ -623,19 +347,25 @@ async fn invite_create(args: Value) -> Result<Value> {
 }
 
 /// `tunnel.invite.parse {"link":".."} -> {"room","peer","services","name",
-/// "current_room":"..","switches_room":bool}`. Shows what a link would do,
+/// "current_room":"..","already_joined":bool,"switches_room":false}`. Shows what a link would do,
 /// without doing it.
 async fn invite_parse(state: &Arc<AppState>, args: Value) -> Result<Value> {
     let invite = invite_arg(&args)?;
-    let current = state.config().tunnel.room_id;
+    let sessions = SESSIONS.read().await;
+    let current = sessions
+        .names(&state.config().tunnel)
+        .into_iter()
+        .next()
+        .unwrap_or_default();
     let mut value = invite.to_json();
-    value["switches_room"] = json!(!current.trim().is_empty() && current != invite.room);
+    value["switches_room"] = json!(false);
+    value["already_joined"] = json!(sessions.live().any(|ctx| ctx.room == invite.room));
     value["current_room"] = json!(current);
     Ok(value)
 }
 
 /// `tunnel.invite.join {"link":"..","listen_port":0?} -> {"room","peer","name",
-/// "previous_room":null|"..","services":[{"proto","port","target",
+/// "previous_room":null,"services":[{"proto","port","target",
 /// "local":"127.0.0.1:8080","already_connected":bool}]}`
 ///
 /// Enters the invite's room and opens a loopback listener per service, pinned
@@ -654,20 +384,25 @@ async fn invite_join(state: &Arc<AppState>, args: Value) -> Result<Value> {
     if crate::identity::current(state).await?.node_id() == invite.peer {
         bail!("this invite link was made on this node; open it on the other machine");
     }
-    // Refuse a bad request before leaving the current room.
-    let current = match running_ctx().await {
-        Ok(ctx) => ctx.controller.list_forwards().await,
-        Err(_) => Vec::new(),
-    };
-    // A stopped session may hold this very forward on disk, so this pass only
-    // rejects what `plan` refuses in any state.
-    invite::plan(&invite, &current, listen_port)?;
-
-    let previous = state.config().tunnel.room_id;
-    set_room(state, invite.room.clone(), false).await?;
-    start(state).await?;
-    let ctx = running_ctx().await?;
-    let plans = invite::plan(&invite, &ctx.controller.list_forwards().await, listen_port)?;
+    let mut sessions = SESSIONS.write().await;
+    // A stopped session may restore this exact listener. Validate the
+    // request shape now and plan ports once every saved room has resumed.
+    anyhow::ensure!(
+        listen_port.is_none() || invite.services.len() == 1,
+        "a local port can only be chosen for an invite with one service"
+    );
+    sessions.join(state, &invite.room).await?;
+    let ctx = sessions.ctx(Some(&invite.room))?;
+    let mut others = Vec::new();
+    for other in sessions.live().filter(|c| c.room != invite.room) {
+        others.extend(other.controller.list_forwards().await);
+    }
+    let plans = invite::plan(
+        &invite,
+        &ctx.controller.list_forwards().await,
+        &others,
+        listen_port,
+    )?;
     let mut services = Vec::new();
     for (service, plan) in invite.services.iter().zip(plans) {
         services.push(json!({
@@ -683,15 +418,14 @@ async fn invite_join(state: &Arc<AppState>, args: Value) -> Result<Value> {
                     .await
                     .map_err(session_err)?;
             }
-            add_local_forward(&ctx, spec).await?;
+            add_local_forward(ctx, spec).await?;
         }
     }
-    let switched = !previous.trim().is_empty() && previous != invite.room;
     Ok(json!({
         "room": invite.room,
         "peer": invite.peer,
         "name": invite.name,
-        "previous_room": switched.then_some(previous),
+        "previous_room": null,
         "services": services,
     }))
 }
@@ -735,7 +469,35 @@ async fn invite_join(state: &Arc<AppState>, args: Value) -> Result<Value> {
 /// echoed back in both shapes (not just the friendly one) so a caller that
 /// omitted `peer_id` can see which peer was auto-selected.
 async fn forward_propose(args: Value) -> Result<Value> {
-    let ctx = running_ctx().await?;
+    let sessions = SESSIONS.read().await;
+    let ctx = if let Some(room) = room_arg(&args)? {
+        sessions.ctx(Some(room))?
+    } else if let Some(peer) = args["peer_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        let mut matches = Vec::new();
+        for ctx in sessions.live() {
+            if ctx
+                .manager
+                .connected_peers()
+                .await
+                .iter()
+                .any(|p| p == peer)
+            {
+                matches.push(ctx.room.as_str());
+            }
+        }
+        let primary = sessions.0.first().context(STOPPED)?.room.as_str();
+        sessions.ctx(Some(unique_room(
+            &matches,
+            &format!("connected peer {peer}"),
+            Some(primary),
+        )?))?
+    } else {
+        sessions.ctx(None)?
+    };
 
     let proto = args
         .get("proto")
@@ -874,23 +636,44 @@ async fn forward_propose(args: Value) -> Result<Value> {
 /// row disappears; `ok` is `false` when the proposal was already answered or
 /// is unknown.
 async fn forward_propose_cancel(args: Value) -> Result<Value> {
-    let ctx = running_ctx().await?;
+    let sessions = SESSIONS.read().await;
     let req_id = args
         .get("req_id")
         .and_then(Value::as_str)
         .context("tunnel.forward.propose.cancel requires `req_id`")?;
-    let ok = ctx.cancel_outgoing_forward(req_id).await;
-    Ok(json!({ "ok": ok }))
+    for ctx in candidates(&sessions, &args)? {
+        if ctx.cancel_outgoing_forward(req_id).await {
+            return Ok(json!({"ok":true}));
+        }
+    }
+    Ok(json!({"ok":false}))
 }
 
 /// `tunnel.forward.remove {"target":".."} -> {"removed":true}`
 async fn forward_remove(args: Value) -> Result<Value> {
-    let ctx = running_ctx().await?;
+    let sessions = SESSIONS.write().await;
     let target = args
         .get("target")
         .and_then(Value::as_str)
         .context("tunnel.forward.remove requires `target`")?;
-    ctx.remove_forward(target).await.map_err(session_err)?;
+    let mut matches = Vec::new();
+    for ctx in candidates(&sessions, &args)? {
+        if ctx
+            .controller
+            .list_forwards()
+            .await
+            .iter()
+            .any(|f| f.key == target)
+        {
+            matches.push(ctx.room.as_str());
+        }
+    }
+    let room = unique_room(&matches, &format!("forward {target}"), None)?;
+    sessions
+        .ctx(Some(room))?
+        .remove_forward(target)
+        .await
+        .map_err(session_err)?;
     Ok(json!({ "removed": true }))
 }
 
@@ -925,14 +708,14 @@ async fn port_check(args: Value) -> Result<Value> {
     .context("tunnel.port.check")
 }
 
-/// `tunnel.auth.approve {"id":"..","remember":bool} -> {"ok":true}` and its
+/// `tunnel.auth.approve {"id":1,"remember":bool} -> {"ok":true}` and its
 /// `tunnel.auth.deny` sibling (`allow = false`). Resolves one entry from
 /// `Snapshot.pending_auth` (the per-connection "a peer wants to reach target
 /// X through this node" prompt) -- `remember` upgrades the decision to
 /// `AllowAlways`/`DenyAlways` so the trust store remembers it for next time,
 /// exactly like the TUI's `Y`/`N` keys (vs. plain `y`/`n`) do.
 async fn auth_resolve(args: Value, allow: bool) -> Result<Value> {
-    let ctx = running_ctx().await?;
+    let sessions = SESSIONS.read().await;
     let id = args
         .get("id")
         .and_then(Value::as_u64)
@@ -947,47 +730,53 @@ async fn auth_resolve(args: Value, allow: bool) -> Result<Value> {
         (false, false) => AuthDecision::Deny,
         (false, true) => AuthDecision::DenyAlways,
     };
-    if ctx.resolve_pending_auth(id, decision).await {
-        Ok(json!({ "ok": true }))
-    } else {
-        Err(anyhow::anyhow!(
-            "not found: pending authorization {id} no longer exists"
-        ))
+    for ctx in candidates(&sessions, &args)? {
+        if ctx.resolve_pending_auth(id, decision).await {
+            return Ok(json!({"ok":true}));
+        }
     }
+    bail!("not found: pending authorization {id} no longer exists")
 }
 
-/// `tunnel.forward.accept {"req_id":".."} -> {"ok":true}` and its
-/// `tunnel.forward.reject` sibling (`allow = false`). Resolves one entry
-/// from `Snapshot.pending_forwards` -- a *peer's* proposal that this node
-/// forward one of its own targets for them (`SessionContext::resolve_forward`),
-/// the mirror image of `tunnel.auth.*` above (which gates connections
-/// arriving through a forward *this* node already advertises).
-/// Accepts either identifier a `Snapshot.pending_forwards` row carries, so a
-/// client can echo back whichever field it happened to render: the wire-level
-/// `req_id` (a string, minted by the *proposing* peer) or the local numeric
-/// `id` (this node's own queue index). The two are not interchangeable --
-/// `req_id` is the one that survives a peer reconnect -- so they route to
-/// different resolvers rather than being coerced into one.
-async fn forward_resolve(args: Value, allow: bool) -> Result<Value> {
-    let ctx = running_ctx().await?;
-    match args.get("req_id") {
-        Some(Value::String(req_id)) => {
-            ctx.resolve_forward_by_req_id(req_id, allow)
-                .await
-                .map_err(session_err)?;
-        }
-        _ => {
-            let id = args
-                .get("id")
-                .or_else(|| args.get("req_id"))
-                .and_then(Value::as_u64)
-                .context(
-                    "tunnel.forward.accept/reject requires `req_id` (the string a \
-                     `pending_forwards` row carries) or a numeric `id`",
-                )?;
-            ctx.resolve_forward(id, allow).await.map_err(session_err)?;
+/// Find a proposal once, then resolve its process-wide numeric id. A
+/// withdrawal and a new request with the same wire id must not redirect
+/// an approval that is already in flight.
+async fn find_proposal<'a>(
+    contexts: Vec<&'a SessionContext>,
+    args: &Value,
+) -> Result<(&'a SessionContext, u64)> {
+    let wire = args["req_id"].as_str();
+    let local = args["id"].as_u64().or_else(|| args["req_id"].as_u64());
+    anyhow::ensure!(
+        wire.is_some() || local.is_some(),
+        "tunnel.forward.accept/reject requires a string `req_id` or numeric `id`"
+    );
+    let mut found: Option<(&SessionContext, u64)> = None;
+    for ctx in contexts {
+        for row in ctx.negotiator.list_incoming().await {
+            let matches = match wire {
+                Some(req_id) => row.req_id == req_id,
+                None => Some(row.id) == local,
+            };
+            if matches {
+                if let Some((first, _)) = found {
+                    bail!(
+                        "ambiguous forward request in rooms {} and {}. Specify the numeric id",
+                        first.room,
+                        ctx.room
+                    );
+                }
+                found = Some((ctx, row.id));
+            }
         }
     }
+    found.context("not found: forward request no longer exists")
+}
+
+async fn forward_resolve(args: Value, allow: bool) -> Result<Value> {
+    let sessions = SESSIONS.read().await;
+    let (ctx, id) = find_proposal(candidates(&sessions, &args)?, &args).await?;
+    ctx.resolve_forward(id, allow).await.map_err(session_err)?;
     Ok(json!({ "ok": true }))
 }
 
@@ -1007,7 +796,8 @@ async fn forward_resolve(args: Value, allow: bool) -> Result<Value> {
 /// `ok` is `false` (not an error) when the entry was already gone, mirroring
 /// `TrustStore::remove`'s own `Result<bool>`.
 async fn trust_revoke(args: Value) -> Result<Value> {
-    let ctx = running_ctx().await?;
+    let sessions = SESSIONS.read().await;
+    let ctx = sessions.live().next().context(STOPPED)?;
     let key_value = args
         .get("key")
         .cloned()
@@ -1041,15 +831,11 @@ async fn rules_edit(args: Value, update: bool) -> Result<Value> {
     } else {
         store.add(patch).await?
     };
-    let ctx = SESSION
-        .lock()
-        .await
-        .as_ref()
-        .map(|session| session.ctx.clone());
-    let applied = match ctx {
-        Some(ctx) => ctx.apply_proposal_rules().await,
-        None => 0,
-    };
+    let sessions = SESSIONS.read().await;
+    let mut applied = 0;
+    for ctx in sessions.live() {
+        applied += ctx.apply_proposal_rules().await;
+    }
     Ok(json!({ "rule": rule, "applied": applied }))
 }
 
@@ -1072,15 +858,13 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             Ok(json!({ "ok": proposal_rules::store().await?.remove(id).await? }))
         }
         "tunnel.graph.command" => {
-            let ctx = running_ctx().await?;
+            let sessions = SESSIONS.read().await;
+            let room = room_arg(&args)?.context("room is required")?;
+            let ctx = sessions.ctx(Some(room))?;
             let node_id = args
                 .get("node_id")
                 .and_then(Value::as_str)
                 .context("node_id is required")?;
-            let room = args
-                .get("room")
-                .and_then(Value::as_str)
-                .context("room is required")?;
             let action =
                 serde_json::from_value(args.get("action").cloned().context("action is required")?)?;
             ctx.graph_command(node_id, action, room).await
@@ -1088,7 +872,9 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
         "tunnel.start" => start(state).await,
         "tunnel.stop" => stop(state).await,
         "tunnel.room.set" => room_set(state, args).await,
-        "tunnel.room.new" => room_new(state).await,
+        "tunnel.room.new" => room_set(state, json!({})).await,
+        "tunnel.room.join" => room_join(state, args).await,
+        "tunnel.room.leave" => room_leave(state, args).await,
         "tunnel.room.list" => room_list().await,
         "tunnel.forward.add" => forward_add(args).await,
         "tunnel.forward.propose" => forward_propose(args).await,

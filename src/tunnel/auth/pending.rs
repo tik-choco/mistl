@@ -67,7 +67,7 @@ impl std::fmt::Debug for PendingAuthorizations {
 
 #[derive(Debug)]
 struct Inner {
-    next_id: u64,
+    closed: bool,
     pending: BTreeMap<u64, PendingItem>,
 }
 
@@ -98,7 +98,7 @@ impl PendingAuthorizations {
     pub fn new() -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner {
-                next_id: 1,
+                closed: false,
                 pending: BTreeMap::new(),
             })),
             notifier: Arc::new(std::sync::Mutex::new(None)),
@@ -154,6 +154,16 @@ impl PendingAuthorizations {
         }
     }
 
+    /// Deny existing waiters and refuse late enqueues from callbacks that
+    /// started just before teardown.
+    pub async fn close(&self) {
+        let mut inner = self.inner.lock().await;
+        inner.closed = true;
+        for item in std::mem::take(&mut inner.pending).into_values() {
+            item.answer(AuthDecision::Deny);
+        }
+    }
+
     /// Denies and removes every pending entry whose request came from
     /// `peer_id`. Sending `Deny` into each oneshot unblocks the tcp layer's
     /// waiting `authorize()` call for that entry, which then cleans up its
@@ -185,6 +195,9 @@ impl PendingAuthorizations {
     ) -> Option<(u64, oneshot::Receiver<AuthDecision>, bool)> {
         let (sender, receiver) = oneshot::channel();
         let mut inner = self.inner.lock().await;
+        if inner.closed {
+            return None;
+        }
         if let Some((id, item)) = inner
             .pending
             .iter_mut()
@@ -205,8 +218,7 @@ impl PendingAuthorizations {
         if from_peer >= MAX_PENDING_PER_PEER || inner.pending.len() >= MAX_PENDING_TOTAL {
             return None;
         }
-        let id = inner.next_id;
-        inner.next_id += 1;
+        let id = crate::tunnel::next_pending_id();
         inner.pending.insert(
             id,
             PendingItem {

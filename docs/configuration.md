@@ -71,8 +71,9 @@ max_limit = 500                              # per query
 sync_days = 7                                # history requested when a mesh peer connects
 
 [tunnel]
-enabled = false                              # join the tunnel room at daemon start (set by `tunnel start`, cleared by `tunnel stop`)
-# room_id = "a1b2c3d4"                      # default: generated on first `tunnel start` and saved here
+enabled = false                              # join all saved tunnel rooms at daemon start (set by `tunnel start`, cleared by `tunnel stop`)
+# room_id = "a1b2c3d4"                      # primary room, generated on first start if blank
+rooms = []                                   # up to seven additional room ids, e.g. ["team", "lab"]
 auto_accept = false                          # approve every inbound connection without asking (use with care)
 # allow_peers = ["<node-id>"]               # auto-approve only these peers; anything else still prompts
 stdio_enabled = false                        # let approved peers run `stdio_command` on this machine
@@ -138,16 +139,23 @@ deny = []                                    # caller did:key values or "*" to d
 
 See [Web sites and games](web.md) for `[web]`.
 
-Note: storage, chat_relay, ai, and stream relay can each join their **own** room --
-the p2p transport supports multiple simultaneous rooms per process. AI rooms are
+The tunnel joins up to eight rooms. It trims room ids, ignores empty and
+repeated entries in `rooms`, and skips the primary id. The first seven
+remaining entries keep their order. Changes to `tunnel.room_id` and
+`tunnel.rooms` via `config set` take effect on the next tunnel start.
+Use `mistl tunnel room --join ID` or `--leave ID` for live changes.
+Leaving the primary promotes the next room. Leaving the last stops the
+tunnel and keeps that id for next time. Switching the primary to a new
+room moves its ordinary forwards. Graph settings stay with their room.
+
+Storage, chat relay, AI and stream relay can each join their own rooms. AI rooms are
 providers with a mist-network://<room> URL. Each enabled room can share its own
 HTTP model references, and joins/leaves apply live. See [AI configuration](ai-config.md)
 for model resolution, IPC shapes and automatic migration of legacy presets.
 `[storage] room_ids` has no such fallback -- leave it unset (or empty) and the
 store joins no room of its own. That does not make stored blocks private: peers in
 rooms joined by other features can still fetch them by CID (see
-[Public sites and personal data](web.md#public-sites-and-personal-data)). Unlike the other room
-settings, `room_ids` is a list: the store joins **all** listed rooms
+[Public sites and personal data](web.md#public-sites-and-personal-data)). The store joins **all** listed rooms
 simultaneously, and the list can be changed at any time without a daemon
 restart. The legacy single-room form (`room_id =
 "my-room"`) still parses, loading as a one-element `room_ids` list.

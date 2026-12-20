@@ -1536,14 +1536,14 @@ pub(super) async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Res
     match crate::tunnel::set_room_if_unset(state, &room).await {
         Ok(configured) if configured != room => {
             result["tunnel_room_hint"] = json!(format!(
-                "The tunnel room is {configured:?}. For SSH, pool nodes need the same tunnel room. To use the pool room, run `mistl tunnel room {room}`."
+                "The tunnel room is {configured:?}. For SSH, pool nodes need the same tunnel room. To use the pool room, run `mistl tunnel room --join {room}`."
             ));
         }
         Ok(_) => {}
         Err(error) => {
             tracing::warn!(%error, "could not set the default tunnel room for the VM pool");
             result["tunnel_room_hint"] = json!(format!(
-                "Could not set the default tunnel room. To use the pool room, run `mistl tunnel room {room}`."
+                "Could not set the default tunnel room. To use the pool room, run `mistl tunnel room --join {room}`."
             ));
         }
     }

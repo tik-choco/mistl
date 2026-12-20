@@ -1755,41 +1755,43 @@ pub enum VmPoolAction {
 
 #[derive(Subcommand)]
 pub enum TunnelAction {
-    /// Show tunnel status: room, self id, peers, forwards, pending prompts,
-    /// trust list, and recent chat/notices
+    /// Show rooms, peers, forwards, pending requests, trust and recent notices
     Status,
-    /// Start the tunnel session (joins/generates the configured room and
-    /// restores any persisted forwards). A no-op if already running.
+    /// Start all saved rooms and restore their forwards
     Start,
-    /// Stop the tunnel session (leaves the room; forwards stay persisted
-    /// for the next `tunnel start`)
+    /// Stop all rooms, keeping their forwards for the next start
     Stop,
-    /// Show or switch the tunnel's room
+    /// Show all rooms or change the primary room
     Room {
-        /// Room id to switch to (omit to show the current/configured room;
-        /// a fresh id is generated if this is blank and none is configured
-        /// yet)
+        /// Switch the primary to this room
+        #[arg(group = "room_action")]
         id: Option<String>,
-        /// List recently used rooms instead of switching
-        #[arg(long)]
+        /// List recently used rooms
+        #[arg(long, group = "room_action")]
         list: bool,
-        /// Always mint and switch to a brand-new room id, ignoring any
-        /// currently configured one (the CLI equivalent of the dashboard's
-        /// "new room" button, `tunnel.room.new`) rather than only
-        /// generating one if none is configured yet
-        #[arg(long)]
+        /// Switch the primary to a new room
+        #[arg(long, group = "room_action")]
         new: bool,
+        /// Join an additional room. Omit ID to generate one.
+        #[arg(long, group = "room_action", value_name = "ID", num_args = 0..=1, default_missing_value = "")]
+        join: Option<String>,
+        /// Leave this room and keep its forwards for later
+        #[arg(long, group = "room_action", value_name = "ID")]
+        leave: Option<String>,
     },
     /// Serve one or more forward targets to peers in the tunnel's room
     /// (starts the session first if needed). Each target is
     /// `[tcp://|udp://]host:port`. The default protocol is TCP, which also
     /// accepts a port alone as shorthand for `127.0.0.1:port`.
     Serve {
+        /// Use this tunnel room
+        #[arg(long)]
+        room: Option<String>,
         /// Forward targets, e.g. `22` or `udp://127.0.0.1:5000`
         forwards: Vec<String>,
     },
     /// Connect into `room`, requesting one or more forwards from whichever
-    /// peer is serving them (starts/switches the session to `room` first).
+    /// peer is serving them. Keeps other rooms connected.
     /// Each target is `listen:remote` (e.g. `10022:22`, listen locally on
     /// 10022, reach the peer's port 22), optionally suffixed `@peer-id` to
     /// pin it to one specific peer when more than one is connected.
@@ -1803,6 +1805,9 @@ pub enum TunnelAction {
     /// You still approve each connection. A named service that is not served
     /// yet is served first, the same as `tunnel serve`.
     Invite {
+        /// Use this tunnel room
+        #[arg(long)]
+        room: Option<String>,
         /// Services in the `tunnel serve` form, e.g. `8080` or `udp://9000`
         /// (default: the only one served)
         targets: Vec<String>,
@@ -1830,6 +1835,9 @@ pub enum TunnelAction {
     Ls,
     /// Remove a forward by its target (see `tunnel ls`)
     Rm {
+        /// Use this tunnel room
+        #[arg(long)]
+        room: Option<String>,
         /// Forward target, e.g. `tcp:127.0.0.1:22`
         target: String,
     },
@@ -1869,6 +1877,9 @@ pub enum TunnelAction {
     /// it shows under `tunnel status`'s `pending_outgoing`, and the local
     /// connect-side forward is established automatically if they accept.
     Propose {
+        /// Use this tunnel room
+        #[arg(long)]
+        room: Option<String>,
         /// Peer node id to ask (see `tunnel status`'s peer list)
         peer_id: String,
         /// Forward to request, e.g. `10022:22` or `udp://19000:9000`
@@ -2597,8 +2608,18 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             TunnelAction::Status => client_call("tunnel.status", json!({})),
             TunnelAction::Start => client_call("tunnel.start", json!({})),
             TunnelAction::Stop => client_call("tunnel.stop", json!({})),
-            TunnelAction::Room { id, list, new } => {
-                if list {
+            TunnelAction::Room {
+                id,
+                list,
+                new,
+                join,
+                leave,
+            } => {
+                if let Some(room) = join {
+                    client_call("tunnel.room.join", json!({"room":room}))
+                } else if let Some(room) = leave {
+                    client_call("tunnel.room.leave", json!({"room":room}))
+                } else if list {
                     client_call("tunnel.room.list", json!({}))
                 } else if new {
                     let response = request("tunnel.room.new", json!({}))?;
@@ -2617,23 +2638,35 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                         .and_then(Value::as_str)
                         .unwrap_or("(none)");
                     println!("room: {room}");
+                    if let Some(rooms) = response["rooms"].as_array().filter(|r| r.len() > 1) {
+                        for row in rooms {
+                            let marker = if row["primary"] == true { "*" } else { " " };
+                            let state = row["error"].as_str().unwrap_or_else(|| {
+                                if row["running"] != true {
+                                    "stopped"
+                                } else {
+                                    row["join_state"].as_str().unwrap_or("running")
+                                }
+                            });
+                            println!("{marker} {} ({state})", row["room"].as_str().unwrap_or("-"));
+                        }
+                    }
                     Ok(())
                 }
             }
-            TunnelAction::Serve { forwards } => {
+            TunnelAction::Serve { room, forwards } => {
                 if forwards.is_empty() {
                     bail!("provide at least one forward, e.g. `mistl tunnel serve 22`");
                 }
-                let started = request("tunnel.start", json!({}))?;
-                if let Some(room) = started.get("room").and_then(Value::as_str) {
-                    println!("room: {room}");
-                }
+                let selected = start_tunnel_room(room.as_deref())?;
+                println!("room: {selected}");
                 for f in &forwards {
                     let (proto, addr, _fallback_port) = forward_args::parse_forward(f);
                     let target = forward_args::forward_key(proto, addr);
                     request(
                         "tunnel.forward.add",
                         json!({
+                            "room": selected,
                             "direction": "serve",
                             "proto": proto,
                             "addr": addr,
@@ -2644,7 +2677,8 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                     println!("serving {target}");
                 }
                 eprintln!(
-                    "To share it, run `mistl tunnel invite {}`.",
+                    "To share it, run `mistl tunnel invite {}{}`.",
+                    room.map(|r| format!("--room {r} ")).unwrap_or_default(),
                     forwards.join(" ")
                 );
                 Ok(())
@@ -2655,8 +2689,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                         "provide at least one forward, e.g. `mistl tunnel connect <room> 10022:22`"
                     );
                 }
-                request("tunnel.room.set", json!({ "room": room }))?;
-                request("tunnel.start", json!({}))?;
+                let room = start_tunnel_room(Some(&room))?;
                 for f in &forwards {
                     let (proto, listen_port, target) = forward_args::parse_connect_forward(f);
                     // Record the loopback address the listener binds by default.
@@ -2668,6 +2701,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                     request(
                         "tunnel.forward.add",
                         json!({
+                            "room": room,
                             "direction": "connect",
                             "proto": proto,
                             "addr": addr,
@@ -2680,17 +2714,22 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 Ok(())
             }
             TunnelAction::Invite {
+                room,
                 targets,
                 name,
                 json,
             } => {
                 // The session must run for the link to name this node and room.
-                request("tunnel.start", json!({}))?;
-                let served = request("tunnel.status", json!({}))?;
+                let room = start_tunnel_room(room.as_deref())?;
+                let mut served = request("tunnel.status", json!({}))?;
+                if let Some(rows) = served["forwards"].as_array_mut() {
+                    rows.retain(|row| row["room"] == room);
+                }
                 let mut keys = Vec::new();
                 for target in &targets {
                     let (key, serve) = invite_target(target, &served);
-                    if let Some(forward) = serve {
+                    if let Some(mut forward) = serve {
+                        forward["room"] = json!(room);
                         request("tunnel.forward.add", forward)?;
                         if !json {
                             eprintln!("serving {key}");
@@ -2698,7 +2737,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                     }
                     keys.push(key);
                 }
-                let args = json!({ "targets": keys, "name": name });
+                let args = json!({ "targets": keys, "name": name, "room": room });
                 if json {
                     return client_call("tunnel.invite.create", args);
                 }
@@ -2734,16 +2773,22 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 println!("{}", render_tunnel_forwards(&response));
                 Ok(())
             }
-            TunnelAction::Rm { target } => {
-                client_call("tunnel.forward.remove", json!({ "target": target }))
-            }
-            TunnelAction::Propose { peer_id, forward } => {
+            TunnelAction::Rm { room, target } => client_call(
+                "tunnel.forward.remove",
+                json!({ "room": room, "target": target }),
+            ),
+            TunnelAction::Propose {
+                room,
+                peer_id,
+                forward,
+            } => {
                 // Parsed with the same connect-side grammar `tunnel connect`
                 // uses, so `10022:22` means the same thing in both.
                 let (proto, listen_port, target) = forward_args::parse_connect_forward(&forward);
                 client_call(
                     "tunnel.forward.propose",
                     json!({
+                        "room": room,
                         "peer_id": peer_id,
                         "proto": proto,
                         "listen_port": listen_port,
@@ -7569,6 +7614,31 @@ fn render_bot_run(run: &Value) -> String {
 // above. The renderers read IPC response fields defensively rather than
 // asserting they're present; a missing field renders as an empty column.
 
+fn start_tunnel_room(room: Option<&str>) -> Result<String> {
+    let result = match room {
+        Some(room) => request("tunnel.room.join", json!({"room":room}))?,
+        None => request("tunnel.start", json!({}))?,
+    };
+    Ok(result["room"]
+        .as_str()
+        .context("missing tunnel room")?
+        .to_string())
+}
+
+fn tunnel_room_column(response: &Value, row: Option<&Value>) -> String {
+    if response["rooms"]
+        .as_array()
+        .is_some_and(|rooms| rooms.len() > 1)
+    {
+        format!(
+            "{}\t",
+            row.map_or("ROOM", |r| r["room"].as_str().unwrap_or("-"))
+        )
+    } else {
+        String::new()
+    }
+}
+
 /// `mistl tunnel ls`: one row per entry in `tunnel.status`'s `forwards` list.
 fn render_tunnel_forwards(response: &Value) -> String {
     let forwards = response
@@ -7583,8 +7653,10 @@ fn render_tunnel_forwards(response: &Value) -> String {
             "no forwards configured".to_string()
         };
     }
-    let mut lines =
-        vec!["DIRECTION\tPROTO\tADDR\tLISTEN\tTARGET\tSTATE\tCONNS\tTX\tRX".to_string()];
+    let mut lines = vec![format!(
+        "{}DIRECTION\tPROTO\tADDR\tLISTEN\tTARGET\tSTATE\tCONNS\tTX\tRX",
+        tunnel_room_column(response, None)
+    )];
     lines.extend(forwards.iter().map(|f| {
         let direction = f
             .get("direction")
@@ -7611,7 +7683,7 @@ fn render_tunnel_forwards(response: &Value) -> String {
             .and_then(Value::as_u64)
             .unwrap_or_default();
         format!(
-            "{direction}\t{proto}\t{addr}\t{listen_port}\t{target}\t{state}\t{conns}\t{bytes_tx}\t{bytes_rx}"
+            "{}{direction}\t{proto}\t{addr}\t{listen_port}\t{target}\t{state}\t{conns}\t{bytes_tx}\t{bytes_rx}", tunnel_room_column(response,Some(f))
         )
     }));
     lines.join("\n")
@@ -7692,10 +7764,14 @@ fn render_tunnel_pending(response: &Value) -> String {
     if pending.is_empty() {
         return "no connection requests are waiting".to_string();
     }
-    let mut lines = vec!["ID\tPEER\tSERVICE\tVERIFIED".to_string()];
+    let mut lines = vec![format!(
+        "{}ID\tPEER\tSERVICE\tVERIFIED",
+        tunnel_room_column(response, None)
+    )];
     for item in &pending {
         lines.push(format!(
-            "{}\t{}\t{}\t{}",
+            "{}{}\t{}\t{}\t{}",
+            tunnel_room_column(response, Some(item)),
             item["id"],
             item["peer_id"].as_str().unwrap_or("-"),
             item["forward_key"].as_str().unwrap_or("-"),
@@ -7733,11 +7809,6 @@ fn render_tunnel_join(response: &Value) -> String {
         "The host may have to approve your first connection. `mistl tunnel ls` shows its state."
             .to_string(),
     );
-    if let Some(room) = response["previous_room"].as_str() {
-        lines.push(format!(
-            "This left the tunnel room {room}. To go back: mistl tunnel room {room}"
-        ));
-    }
     lines.join("\n")
 }
 
@@ -7846,12 +7917,36 @@ mod tunnel_invite_cli_tests {
     use super::*;
 
     #[test]
+    fn tunnel_rooms_and_room_columns() {
+        for args in [
+            vec!["room", "--join"],
+            vec!["room", "--join", "second"],
+            vec!["room", "--leave", "second"],
+            vec!["serve", "--room", "second", "22"],
+            vec!["rm", "--room", "second", "tcp:22"],
+            vec!["propose", "--room", "second", "peer", "10022:22"],
+            vec!["invite", "--room", "second", "22"],
+        ] {
+            Cli::try_parse_from(["mistl", "tunnel"].into_iter().chain(args)).unwrap();
+        }
+        assert!(
+            Cli::try_parse_from(["mistl", "tunnel", "room", "--join", "a", "--leave", "b"])
+                .is_err()
+        );
+        let status = json!({"rooms":[{"room":"first"},{"room":"second"}],
+            "forwards":[{"room":"second","target":"tcp:22"}],
+            "pending_auth":[{"room":"second","id":4}]});
+        assert!(render_tunnel_forwards(&status).contains("second\t"));
+        assert!(render_tunnel_pending(&status).contains("second\t4"));
+    }
+
+    #[test]
     fn parses_invite_and_join() {
         let parsed =
             Cli::try_parse_from(["mistl", "tunnel", "invite", "8080", "--name", "Demo"]).unwrap();
         assert!(matches!(
             parsed.command,
-            Some(Command::Tunnel { action: TunnelAction::Invite { targets, name: Some(name), json: false } })
+            Some(Command::Tunnel { action: TunnelAction::Invite { targets, name: Some(name), json: false, room: None } })
                 if targets == ["8080"] && name == "Demo"
         ));
         let parsed =
@@ -7867,14 +7962,14 @@ mod tunnel_invite_cli_tests {
     }
 
     #[test]
-    fn join_output_names_the_address_and_the_way_back() {
+    fn join_output_names_the_address_without_claiming_to_leave() {
         let mut response = json!({
             "name": "Demo", "previous_room": "dummy-room",
             "services": [{ "proto": "tcp", "port": 8080, "local": "127.0.0.1:8081" }],
         });
         let text = render_tunnel_join(&response);
         assert!(text.contains("joined: Demo") && text.contains("open 127.0.0.1:8081"));
-        assert!(text.contains("mistl tunnel room dummy-room"));
+        assert!(!text.contains("dummy-room"));
         response["previous_room"] = Value::Null;
         assert!(!render_tunnel_join(&response).contains("go back"));
     }

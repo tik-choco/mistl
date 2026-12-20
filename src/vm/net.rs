@@ -65,8 +65,25 @@ async fn tunnel_call(state: &Arc<AppState>, cmd: &str, args: Value) -> Result<Va
     Box::pin(daemon::dispatch(cmd, args, state)).await
 }
 
+/// Use the VM pool's room if the tunnel joined it, including as a
+/// secondary. Otherwise preserve the user's choice of primary tunnel room.
+fn ssh_room<'a>(status: &'a Value, pool: &str) -> Result<&'a str> {
+    if let Some(room) = status["rooms"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| row["running"] == true && row["room"] == pool)
+    {
+        return room["room"].as_str().context("missing VM tunnel room");
+    }
+    status["room"]
+        .as_str()
+        .context("missing primary tunnel room")
+}
+
 async fn add_ssh_forward(
     state: &Arc<AppState>,
+    room: &str,
     target: &str,
     direction: &str,
     port: u16,
@@ -76,6 +93,7 @@ async fn add_ssh_forward(
         state,
         "tunnel.forward.add",
         json!({
+            "room": room,
             "direction": direction,
             "proto": "tcp",
             "addr": format!("127.0.0.1:{port}"),
@@ -94,35 +112,63 @@ pub async fn publish_ssh(state: &Arc<AppState>, server_id: &str, ssh_port: u16) 
     if status["running"] != true {
         return Ok(false);
     }
+    let room = ssh_room(&status, &state.config().vm.room)?;
     let target = ssh_target(server_id);
     if let Some(old) = status["forwards"].as_array().and_then(|rows| {
         rows.iter()
-            .find(|r| r["target"] == target && r["direction"] == "serve")
+            .find(|r| r["room"] == room && r["target"] == target && r["direction"] == "serve")
     }) {
         if old["addr"] == format!("127.0.0.1:{ssh_port}") && old["state"] == "listening" {
             return Ok(true);
         }
-        tunnel_call(state, "tunnel.forward.remove", json!({"target": target})).await?;
+        tunnel_call(
+            state,
+            "tunnel.forward.remove",
+            json!({"target": target, "room": room}),
+        )
+        .await?;
     }
-    add_ssh_forward(state, &target, "serve", ssh_port, -1).await?;
+    add_ssh_forward(state, room, &target, "serve", ssh_port, -1).await?;
     Ok(true)
 }
 
 pub async fn unpublish_ssh(state: &Arc<AppState>, server_id: &str) -> Result<()> {
-    remove_ssh_forward(state, &ssh_target(server_id), "serve").await
+    remove_ssh_forward(state, &ssh_target(server_id), "serve", None).await
 }
 
-async fn remove_ssh_forward(state: &Arc<AppState>, target: &str, direction: &str) -> Result<()> {
+async fn remove_ssh_forward(
+    state: &Arc<AppState>,
+    target: &str,
+    direction: &str,
+    selected: Option<&str>,
+) -> Result<()> {
     let status = tunnel_call(state, "tunnel.status", json!({})).await?;
-    if status["running"] == true
-        && status["forwards"].as_array().is_some_and(|forwards| {
-            forwards
-                .iter()
-                .any(|forward| forward["target"] == target && forward["direction"] == direction)
-        })
-    {
-        tunnel_call(state, "tunnel.forward.remove", json!({ "target": target })).await?;
-    }
+    let matches: Vec<_> = status["forwards"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["target"] == target && row["direction"] == direction)
+        .filter_map(|row| row["room"].as_str())
+        .filter(|room| selected.is_none_or(|r| *room == r))
+        .collect();
+    let room = match matches.as_slice() {
+        [] => return Ok(()),
+        [room] => *room,
+        _ => {
+            let preferred = ssh_room(&status, &state.config().vm.room)?;
+            ensure!(
+                matches.contains(&preferred),
+                "VM forward {target} is in multiple tunnel rooms"
+            );
+            preferred
+        }
+    };
+    tunnel_call(
+        state,
+        "tunnel.forward.remove",
+        json!({ "room":room, "target": target }),
+    )
+    .await?;
     Ok(())
 }
 
@@ -139,13 +185,14 @@ pub async fn connect(state: &Arc<AppState>, server_id: &str, node: &str) -> Resu
     if status["running"] != true {
         bail!("tunnel is not running (start it with `mistl tunnel start`)");
     }
-    remove_ssh_forward(state, &target, "connect").await?;
+    let room = ssh_room(&status, &state.config().vm.room)?;
+    remove_ssh_forward(state, &target, "connect", Some(room)).await?;
     let probe = TcpListener::bind(("127.0.0.1", 0))
         .await
         .context("probing a free VM SSH port")?;
     let port = probe.local_addr()?.port();
     drop(probe);
-    add_ssh_forward(state, &target, "connect", port, i32::from(port)).await?;
+    add_ssh_forward(state, room, &target, "connect", port, i32::from(port)).await?;
 
     let ready = tokio::time::timeout(Duration::from_secs(10), async {
         while TcpStream::connect(("127.0.0.1", port)).await.is_err() {
@@ -154,7 +201,7 @@ pub async fn connect(state: &Arc<AppState>, server_id: &str, node: &str) -> Resu
     })
     .await;
     if ready.is_err() {
-        if let Err(error) = disconnect(state, &target).await {
+        if let Err(error) = remove_ssh_forward(state, &target, "connect", Some(room)).await {
             tracing::warn!(%error, %target, "failed to remove VM SSH forward after readiness timeout");
         }
         bail!("VM SSH forward did not listen on 127.0.0.1:{port} within 10 seconds");
@@ -166,12 +213,24 @@ pub async fn disconnect(state: &Arc<AppState>, target: &str) -> Result<()> {
     if !ssh_server_id(target).is_some_and(valid_server_id) {
         bail!("invalid VM SSH target");
     }
-    remove_ssh_forward(state, target, "connect").await
+    remove_ssh_forward(state, target, "connect", None).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ssh_prefers_a_joined_pool_room_and_otherwise_keeps_primary() {
+        let status = json!({"room":"primary", "rooms":[
+            {"room":"primary","running":true},
+            {"room":"pool","running":true},
+            {"room":"failed","running":false}
+        ]});
+        assert_eq!(ssh_room(&status, "pool").unwrap(), "pool");
+        assert_eq!(ssh_room(&status, "failed").unwrap(), "primary");
+        assert_eq!(ssh_room(&status, "other").unwrap(), "primary");
+    }
 
     #[test]
     fn vm_target_requires_a_registered_verified_did() {

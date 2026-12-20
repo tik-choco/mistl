@@ -37,7 +37,7 @@ pub struct Config {
     pub scheduler: SchedulerConfig,
     #[serde(default)]
     pub bot: BotConfig,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "TunnelConfig::deserialize_normalized")]
     pub tunnel: TunnelConfig,
     #[serde(default)]
     pub nostr: NostrConfig,
@@ -1425,17 +1425,20 @@ pub struct WebhookHeader {
 #[serde(default)]
 pub struct TunnelConfig {
     /// Master switch: when `true`, `crate::tunnel::spawn_background` joins
-    /// `room_id` (generating and persisting one first if blank) at daemon
+    /// the primary and additional rooms at daemon
     /// startup and restores any forwards saved under
-    /// `<data_dir>/tunnel/forward-store.json`. `false` (the default) means
+    /// `<data_dir>/tunnel/forwards.json`. `false` (the default) means
     /// nothing auto-joins. `tunnel.start` (`mistl tunnel start`, the
     /// dashboard's connect) sets it and `tunnel.stop` clears it, so a restart
     /// resumes the last explicitly chosen state.
     pub enabled: bool,
-    /// mistlib room id the tunnel session joins. Blank (the default) means
+    /// Primary tunnel room. Blank (the default) means
     /// "generate one on first start (`mistl tunnel start`/`tunnel room`) and
     /// persist it here" -- see `crate::tunnel`'s `tunnel.room.set` handler.
     pub room_id: String,
+    /// Additional tunnel rooms, in join order. Ignore blanks, duplicates
+    /// and the primary room. At most eight rooms including the primary.
+    pub rooms: Vec<String>,
     /// Auto-approve every inbound connection authorization request (the
     /// per-connection "a peer wants to reach target X through this node"
     /// prompt raised by an active `serve` forward -- see `crate::tunnel::auth`).
@@ -1459,11 +1462,39 @@ pub struct TunnelConfig {
     pub stdio_command: Vec<String>,
 }
 
+impl TunnelConfig {
+    pub const MAX_ROOMS: usize = 8;
+
+    // Both TOML loading and config.set deserialize the full section.
+    fn deserialize_normalized<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        let mut cfg = Self::deserialize(de)?;
+        cfg.room_id = cfg.room_id.trim().to_owned();
+        let mut seen = std::collections::HashSet::new();
+        cfg.rooms = cfg
+            .rooms
+            .into_iter()
+            .map(|room| room.trim().to_owned())
+            .filter(|room| !room.is_empty() && room != &cfg.room_id && seen.insert(room.clone()))
+            .take(Self::MAX_ROOMS - 1)
+            .collect();
+        Ok(cfg)
+    }
+
+    pub fn saved_rooms(&self) -> Vec<String> {
+        std::iter::once(&self.room_id)
+            .chain(&self.rooms)
+            .filter(|room| !room.is_empty())
+            .cloned()
+            .collect()
+    }
+}
+
 impl Default for TunnelConfig {
     fn default() -> Self {
         Self {
             enabled: false,
             room_id: String::new(),
+            rooms: Vec::new(),
             auto_accept: false,
             allow_peers: Vec::new(),
             stdio_enabled: false,
@@ -2774,6 +2805,7 @@ mod tests {
             ("ui.enabled", json!(true)),
             ("tunnel.enabled", json!(true)),
             ("tunnel.room_id", json!("abc12345")),
+            ("tunnel.rooms", json!(["second"])),
             ("tunnel.auto_accept", json!(true)),
             ("tunnel.allow_peers", json!(["peer-a"])),
             ("tunnel.stdio_enabled", json!(true)),
@@ -3170,7 +3202,12 @@ mod tests {
         // re-resolved live on every `store.*` call (see `storage::store`),
         // so changing them should never tell the user to restart the daemon.
         // Both the current field name and its legacy alias answer the same.
-        let next_service_start = ["storage.room_ids", "storage.room_id"];
+        let next_service_start = [
+            "storage.room_ids",
+            "storage.room_id",
+            "tunnel.room_id",
+            "tunnel.rooms",
+        ];
         let auto_restart = [
             "network.ice_servers",
             "chat_relay.rooms",
@@ -3688,6 +3725,37 @@ mod tests {
         assert!(!updated.bot.enabled);
         assert_eq!(applies_when("bot.enabled"), "applied immediately");
         assert_eq!(applies_when("bot.pipelines"), "next service start");
+    }
+
+    #[test]
+    fn tunnel_rooms_normalize_on_load_and_edit_and_allow_downgrade() {
+        let cfg: Config = toml::from_str(
+            r#"[tunnel]
+            room_id = " a "
+            rooms = ["  ", "a", " b", "b ", "c","d","e","f","g","h","i"]
+        "#,
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.tunnel.saved_rooms(),
+            ["a", "b", "c", "d", "e", "f", "g", "h"]
+        );
+        let cfg = set_by_path(
+            &cfg,
+            "tunnel.rooms",
+            serde_json::json!(["c ", "a", " c", "d"]),
+        )
+        .unwrap();
+        assert_eq!(cfg.tunnel.rooms, ["c", "d"]);
+        assert!(set_by_path(&cfg, "tunnel.rooms", serde_json::json!("oops")).is_err());
+        #[derive(serde::Deserialize)]
+        struct OldTunnel {
+            room_id: String,
+            enabled: bool,
+        }
+        let old: OldTunnel = toml::from_str(&toml::to_string(&cfg.tunnel).unwrap()).unwrap();
+        assert_eq!(old.room_id, "a");
+        assert!(!old.enabled);
     }
 
     #[test]

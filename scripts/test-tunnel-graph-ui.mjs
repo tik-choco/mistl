@@ -130,7 +130,7 @@ modal().querySelector('input[type=text]').value=':22';submitStep();await flush()
 assert.equal(step(),'local','a bare :port is accepted');assert.equal(modal().querySelector('input[type=text]').value,'127.0.0.1:10022');
 modal().querySelector('input[type=text]').value='10022';
 submitStep();await flush();assert.equal(step(),'confirm');submitStep();await flush();
-assert.deepEqual(calls.at(-1),{cmd:'tunnel.forward.propose',args:{proto:'tcp',local:'127.0.0.1:10022',remote:'127.0.0.1:22',peer_id:'peer-a'}});
+assert.deepEqual(calls.at(-1),{cmd:'tunnel.forward.propose',args:{proto:'tcp',local:'127.0.0.1:10022',remote:'127.0.0.1:22',peer_id:'peer-a',room:data.room}});
 assert.equal(modal().hidden,true,'the dialog closes after sending the proposal');
 // Node settings: switches in a modal, permissions one level deeper.
 panel('self').querySelector('.tg-gear').click();
@@ -159,7 +159,7 @@ assert.equal(calls.length,callsBeforeDecline,'declining the confirmation makes n
 confirmAnswer=true;
 panel('self').querySelector('.tg-remove').click();await flush();
 assert.equal(calls.at(-1).cmd,'tunnel.forward.remove','legacy forwards are removed through tunnel.forward.remove');
-assert.deepEqual(calls.at(-1).args,{target:'legacy-svc'});
+assert.deepEqual(calls.at(-1).args,{target:'legacy-svc',room:data.room});
 assert.ok(confirmCalls.at(-1).includes('legacy-svc'),'confirmation text names the target');
 // Propose dialog: listed first on the self node, auto-selects the sole peer, and shows the full peer id.
 const proposeHost=document.createElement('div');document.body.append(proposeHost);
@@ -186,7 +186,7 @@ assert.equal(step(document),'local');await flush();submitStep(document);await fl
 assert.equal(step(document),'confirm');
 assert.ok(pModal.querySelector('.tg-flow').textContent.includes(longPeerId),'confirm shows the full peer id, never truncated');
 submitStep(document);await flush();
-assert.deepEqual(proposeCalls.at(-1),{cmd:'tunnel.forward.propose',args:{proto:'tcp',local:'127.0.0.1:10022',remote:'127.0.0.1:22',peer_id:longPeerId}},'the local port follows the remote one (privileged ports +10000)');
+assert.deepEqual(proposeCalls.at(-1),{cmd:'tunnel.forward.propose',args:{proto:'tcp',local:'127.0.0.1:10022',remote:'127.0.0.1:22',peer_id:longPeerId,room:proposeData.room}},'the local port follows the remote one (privileged ports +10000)');
 assert.equal(proposeHost.querySelector('.tg-message').textContent,'ok-from-server','server-provided message is shown on success');
 assert.equal(pModal.hidden,true,'dialog closes after a successful proposal');
 proposeHost.remove();
@@ -217,7 +217,7 @@ document.documentElement.lang='ja';waitFeature.render(structuredClone(waitData))
 assert.equal(waitModal.querySelector('.tg-outgoing .tg-wait').textContent,'Alice の承認待ち','ja pill text');
 document.documentElement.lang='en';waitFeature.render(structuredClone(waitData));
 waitModal.querySelector('.tg-outgoing .tg-remove').click();await flush();
-assert.deepEqual(waitCalls.at(-1),{cmd:'tunnel.forward.propose.cancel',args:{req_id:'req-1'}},'cancel withdraws the proposal by req_id');
+assert.deepEqual(waitCalls.at(-1),{cmd:'tunnel.forward.propose.cancel',args:{req_id:'req-1',room:waitData.room}},'cancel withdraws the proposal by req_id');
 // The answer arrives: denied -> a notice and a toast, never silent.
 waitData.pending_outgoing=[];
 waitData.notices=[...waitData.notices,{timestamp_ms:2,kind:'error',text:'peer denied tcp:127.0.0.1:22@'+waitPeer,code:'proposal_denied',peer_id:waitPeer,target:'tcp:127.0.0.1:22@'+waitPeer}];
@@ -484,5 +484,105 @@ document.documentElement.lang='ja';feature.render(singleNode);assert.equal(maxBu
 maxButton.click();assert.equal(maxButton.title,'元に戻す');
 feature.render({...singleNode,running:false});
 assert.equal(maxButton.getAttribute('aria-pressed'),'false','stopping restores the graph');assert.equal(document.body.style.overflow,'auto');
-await window.happyDOM.close();
 console.log('PASS: incremental force graph, cooled/hidden/reduced-motion animation, pan/zoom/pinch/fit, pinned drag, keyboard/handle linking, traffic deltas, forward wizard, permissions, confirmation, live stats/focus, room isolation, literal content, approval/cancel/notices, port mappings/services/caps/midpoints/stable polling, maximize/restore, fit caps, modal/link/restore Escape order, focus/scroll return');
+
+const multiHost = document.createElement('div');
+multiHost.className = 'tunnel-graph';
+document.body.append(multiHost);
+const multiCalls = [];
+const policy = () => ({broadcast:false,locked:false,links:[],permissions:{}});
+const member = (id, port) => ({id,node:{...policy(),permissions:{...rights},forwards:port ? [
+  {direction:'serve',proto:'tcp',addr:'127.0.0.1:'+port,target:'same-service@'+id}
+] : []}});
+const multiRooms = [
+  {room:'team-ssh',running:true,join_state:'joined',self_id:'multi-self',peers:['shared','ssh-only'],
+    graph:{policy:policy(),nodes:[member('shared',22),member('ssh-only')]}},
+  {room:'home-lab',running:true,join_state:'joined',self_id:'multi-self',peers:['shared','lab-only'],
+    graph:{policy:{...policy(),permissions:{shared:{add_forwards:true}}},nodes:[member('shared',8123),member('lab-only')]}},
+  {room:'game-night',running:true,join_state:'waiting',self_id:'multi-self',peers:[],graph:{policy:policy(),nodes:[]}}
+];
+const multiData = {running:true,room:'team-ssh',self_id:'multi-self',rooms:multiRooms,forwards:[],pending_outgoing:[]};
+const multi = window.MistlTunnelGraph.create({
+  document,host:multiHost,translate:(key,args)=>key==='tunnel.ui.peerRoomCount'?String(args.rooms):key,
+  api:async(cmd,args)=>{
+    multiCalls.push({cmd,args:structuredClone(args)});
+    assert.ok(cmd==='tunnel.graph.command'||cmd==='tunnel.forward.propose'||cmd==='tunnel.port.check');
+    return {applied:true,available:true};
+  },
+  refresh:async()=>multi.render(structuredClone(multiData))
+});
+multi.render(structuredClone(multiData));
+settle();
+const multiNode = id => multiHost.querySelector('[data-node-id="'+id+'"]');
+const shared = multiNode('shared');
+assert.equal(multiHost.querySelectorAll('[data-node-id="shared"]').length,1,'a shared peer has one shape');
+assert.equal(multiHost.querySelectorAll('.tg-room-outline').length,3);
+assert.equal(multiHost.querySelector('[data-tunnel-peer="shared"]').querySelectorAll('.tn-peer-room').length,2);
+const pressLink = node => node.dispatchEvent(new window.KeyboardEvent('keydown',{key:'l',bubbles:true}));
+pressLink(multiNode('ssh-only')); pressLink(multiNode('lab-only'));
+assert.equal(multiCalls.length,0,'peers without a common room cannot link');
+assert.ok(multiHost.querySelector('.tg-message').classList.contains('tg-error'));
+pressLink(multiNode('multi-self')); pressLink(shared);
+pick('home-lab'); await flush();
+assert.deepEqual(multiCalls.map(({args})=>[args.node_id,args.room,args.action.peer_id]),
+  [['multi-self','home-lab','shared'],['shared','home-lab','multi-self']]);
+settle();
+
+shared.click();
+assert.ok(modal().querySelector('.tg-use-service').textContent.includes('127.0.0.1:22'));
+modal().querySelector('.tg-room-select [data-room="home-lab"]').click();
+assert.ok(modal().querySelector('.tg-use-service').textContent.includes('127.0.0.1:8123'));
+assert.equal(modal().querySelectorAll('.tg-use-service').length,1,'services only come from the selected room');
+modal().querySelector('.tg-use-port').click();
+assert.equal(step(),'remote');
+modal().querySelector('input[type=text]').value='8123';submitStep();
+await flush();submitStep();await flush();submitStep();await flush();
+assert.equal(multiCalls.at(-1).cmd,'tunnel.forward.propose');
+assert.equal(multiCalls.at(-1).args.room,'home-lab');
+assert.equal(multiCalls.at(-1).args.peer_id,'shared');
+
+multiNode('multi-self').click();
+modal().querySelector('.tg-gear').click();
+modal().querySelector('.tg-room-select [data-room="home-lab"]').click();
+modal().querySelector('[role=switch]').click();
+await flush();
+assert.deepEqual(multiCalls.at(-1).args,{node_id:'multi-self',room:'home-lab',action:{type:'broadcast',enabled:true}});
+pick('permissions');
+const multiGrant = id => [...modal().querySelectorAll('.tg-grants')].find(row => row.querySelector('legend').textContent===id);
+assert.equal(multiGrant('shared').querySelectorAll('input')[1].checked,true);
+assert.equal(multiGrant('ssh-only'),undefined);
+modal().querySelector('.tg-room-select [data-room="team-ssh"]').click();
+assert.equal(multiGrant('shared').querySelectorAll('input')[1].checked,false);
+multiGrant('shared').querySelector('input').click(); await flush();
+assert.equal(multiCalls.at(-1).args.room,'team-ssh');
+modal().querySelector('.modal-close').click();
+
+multi.openAddForward('home-lab');
+assert.equal(step(),'room');
+assert.equal(modal().querySelector('.tg-chosen').dataset.value,'home-lab');
+pick('home-lab');pick('serve');
+assert.equal(step(),'publishRooms');
+assert.equal(modal().querySelector('input[value="home-lab"]').checked,true);
+modal().querySelector('input[value="team-ssh"]').click();
+submitStep();
+const draft=modal().querySelector('input[type=text]');
+draft.value='127.0.0.1:9090';draft.focus();
+draft.dispatchEvent(new window.Event('input',{bubbles:true}));
+multi.render(structuredClone(multiData));settle();
+assert.equal(multiNode('shared'),shared,'polling preserves the shared peer DOM');
+assert.equal(document.activeElement,draft);
+assert.equal(draft.value,'127.0.0.1:9090');
+submitStep();submitStep();await flush();
+assert.deepEqual(multiCalls.slice(-2).map(({args})=>[args.room,args.action.direction,args.action.addr]),[
+  ['team-ssh','serve','127.0.0.1:9090'],['home-lab','serve','127.0.0.1:9090']
+]);
+
+for (let i=3;i<8;i++) {
+  const peer='extra-peer-'+i;
+  multiRooms.push({room:'extra-'+i,running:true,join_state:'joined',self_id:'multi-self',peers:[peer], graph:{policy:policy(),nodes:[member(peer)]}});
+}
+multi.render(structuredClone(multiData));settle();
+assert.equal(new Set([...multiHost.querySelectorAll('.tg-room-outline')].map(e=>e.dataset.roomColor)).size,8);
+assert.ok([...multiHost.querySelectorAll('.tg-node')].every(node=>/^translate\(-?[\d.]+,-?[\d.]+\) scale\([\d.]+\)$/.test(node.getAttribute('transform'))));
+console.log('PASS: shared peer membership, room-scoped link, settings, services and proposal, room-first wizard, multi-room publishing, stable draft and eight-room layout');
+await window.happyDOM.close();

@@ -16,7 +16,7 @@ impl UdpManager {
     pub async fn read_local_packets(self: Arc<Self>, socket: Arc<UdpSocket>) {
         let mut buf = vec![0u8; MAX_UDP_SIZE];
         let mut shutdown = self.runtime.subscribe();
-        loop {
+        while !self.runtime.is_cancelled() {
             tokio::select! {
                 result = socket.recv_from(&mut buf) => {
                     match result {
@@ -116,7 +116,7 @@ impl UdpManager {
     pub async fn cleanup_loop(&self) {
         let mut interval = tokio::time::interval(CLEANUP_INTERVAL);
         let mut shutdown = self.runtime.subscribe();
-        loop {
+        while !self.runtime.is_cancelled() {
             tokio::select! {
                 _ = interval.tick() => {
                     let mut removed_metrics = Vec::new();

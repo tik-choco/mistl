@@ -102,7 +102,6 @@ pub struct ForwardNegotiator {
 
 #[derive(Debug, Default)]
 struct Inner {
-    next_id: u64,
     incoming: BTreeMap<u64, IncomingForward>,
     incoming_at: BTreeMap<u64, Instant>,
     outgoing: BTreeMap<String, OutgoingForward>,
@@ -158,8 +157,7 @@ impl ForwardNegotiator {
             );
             return None;
         }
-        inner.next_id += 1;
-        let id = inner.next_id;
+        let id = crate::tunnel::next_pending_id();
         inner.incoming_at.insert(id, now);
         inner.incoming.insert(
             id,

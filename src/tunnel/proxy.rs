@@ -186,14 +186,18 @@ impl Executor {
         // without leaking this loop.
         loop {
             tokio::select! {
+                biased;
+                _ = self.done.notified() => break,
                 event = rx.recv() => {
                     match event {
                         Some(event) => self.dispatch(event).await,
                         None => break,
                     }
                 }
-                _ = self.done.notified() => break,
             }
+        }
+        if let Some(kill) = self.kill_tx.lock().await.take() {
+            let _ = kill.send(());
         }
         Ok(())
     }

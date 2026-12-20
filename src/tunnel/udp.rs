@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use tokio::net::UdpSocket;
 use tokio::sync::RwLock;
-use tracing::debug;
 
 use crate::tunnel::auth::{SharedAuthorizer, allow_all};
 use crate::tunnel::forward_runtime::{ForwardPeerRuntime, ForwardRuntime};
@@ -65,7 +64,7 @@ pub struct UdpManager {
     conns: Arc<RwLock<HashMap<String, UdpConn>>>,
     remote_addr: String,
     pending: Arc<tokio::sync::Mutex<HashMap<String, PendingUdp>>>,
-    local_socket: Arc<RwLock<Option<Arc<UdpSocket>>>>,
+    local_socket: Arc<RwLock<Option<std::sync::Weak<UdpSocket>>>>,
     target: String,
     runtime: ForwardRuntime,
     authorizer: SharedAuthorizer,
@@ -100,26 +99,29 @@ impl UdpManager {
         target: String,
         runtime: ForwardRuntime,
     ) -> Result<()> {
+        let listener = if listen_port == -1 {
+            None
+        } else {
+            Some(UdpSocket::bind(format!("127.0.0.1:{listen_port}")).await?)
+        };
         Self::listen_and_serve_with_target_and_auth(
             rtc_manager,
-            listen_port,
+            listener,
             remote_addr,
             target,
             runtime,
             allow_all(),
-            "127.0.0.1".to_string(),
         )
         .await
     }
 
     pub async fn listen_and_serve_with_target_and_auth(
         rtc_manager: RTCManager,
-        listen_port: i32,
+        listener: Option<UdpSocket>,
         remote_addr: String,
         target: String,
         runtime: ForwardRuntime,
         authorizer: SharedAuthorizer,
-        listen_host: String,
     ) -> Result<()> {
         let mgr = Arc::new(Self {
             rtc_manager: rtc_manager.clone(),
@@ -158,20 +160,15 @@ impl UdpManager {
             rtc_manager.publish_tunnel_target(&target).await;
         }
 
-        if listen_port != -1 {
-            let addr = crate::tunnel::forward_args::listen_bind_addr(&listen_host, listen_port);
-            let socket = Arc::new(UdpSocket::bind(&addr).await?);
-            *mgr.local_socket.write().await = Some(socket.clone());
-            debug!("UDP server listening on port {}", listen_port);
-
-            let mgr_read = mgr.clone();
-            let sock = socket.clone();
-            tokio::spawn(async move { mgr_read.read_local_packets(sock).await });
-        }
-
         let mgr_cleanup = mgr.clone();
         tokio::spawn(async move { mgr_cleanup.cleanup_loop().await });
-
+        if let Some(socket) = listener {
+            // The controller owns the reader task. Cancelling and awaiting
+            // that task releases the port even if callbacks still hold mgr.
+            let socket = Arc::new(socket);
+            *mgr.local_socket.write().await = Some(Arc::downgrade(&socket));
+            mgr.read_local_packets(socket).await;
+        }
         Ok(())
     }
 

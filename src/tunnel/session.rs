@@ -8,7 +8,7 @@
 //!
 //! - **Ownership.** Upstream, this was shared by a TUI and a small axum web
 //!   server, both processes the user ran directly and killed with Ctrl-C.
-//!   In mistl exactly one `SessionContext` lives inside the daemon (driven
+//!   In mistl one `SessionContext` per room lives inside the daemon (driven
 //!   by `crate::tunnel`'s `handle`/`spawn_background`, owned by W5) and is
 //!   mutated by IPC commands (`tunnel.*`) from the CLI, the dashboard
 //!   (`src/web/assets/index.html`), and `mistl tunnel tui`. There is no
@@ -35,9 +35,8 @@
 //!   `%APPDATA%\p2p` to `crate::config::data_dir()/tunnel/` (see
 //!   `crate::tunnel::auth::default_trust_store_path` and
 //!   `crate::tunnel::forward_store::default_forward_store_path`).
-//! - **`Snapshot::to_json`**: new. The single source of truth for the
-//!   `tunnel.status` IPC payload the dashboard and TUI both read -- see its
-//!   doc comment below for the exact shape emitted.
+//! - **`Snapshot::to_json`** serializes one room. The status handler
+//!   combines these snapshots and tags each room-specific row.
 //! - **Config-driven auto-approval**: new. `ConfiguredAuthorizer` (below)
 //!   layers `TunnelConfig::auto_accept`/`allow_peers` in front of upstream's
 //!   `PendingAuthorizer` queue, since a headless daemon (unlike the
@@ -88,7 +87,7 @@ use crate::tunnel::auth::{
     default_trust_store_path, policy_allows, verified_did_for_peer,
 };
 use crate::tunnel::controller::{Direction, ForwardController, ForwardSpec, ForwardStatus, Proto};
-use crate::tunnel::forward_store::{ForwardStore, default_forward_store_path};
+use crate::tunnel::forward_store::ForwardStore;
 use crate::tunnel::negotiation::{
     ForwardNegotiator, ForwardOutcome, IncomingForward, OutgoingForward, REASON_PEER_LEFT,
     REASON_TIMEOUT,
@@ -140,13 +139,13 @@ const PEER_LEAVE_GRACE: std::time::Duration = std::time::Duration::from_secs(10)
 
 /// The shared state backing a running tunnel session: the RTC manager, the
 /// forward controller, auth/trust bookkeeping, and the forward-negotiation
-/// queue. Built once per daemon (see [`SessionContext::build`]) and driven
+/// queue. Built once per room (see [`SessionContext::build`]) and driven
 /// by whichever front end (CLI, dashboard, TUI) issued the last `tunnel.*`
 /// IPC command. All fields are `Clone`-cheap (`Arc`-backed handles), so the
 /// context itself derives `Clone` for sharing across daemon tasks.
 #[derive(Clone)]
 pub struct SessionContext {
-    pub room: Arc<Mutex<String>>,
+    pub room: String,
     pub manager: RTCManager,
     pub controller: ForwardController,
     pub trust_store: TrustStore,
@@ -317,30 +316,61 @@ impl ConnectionAuthorizer for ConfiguredAuthorizer {
     }
 }
 
-impl SessionContext {
-    /// Builds the shared session context: loads the trust/forward stores,
-    /// wires the RTC manager's forward-request/response handlers into the
-    /// negotiator queue, and re-establishes previously approved forwards.
-    /// The single entry point every front end (CLI `tunnel.start`, the
-    /// dashboard, `mistl tunnel tui`) goes through, via the daemon's
-    /// `crate::tunnel::handle`/`spawn_background` (W5).
-    pub async fn build(state: &Arc<AppState>, room: String, is_server: bool) -> Result<Self> {
+/// Do all fallible setup before replacing a working primary. No listeners
+/// or proposal handlers are installed until the old room has shut down.
+pub(super) struct PreparedSession {
+    pub manager: RTCManager,
+    rules: Arc<RuleStore>,
+    trust_store: TrustStore,
+    forward_store: ForwardStore,
+}
+
+impl PreparedSession {
+    pub async fn prepare(state: &Arc<AppState>, room: &str, primary: &str) -> Result<Self> {
+        // Retain these across stop/start too. An authorization finishing
+        // during teardown must write to the same store as the next session.
+        static TRUST: tokio::sync::OnceCell<TrustStore> = tokio::sync::OnceCell::const_new();
+        let trust_store = TRUST
+            .get_or_try_init(|| async {
+                let store = TrustStore::load(default_trust_store_path()).await?;
+                for entry in store.list().await {
+                    if entry.key.forward_key == LEGACY_STDIO_FORWARD_KEY {
+                        let _ = store.remove(&entry.key).await;
+                    }
+                }
+                Ok::<_, anyhow::Error>(store)
+            })
+            .await?
+            .clone();
+        let forward_store = ForwardStore::shared().await?.clone();
+        forward_store.stamp_legacy(primary).await?;
         let rules = proposal_rules::store().await?.clone();
-        let manager = RTCManager::new(state, room.clone(), is_server).await?;
-        if let Err(error) = manager.graph().load_room(&room).await {
+        let manager = RTCManager::new(state, room.into(), true).await?;
+        if let Err(error) = manager.graph().load_room(room).await {
             manager.close().await;
             return Err(error);
         }
-        let trust_store = TrustStore::load(default_trust_store_path()).await?;
-        for entry in trust_store.list().await {
-            if entry.key.forward_key == LEGACY_STDIO_FORWARD_KEY {
-                let _ = trust_store.remove(&entry.key).await;
-            }
-        }
+        Ok(Self {
+            manager,
+            rules,
+            trust_store,
+            forward_store,
+        })
+    }
+}
+
+impl SessionContext {
+    pub(super) async fn build(state: &Arc<AppState>, prepared: PreparedSession) -> Self {
+        let PreparedSession {
+            manager,
+            rules,
+            trust_store,
+            forward_store,
+        } = prepared;
+        let room = manager.current_room().await;
         let audit_log = AuthAuditLog::default();
         let pending_auth = PendingAuthorizations::new();
         let negotiator = ForwardNegotiator::new();
-        let forward_store = ForwardStore::load(default_forward_store_path()).await?;
 
         let tunnel_config = state.config().tunnel;
         let authorizer = build_authorizer(
@@ -406,10 +436,10 @@ impl SessionContext {
         }
 
         // Re-establish previously approved forwards.
-        for entry in forward_store.list().await {
+        for entry in forward_store.list(&room).await {
             match entry.to_spec() {
                 Ok(spec) => {
-                    if let Err(e) = controller.add_forward(spec).await {
+                    if let Err(e) = controller.restore_forward(spec).await {
                         warn!("failed to restore forward {}: {}", entry.target, e);
                     }
                 }
@@ -437,7 +467,7 @@ impl SessionContext {
         .await;
 
         let context = Self {
-            room: Arc::new(Mutex::new(room)),
+            room,
             manager,
             controller,
             trust_store,
@@ -499,14 +529,14 @@ impl SessionContext {
                 .await;
         }
         context.restore_graph_forwards().await;
-        Ok(context)
+        context
     }
 
     /// Appends a notice, trimming the oldest entries past [`MAX_NOTICES`].
     /// The single choke point for user-facing notices so every front end
     /// picks them up via `snapshot()` regardless of which one happened to
     /// trigger the underlying event.
-    async fn push_notice(&self, kind: NoticeKind, text: String) {
+    pub(super) async fn push_notice(&self, kind: NoticeKind, text: String) {
         self.push_notice_coded(kind, text, "", "", "", "").await;
     }
 
@@ -550,7 +580,7 @@ impl SessionContext {
         }
         Snapshot {
             self_id: self.manager.self_id().to_string(),
-            room: self.room.lock().await.clone(),
+            room: self.room.clone(),
             peers: self.manager.connected_peers().await,
             forwards: self.controller.list_forwards().await,
             pending_auth: self.pending_auth.list().await,
@@ -572,10 +602,7 @@ impl SessionContext {
 
     /// Approves or denies an incoming forward proposal: on approval, creates
     /// a matching serve forward, remembers trust, persists it, and answers
-    /// the peer. `id` is the negotiator's local sequence number (see
-    /// [`Snapshot::pending_forwards`]'s `IncomingForward::id`); use
-    /// [`SessionContext::resolve_forward_by_req_id`] if only the
-    /// protocol-level `req_id` is on hand.
+    /// the peer. `id` is the process-wide number in [`Snapshot::pending_forwards`].
     pub async fn resolve_forward(&self, id: u64, allow: bool) -> Result<String, SessionError> {
         let _guard = self.negotiator.resolution.lock().await;
         self.resolve_forward_locked(id, allow).await
@@ -648,9 +675,12 @@ impl SessionContext {
                 .await
                 .map_err(|e| SessionError::Invalid(format!("add failed: {}", e)))?;
         }
-        self.forward_store.add(&spec).await.map_err(|error| {
-            SessionError::Invalid(format!("forward added, but failed to persist: {error}"))
-        })?;
+        self.forward_store
+            .add(&self.room, &spec)
+            .await
+            .map_err(|error| {
+                SessionError::Invalid(format!("forward added, but failed to persist: {error}"))
+            })?;
         // Approving the forward also trusts subsequent connections for it --
         // but only for a DID-verified peer, keyed on its DID. An unverified
         // peer's approval stays one-off (the forward exists; later
@@ -749,30 +779,6 @@ impl SessionContext {
         }
     }
 
-    /// Convenience wrapper around [`SessionContext::resolve_forward`] that
-    /// looks a pending proposal up by its protocol-level `req_id` instead of
-    /// the negotiator's local `id`. Added for the `tunnel.forward.accept`/
-    /// `tunnel.forward.reject` IPC commands (see the integration contract),
-    /// which identify a proposal by `req_id` -- the value shown in
-    /// `Snapshot::to_json`'s `pending_forwards[].req_id` -- since that's the
-    /// stable, protocol-level identifier; the negotiator's `id` is really
-    /// only meant for the local pending-list display.
-    pub async fn resolve_forward_by_req_id(
-        &self,
-        req_id: &str,
-        allow: bool,
-    ) -> Result<String, SessionError> {
-        let id = self
-            .negotiator
-            .list_incoming()
-            .await
-            .into_iter()
-            .find(|f| f.req_id == req_id)
-            .map(|f| f.id)
-            .ok_or_else(|| SessionError::NotFound("forward request no longer exists".into()))?;
-        self.resolve_forward(id, allow).await
-    }
-
     /// Sends an outgoing forward request to a peer and records it so the
     /// matching response can be matched up later.
     ///
@@ -838,6 +844,11 @@ impl SessionContext {
         &self,
         outcome: &ForwardOutcome,
     ) -> Result<String, SessionError> {
+        let graph = self.manager.graph();
+        let _guard = graph.mutation.lock().await;
+        if graph.closed.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(SessionError::Invalid("tunnel session stopped".into()));
+        }
         let out = &outcome.outgoing;
         if !outcome.accepted {
             let (text, code, detail) = match &outcome.reason {
@@ -926,7 +937,7 @@ impl SessionContext {
                 return Err(SessionError::Invalid(text));
             }
         }
-        let _ = self.forward_store.add(&spec).await;
+        let _ = self.forward_store.add(&self.room, &spec).await;
         let text = format!("forward established: {}", out.target);
         self.push_notice_coded(
             NoticeKind::Info,
@@ -958,12 +969,15 @@ impl SessionContext {
     /// Removes a forward by its key (the target string the controller uses
     /// as the forward's id) and drops it from the persisted forward store.
     pub async fn remove_forward(&self, key: &str) -> Result<(), SessionError> {
+        let graph = self.manager.graph();
+        let guard = graph.mutation.lock().await;
         if self
             .graph_managed_targets()
             .await
             .iter()
             .any(|target| target == key)
         {
+            drop(guard); // graph_command takes the same mutation lock.
             self.graph_command(
                 self.manager.self_id(),
                 super::graph::Action::RemoveForward { target: key.into() },
@@ -978,7 +992,7 @@ impl SessionContext {
             .await
             .map_err(|e| SessionError::Invalid(format!("remove failed: {}", e)))?;
         self.approvals.forget_forward(key);
-        let _ = self.forward_store.remove(key).await;
+        let _ = self.forward_store.remove(&self.room, key).await;
         Ok(())
     }
 
@@ -1021,49 +1035,20 @@ impl SessionContext {
         format!("{peer_id}\u{1}{forward_key}")
     }
 
-    /// Switches to a different room. Snapshots currently-connected peers
-    /// first and purges pending auth/forward-negotiation state scoped to
-    /// them: they are about to become unreachable, and
-    /// `RTCManager::switch_room` won't emit real per-peer leave
-    /// notifications for them (see its doc comment in
-    /// `crate::tunnel::rtc`).
-    ///
-    /// Takes `state` (unlike upstream's `switch_room(new_room)`) purely to
-    /// pass through to `RTCManager::switch_room`, whose new signature needs
-    /// it to re-join via `crate::net::ensure_started` -- see the
-    /// integration contract's frozen `crate::tunnel::rtc` surface.
-    pub async fn switch_room(&self, state: &Arc<AppState>, new_room: String) -> Result<()> {
-        let graph = self.manager.graph();
-        let _graph_guard = graph.mutation.lock().await;
-        if self.manager.current_room().await == new_room {
-            return Ok(());
-        }
-        let prepared = super::graph::GraphState::prepare_room(&new_room).await?;
-        let old_peers = self.manager.connected_peers().await;
-        graph
-            .suspended
-            .store(true, std::sync::atomic::Ordering::Release);
-        self.graph_remove_room_forwards().await;
-        if let Err(error) = self.manager.switch_room(state, new_room.clone()).await {
-            self.restore_graph_forwards().await;
-            graph
-                .suspended
-                .store(false, std::sync::atomic::Ordering::Release);
-            return Err(error);
-        }
-        graph.install_room(prepared).await;
-        self.restore_graph_forwards().await;
-        graph
-            .suspended
-            .store(false, std::sync::atomic::Ordering::Release);
-        *self.room.lock().await = new_room.clone();
-        for peer_id in old_peers {
-            self.pending_auth.purge_peer(&peer_id).await;
-            self.negotiator.purge_peer(&peer_id).await;
-        }
-        self.push_notice(NoticeKind::Info, format!("switched to room {}", new_room))
-            .await;
-        Ok(())
+    /// Called under graph.mutation, before closing the previous primary.
+    pub(super) async fn move_forwards(&self, new_room: &str) -> Result<()> {
+        let graph_targets = self.graph_managed_targets().await;
+        let live: Vec<_> = self
+            .controller
+            .list_forwards()
+            .await
+            .into_iter()
+            .filter(|f| !graph_targets.contains(&f.key))
+            .map(|f| f.spec)
+            .collect();
+        self.forward_store
+            .move_primary(&self.room, new_room, Some(&live))
+            .await
     }
 
     /// Gate 2 of the stdio two-gate model (see
@@ -1216,10 +1201,10 @@ pub fn auth_decision_from(allow: bool, remember: bool) -> AuthDecision {
 ///
 /// Both gates are enforced. Upstream `p2p` had neither: it ran the command
 /// for whichever peer opened first.
-pub fn maybe_start_stdio_executor(
+pub(super) fn maybe_start_stdio_executor(
     state: &Arc<AppState>,
     ctx: &SessionContext,
-) -> Option<Arc<crate::tunnel::proxy::Executor>> {
+) -> Option<StdioExecutor> {
     let config = state.config().tunnel;
     if !config.stdio_enabled || config.stdio_command.is_empty() {
         return None;
@@ -1243,13 +1228,15 @@ pub fn maybe_start_stdio_executor(
         authorizer,
     ));
     let exec = executor.clone();
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         if let Err(e) = exec.run().await {
             warn!("stdio proxy executor error: {}", e);
         }
     });
-    Some(executor)
+    Some((executor, task))
 }
+
+pub(super) type StdioExecutor = (Arc<super::proxy::Executor>, tokio::task::JoinHandle<()>);
 
 /// Registers a hook that ties a peer's departure to cleanup of state keyed
 /// to it: pending connection authorizations always, and (when a negotiator
@@ -1443,10 +1430,8 @@ impl Snapshot {
     ///   to_json`'s shape (see that method's own doc comment) rather than
     ///   the sketch's flattened `{direction,proto,addr,...}` -- reusing it
     ///   avoids a second, drifting definition of the same data.
-    /// - `pending_auth`/`pending_forwards` use the real upstream `id` (a
-    ///   `u64` local sequence number) alongside `req_id` where one exists,
-    ///   rather than only `req_id`; `resolve_forward_by_req_id` lets a
-    ///   caller resolve by whichever it has.
+    /// - `pending_auth` and `pending_forwards` have process-wide numeric
+    ///   ids. Forward proposals also carry the peer's wire `req_id`.
     /// - `pending_outgoing` carries `req_id` and `sent_at_ms` (mistl
     ///   addition) so a UI can cancel a proposal and show how long it has
     ///   been waiting.
@@ -1654,16 +1639,14 @@ mod tests {
     /// Builds a `SessionContext` backed by inert/for-test components (no
     /// real network, disk state scoped to a throwaway temp dir) so
     /// `apply_forward_outcome` and friends can be exercised directly,
-    /// without going through `SessionContext::build` (which needs a real
-    /// `Arc<AppState>` -- see `test_app_state` below for the one test that
-    /// does).
+    /// without starting the network.
     async fn test_session_context() -> SessionContext {
         let dir = std::env::temp_dir().join(format!(
             "mistl-tunnel-session-test-{}",
             uuid::Uuid::new_v4()
         ));
         SessionContext {
-            room: Arc::new(Mutex::new("room".to_string())),
+            room: "test-room".into(),
             manager: RTCManager::for_test("self"),
             controller: ForwardController::new_inert(),
             trust_store: TrustStore::load(dir.join("trust.json")).await.unwrap(),
@@ -2282,30 +2265,97 @@ mod tests {
         assert_eq!(json["notices"][0]["target"], "tcp:127.0.0.1:80@peer-1");
     }
 
-    // --- room switching ---------------------------------------------------
-    //
-    // NOTE for integration (flagged in this worker's report): unlike every
-    // other test in this module, `switch_room` now needs a real
-    // `&Arc<crate::daemon::AppState>` (see its doc comment -- it threads
-    // `state` through to `RTCManagerHandle::switch_room`). `AppState`'s
-    // fields are all private and it has no public/test constructor (see
-    // `src/daemon/mod.rs`, owned by W5), so this test assumes one exists;
-    // until W5 adds `#[cfg(test)] pub fn for_test() -> Arc<AppState>` (or
-    // widens field visibility), this one test (and only this one -- nothing
-    // else in this module needs `AppState`) won't compile.
     #[tokio::test]
-    async fn switch_room_updates_room_and_pushes_notice() {
-        let ctx = test_session_context().await;
-        let state = crate::daemon::AppState::for_test();
-        ctx.switch_room(&state, "new-room".to_string())
+    async fn proposal_ids_route_across_rooms_and_ambiguous_wire_ids_fail() {
+        use super::super::find_proposal;
+        let a = test_session_context().await;
+        let mut b = test_session_context().await;
+        b.room = "second".into();
+        let id = proposal_for_test(&b, "peer").await;
+        for args in [
+            json!({"req_id": "proposal-1"}),
+            json!({"id": id, "req_id": null}),
+            json!({"req_id": id}),
+        ] {
+            let (ctx, selected) = find_proposal(vec![&a, &b], &args).await.unwrap();
+            assert_eq!(ctx.room, b.room);
+            assert_eq!(selected, id);
+        }
+        proposal_for_test(&a, "peer").await;
+        let wire = json!({"req_id": "proposal-1"});
+        assert!(find_proposal(vec![&a, &b], &wire).await.is_err());
+        assert_eq!(find_proposal(vec![&b], &wire).await.unwrap().1, id);
+        assert!(find_proposal(vec![&a], &json!({"id":id})).await.is_err());
+        assert_eq!(
+            find_proposal(vec![&a, &b], &json!({"id":id}))
+                .await
+                .unwrap()
+                .1,
+            id
+        );
+    }
+
+    #[tokio::test]
+    async fn same_peer_in_two_rooms_shares_disk_stores_but_not_approvals() {
+        let a = test_session_context().await;
+        let mut b = test_session_context().await;
+        b.room = "second".into();
+        b.trust_store = a.trust_store.clone();
+        b.forward_store = a.forward_store.clone();
+        let key = TrustKey {
+            peer_id: "did:key:peer".into(),
+            forward_key: "tcp:22".into(),
+        };
+        a.trust_store
+            .remember(key.clone(), TrustDecision::Allow)
             .await
             .unwrap();
-
-        assert_eq!(ctx.room.lock().await.clone(), "new-room");
-
-        let notices = ctx.notices.lock().await.clone();
-        assert_eq!(notices.len(), 1);
-        assert_eq!(notices[0].kind, NoticeKind::Info);
-        assert!(notices[0].text.contains("new-room"));
+        assert_eq!(b.trust_store.get(&key).await, Some(TrustDecision::Allow));
+        let spec = ForwardSpec {
+            direction: Direction::Serve,
+            proto: Proto::Tcp,
+            addr: "127.0.0.1:22".into(),
+            listen_port: -1,
+            target: "tcp:22".into(),
+        };
+        for ctx in [&a, &b] {
+            super::super::add_local_forward(ctx, spec.clone())
+                .await
+                .unwrap();
+        }
+        a.remove_forward(&spec.target).await.unwrap();
+        assert!(a.forward_store.list(&a.room).await.is_empty());
+        assert_eq!(a.forward_store.list(&b.room).await.len(), 1);
+        let ra = a
+            .pending_auth
+            .enqueue_for_test(sample_request("peer"))
+            .await;
+        let rb = b
+            .pending_auth
+            .enqueue_for_test(sample_request("peer"))
+            .await;
+        let auth_a = a.pending_auth.list().await[0].id;
+        let auth_b = b.pending_auth.list().await[0].id;
+        let prop_a = proposal_for_test(&a, "peer").await;
+        let prop_b = proposal_for_test(&b, "peer").await;
+        assert_eq!(HashSet::from([auth_a, auth_b, prop_a, prop_b]).len(), 4);
+        assert!(!a.resolve_pending_auth(auth_b, AuthDecision::Allow).await);
+        a.pending_auth.close().await;
+        assert_eq!(ra.await.unwrap(), AuthDecision::Deny);
+        let late = PendingAuthorizer::new(a.trust_store.clone(), a.pending_auth.clone());
+        assert_eq!(
+            late.authorize(&sample_request("peer")).await,
+            AuthDecision::Deny
+        );
+        a.negotiator.purge_peer("peer").await;
+        assert_eq!(b.negotiator.list_incoming().await[0].id, prop_b);
+        assert!(b.resolve_pending_auth(auth_b, AuthDecision::Allow).await);
+        assert_eq!(rb.await.unwrap(), AuthDecision::Allow);
+        b.move_forwards("new").await.unwrap();
+        assert!(a.forward_store.list(&b.room).await.is_empty());
+        assert_eq!(
+            a.forward_store.list("new").await[0].to_spec().unwrap(),
+            spec
+        );
     }
 }

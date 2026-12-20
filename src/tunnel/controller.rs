@@ -188,33 +188,43 @@ impl ForwardController {
     }
 
     pub async fn add_forward(&self, spec: ForwardSpec) -> Result<String> {
-        let key = spec.target.clone();
-        if key.is_empty() {
-            return Err(anyhow!("forward target must not be empty"));
-        }
+        self.install(spec, false).await
+    }
 
+    /// A saved listener whose port is busy stays visible as an error row.
+    pub async fn restore_forward(&self, spec: ForwardSpec) -> Result<String> {
+        self.install(spec, true).await
+    }
+
+    async fn install(&self, spec: ForwardSpec, restoring: bool) -> Result<String> {
+        let key = spec.target.clone();
+        anyhow::ensure!(!key.is_empty(), "forward target must not be empty");
         let mut forwards = self.forwards.write().await;
-        if forwards.contains_key(&key) {
-            return Err(anyhow!("forward already exists: {}", key));
-        }
+        anyhow::ensure!(
+            !forwards.contains_key(&key),
+            "forward already exists: {}",
+            key
+        );
         let runtime = ForwardRuntime::new();
+        // Bind before reporting success. Other rooms have independent
+        // controllers but share the machine's listener namespace.
+        let (task, state) = match self
+            .spawn_forward(spec.clone(), key.clone(), runtime.clone())
+            .await
+        {
+            Ok(task) => (task, ForwardState::Listening),
+            Err(e) if restoring => (None, ForwardState::Error(e.to_string())),
+            Err(e) => return Err(e),
+        };
         forwards.insert(
             key.clone(),
             ForwardHandle {
-                spec: spec.clone(),
-                runtime: runtime.clone(),
-                state: ForwardState::Listening,
-                task: None,
+                spec,
+                runtime,
+                state,
+                task,
             },
         );
-        drop(forwards);
-
-        let task = self.spawn_forward(spec, key.clone(), runtime).await;
-        if let Some(task) = task
-            && let Some(handle) = self.forwards.write().await.get_mut(&key)
-        {
-            handle.task = Some(task);
-        }
         Ok(key)
     }
 
@@ -227,6 +237,7 @@ impl ForwardController {
         handle.runtime.cancel();
         if let Some(task) = handle.task {
             task.abort();
+            let _ = task.await;
         }
         if let Some(manager) = &self.rtc_manager {
             if handle.spec.direction == Direction::Serve {
@@ -265,12 +276,30 @@ impl ForwardController {
         spec: ForwardSpec,
         key: String,
         runtime: ForwardRuntime,
-    ) -> Option<JoinHandle<()>> {
-        let manager = self.rtc_manager.clone()?;
+    ) -> Result<Option<JoinHandle<()>>> {
+        let Some(manager) = self.rtc_manager.clone() else {
+            return Ok(None);
+        };
+        let host = crate::tunnel::forward_args::listen_host(&spec.addr);
+        let addr = crate::tunnel::forward_args::listen_bind_addr(&host, spec.listen_port);
+        let listener = match (spec.proto, spec.listen_port) {
+            (Proto::Tcp, -1) => Listener::Tcp(None),
+            (Proto::Udp, -1) => Listener::Udp(None),
+            (Proto::Tcp, _) => Listener::Tcp(Some(
+                tokio::net::TcpListener::bind(&addr)
+                    .await
+                    .map_err(|e| listen_error(&addr, e))?,
+            )),
+            (Proto::Udp, _) => Listener::Udp(Some(
+                tokio::net::UdpSocket::bind(&addr)
+                    .await
+                    .map_err(|e| listen_error(&addr, e))?,
+            )),
+        };
         let authorizer = self.authorizer.clone();
         let state = self.forwards.clone();
 
-        Some(tokio::spawn(async move {
+        Ok(Some(tokio::spawn(async move {
             // Only Serve forwards publish/serve the tunnel target: a
             // non-empty remote-addr param makes `tcp`/`udp`'s
             // `listen_and_serve_with_target_and_auth` call
@@ -285,29 +314,26 @@ impl ForwardController {
                 Direction::Serve => spec.addr.clone(),
                 Direction::Connect => String::new(),
             };
-            let listen_host = crate::tunnel::forward_args::listen_host(&spec.addr);
-            let result = match spec.proto {
-                Proto::Tcp => {
+            let result = match listener {
+                Listener::Tcp(listener) => {
                     tcp::TcpManager::listen_and_serve_with_target_and_auth(
                         manager,
-                        spec.listen_port,
+                        listener,
                         remote_addr,
-                        spec.target.clone(),
+                        spec.target,
                         runtime,
                         authorizer,
-                        listen_host,
                     )
                     .await
                 }
-                Proto::Udp => {
+                Listener::Udp(socket) => {
                     udp::UdpManager::listen_and_serve_with_target_and_auth(
                         manager,
-                        spec.listen_port,
+                        socket,
                         remote_addr,
-                        spec.target.clone(),
+                        spec.target,
                         runtime,
                         authorizer,
-                        listen_host,
                     )
                     .await
                 }
@@ -319,15 +345,16 @@ impl ForwardController {
                     handle.state = ForwardState::Error(err.to_string());
                 }
             }
-        }))
+        })))
     }
 }
 
-/// Bind-probes the local listener `spec` would open, so a port another
-/// program already holds is refused up front. Without this the listener only
-/// fails inside the spawned task, after the forward was reported as added and
-/// persisted. Serve forwards open no listener and always pass. Startup
-/// restores skip the probe so a busy port stays visible as an `error` row.
+enum Listener {
+    Tcp(Option<tokio::net::TcpListener>),
+    Udp(Option<tokio::net::UdpSocket>),
+}
+
+/// Preflight a forward before sending a proposal or replacing another listener.
 pub fn check_listen_available(spec: &ForwardSpec) -> Result<()> {
     check_listen_port(spec.proto, &spec.addr, spec.listen_port)
 }
@@ -344,12 +371,16 @@ pub fn check_listen_port(proto: Proto, addr: &str, port: i32) -> Result<()> {
         Proto::Tcp => std::net::TcpListener::bind(&bind).map(drop),
         Proto::Udp => std::net::UdpSocket::bind(&bind).map(drop),
     };
-    probe.map_err(|error| match error.kind() {
+    probe.map_err(|error| listen_error(&bind, error))
+}
+
+fn listen_error(bind: &str, error: std::io::Error) -> anyhow::Error {
+    match error.kind() {
         std::io::ErrorKind::AddrInUse => {
             anyhow!("{bind} is already in use by another program; choose a different port")
         }
         _ => anyhow!("cannot listen on {bind}: {error}"),
-    })
+    }
 }
 
 /// The next port above `port` (bounded scan) that [`check_listen_port`]

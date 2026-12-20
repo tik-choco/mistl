@@ -46,6 +46,7 @@ pub(super) struct ForwardPeerRow {
 #[serde(default)]
 #[allow(dead_code)]
 pub(super) struct ForwardRow {
+    pub(super) room: String,
     pub(super) direction: String,
     pub(super) proto: String,
     pub(super) addr: String,
@@ -70,6 +71,7 @@ pub(super) struct ForwardRow {
 #[serde(default)]
 #[allow(dead_code)]
 pub(super) struct PendingAuthRow {
+    pub(super) room: String,
     /// The daemon's own queue index, sent back verbatim as `tunnel.auth.*`'s
     /// numeric `id` -- a `String` here would fail to deserialize outright.
     pub(super) id: u64,
@@ -88,7 +90,8 @@ pub(super) struct PendingAuthRow {
 #[serde(default)]
 #[allow(dead_code)]
 pub(super) struct PendingForwardRow {
-    pub(super) req_id: String,
+    pub(super) room: String,
+    pub(super) id: u64,
     pub(super) peer_id: String,
     pub(super) proto: String,
     pub(super) remote_addr: String,
@@ -104,6 +107,7 @@ pub(super) struct PendingForwardRow {
 /// `req_id`/`sent_ms` to render; the local listen port and remote address
 /// identify the pending request instead.
 pub(super) struct PendingOutgoingRow {
+    pub(super) room: String,
     pub(super) peer_id: String,
     pub(super) proto: String,
     pub(super) listen_port: i32,
@@ -129,6 +133,7 @@ pub(super) struct TrustRow {
 #[serde(default)]
 #[allow(dead_code)]
 pub(super) struct EventRow {
+    pub(super) room: String,
     pub(super) timestamp_ms: u64,
     pub(super) peer_id: String,
     #[serde(rename = "forward_key")]
@@ -141,6 +146,7 @@ pub(super) struct EventRow {
 #[serde(default)]
 #[allow(dead_code)]
 pub(super) struct NoticeRow {
+    pub(super) room: String,
     pub(super) timestamp_ms: u64,
     pub(super) kind: String,
     pub(super) text: String,
@@ -151,7 +157,8 @@ pub(super) struct NoticeRow {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Snapshot {
-    pub(super) self_id: String,
+    pub(super) self_id: Option<String>,
+    pub(super) rooms: Vec<serde_json::Value>,
     pub(super) room: String,
     pub(super) peers: Vec<String>,
     pub(super) forwards: Vec<ForwardRow>,
@@ -402,7 +409,7 @@ impl App {
         let target = row.target.clone();
         let res = crate::daemon::ipc::client_request(
             "tunnel.forward.remove",
-            serde_json::json!({ "target": target }),
+            serde_json::json!({ "room":row.room, "target": target }),
         );
         self.message = Some(match res {
             Ok(_) => format!("removed {}", target),
@@ -432,7 +439,7 @@ impl App {
                 };
                 let res = crate::daemon::ipc::client_request(
                     cmd,
-                    serde_json::json!({ "id": id, "remember": remember }),
+                    serde_json::json!({ "room":item.room, "id": id, "remember": remember }),
                 );
                 self.message = Some(match res {
                     Ok(_) => format!("{} #{}", if allow { "approved" } else { "denied" }, id),
@@ -440,7 +447,7 @@ impl App {
                 });
             }
             PendingRow::Forward(item) => {
-                let req_id = item.req_id.clone();
+                let id = item.id;
                 let cmd = if allow {
                     "tunnel.forward.accept"
                 } else {
@@ -448,13 +455,13 @@ impl App {
                 };
                 let res = crate::daemon::ipc::client_request(
                     cmd,
-                    serde_json::json!({ "req_id": req_id }),
+                    serde_json::json!({ "room": item.room, "id": id }),
                 );
                 self.message = Some(match res {
                     Ok(_) => format!(
                         "{} forward #{}",
                         if allow { "accepted" } else { "rejected" },
-                        req_id
+                        id
                     ),
                     Err(e) => e.to_string(),
                 });

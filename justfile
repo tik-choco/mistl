@@ -64,6 +64,10 @@ test-web-host-e2e *args:
 test-agentnet-e2e *args:
     node scripts/test-agentnet-e2e.mjs {{args}}
 
+# Three local daemons sharing a loopback relay, two tunnel rooms and live TCP echoes
+test-tunnel-multi-room-e2e *args:
+    node scripts/test-tunnel-multi-room-e2e.mjs {{args}}
+
 # Live tunnel invite flow with two isolated daemons on this machine (needs
 # network access): invite, join, approve once, reconnect after restarts
 test-tunnel-invite-e2e *args:

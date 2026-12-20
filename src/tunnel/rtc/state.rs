@@ -1,18 +1,4 @@
-//! Manager-internal state: per-peer membership/role/capability maps, event
-//! handler registries, and (new in this port -- see seam 8 in
-//! `TUNNEL_INTEGRATION_CONTRACT.md`) the room this manager currently
-//! addresses.
-//!
-//! Ported verbatim from `p2p/src/rtc/manager/state.rs`, plus the `room`
-//! field. Upstream kept the room entirely outside the manager, because
-//! mistlib (as `p2p` used it) only ever addressed one room at a time.
-//! mistl's shared `crate::net` layer supports many concurrently-joined
-//! rooms per process, so each `RTCManagerHandle` now owns which one it's
-//! addressing: `manager::RTCManagerHandle::switch_room` swaps it, and the
-//! room-filtered event handler registered in
-//! `manager::RTCManagerHandle::new` reads it on every inbound event to tell
-//! this manager's traffic apart from another room's (or another tunnel
-//! manager's) traffic sharing the same process-wide dispatch fan-out.
+//! Peer state and callbacks belong to one room for the manager's lifetime.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -74,15 +60,7 @@ pub(super) struct RTCManagerInner {
     pub(super) graph: Arc<crate::tunnel::graph::GraphState>,
     pub(super) self_id: String,
     pub(super) self_role: PeerRole,
-    /// The room this manager currently sends to and filters inbound events
-    /// against. Behind a lock (rather than e.g. an `ArcSwap`) because
-    /// `manager::RTCManagerHandle::switch_room` swaps it out from under a
-    /// long-lived manager, and the room-filter closure registered in
-    /// `manager::RTCManagerHandle::new` reads it synchronously via
-    /// `try_read` -- that closure runs on mistlib's dispatch thread with no
-    /// tokio runtime available, so it cannot `.await` a plain `read()` (see
-    /// that closure's own comment).
-    pub(super) room: RwLock<String>,
+    pub(super) room: String,
     pub(super) peers: RwLock<HashSet<String>>,
     /// Peers for which `stdio_open_handlers` have fired in their current
     /// session (set on `EVENT_PEER_CONNECTED` or on the first `Stdio` payload, cleared on
@@ -126,7 +104,7 @@ impl RTCManagerInner {
             graph: Arc::new(crate::tunnel::graph::GraphState::default()),
             self_id,
             self_role,
-            room: RwLock::new(room),
+            room,
             peers: RwLock::new(HashSet::new()),
             stdio_opened: RwLock::new(HashSet::new()),
             peer_roles: RwLock::new(HashMap::new()),

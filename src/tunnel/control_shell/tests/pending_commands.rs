@@ -1,6 +1,4 @@
-//! Tests for the `pending`/`approve`/`deny` shell commands. Ported
-//! unchanged (besides the import path) from
-//! `p2p/src/control_shell/tests/pending_commands.rs`.
+//! Shell commands use the id assigned by the shared pending counter.
 
 use crate::tunnel::auth::{AuthDecision, AuthRequest, PendingAuthorizations};
 use crate::tunnel::control_shell::execute_line_with_context;
@@ -19,12 +17,17 @@ async fn pending_lists_auth_requests() {
     };
     let receiver = pending.enqueue_for_test(request).await;
 
+    let id = pending.list().await[0].id;
     let outcome = execute_line_with_context(&controller, None, None, Some(&pending), "pending")
         .await
         .unwrap();
 
     assert!(outcome.output.contains("id peer target proto addr"));
-    assert!(outcome.output.contains("1 peer-a tcp:80 tcp 127.0.0.1:80"));
+    assert!(
+        outcome
+            .output
+            .contains(&format!("{id} peer-a tcp:80 tcp 127.0.0.1:80"))
+    );
     drop(receiver);
 }
 
@@ -42,11 +45,18 @@ async fn approve_resolves_pending_auth_request() {
         })
         .await;
 
-    let outcome = execute_line_with_context(&controller, None, None, Some(&pending), "approve 1")
-        .await
-        .unwrap();
+    let id = pending.list().await[0].id;
+    let outcome = execute_line_with_context(
+        &controller,
+        None,
+        None,
+        Some(&pending),
+        &format!("approve {id}"),
+    )
+    .await
+    .unwrap();
 
-    assert_eq!(outcome.output, "approved pending 1\n");
+    assert_eq!(outcome.output, format!("approved pending {id}\n"));
     assert_eq!(receiver.await.unwrap(), AuthDecision::Allow);
 }
 
@@ -64,11 +74,17 @@ async fn deny_always_resolves_pending_auth_request() {
         })
         .await;
 
-    let outcome =
-        execute_line_with_context(&controller, None, None, Some(&pending), "deny 1 always")
-            .await
-            .unwrap();
+    let id = pending.list().await[0].id;
+    let outcome = execute_line_with_context(
+        &controller,
+        None,
+        None,
+        Some(&pending),
+        &format!("deny {id} always"),
+    )
+    .await
+    .unwrap();
 
-    assert_eq!(outcome.output, "denied pending 1\n");
+    assert_eq!(outcome.output, format!("denied pending {id}\n"));
     assert_eq!(receiver.await.unwrap(), AuthDecision::DenyAlways);
 }

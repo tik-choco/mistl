@@ -321,7 +321,13 @@
         minX = Math.min(minX, n.x - 40); maxX = Math.max(maxX, n.x + 40);
         minY = Math.min(minY, n.y - 28); maxY = Math.max(maxY, n.y + 38);
       });
-      scale = clamp(Math.min((width - 48) / (maxX - minX), (height - 72) / (maxY - minY)), 0.15, options.fitMax || 1.25);
+      var bounds = options.fitBounds && options.fitBounds();
+      if (bounds) {
+        minX = Math.min(minX, bounds.minX); maxX = Math.max(maxX, bounds.maxX);
+        minY = Math.min(minY, bounds.minY); maxY = Math.max(maxY, bounds.maxY);
+      }
+      var margin = bounds ? 24 : 48;
+      scale = clamp(Math.min((width - margin) / (maxX - minX), (height - (bounds ? 32 : 72)) / (maxY - minY)), 0.15, options.fitMax || 1.25);
       panX = -(minX + maxX) / 2 * scale; panY = -(minY + maxY) / 2 * scale;
       camera();
     }
@@ -405,7 +411,7 @@
         var center = n.kind === "self" ? 0.035 : 0.0015;
         n.vx = (n.vx - n.x * center * alpha) * 0.78;
         n.vy = (n.vy - n.y * center * alpha) * 0.78;
-        if (n.pinned || drag && drag.node === n) { n.vx = n.vy = 0; return; }
+        if (n.seat || n.pinned || drag && drag.node === n) { n.vx = n.vy = 0; return; }
         n.x += n.vx; n.y += n.vy;
       });
       alpha *= 0.974;
@@ -519,6 +525,12 @@
           n.ring = el("circle", { class: "topology-ripple", cx: n.cx, cy: n.cy, opacity: 0 }, n.el);
           nodes.set(model.key, n); changed = true;
         }
+        if (model.seat && (!n.seat || n.seat.x !== model.seat.x || n.seat.y !== model.seat.y)) {
+          n.x = model.seat.x; n.y = model.seat.y;
+          changed = true;
+        }
+        if (n.seat && !model.seat) changed = true;
+        n.seat = model.seat;
         if (n.removing) { n.removing = false; changed = true; }
         var connected = model.rawState === "connected";
         var justConnected = connected && n.rawState !== "connected";
@@ -558,6 +570,7 @@
           if (previousLabel && previousLabel !== e.label) previousLabel.remove();
           if (e.label) e.label.setAttribute("opacity", e.opacity == null ? 0 : e.opacity);
         }
+        if (options.decorateEdge && e.model !== model) options.decorateEdge(e.el, model);
         e.model = model;
         var edgeClass = "topology-edge" + (model.className ? " " + model.className : "");
         if (e.className !== edgeClass) { e.el.setAttribute("class", edgeClass); e.className = edgeClass; }

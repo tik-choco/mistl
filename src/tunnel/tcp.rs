@@ -193,26 +193,29 @@ impl TcpManager {
         target: String,
         runtime: ForwardRuntime,
     ) -> Result<()> {
+        let listener = if listen_port == -1 {
+            None
+        } else {
+            Some(TcpListener::bind(format!("127.0.0.1:{listen_port}")).await?)
+        };
         Self::listen_and_serve_with_target_and_auth(
             rtc_manager,
-            listen_port,
+            listener,
             remote_addr,
             target,
             runtime,
             allow_all(),
-            "127.0.0.1".to_string(),
         )
         .await
     }
 
     pub async fn listen_and_serve_with_target_and_auth(
         rtc_manager: RTCManager,
-        listen_port: i32,
+        listener: Option<TcpListener>,
         remote_addr: String,
         target: String,
         runtime: ForwardRuntime,
         authorizer: SharedAuthorizer,
-        listen_host: String,
     ) -> Result<()> {
         let resolved = if !remote_addr.is_empty() {
             if remote_addr.contains(':') {
@@ -292,15 +295,9 @@ impl TcpManager {
             })
             .await;
 
-        if listen_port == -1 {
-            debug!("No local listen port; skipping TCP server");
+        let Some(listener) = listener else {
             return Ok(());
-        }
-
-        let addr = crate::tunnel::forward_args::listen_bind_addr(&listen_host, listen_port);
-        let listener = TcpListener::bind(&addr).await?;
-        debug!("TCP server listening on port {}", listen_port);
-
+        };
         let mut shutdown = mgr.runtime.subscribe();
         loop {
             tokio::select! {
