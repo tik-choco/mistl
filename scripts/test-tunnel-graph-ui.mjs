@@ -19,6 +19,7 @@ const settle=()=>{for(let i=0;frames.size&&i<800;i++)advance();assert.equal(fram
 window.SVGElement.prototype.setPointerCapture=()=>{};
 window.SVGElement.prototype.click=function(){this.dispatchEvent(new window.MouseEvent('click',{bubbles:true}));};
 window.eval(fs.readFileSync(new URL('../src/web/assets/features/topology.js',import.meta.url),'utf8'));
+window.eval(fs.readFileSync(new URL('../src/web/assets/features/tunnel-panel.js',import.meta.url),'utf8'));
 window.eval(fs.readFileSync(new URL('../src/web/assets/features/tunnel-graph.js',import.meta.url),'utf8'));
 const rights={edit_links:true,add_forwards:true,remove_forwards:true};
 const data={running:true,room:'graph-test',self_id:'self',forwards:[
@@ -206,14 +207,14 @@ waitSelf.click();const waitModal=modal();
 const outgoingRow=waitModal.querySelector('.tg-outgoing');
 assert.ok(outgoingRow,'an unanswered proposal is a row on the self node card');
 assert.ok(outgoingRow.textContent.includes('127.0.0.1:2222')&&outgoingRow.textContent.includes('Alice')&&outgoingRow.textContent.includes('127.0.0.1:22'),'the row shows local address, peer and remote address');
-assert.equal(outgoingRow.querySelector('.tg-wait').textContent,'⏳ Waiting for Alice to accept');
+assert.equal(outgoingRow.querySelector('.tg-wait').textContent,'Waiting for Alice to accept');
 assert.ok(outgoingRow.textContent.includes(waitPeer),'the full peer id stays next to the claimed name');
 assert.equal(waitModal.querySelectorAll('.tg-wait').length,2,'the parked connect forward shows its own waiting pill');
-assert.ok([...waitModal.querySelectorAll('.tg-wait')].some(e=>e.textContent==='⏳ Waiting for Alice to approve the connection'));
+assert.ok([...waitModal.querySelectorAll('.tg-wait')].some(e=>e.textContent==='Waiting for Alice to approve the connection'));
 assert.equal(waitHost.querySelectorAll('.tg-wire.tg-awaiting').length,1,'the self-peer wire is styled as pending without any explicit link');
 assert.equal([...waitHost.querySelectorAll('.tg-node')].find(n=>n.dataset.nodeId===waitPeer).querySelector('.topology-node-label').textContent,'Alice');
 document.documentElement.lang='ja';waitFeature.render(structuredClone(waitData));
-assert.equal(waitModal.querySelector('.tg-outgoing .tg-wait').textContent,'⏳ Alice の承認待ち','ja pill text');
+assert.equal(waitModal.querySelector('.tg-outgoing .tg-wait').textContent,'Alice の承認待ち','ja pill text');
 document.documentElement.lang='en';waitFeature.render(structuredClone(waitData));
 waitModal.querySelector('.tg-outgoing .tg-remove').click();await flush();
 assert.deepEqual(waitCalls.at(-1),{cmd:'tunnel.forward.propose.cancel',args:{req_id:'req-1'}},'cancel withdraws the proposal by req_id');
@@ -370,8 +371,18 @@ assert.equal(portsHost.querySelectorAll('.tg-wire').length,2,'mappings alone cre
 const portLabel=edgeLabel('peer-a');
 assert.deepEqual(portTexts(portLabel),['UDP peer-a :9000 → This node :5353','TCP This node :2222 → peer-a :22'],'self and remote connect mappings identify both ends and listening direction');
 const pendingLabel=edgeLabel('peer-b');
-assert.deepEqual(portTexts(pendingLabel),['⏳ TCP This node :8080 → peer-b 192.168.1.5:80']);
+assert.deepEqual(portTexts(pendingLabel),['TCP This node :8080 → peer-b 192.168.1.5:80']);
 assert.ok(pendingLabel.querySelector('text').classList.contains('tg-port-wait'),'pending mappings use warning styling');
+assert.deepEqual(portTexts(portNode('peer-b').querySelector('.tg-bubbles')), ['80'], 'a pending forward shows the remote port bubble');
+assert.ok(portNode('peer-b').querySelector('.tg-port-bubble.tg-port-warm'), 'pending bubbles use the warning style');
+assert.ok(portsHost.querySelector('.tg-room-outline'), 'the room has a single boundary');
+assert.equal(portsHost.querySelector('.tg-room-label').textContent, 'ports-room');
+const pendingWire=portsHost.querySelector('.tg-port-wire.tg-port-warm');
+const selfBubble=[...portNode('self').querySelectorAll('.tg-port-bubble')].find(bubble=>bubble.textContent==='8080');
+const [bubbleX,bubbleY]=selfBubble.getAttribute('transform').slice(10,-1).split(',').map(Number);
+const [selfX,selfY]=portNode('self').getAttribute('transform').match(/translate\(([^,]+),([^)]+)\)/).slice(1).map(Number);
+assert.ok(Math.abs(bubbleX+selfX-Number(pendingWire.getAttribute('x1')))<0.01);
+assert.ok(Math.abs(bubbleY+selfY-Number(pendingWire.getAttribute('y1')))<0.01,'the pending line meets the local port bubble');
 assert.deepEqual(portTexts(portNode('self').querySelector('.tg-services')),['↑ TCP :22','↑ UDP :5353','↑ TCP :80','+1'],'published service lines elide local hosts and cap at three');
 assert.deepEqual(portTexts(portNode('peer-a').querySelector('.tg-services')),['↑ TCP :22','↑ UDP 192.168.1.5:80'],'remote services elide 127/8 and retain LAN hosts');
 const portWire=[...portsHost.querySelectorAll('.tg-wire')].find(n=>n.getAttribute('aria-label').includes('peer-a'));
@@ -382,6 +393,10 @@ const assertMidpoint=()=>{
 };
 assertMidpoint();const firstMidpoint=portLabel.getAttribute('transform');advance();assertMidpoint();
 assert.notEqual(portLabel.getAttribute('transform'),firstMidpoint,'a physics frame moves the port label');settle();
+const labelAbove=id=>/translate\(0,-/.test(portNode(id).querySelector('.topology-node-label').getAttribute('transform')||'');
+const nodeY=id=>Number(portNode(id).getAttribute('transform').match(/,\s*([-\d.e]+)\)/)[1]);
+for(const id of ['peer-a','peer-b','peer-c'])assert.equal(labelAbove(id),nodeY(id)<nodeY('self')-23,'peer names sit away from their lines');
+assert.ok(['peer-a','peer-b','peer-c'].some(labelAbove),'a peer above this node has its name on top');
 const stablePortText=portLabel.querySelector('text'),stableService=portNode('self').querySelector('.tg-services text');
 const portObserver=new window.MutationObserver(()=>{});
 portObserver.observe(portLabel,{subtree:true,childList:true,characterData:true});
@@ -400,6 +415,8 @@ portsData.forwards.push(
   {direction:'connect',proto:'tcp',addr:'localhost:8022',target:'tcp:22@peer-a'}
 );renderPorts();
 const cappedLabel=edgeLabel('peer-a');
+assert.equal(portNode('self').querySelectorAll('.tg-port-bubble').length,6,'port bubbles are capped at six on the self node');
+assert.match(portNode('self').querySelector('.tg-port-bubble:last-child').textContent,/^\+\d+$/);
 assert.equal(portTexts(cappedLabel).length,4);assert.equal(portTexts(cappedLabel).at(-1),'+2','edge labels cap at three plus the remaining count');
 assert.ok(cappedLabel.querySelector('title').textContent.includes('UDP This node :8081 → peer-a 192.168.1.5:80'),'full label retains non-loopback target hosts');
 assert.ok(cappedLabel.querySelector('title').textContent.includes('TCP This node :8443 → peer-a [2001:db8::5]:443'),'IPv6 target hosts stay bracketed');

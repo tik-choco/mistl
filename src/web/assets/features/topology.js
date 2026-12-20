@@ -447,6 +447,7 @@
           n.rippleUntil = 0; n.ring.setAttribute("opacity", 0);
         }
       });
+      if (options.onLayout) options.onLayout();
       var flowing = false;
       edges.forEach(function (e, key) {
         if (e.removing && (!nodes.has(e.source.key) || !nodes.has(e.target.key) || Math.min(e.source.life, e.target.life) === 0)) {
@@ -503,13 +504,15 @@
       graph.nodes.forEach(function (model, index) {
         var n = nodes.get(model.key);
         var radius = model.kind === "self" ? 10 : model.kind === "feature" ? 5.5 : model.kind === "room" ? 4.5 : 5.5 + Math.min(3, Math.sqrt(degree.get(model.key) || 0));
+        if (options.nodeRadius) radius = options.nodeRadius(model, radius);
         if (!n) {
           var link = graph.edges.find(function (e) { return e.source === model.key && nodes.has(e.target) || e.target === model.key && nodes.has(e.source); });
           var neighbour = link && nodes.get(link.source === model.key ? link.target : link.source);
           var angle = index * 2.39996, spread = 42 + Math.sqrt(index) * 14;
+          var initial = options.initialPosition && options.initialPosition(model, index, graph.nodes.length);
           var shape = options.makeNode(nodeLayer, model, radius);
-          n = { key: model.key, x: (neighbour ? neighbour.x : 0) + Math.cos(angle) * spread,
-            y: (neighbour ? neighbour.y : 0) + Math.sin(angle) * spread, vx: 0, vy: 0,
+          n = { key: model.key, x: initial ? initial.x : (neighbour ? neighbour.x : 0) + Math.cos(angle) * spread,
+            y: initial ? initial.y : (neighbour ? neighbour.y : 0) + Math.sin(angle) * spread, vx: 0, vy: 0,
             el: shape.el, cx: shape.cx, cy: shape.cy, life: reduced ? 1 : 0 };
           n.dot = n.el.querySelector(".topology-node-dot");
           n.label = n.el.querySelector(".topology-node-label");
@@ -525,7 +528,7 @@
         if (className !== n.className) { n.el.setAttribute("class", className); n.className = className; }
         if (justConnected && reduced) n.el.classList.add("has-activity");
         n.dot.setAttribute("r", radius);
-        n.label.setAttribute("y", n.cy + radius + 15);
+        n.label.setAttribute("y", model.labelY ?? (n.cy + radius + 15));
         n.el.classList.toggle("is-alone", graph.nodes.length === 1);
       });
       var nextEdges = new Set(graph.edges.map(function (e) { return e.key; }));
@@ -707,7 +710,8 @@
       var label = options.label(expanded);
       toggle.setAttribute("aria-pressed", String(expanded));
       toggle.setAttribute("aria-label", label); toggle.title = label;
-      toggle.textContent = expanded ? "\u2921" : "\u2922";
+      if (options.renderIcon) options.renderIcon(expanded);
+      else toggle.textContent = expanded ? "\u2921" : "\u2922";
     }
     function set(value) {
       if (expanded === value) return;

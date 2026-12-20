@@ -22,7 +22,7 @@ same as `mistl tunnel serve 8080`. Use `udp://9000` for UDP, and name several
 services to put them in one link: `mistl tunnel invite 8080 udp://9000`.
 
 In the dashboard, turn on **External connections** at the top, then press
-**Copy invite link** in the Tunnel panel. If nothing is shared yet, it asks for
+**Invite link** on the current room card. Use **Join room** to connect or create a room first if needed. If nothing is shared yet, it asks for
 the port (`8080`, or `udp:9000`). With several shared services, pick one first.
 
 Send the link privately. When the guest first connects, approve them in the
@@ -36,14 +36,14 @@ $ mistl tunnel approve 3 --remember
 ```
 
 Check the peer and the service before approving. With `--remember` (the
-**Remember** switch in the dashboard), later connections from that guest to the
+**Remember this decision** checkbox in the dashboard), later connections from that guest to the
 service need no approval. It is not kept for an unverified peer.
 
 ## Guest
 
 1. Get the same development version of MISTL and turn external connections on
    (the dashboard switch, or `mistl network on`).
-2. Paste the link into **Room id or invite link** in the Tunnel panel, check the
+2. Open **Join room** in the Tunnel panel, paste the link into **Room id or invite link**, check the
    host and services shown, and confirm. Or run `mistl tunnel join <link>`.
    `mistl tunnel join -` reads the link from stdin and keeps it out of the
    shell history.

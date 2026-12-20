@@ -317,13 +317,13 @@ try {
         chat: document.querySelector('.mc-room-status').textContent.split(' ·')[0],
         green: document.querySelectorAll('#chat-relay-app .is-connected').length,
         strip: strip().className.includes('not-joined'),
-        tunnel: [document.getElementById('tunnel-state-pill').className, document.getElementById('tunnel-state-label').textContent],
+        tunnel: [document.getElementById('tunnel-state-pill').dataset.tone, document.getElementById('tunnel-state-label').textContent],
         ai: aiRoom().textContent.split(' ·')[0],
         daemon: [document.getElementById('daemon-pill').className, document.getElementById('daemon-pill').textContent],
       };
     };
-    const waiting = {chat:'接続待ち', green:0, strip:true, tunnel:['pill warn','接続待ち'], ai:'接続待ち', daemon:['pill warn','接続待ち（参加済みルーム 0/2）']};
-    const joined = {chat:'参加済み', green:2, strip:false, tunnel:['pill ok','稼働中'], ai:'参加済み', daemon:['pill ok','接続中']};
+    const waiting = {chat:'接続待ち', green:0, strip:true, tunnel:['warm','接続待ち'], ai:'接続待ち', daemon:['pill warn','接続待ち（参加済みルーム 0/2）']};
+    const joined = {chat:'参加済み', green:2, strip:false, tunnel:['green','接続中'], ai:'参加済み', daemon:['pill ok','接続中']};
     assert.deepEqual(await look('connecting', null, 0), waiting);
     assert.deepEqual(await look('waiting', 'no relay', 0), waiting);
     assert.ok(document.getElementById('tunnel-state-pill').title.includes('no relay'), 'the reason is available');
@@ -346,7 +346,7 @@ try {
   assert.deepEqual(calls.filter(c=>['tunnel.room.set','tunnel.start'].includes(c.cmd)).map(c=>c.cmd),['tunnel.room.set','tunnel.start']);
   assert.equal(document.querySelectorAll('#tunnel-graph .tg-node').length,1,'room Connect starts the session and displays the graph');
   const roomForm = document.getElementById('tunnel-room-connect-form');
-  assert.equal(roomForm.hidden, true, 'a running session folds the room form behind Switch room');
+  assert.equal(roomForm.hidden, true, 'a running session folds the room form behind Join room');
   document.getElementById('btn-tunnel-room-toggle').click();
   assert.equal(roomForm.hidden, false);
   // Invite links: copy one for a served port; joining shows the host first.
@@ -416,7 +416,7 @@ try {
   assert.equal(calls.filter(c => c.cmd === 'tunnel.room.set').length, 1, 'a link is never used as a room id');
   window.confirm = inviteConfirm; window.navigator.clipboard.writeText = inviteClipboard;
   fixtures['tunnel.status'].forwards = [];
-  // One pending table for decisions this user must make; ids stay full and literal.
+  // One pending card for decisions this user must make; ids stay full and literal.
   const evilPeer = longId + '<img src=x onerror=alert(1)>';
   Object.assign(fixtures['tunnel.status'], {
     pending_auth: [{id:7, peer_id:evilPeer, verified:false, proto:'tcp', forward_key:'tcp:127.0.0.1:22', target_addr:'127.0.0.1:22'}],
@@ -426,9 +426,9 @@ try {
   fixtures['tunnel.auth.approve'] = {ok:true};
   document.querySelector('[data-target="tunnel"]').click();
   await flush();
-  const pendingRows = document.querySelectorAll('#tunnel-pending-table tbody tr');
+  const pendingRows = document.querySelectorAll('#tunnel-pending-table .tn-pending-row');
   assert.equal(document.getElementById('tunnel-pending-section').hidden, false);
-  assert.equal(pendingRows.length, 2, 'own proposals are not decisions for this user, so they are not in the pending table');
+  assert.equal(pendingRows.length, 2, 'own proposals are not decisions for this user, so they are not in the pending card');
   assert.equal(document.getElementById('tunnel-pending-count').textContent, '2', 'only actionable rows are counted');
   assert.equal(document.querySelector('#tunnel-pending-table img'), null);
   assert.ok(pendingRows[0].querySelector('.tunnel-grant-peer').textContent.startsWith(evilPeer), 'peer id is shown in full');
@@ -440,8 +440,120 @@ try {
   const waiting = document.querySelector('.tg-modal .tg-outgoing .tg-wait');
   assert.ok(waiting && waiting.textContent.includes('peer-two'), 'the own node dialog lists the unanswered proposal');
   document.querySelector('.tg-modal:not([hidden]) .modal-close').click();
-  assert.equal(document.getElementById('tunnel-history').tagName, 'DETAILS', 'trust & history no longer needs subtabs');
-  assert.equal(document.querySelector('#panel-tunnel [data-subtab-target]'), null, 'the tunnel panel has no subtabs left');
+  const tunnel = fixtures['tunnel.status'];
+  const fullDid = 'did:key:' + 'd'.repeat(100);
+  tunnel.pending_auth.push({id:8, peer_id:'peer-two', did:fullDid, verified:true, proto:'tcp',
+    forward_key:'tcp:127.0.0.1:22', target_addr:'127.0.0.1:22'});
+  tunnel.peers = ['peer-two'];
+  tunnel.forwards = [
+    {key:'legacy-ssh', direction:'connect', proto:'tcp', addr:'127.0.0.1:2222', target:'tcp:127.0.0.1:22@peer-two', active_conns:2, state:'listening'},
+    {key:'publish', direction:'serve', proto:'udp', addr:'0.0.0.0:8080', target:'graph:web@self', graph_managed:true, active_conns:1, state:'listening'},
+    {key:'external', direction:'connect', proto:'tcp', addr:'0.0.0.0:8081', target:'tcp:8080@peer-two', active_conns:0, state:'error', error:'<img src=x>'},
+  ];
+  tunnel.proposal_rules = [{id:'rule-1', action:'deny', peer:'*', hosts:'0.0.0.0', proto:'tcp', ports:'22,8080', note:'<img src=x>'}];
+  tunnel.notices = [{timestamp_ms:1, text:'Notice <img src=x>'}];
+  tunnel.trust = [{key:'trust-1', peer_id:fullDid, forward_key:'tcp:22', decision:'allow'}];
+  fixtures['tunnel.room.list'] = {rooms:[{room:tunnel.room}, {room:'home-lab'}, {room:'game-night <img src=x>'}, {room:'older'}]};
+  const refreshTunnel = async () => { document.querySelector('[data-target="tunnel"]').click(); await flush(); };
+  await refreshTunnel();
+  assert.equal(document.querySelectorAll('.tn-running-room').length, 1);
+  assert.equal(document.querySelectorAll('.tn-recent-room').length, 2);
+  assert.ok(document.getElementById('tunnel-room-summary').textContent.startsWith('1 ルーム'));
+  assert.equal(document.querySelector('.tn-room-grid img'), null);
+  assert.equal(document.getElementById('tunnel-nav-pending').textContent, '3');
+  const verifiedRow = [...document.querySelectorAll('.tn-pending-row')].find(row => row.textContent.includes(fullDid));
+  assert.ok(verifiedRow.textContent.includes('127.0.0.1:22'));
+  const remember = verifiedRow.querySelector('input');
+  assert.equal(remember.disabled, false);
+  remember.checked = true;
+  remember.focus();
+  tunnel.pending_auth.shift(); // An unrelated request resolves during the poll.
+  await refreshTunnel();
+  assert.equal(document.activeElement, remember, 'polling preserves focus when a neighboring request disappears');
+  assert.equal(remember.checked, true);
+  assert.equal(verifiedRow.isConnected, true);
+  verifiedRow.querySelector('button.primary').click();
+  await flush();
+  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.auth.approve').at(-1).args, {id:8, remember:true});
+  const list = document.getElementById('tunnel-forwards');
+  assert.equal(list.querySelectorAll('.tn-forward-row').length, 4);
+  assert.equal(list.querySelector('[data-direction=all]').textContent, 'すべて 4');
+  assert.ok(list.textContent.includes('ssh -p 2222 localhost'));
+  assert.ok(list.textContent.includes('0.0.0.0:8081'));
+  assert.ok(list.textContent.includes('<img src=x>'));
+  assert.equal(list.querySelector('img'), null);
+  list.querySelector('[data-direction=serve]').click();
+  assert.equal(list.querySelector('[data-forward-section=connect]').hidden, true);
+  assert.equal(list.querySelector('[data-forward-section=serve]').hidden, false);
+  list.querySelector('[data-direction=all]').click();
+  const ssh = [...list.querySelectorAll('.tn-forward-row')].find(row => row.textContent.includes('localhost:2222'));
+  const more = ssh.querySelector('.tn-more');
+  more.dispatchEvent(new window.KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));
+  const menu = ssh.querySelector('[role=menu]');
+  assert.equal(menu.hidden, false);
+  const copyAddress = menu.firstElementChild;
+  assert.equal(document.activeElement, copyAddress);
+  tunnel.forwards[0].active_conns++;
+  document.getElementById('panel-tunnel').dispatchEvent(new window.Event('pointerdown', {bubbles:true}));
+  assert.equal(menu.hidden, true, 'a pointer outside closes the menu');
+  more.click();
+  window.__mistlViewSwitchUntil = 0;
+  for (const timer of intervals) if (timer.ms === 5000) timer.callback();
+  await flush();
+  assert.equal(menu.hidden, false, 'counter polls preserve the open row menu');
+  assert.equal(document.activeElement, copyAddress);
+  assert.ok(ssh.textContent.includes('通信中 · 3'));
+  copyAddress.dispatchEvent(new window.KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+  assert.equal(document.activeElement, more);
+  assert.equal(menu.hidden, true);
+  const actionConfirm = window.confirm;
+  fixtures['tunnel.forward.remove'] = {ok:true};
+  fixtures['tunnel.graph.command'] = {applied:true};
+  fixtures['tunnel.forward.propose.cancel'] = {ok:true};
+  more.dispatchEvent(new window.KeyboardEvent('keydown', {key:'ArrowUp', bubbles:true}));
+  assert.equal(document.activeElement, menu.lastElementChild);
+  window.confirm = () => false;
+  menu.lastElementChild.click();
+  assert.equal(calls.filter(c=>c.cmd==='tunnel.forward.remove').length, 0);
+  window.confirm = () => true;
+  more.click();
+  menu.lastElementChild.click();
+  await flush();
+  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.forward.remove').at(-1).args, {target:'tcp:127.0.0.1:22@peer-two'});
+  const served = list.querySelector('[data-forward-section=serve] .tn-forward-row');
+  served.querySelector('.tn-more').click();
+  served.querySelector('[role=menuitem].danger').click();
+  await flush();
+  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.graph.command').at(-1).args,
+    {node_id:'self', room:tunnel.room, action:{type:'remove_forward',target:'graph:web@self'}});
+  list.querySelector('.tn-cancel').click();
+  await flush();
+  assert.deepEqual(calls.filter(c=>c.cmd==='tunnel.forward.propose.cancel').at(-1).args, {req_id:'out-1'});
+  const history = document.getElementById('tunnel-history');
+  const tabs = [...history.querySelectorAll('[role=tab]')];
+  assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+  assert.match(document.getElementById('tunnel-rules-table').textContent, /22, 8080/);
+  assert.equal(history.querySelector('img'), null);
+  tabs[0].dispatchEvent(new window.KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true}));
+  assert.equal(document.activeElement, tabs[1]);
+  assert.equal(document.getElementById('tunnel-trust-section').hidden, false);
+  tabs[2].click();
+  assert.equal(document.getElementById('tunnel-audit-section').hidden, false);
+  assert.ok(document.getElementById('tunnel-notices').textContent.includes('Notice <img src=x>'));
+  document.getElementById('btn-tunnel-add-forward').click();
+  assert.equal(document.querySelector('.tg-modal:not([hidden]) .tg-dialog-body').dataset.step, 'type');
+  document.querySelector('.tg-modal:not([hidden]) .modal-close').click();
+  const recentTunnelRoom = document.querySelector('.tn-recent-room button');
+  window.confirm = () => false;
+  recentTunnelRoom.click();
+  assert.equal(tunnel.room, 'graph-room');
+  window.confirm = () => true;
+  recentTunnelRoom.click();
+  await flush();
+  assert.equal(tunnel.room, 'home-lab');
+  assert.equal(document.querySelectorAll('.tn-running-room').length, 1);
+  assert.equal(document.getElementById('tunnel-room-value').textContent, 'home-lab');
+  window.confirm = actionConfirm;
   // Model references, room cards and bot transforms share one picker.
   const aiCfg=fixtures['config.show'].ai;
   const aiWrites=()=>calls.filter(c=>c.cmd==='config.set' && c.args.path.startsWith('ai.'));
@@ -1289,7 +1401,7 @@ try {
   }
   document.getElementById('lang-ja-btn').click();await flush();
   for(const input of document.querySelectorAll('input[type=checkbox]')) {
-    if(/^bot-lang-/.test(input.id)) {assert.equal(input.getAttribute('role'),null);continue;}
+    if(/^bot-lang-/.test(input.id) || input.closest('#tunnel-pending-table')) {assert.equal(input.getAttribute('role'),null);continue;}
     assert.equal(input.getAttribute('role'),'switch');assert.ok(input.closest('.toggle-switch'),'all binary inputs share the switch component');
   }
   for(const theme of ['light','dark']) {

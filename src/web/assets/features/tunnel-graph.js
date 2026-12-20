@@ -97,6 +97,7 @@
 
   function create(options) {
     const doc = options.document, host = options.host, win = options.window || doc.defaultView;
+    const panel = root.MistlTunnelPanel;
     let noticeSeen = null, subscribed = false;
     let snapshot = null, models = [], source = null, drag = null, busy = false, signature = '', room = '', language = '';
     const statsEls = new Map(), shapes = new Map();
@@ -116,7 +117,8 @@
     const peersApi = () => root.MistlPeers && typeof root.MistlPeers.label === 'function' ? root.MistlPeers : null;
     const peerName = id => { const p = peersApi(); const peer = p && p.byNode && p.byNode(id); return peer && peer.name ? p.label(id) : ''; };
     const peerLabel = id => peerName(id) || id;
-    const shortLabel = id => id === snapshot?.self_id ? t('self') : (peerName(id) || String(id).slice(0, 8));
+    const shortLabel = id => id === snapshot?.self_id ? selfLabel() : (peerName(id) || String(id).slice(0, 8));
+    const selfLabel = () => options.translate ? options.translate('tunnel.ui.you') : t('self');
     const peerText = id => { const name = peerName(id); return name && name !== id ? name + ' (' + id + ')' : id; };
     const el = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
     const button = (text, cls, action) => { const e = el('button', cls, text); e.type = 'button'; e.addEventListener('click', action); return e; };
@@ -124,9 +126,11 @@
     const viewport = el('div', 'tg-viewport');
     const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.classList.add('tg-graph'); svg.setAttribute('aria-label', 'Tunnel'); svg.setAttribute('tabindex','0');
-    const fit = button('⛶','tg-fit',()=>layout.fit());
+    const fit = button('', 'tg-fit', () => layout.fit());
+    fit.append(panel.icon('fit'));
     const maximizeButton = el('button','graph-maximize tg-maximize'); maximizeButton.type='button';
-    viewport.append(svg,fit,maximizeButton); host.append(message,viewport);
+    const peerList = el('ul', 'tg-peer-list');
+    viewport.append(svg,fit,maximizeButton); host.append(message,viewport,peerList);
     const ns = (tag, attrs, parent) => {
       const e=doc.createElementNS(svg.namespaceURI,tag);
       Object.entries(attrs||{}).forEach(([key,value])=>e.setAttribute(key,value));
@@ -219,10 +223,9 @@
       ns('circle',{class:'tg-wait-ring',r:radius+6},group);
       ns('circle',{class:'topology-node-hit',r:radius+10},group);
       ns('circle',{class:'topology-node-dot',r:radius},group);
-      const avatar=ns('foreignObject',{x:-9,y:-9,width:18,height:18,class:'tg-avatar','pointer-events':'none'},group);
       const label=ns('text',{class:'topology-node-label','text-anchor':'middle'},group);
       const services=ns('g',{class:'tg-services'},group);
-      const badges=ns('text',{class:'tg-node-badges',x:radius+6,y:-radius-3},group);
+      const bubbles=ns('g',{class:'tg-bubbles','aria-hidden':'true'},group);
       const title=ns('title',{},group);
       const handle=ns('circle',{class:'tg-link-handle',cx:radius+15,cy:0,r:5,'data-link-handle':model.key},group);
       handle.addEventListener('pointerdown',e=>{
@@ -241,18 +244,30 @@
       group.addEventListener('mouseleave',markSource);
       group.addEventListener('focus',()=>layout.highlight(source||model.key));
       group.addEventListener('blur',markSource);
-      shapes.set(model.key,{el:group,label,services,badges,avatar,title});
+      shapes.set(model.key,{el:group,label,services,bubbles,radius,title});
       return {el:group,cx:0,cy:0};
     }
-    layout=root.MistlTopology.createGraph({document:doc,window:win,graph:svg,card:viewport,pinDragged:true,fitMax:2.2,linkDistance:240,makeNode,makeEdgeLabel,
-      onEdgeActivate:edge=>{
-        const a=modelById(edge.source),b=modelById(edge.target);
-        if(a?.node&&b?.node)showEdge(a,b,edge.explicit,edge.allowed);
-      }
+    layout=root.MistlTopology.createGraph({document:doc,window:win,graph:svg,card:viewport,pinDragged:true,fitMax:2.2,linkDistance:165,makeNode,makeEdgeLabel,
+      nodeRadius:model=>model.kind==='self'?42:23,
+      initialPosition:(model,index,count)=>{
+        if(model.kind==='self')return {x:0,y:0};
+        const angle=-Math.PI/2+2*Math.PI*(index-1)/Math.max(1,count-1);
+        return {x:150*Math.cos(angle),y:120*Math.sin(angle)};
+      },
+      onLayout:positionDecorations,
+      onEdgeActivate:activateEdge
     },{unbindNode:(node,key)=>{
       shapes.delete(key);
       if(doc.activeElement===node)svg.focus({preventScroll:true});
     }},()=>{});
+    const decoration = ns('g',{'aria-hidden':'true','pointer-events':'none'});
+    svg.querySelector('.topology-viewport').prepend(decoration);
+    const roomOutline = ns('ellipse',{class:'tg-room-outline'},decoration);
+    const roomLabel = ns('text',{class:'tg-room-label','text-anchor':'middle'},decoration);
+    const wireLayer = ns('g',{},decoration);
+    let decorations = [];
+    const bubbleShapes = new Map();
+
     function showNode(model) {
       if(!model)return;
       const pane=modal(nodeLabel(model)); nodeDetail=model.id;
@@ -308,23 +323,31 @@
       const row = el('div','tg-forward'), text = el('div','tg-forward-text');
       text.append(el('span','tg-proto',String(f.proto || '').toUpperCase()),el('span','',f.direction === 'serve' ? ' ↑ ' : ' ↓ '),el('span','',f.addr));
       if (f.direction === 'connect') { const dest = el('small','',f.target); dest.title=f.target; text.append(dest); }
-      if (f.awaiting_approval) text.append(pill('tg-wait','⏳ '+fmt('waitApprove',{peer:peerLabel(f.approval_peer_id||'')}),f.approval_peer_id));
+      if (f.awaiting_approval) text.append(pill('tg-wait',fmt('waitApprove',{peer:peerLabel(f.approval_peer_id||'')}),f.approval_peer_id));
       else if (f.denied_at_ms) text.append(pill('tg-denied','✕ '+fmt('deniedBy',{peer:peerLabel(f.approval_peer_id||'')}),f.approval_peer_id));
       if (f.state === 'error') text.append(el('small','tg-error', t('error') + ': ' + f.error));
       if (model.self) { const stats = el('small','tg-stats'); stats.textContent = statsText(f); text.append(stats); statsEls.set(statKey(f), stats); }
       row.append(text);
-      const doRemove = () => {
-        if (!(options.confirm || root.confirm)(t('removeConfirm').replace('{target}', () => f.target))) return;
-        if (f.graph_managed) perform(() => command(model,{type:'remove_forward',target:f.target}));
-        else perform(() => options.api('tunnel.forward.remove',{target:f.target}));
-      };
       if (model.self || f.graph_managed) {
-        const remove = button('×','tg-remove',doRemove);
+        const remove = button('×','tg-remove',()=>removeForward(model,f));
         remove.title=t('remove'); remove.setAttribute('aria-label',t('remove')+' '+f.addr);
         if (!model.self) remove.disabled=!can(model,'remove_forwards');
         row.append(remove);
       } else row.title=t('legacyForward');
       return row;
+    }
+    function removeForward(model,f) {
+      if (!model?.node || !can(model,'remove_forwards') || !(model.self || f.graph_managed)) return;
+      if (!(options.confirm || root.confirm)(t('removeConfirm').replace('{target}', () => f.target))) return;
+      return perform(() => f.graph_managed ? command(model,{type:'remove_forward',target:f.target})
+        : options.api('tunnel.forward.remove',{target:f.target}));
+    }
+    function cancelProposal(reqId) {
+      if (!reqId) return;
+      return perform(async () => {
+        await options.api('tunnel.forward.propose.cancel',{req_id:reqId});
+        return t('cancelled');
+      });
     }
     function nodeSignature(model) {
       return JSON.stringify([model.id,model.node?{...model.node,forwards:model.node.forwards.map(({active_conns,bytes_in,bytes_out,peers,...f})=>f)}:null,peerName(model.id),lang()]);
@@ -332,6 +355,7 @@
     // A status pill; the full peer id stays reachable next to a claimed name.
     function pill(cls, text, peerId) {
       const wrap = el('span','tg-pill-wrap'), p = el('span','tg-pill '+cls,text); p.setAttribute('role','status'); wrap.append(p);
+      if(cls==='tg-wait')p.prepend(panel.icon('clock'));
       if (peerId && peerLabel(peerId) !== peerId) wrap.append(el('small','tg-peer-id',peerId));
       return wrap;
     }
@@ -339,10 +363,10 @@
       const row = el('div','tg-forward tg-outgoing'), text = el('div','tg-forward-text');
       text.append(el('span','tg-proto',String(o.proto || '').toUpperCase()),el('span','',' ↓ '),el('span','',o.local_addr || String(o.listen_port || '')));
       const dest = el('small','',fmt('toPeer',{peer:peerLabel(o.peer_id),addr:o.remote_addr || ''})); dest.title = o.target || ''; text.append(dest);
-      text.append(pill('tg-wait','⏳ '+fmt('waitAccept',{peer:peerLabel(o.peer_id)}),o.peer_id));
+      text.append(pill('tg-wait',fmt('waitAccept',{peer:peerLabel(o.peer_id)}),o.peer_id));
       row.append(text);
       if (o.req_id) {
-        const cancel = button('×','tg-remove',() => perform(async () => { await options.api('tunnel.forward.propose.cancel',{req_id:o.req_id}); return t('cancelled'); }));
+        const cancel = button('×','tg-remove',() => cancelProposal(o.req_id));
         cancel.title = t('cancel'); cancel.setAttribute('aria-label',t('cancel')+' '+(o.local_addr || '')); row.append(cancel);
       }
       return row;
@@ -366,21 +390,18 @@
     const edgeKey=(a,b)=>JSON.stringify([a,b].sort());
     function portMappings() {
       const pairs=new Map();
-      function add(from,to,proto,local,remote,pending=false) {
+      function add(from,to,proto,local,remote,pending=false,serving=false) {
         if(from===to||!modelById(from)||!modelById(to)||!remote)return;
         const key=edgeKey(from,to),list=pairs.get(key)||[];
-        const mapping={from,to,proto:String(proto||'tcp').toUpperCase(),local,remote,pending};
+        const mapping={from,to,proto:String(proto||'tcp').toUpperCase(),local,remote,pending,serving};
         if(!list.some(m=>JSON.stringify(m)===JSON.stringify(mapping)))list.push(mapping);
         pairs.set(key,list);
       }
       models.forEach(model=>{
         (model.node?.forwards||[]).forEach(f=>{
           if(f.direction!=='connect')return;
-          const at=f.target.lastIndexOf('@');if(at<0)return;
-          const peer=f.target.slice(at+1),target=f.target.slice(0,at);
-          // Graph-managed service keys are opaque; use the published address.
-          const service=modelById(peer)?.node?.forwards.find(s=>s.direction==='serve'&&s.target===f.target);
-          const local=compactAddr(f.addr),remote=compactAddr(service?service.addr:target.replace(/^(tcp|udp):(?:\/\/)?/i,''));
+          const {peer,address}=panel.connectDestination(f,{nodes:models});
+          const local=compactAddr(f.addr),remote=compactAddr(address);
           if(local)add(model.id,peer,f.proto,local,remote,!!f.awaiting_approval);
         });
         (model.node?.outgoing||[]).forEach(o=>{
@@ -393,14 +414,14 @@
         const remote=compactAddr(f.addr),proto=String(f.proto||'tcp').toUpperCase();
         (f.peers||[]).filter(p=>p.active_conns>0).forEach(p=>{
           const known=pairs.get(edgeKey(p.peer_id,self.id))||[];
-          if(!known.some(m=>m.from===p.peer_id&&m.to===self.id&&m.proto===proto&&m.remote===remote))add(p.peer_id,self.id,proto,'',remote);
+          if(!known.some(m=>m.from===p.peer_id&&m.to===self.id&&m.proto===proto&&m.remote===remote))add(p.peer_id,self.id,proto,'',remote,false,true);
         });
       });
       pairs.forEach(list=>list.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
       return pairs;
     }
     function mappingText(m) {
-      return (m.pending?'⏳ ':'')+m.proto+' '+shortLabel(m.from)+(m.local?' '+m.local:'')+' → '+shortLabel(m.to)+' '+m.remote;
+      return m.proto+' '+shortLabel(m.from)+(m.local?' '+m.local:'')+' → '+shortLabel(m.to)+' '+m.remote;
     }
     // Keep text nodes stable across polls and unrelated graph changes.
     function portLines(parent,lines,startY=0,center=false) {
@@ -420,41 +441,203 @@
       portLines(label,edge.mappings.map(m=>({text:mappingText(m),pending:m.pending})), -4, true);
       return label;
     }
-    function drawGraph(mappings) {
+    function activateEdge(edge) {
+      const a=modelById(edge.source),b=modelById(edge.target);
+      if(a?.node&&b?.node)showEdge(a,b,edge.explicit,edge.allowed);
+    }
+
+    function buildDecorations(mappings, edges) {
+      wireLayer.replaceChildren();
+      bubbleShapes.clear();
+      decorations = [];
+      for (const model of models) {
+        shapes.get(model.id).bubbles.replaceChildren();
+        bubbleShapes.set(model.id, []);
+      }
+      function addBubble(id, address, kind, other) {
+        const port = panel.portNumber(address);
+        if (!port) return null;
+        const list = bubbleShapes.get(id);
+        if (!other) {
+          const attached = list.find(b => b.port === port);
+          if (attached) return attached;
+        }
+        const bubble = {id, port, kind, other};
+        list.push(bubble);
+        return bubble;
+      }
+      const edgeByPair=new Map(edges.map(edge=>[edgeKey(edge.source,edge.target),edge]));
+      for (const [key,list] of mappings) {
+        list.forEach(mapping => {
+          const style = mapping.pending ? 'warm' : mapping.serving ? 'neutral' : 'active';
+          const from = addBubble(mapping.from,mapping.local,style,mapping.to);
+          const to = addBubble(mapping.to,mapping.remote,style,mapping.from);
+          const wire = ns('line',{class:'tg-port-wire tg-port-'+style},wireLayer);
+          const edge=edgeByPair.get(key);
+          if(modelById(edge.source)?.node&&modelById(edge.target)?.node){
+            wire.classList.add('tg-port-hit');
+            wire.addEventListener('click',()=>{ if(!layout.suppressClick())activateEdge(edge); });
+            wire.addEventListener('mouseenter',()=>layout.highlight(source||mapping.from));
+            wire.addEventListener('mouseleave',markSource);
+          }
+          decorations.push({from,to,wire,mapping});
+        });
+      }
+      models.forEach(model => {
+        (model.node?.forwards||[]).forEach(f=>{
+          addBubble(model.id,f.addr,f.direction==='serve'?'neutral':f.awaiting_approval?'warm':'active');
+        });
+        const shape=shapes.get(model.id), all=bubbleShapes.get(model.id);
+        const cap=model.self?6:4;
+        const visible=all.slice(0,cap);
+        if(all.length>cap){
+          const overflow={id:model.id,port:'+'+(all.length-cap+1),kind:'neutral'};
+          all.slice(cap-1).forEach(b=>{b.overflow=overflow;});
+          visible[cap-1]=overflow;
+        }
+        visible.forEach(bubble=>{
+          const group=ns('g',{class:'tg-port-bubble tg-port-'+bubble.kind},shape.bubbles);
+          ns('circle',{r:13},group);
+          ns('text',{'text-anchor':'middle',dy:'.34em'},group).textContent=bubble.port;
+          bubble.element=group;
+        });
+      });
+      roomLabel.textContent=Array.from(room).slice(0,46).join('')+(Array.from(room).length>46?'…':'');
+      positionDecorations();
+    }
+
+    function positionDecorations() {
+      const positions=new Map();
+      let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+      for(const model of models){
+        const p=layout.position(model.id),shape=shapes.get(model.id);
+        if(!p||!shape)continue;
+        const padding=shape.radius+18;
+        left=Math.min(left,p.x-padding); right=Math.max(right,p.x+padding);
+        top=Math.min(top,p.y-padding); bottom=Math.max(bottom,p.y+padding);
+        positions.set(model.id,p);
+      }
+      roomOutline.toggleAttribute('hidden',!room||!positions.size);
+      roomLabel.toggleAttribute('hidden',!room||!positions.size);
+      if(!positions.size)return;
+      const cx=(left+right)/2,cy=(top+bottom)/2;
+      const rx=(right-left)/2,ry=(bottom-top)/2;
+      // Expand just enough to enclose the nodes, including diagonal placements.
+      let expansion=1;
+      positions.forEach((p,id)=>{
+        const r=shapes.get(id).radius+8;
+        expansion=Math.max(expansion,Math.hypot((Math.abs(p.x-cx)+r)/rx,(Math.abs(p.y-cy)+r)/ry));
+      });
+      roomOutline.setAttribute('cx',cx); roomOutline.setAttribute('cy',cy);
+      roomOutline.setAttribute('rx',rx*expansion); roomOutline.setAttribute('ry',ry*expansion);
+      roomLabel.setAttribute('x',cx); roomLabel.setAttribute('y',cy-ry*expansion-8);
+
+      // Lines run toward this node, so names go on the far side of each peer.
+      const self=models.find(m=>m.self),center=self&&positions.get(self.id);
+      positions.forEach((p,id)=>{
+        if(!center||id===self.id)return;
+        const {label,radius}=shapes.get(id);
+        // The shared layout owns `y`, so move the label with a transform.
+        label.setAttribute('transform','translate(0,'+(p.y<center.y-radius?-2*radius-24:0)+')');
+      });
+
+      bubbleShapes.forEach((all,id)=>{
+        const p=positions.get(id), radius=shapes.get(id)?.radius;
+        if(!p||!radius)return;
+        const visible=[...new Set(all.map(b=>b.overflow||b))];
+        const placed=[];
+        const gap=2*Math.asin(Math.min(.95,13/radius));
+        visible.forEach(b=>{
+          const neighbour=positions.get(b.other);
+          const aim=neighbour?Math.atan2(neighbour.y-p.y,neighbour.x-p.x):Math.PI/2;
+          const distance=(a,c)=>Math.abs(Math.atan2(Math.sin(a-c),Math.cos(a-c)));
+          const angles=[aim];
+          for(let i=1;i<=3;i++)angles.push(aim+i*gap,aim-i*gap);
+          const angle=angles.find(a=>placed.every(c=>distance(a,c)>=gap-.01)) ?? aim;
+          placed.push(angle);
+          const x=radius*Math.cos(angle), y=radius*Math.sin(angle);
+          b.x=p.x+x; b.y=p.y+y;
+          b.element.setAttribute('transform','translate('+x+','+y+')');
+        });
+      });
+      decorations.forEach(({from,to,wire,mapping})=>{
+        const a=from?.overflow||from||positions.get(mapping.from),b=to?.overflow||to||positions.get(mapping.to);
+        if(!a||!b)return;
+        wire.setAttribute('x1',a.x);wire.setAttribute('y1',a.y);
+        wire.setAttribute('x2',b.x);wire.setAttribute('y2',b.y);
+      });
+    }
+
+    let peerListSignature='';
+    function renderPeers(data, unresolved) {
+      if(!options.translate)return;
+      const ui=options.translate;
+      const connected=new Set(data?.peers||[]);
+      const ids=[...new Set([...connected,...unresolved])].filter(id=>id&&id!==data?.self_id);
+      const counts=new Map(ids.map(id=>[id,0]));
+      (data?.forwards||[]).forEach(f=>{
+        const peers = f.direction==='connect' ? [panel.connectDestination(f,data.graph).peer]
+          : (f.peers||[]).filter(p=>p.active_conns>0).map(p=>p.peer_id);
+        new Set(peers).forEach(id=>{ if(counts.has(id))counts.set(id,counts.get(id)+1); });
+      });
+      (data?.pending_outgoing||[]).forEach(({peer_id})=>{
+        if(counts.has(peer_id))counts.set(peer_id,counts.get(peer_id)+1);
+      });
+      const next=JSON.stringify([lang(),doc.documentElement.lang,ids.map(id=>[id,peerLabel(id),connected.has(id),unresolved.has(id),counts.get(id)])]);
+      if(next===peerListSignature)return;
+      peerListSignature=next;
+      peerList.setAttribute('aria-label',ui('tunnel.ui.peers'));
+      const focused=doc.activeElement?.dataset.tunnelPeer;
+      let restore;
+      peerList.replaceChildren();
+      ids.forEach(id=>{
+        const isPending=unresolved.has(id);
+        const entry=button('', 'tg-peer-entry', ()=>showNode(modelById(id)));
+        entry.dataset.tunnelPeer=id;
+        entry.title=peerText(id);
+        entry.setAttribute('aria-haspopup','dialog');
+        entry.append(el('span','tn-peer-dot'+(connected.has(id)&&!isPending?' is-connected':'')),
+          el('span','tn-peer-name',peerLabel(id)),el('span','tn-peer-room'),
+          el('span','tn-peer-fact',ui(isPending?'tunnel.ui.unapproved':'tunnel.ui.forwardCount',{count:counts.get(id)})));
+        peerList.append(el('li'));
+        peerList.lastElementChild.append(entry);
+        if(focused===id)restore=entry;
+      });
+      if(restore)restore.focus({preventScroll:true});
+    }
+
+    function drawGraph(mappings, unresolved, connected) {
       const waiting=waitingPeers(), edges=[];
       models.forEach((a,i)=>models.slice(i+1).forEach(b=>{
         const awaiting=(a.self&&waiting.has(b.id))||(b.self&&waiting.has(a.id));
         const ab=!!a.node?.links.includes(b.id),ba=!!b.node?.links.includes(a.id),explicit=ab||ba;
         const allowed=!!a.node&&!!b.node&&(a.node.broadcast||ab)&&(b.node.broadcast||ba);
         const ports=mappings.get(edgeKey(a.id,b.id))||[];
-        if(!awaiting&&!ports.length&&(!a.node||!b.node))return;
-        if(!explicit&&!allowed&&!awaiting&&!ports.length)return;
+        const approval=(a.self&&unresolved.has(b.id))||(b.self&&unresolved.has(a.id));
+        if(!approval&&!awaiting&&!ports.length&&(!a.node||!b.node))return;
+        if(!approval&&!explicit&&!allowed&&!awaiting&&!ports.length)return;
         edges.push({key:JSON.stringify([a.id,b.id]),source:a.id,target:b.id,explicit,allowed,mappings:ports,
-          className:'tg-wire '+(explicit?(allowed?'tg-direct':'tg-pending'):'tg-broadcast')+(awaiting?' tg-awaiting':''),
-          label:nodeLabel(a)+' ↔ '+nodeLabel(b)+' · '+(awaiting?t('proposalWire'):t(explicit?(allowed?'direct':'pending'):(allowed?'room':'connect')))+(ports.length?' · '+ports.map(mappingText).join('; '):'')});
+          className:'tg-wire '+(explicit?(allowed?'tg-direct':'tg-pending'):'tg-broadcast')+(awaiting?' tg-awaiting':'')+(ports.length?' tg-mapped':'')+(approval?' tg-unresolved-wire':''),
+          label:nodeLabel(a)+' ↔ '+nodeLabel(b)+' · '+(approval&&options.translate?options.translate('tunnel.ui.unapproved'):awaiting?t('proposalWire'):t(explicit?(allowed?'direct':'pending'):(allowed?'room':'connect')))+(ports.length?' · '+ports.map(mappingText).join('; '):'')});
       }));
-      graphSnapshot={nodes:models.map(m=>({key:m.id,kind:m.self?'self':'peer',rawState:'connected'})),edges};
+      graphSnapshot={nodes:models.map(m=>({key:m.id,kind:m.self?'self':'peer',labelY:m.self?4:undefined,rawState:m.self||connected.has(m.id)?'connected':'idle'})),edges};
       layout.update(graphSnapshot);
       models.forEach(model=>{
         const shape=shapes.get(model.id),node=model.node;
-        const label=shortLabel(model.id);
+        const label=model.self?selfLabel():peerLabel(model.id);
         shape.label.textContent=Array.from(label).slice(0,18).join('')+(Array.from(label).length>18?'…':'');
-        shape.services.setAttribute('transform','translate(0,'+(Number(shape.label.getAttribute('y'))+14)+')');
+        shape.services.setAttribute('transform','translate(0,'+(shape.radius+29)+')');
         portLines(shape.services,(node?.forwards||[]).filter(f=>f.direction==='serve').map(f=>({text:'↑ '+String(f.proto||'tcp').toUpperCase()+' '+(compactAddr(f.addr)||f.addr)})));
         shape.el.setAttribute('aria-label',label);
         shape.title.textContent=peerText(model.id);
         shape.el.classList.toggle('tg-self',model.self);
+        shape.el.classList.toggle('tg-unresolved',unresolved.has(model.id));
         shape.el.classList.toggle('tg-legacy',!node);
         shape.el.classList.toggle('tg-waiting',waiting.has(model.id));
         shape.el.classList.toggle('tg-has-error',!!node?.forwards.some(f=>f.state==='error'||f.denied_at_ms));
-        shape.badges.textContent=node?[node.forwards.length||'',node.broadcast?'◉':'',node.locked?'🔒':'',node.forwards.some(f=>f.state==='error'||f.denied_at_ms)?'!':''].filter(Boolean).join(' '):'';
         shape.el.querySelector('.tg-link-handle').setAttribute('visibility',node?'visible':'hidden');
-        const peer=peersApi()?.byNode?.(model.id),avatarSignature=JSON.stringify([peer?.name,peer?.avatar]);
-        if(shape.avatarSignature!==avatarSignature){
-          shape.avatarSignature=avatarSignature;shape.avatar.replaceChildren();
-          if(peer&&peersApi().avatarEl)shape.avatar.append(peersApi().avatarEl(model.id,18));
-        }
       });
+      buildDecorations(mappings, edges);
       markSource();
     }
     function showEdge(a,b,explicit,allowed) {
@@ -467,7 +650,7 @@
       if (!allowed || !explicit) { const connect=button(t('direct'),'primary',()=>{closeModal();link(a,b,true);});connect.disabled=![a,b].every(m=>can(m,'edit_links'));foot.append(connect); }
       pane.append(foot);focusFirst();
     }
-    function nodeLabel(model) { return model.self ? t('self') : peerText(model.id); }
+    function nodeLabel(model) { return model.self ? selfLabel() : peerText(model.id); }
     // A two-box "from → to" picture used by the link editor and the wizard summary.
     function flow(from,to,arrow) {
       const wrap=el('div','tg-flow');
@@ -691,7 +874,7 @@
       else if(source||drag){e.preventDefault();e.stopImmediatePropagation();cancelLink();notice('');}
     },true);
     const maximize=root.MistlTopology.createMaximize({document:doc,card:host,graph:svg,
-      toggle:maximizeButton,layout,fitMax:2.2,label:expanded=>t(expanded?'restore':'maximize')});
+      toggle:maximizeButton,layout,fitMax:2.2,renderIcon:expanded=>maximizeButton.replaceChildren(panel.icon(expanded?'restore':'maximize')),label:expanded=>t(expanded?'restore':'maximize')});
 
     // Localized text for a session notice that carries a machine-readable code
     // (the outcome of a proposal); anything else keeps the daemon's text.
@@ -743,17 +926,24 @@
       viewport.hidden=!data?.running;
       if(!data?.running||!data.graph){
         models=[];signature='';cancelLink();closeModal();traffic.clear();layout.reset();layout.isVisible();
+        renderPeers(null,new Set());
         if(data?.running)notice(t('unavailable'),true);
         return;
       }
       const policy=data.graph.policy;
       if(!subscribed&&peersApi()&&typeof peersApi().subscribe==='function'){subscribed=true;peersApi().subscribe(()=>{signature='';if(snapshot)render(snapshot);});}
       models=[{id:data.self_id,self:true,node:{...policy,forwards:data.forwards||[],outgoing:data.pending_outgoing||[]}},...(data.graph.nodes||[]).map(m=>({...m,self:false}))].map(m=>({...m,room,node:m.node?{...m.node,forwards:(m.node.forwards||[]).filter(f=>f&&typeof f.addr==='string'&&typeof f.target==='string')}:null}));
+      const unresolved=new Set([...(data.pending_auth||[]),...(data.pending_forwards||[])].map(item=>item.peer_id).filter(Boolean));
+      const connected=new Set(data.peers||[]);
+      for(const id of new Set([...connected,...unresolved])){
+        if(!modelById(id))models.push({id,room,self:false,node:null});
+      }
       if(source&&!modelById(source))cancelLink();
-      const mappings=portMappings(),next=JSON.stringify([models.map(nodeSignature),[...mappings]]),languageNow=lang();
+      const mappings=portMappings(),next=JSON.stringify([models.map(nodeSignature),[...mappings],[...unresolved],[...connected]]),languageNow=doc.documentElement.lang;
+      renderPeers(data,unresolved);
       updateStats(data.forwards);
       if(next!==signature||languageNow!==language){
-        signature=next;language=languageNow;drawGraph(mappings);
+        signature=next;language=languageNow;drawGraph(mappings,unresolved,connected);
         if(nodeDetail){
           const model=modelById(nodeDetail);
           if(!model)closeModal();
@@ -762,7 +952,8 @@
       } else layout.update(graphSnapshot);
       layout.isVisible();animateTraffic(data);
     }
-    return {render};
+    return {render, cancelProposal, removeLocalForward: f => removeForward(models.find(m=>m.self),f),
+      openAddForward: () => { const self=models.find(m=>m.self); if (self?.node) showForward(self); } };
   }
   root.MistlTunnelGraph={create};
 })(window);

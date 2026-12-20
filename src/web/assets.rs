@@ -34,6 +34,8 @@ feature_assets! {
     "identity.css" => "text/css; charset=utf-8",
     "tunnel-graph.js" => "text/javascript; charset=utf-8",
     "tunnel-graph.css" => "text/css; charset=utf-8",
+    "tunnel-panel.js" => "text/javascript; charset=utf-8",
+    "tunnel-panel.css" => "text/css; charset=utf-8",
     "topology.js" => "text/javascript; charset=utf-8",
     "topology.css" => "text/css; charset=utf-8",
     "nostr.js" => "text/javascript; charset=utf-8",
