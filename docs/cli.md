@@ -150,8 +150,10 @@ $ mistl update list           # recent releases, including prereleases
 $ mistl update install <version>   # install a version shown by `mistl update list` (also older ones)
 $ mistl update status         # also: what an automatic restart waits for (docs/updates.md)
 
-# Local AI (see lm.md)
-$ mistl lm run qwen3          # chat on this machine; fetches engine and model the first time
+# Local AI (see lm.md): search, check the fit, then run
+$ mistl lm search             # this machine's hardware and the available models; downloads nothing
+$ mistl lm search --fit       # only the models estimated to fit; downloads nothing
+$ mistl lm run qwen3          # chat with a listed model (qwen3 = qwen3:0.6b); fetches engine and model the first time
 $ mistl lm serve qwen3        # keep it loaded and list it in the AI settings (not shared)
 $ mistl lm ps                 # running models; stop with `mistl lm stop`
 $ mistl lm doctor             # check engine, models, disk and libraries
@@ -186,6 +188,14 @@ $ mistl ai external remove --owner my-app
 If an update stops with `SHA256SUMS.txt signature check failed`, the release
 signing key may have changed since your version. See
 [Installs that missed the transitional release](release-signing.md#installs-that-missed-the-transitional-release).
+
+The fit shown by `lm search` is an estimate from RAM and disk space, not a test
+run. Speed appears only for CPU runs: `measured` is a result saved earlier on
+this CPU, and `~` marks an estimate. `Unknown` means that no comparable speed is
+available. A listed GPU, or `dedicated GPU estimate: fits`, does not mean that the
+engine can use that GPU; see [which backends have been tested](lm.md#gpu). To
+check and run on the CPU only, add `--device cpu` to both `search` and `run`.
+[Local model choice](lm-hardware.md) explains the estimates.
 
 With `ai serve` running, OpenAI clients use the configured `ai.default_ref` or
 resolve an explicit raw model id through the enabled providers' model caches.
