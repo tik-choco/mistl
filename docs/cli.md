@@ -147,7 +147,7 @@ $ mistl ui                    # starts the daemon if needed, opens the browser
 $ mistl update                # check for a newer release
 $ mistl update apply --restart   # install the latest release and restart now
 $ mistl update list           # recent releases, including prereleases
-$ mistl update install 0.6.1  # install a specific version (also older ones)
+$ mistl update install <version>   # install a version shown by `mistl update list` (also older ones)
 $ mistl update status         # also: what an automatic restart waits for (docs/updates.md)
 
 # Local AI (see lm.md)

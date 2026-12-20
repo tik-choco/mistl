@@ -76,8 +76,8 @@ times each stage of `mistl lm serve` with strace. Results:
 requests are sent at once; `--mistl-parallel N` starts `mistl lm serve --parallel N`
 ([opt-in slots, results](lm-parallel-2026-12-18.ja.md)); a failed capture is recorded under `failed`.
 Single requests on a CPU (2026-12-19), and the roughly 18 ms first-token gap of qwen3:4b
-between the two engine builds (source version and build settings not separated):
-[results](lm-ttft-4b-isolation-2026-12-19.ja.md).
+between the two engine builds: [results](lm-ttft-4b-isolation-2026-12-19.ja.md). It mostly follows
+the build settings, not the source version: [source vs build](lm-ttft-4b-source-vs-build-2026-12-19.ja.md).
 It benchmarks the GGUF that `mistl lm serve MODEL` itself loads (read from
 the engine's command line in a probe start), not the first `.gguf` in the
 model directory, and imports that file into Ollama. While each engine is
