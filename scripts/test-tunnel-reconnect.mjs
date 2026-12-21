@@ -19,11 +19,15 @@
 //   relay-restart:S  the relay is down for S seconds under a working link
 //   cut:S          the link of "b" is cut for S seconds. From 15 s on, TCP connections
 //                  opened before stay dead without a word, as behind a NAT
+//   udp:S          datagrams of "b" are lost for S seconds; its relay connection stays up,
+//                  as in a short Wi-Fi drop that TCP rides out
 //   sleep:S        "b" is suspended for S seconds, its monotonic clock standing still
 //   kill:S         "b" is killed and started again S seconds later
 // Seconds count from the moment the cause is gone. A trial passes when TCP through the
-// tunnel and a DM each way work within --wait seconds; otherwise both daemons are
-// restarted, to see whether that helps. `timeline` is what `tunnel status` said and
+// tunnel and a DM each way work within --wait seconds, and each node sees the other in
+// both rooms (`tunnel_room_s`, `chat_room_s`). Otherwise the tunnel of "b" and then
+// of "a" is restarted (`tunnel stop`, `tunnel start`), and if that is not enough both
+// daemons, to see what each helps. `timeline` is what `tunnel status` said and
 // whether the tunnel carried traffic, once a second, changes only.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
@@ -34,7 +38,7 @@ import { createServer as createTls } from 'node:tls';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { Node, echo, freePort, need, outside, recovery, secs, sleep, tcpOpen, worked } from './relay-lab.mjs';
+import { Node, echo, freePort, need, outside, recovery, secs, sleep, tcpOpen, until, worked } from './relay-lab.mjs';
 
 const { values: opt } = parseArgs({ options: {
   bin: { type: 'string', multiple: true, default: ['target/debug/mistl'] },
@@ -147,6 +151,37 @@ function watch(nodes, port, began) {
   return { timeline, stop: () => { on = false; return done; } };
 }
 
+async function inRoom(x, y, room) {
+  return (await x.call('topology.status')).room_peers
+    .some(r => r.room === room && r.peers.some(p => p.did === y.did && p.state.toLowerCase() === 'connected'));
+}
+async function delivered(from, to, deadline) {
+  return until(async () => {
+    const text = randomBytes(6).toString('hex');
+    const { id } = (await from.call('dm.send', { did: to.did, text })).message;
+    return until(async () => (await to.call('dm.history', { did: from.did })).messages.some(m => m.text === text)
+      && (await from.call('dm.history', { did: to.did })).messages.some(m => m.id === id && m.status === 'delivered'),
+    Math.min(deadline, Date.now() + 5000), 100);
+  }, deadline, 500);
+}
+/** Seconds from `zero` until each works on its own; null if it did not within `limit`. A DM may take any shared room. */
+async function features(a, b, port, zero, limit) {
+  const deadline = zero + limit;
+  const at = async probe => await until(probe, deadline) ? secs(zero) : null;
+  const both = room => async () => await inRoom(a, b, a[room]) && await inRoom(b, a, b[room]);
+  const [tunnel_room_s, chat_room_s, tunnel_s, dm_ab_s, dm_ba_s] = await Promise.all([
+    at(both('tunnelRoom')), at(both('chatRoom')), at(() => echo(port)),
+    delivered(a, b, deadline).then(v => v ? secs(zero) : null), delivered(b, a, deadline).then(v => v ? secs(zero) : null)]);
+  return { tunnel_room_s, chat_room_s, tunnel_s, dm_ab_s, dm_ba_s };
+}
+/** `tunnel stop` and `tunnel start` on one node; the moment it starts again. */
+async function tunnelRestart(n) {
+  await n.cli('tunnel', 'stop');
+  const at = Date.now();
+  await n.cli('tunnel', 'start');
+  return at;
+}
+
 async function trial({ label, bins }, name, number) {
   const [kind, value] = name.split(':');
   const S = Number(value || 0) * 1000;
@@ -220,6 +255,10 @@ async function trial({ label, bins }, name, number) {
       link.hold(1);
       await rest();
       link.release(S >= 15000);
+    } else if (kind === 'udp') {
+      link.set(1);
+      await rest();
+      link.set(0);
     } else if (kind === 'sleep') {
       b.asleep = true;
       link.hold(1);
@@ -235,13 +274,16 @@ async function trial({ label, bins }, name, number) {
       await rest();
       await b.start();
     } else throw new Error(`unknown case ${name}`);
-    row.recovery = await recovery(a, b, forwardPort, zero, WAIT);
+    row.recovery = await features(a, b, forwardPort, zero, WAIT);
     row.ok = worked(row.recovery);
     await watching.stop();
     row.timeline = watching.timeline;
     if (!row.ok) {
       row.stuck = await both(n => n.json('tunnel', 'status'));
-      row.after_daemon_restart = await recovery(a, b, forwardPort, await restart(), 60000);
+      // The tunnel's own room only: what the other rooms do then tells whether they come back.
+      row.after_tunnel_restart_b = await features(a, b, forwardPort, await tunnelRestart(b), 60000);
+      if (!worked(row.after_tunnel_restart_b)) row.after_tunnel_restart_a = await features(a, b, forwardPort, await tunnelRestart(a), 60000);
+      if (!worked(row.after_tunnel_restart_a ?? row.after_tunnel_restart_b)) row.after_daemon_restart = await features(a, b, forwardPort, await restart(), 60000);
     }
   } catch (e) {
     row.ok = false;
@@ -254,7 +296,7 @@ async function trial({ label, bins }, name, number) {
     await Promise.all(nodes.map(n => n.stop()));
     if (opt.keep) {
       mkdirSync(opt.keep, { recursive: true });
-      for (const n of ['a', 'b', 'relay']) copyFileSync(path.join(root, `${n}.log`), path.join(opt.keep, `${[label, name.replace(':', ''), number, row.ok ? 'ok' : 'fail', n].join('-')}.log`));
+      for (const n of ['a', 'b', 'relay']) try { copyFileSync(path.join(root, `${n}.log`), path.join(opt.keep, `${[label, name.replace(':', ''), number, row.ok ? 'ok' : 'fail', n].join('-')}.log`)); } catch { /* not started */ }
     }
     for (const l of links) l.close();
     service.close();
@@ -271,7 +313,8 @@ await Promise.all(Array.from({ length: Number(opt.jobs) }, async () => {
   for (let next; (next = queue.shift());) {
     const row = await trial(...next);
     rows.push(row);
-    console.error(`${row.build} ${row.case} #${row.trial} ${row.ok ? 'ok' : 'FAIL'} first=${JSON.stringify(Object.values(row.first ?? {}))} restarts=${row.first_restarts} ${JSON.stringify(row.recovery ?? row.error ?? '')}${row.after_daemon_restart ? ` restarted=${JSON.stringify(Object.values(row.after_daemon_restart))}` : ''}`);
+    const after = ['after_tunnel_restart_b', 'after_tunnel_restart_a', 'after_daemon_restart'].filter(k => row[k]).map(k => ` ${k.slice(6)}=${JSON.stringify(Object.values(row[k]))}`).join('');
+    console.error(`${row.build} ${row.case} #${row.trial} ${row.ok ? 'ok' : 'FAIL'} first=${JSON.stringify(Object.values(row.first ?? {}))} restarts=${row.first_restarts} ${JSON.stringify(row.recovery ?? row.error ?? '')}${after}`);
   }
 }));
 rmSync(lab, { recursive: true, force: true });
