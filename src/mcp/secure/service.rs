@@ -767,7 +767,7 @@ impl Service {
                     })
                     .context("authentication failed")?;
                 // Session record rebuilt from the verified ticket (RAM only).
-                let pin = Pin {
+                let mut pin = Pin {
                     did: did.clone(),
                     origin: ticket.origin.clone(),
                     ticket_id: ticket.id.clone(),
@@ -777,6 +777,9 @@ impl Service {
                 };
                 if let Some(existing) = s.pins.iter_mut().find(|p| p.ticket_id == ticket.id) {
                     existing.last_seen = pin.last_seen;
+                    // `mistl mcp pair` waits for its own pairing id, so the
+                    // namespace review of this session must carry it.
+                    pin.pair_id = existing.pair_id.clone();
                 } else {
                     ensure!(s.pins.len() < MAX_PINS, "paired provider limit reached");
                     s.pins.push(pin.clone());
@@ -1431,6 +1434,185 @@ mod tests {
         std::fs::remove_dir(dir).unwrap();
     }
 
+    /// Gateway to provider: decoded records land in the provider's inbox.
+    struct InboxSink(mpsc::Sender<Value>);
+    #[async_trait]
+    impl Sink for InboxSink {
+        async fn direct(&self, _: &str, _: &str, bytes: Vec<u8>) -> Result<()> {
+            self.0.send(wire::parse(&bytes)?).await?;
+            Ok(())
+        }
+    }
+
+    /// Provider to gateway: records enter through the production router.
+    struct RouteSink(Arc<Service>, Arc<dyn Sink>);
+    #[async_trait]
+    impl Sink for RouteSink {
+        async fn direct(&self, room: &str, _: &str, bytes: Vec<u8>) -> Result<()> {
+            let handle = tokio::runtime::Handle::current();
+            self.0
+                .route(&handle, room, "provider-test", &bytes, self.1.clone());
+            Ok(())
+        }
+    }
+
+    fn provider_exchange(service: &Arc<Service>, room: &str) -> Exchange {
+        let (tx, rx) = mpsc::channel(64);
+        Exchange {
+            key: Key {
+                room: room.into(),
+                peer: "gateway-test".into(),
+                sid: wire::id(),
+            },
+            rx,
+            sink: Arc::new(RouteSink(service.clone(), Arc::new(InboxSink(tx)))),
+            closed: CancellationToken::new(),
+        }
+    }
+
+    async fn pending_review(service: &Service, phase: &str) -> Value {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let rows = service.statuses();
+                if let Some(row) = rows
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["phase"] == phase && r["state"] == "pending")
+                {
+                    return row.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("approval request did not appear")
+    }
+
+    /// `mistl mcp pair` only shows reviews whose `id` or `pair_id` is the
+    /// pairing it started, so the id has to survive the reconnect that
+    /// follows pairing.
+    #[tokio::test]
+    async fn namespace_review_keeps_the_pairing_id_after_reconnect() {
+        let (service, dir) = fixture();
+        let start = service.new_pair().unwrap();
+        let pair_id = start["id"].as_str().unwrap();
+        let code = start["code"].as_str().unwrap();
+        let read = Some(Grant {
+            read: true,
+            ..Grant::default()
+        });
+        let key = SigningKey::generate(&mut OsRng);
+        let mut raw = vec![0xed, 1];
+        raw.extend_from_slice(key.verifying_key().as_bytes());
+        let did = format!("did:key:z{}", bs58::encode(raw).into_string());
+        let sign = |b: &[u8]| key.sign(b).to_bytes().to_vec();
+        let private = [7u8; 32];
+
+        // Pair: the provider learns the gateway key and receives a ticket.
+        let mut io = provider_exchange(&service, &channel::pairing_room(code).unwrap());
+        let prologue = channel::prologue(&io.key.room, "provider-test", "gateway-test").unwrap();
+        let psk = channel::psk(code).unwrap();
+        let mut hs = Handshake::pair(Role::Initiator, &prologue, &private, &psk).unwrap();
+        io.send_data("mcp.pair.challenge", &hs.write().unwrap())
+            .await
+            .unwrap();
+        hs.read(&io.receive("mcp.pair.proof").await.unwrap())
+            .unwrap();
+        io.send_data("mcp.pair.proof", &hs.write().unwrap())
+            .await
+            .unwrap();
+        let mut binding = hs.finish().unwrap();
+        io.send_data("mcp.pair.proof", &binding.local(&did, sign).unwrap())
+            .await
+            .unwrap();
+        binding
+            .accept(&io.receive("mcp.pair.proof").await.unwrap(), None)
+            .unwrap();
+        let (mut cipher, _, gateway_key) = binding.finish().unwrap();
+        io.send_control(
+            &mut cipher,
+            "mcp.pair.grant",
+            json!({"origin":"https://notes.example"}),
+        )
+        .await
+        .unwrap();
+        let row = pending_review(&service, "origin").await;
+        assert_eq!(row["id"], pair_id);
+        service.decide(pair_id, read).unwrap();
+        let granted = io.open(&mut cipher, "mcp.pair.grant").await.unwrap();
+        assert_ne!(granted["ticket"]["id"], pair_id);
+
+        // Reconnect with the ticket and publish a catalog.
+        let mut io = provider_exchange(&service, granted["room"].as_str().unwrap());
+        let prologue = channel::prologue(&io.key.room, "provider-test", "gateway-test").unwrap();
+        let mut hs =
+            Handshake::reconnect(Role::Initiator, &prologue, &private, Some(&gateway_key)).unwrap();
+        io.send_data("mcp.auth.challenge", &hs.write().unwrap())
+            .await
+            .unwrap();
+        hs.read(&io.receive("mcp.auth.proof").await.unwrap())
+            .unwrap();
+        let mut binding = hs.finish().unwrap();
+        io.send_data("mcp.auth.proof", &binding.local(&did, sign).unwrap())
+            .await
+            .unwrap();
+        binding
+            .accept(&io.receive("mcp.auth.proof").await.unwrap(), None)
+            .unwrap();
+        let (mut cipher, _, _) = binding.finish().unwrap();
+        io.send_control(
+            &mut cipher,
+            "mcp.auth.grant",
+            json!({"ticket":granted["ticket"],"namespace":"notes","title":"Notes","bootNonce":service.boot,"limits":wire::limits()}),
+        )
+        .await
+        .unwrap();
+        io.open(&mut cipher, "mcp.auth.accept").await.unwrap();
+        let mut reassembly = wire::Reassembler::new(service.budget.clone());
+        let provider = tokio::spawn(async move {
+            while let Some(record) = io.rx.recv().await {
+                let Ok(Some(request)) = reassembly.accept(&mut cipher, &io.key.sid, record) else {
+                    continue;
+                };
+                let result = match request["method"].as_str() {
+                    Some("initialize") => {
+                        json!({"protocolVersion":crate::mcp::rpc::VERSION,"capabilities":{"tools":{}},"serverInfo":{"name":"test","version":"1"}})
+                    }
+                    Some("tools/list") => {
+                        json!({"tools":[{"name":"list","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]})
+                    }
+                    _ => continue,
+                };
+                let reply = crate::mcp::rpc::ok(request["id"].clone(), result);
+                for frame in wire::split(&mut cipher, &io.key.sid, &reply).unwrap() {
+                    io.send(frame).await.unwrap();
+                }
+            }
+        });
+        let row = pending_review(&service, "namespace").await;
+        assert_eq!(row["namespace"], "notes");
+        assert_eq!(row["pair_id"], pair_id);
+
+        // Approving that request publishes the tool.
+        service.decide(row["id"].as_str().unwrap(), read).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while service.gateway.list(None).unwrap()["tools"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("approved tool was not published");
+        provider.abort();
+        service.gateway.close();
+        std::fs::remove_file(dir.join("state.json")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
     /// Set MISTLIB_MCP_DIST to the SDK's built index.js. The actual provider
     /// runtime talks to the production service through a directed pipe.
     #[tokio::test]
@@ -1491,7 +1673,7 @@ mod tests {
                             if row["state"] == "pending" {
                                 assert!(service.gateway.list(None).unwrap()["tools"].as_array().unwrap().is_empty());
                                 if row["phase"] == "origin" { assert_eq!(row["origin"],"https://notes.example"); origin_approved = true; }
-                                else { assert_eq!(row["namespace"],"interop"); namespace_approved = true; }
+                                else { assert_eq!(row["namespace"],"interop"); assert_eq!(row["pair_id"],start["id"]); namespace_approved = true; }
                                 service.decide(row["id"].as_str().unwrap(),Some(Grant {read:true,..Grant::default()})).unwrap();
                             }
                         }
