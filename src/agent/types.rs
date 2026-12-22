@@ -215,6 +215,11 @@ pub enum AgentEvent {
     /// The effective approval mode changed (slash command, Shift+Tab,
     /// "always" answer, or auto mode pausing itself after repeated denials).
     ApprovalModeChanged(ApprovalMode),
+    /// Estimated context use before a model call, in tokens.
+    Context {
+        used: usize,
+        window: usize,
+    },
     /// Non-fatal notice (e.g. step limit reached).
     Info(String),
     /// The effective tool mode changed for this session.
@@ -243,6 +248,8 @@ pub enum UserCommand {
     Send(String),
     /// Forget the conversation (keeps the system prompt).
     Clear,
+    /// Summarize the conversation so far; the text says what to focus on.
+    Compact(String),
     SetModel(String),
     /// Session-only reasoning effort (`None` = do not send the field).
     SetEffort(Option<String>),

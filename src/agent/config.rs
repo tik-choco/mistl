@@ -6,6 +6,10 @@
 use crate::agent::safety::SafetyApi;
 use crate::agent::types::{ApprovalMode, ToolMode};
 
+/// A larger prompt than the model accepts is noticed from its error, so this
+/// only has to suit common models.
+pub const DEFAULT_CONTEXT_WINDOW: usize = 128_000;
+
 #[derive(Debug, Clone)]
 pub struct Config {
     /// Raw model id sent to mistl's API; empty lets mistl pick `ai.default_ref`.
@@ -21,8 +25,11 @@ pub struct Config {
     /// Timeout for foreground recipes and shell commands run by the agent
     /// (user `!` commands have none; Esc cancels them).
     pub command_timeout_secs: u64,
-    /// Max model round-trips per user message.
-    pub max_steps: usize,
+    /// Max model round-trips per user message; `None` means no limit.
+    pub max_steps: Option<usize>,
+    /// Context window of the model in tokens. Older messages are summarized
+    /// before the conversation outgrows it.
+    pub context_window: usize,
     pub approval: ApprovalMode,
     /// Classifier model; None follows the agent's model.
     pub safety_model: Option<String>,
@@ -46,7 +53,8 @@ impl Default for Config {
             mistl_timeout_secs: 60,
             just_bin: "just".into(),
             command_timeout_secs: 600,
-            max_steps: 30,
+            max_steps: None,
+            context_window: DEFAULT_CONTEXT_WINDOW,
             approval: ApprovalMode::Auto,
             safety_model: None,
             safety_api: SafetyApi::Auto,

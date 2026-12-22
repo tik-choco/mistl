@@ -326,8 +326,12 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         };
         spans.push(Span::styled(status, dim()));
     }
+    spans.push(Span::raw(format!(" {model} ")));
+    if let Some((used, window)) = app.context {
+        let percent = used * 100 / window.max(1);
+        spans.push(Span::styled(format!("context:{percent}% "), dim()));
+    }
     spans.extend([
-        Span::raw(format!(" {model} ")),
         Span::styled(format!("instance:{} ", app.instance), dim()),
         Span::styled(format!("tools:{mode} "), dim()),
     ]);

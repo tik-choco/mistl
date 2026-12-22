@@ -5,6 +5,9 @@ use serde_json::json;
 use crate::agent::mistl_tool::{TOOL_HELP, TOOL_MISTL, split_args};
 use crate::agent::types::{FunctionCall, ToolCall, ToolMode, ToolOutput};
 
+/// First line of the message that returns prompt-mode tool results.
+pub const RESULTS_HEADER: &str = "[tool results]";
+
 fn base_prompt() -> String {
     String::from(
         "You are mistl agent, a terminal assistant for the user's workspace and the tik-choco ecosystem.\n\
@@ -16,6 +19,7 @@ Rules:\n\
 - Never invent command output; base answers on actual results.\n\
 - Keep answers short. Many commands print JSON; summarize it for humans instead of pasting it.\n\
 - Never print or request secrets. Use a passphrase only if the user provides it.\n\
+- There is no fixed limit on tool calls. For multi-step work, keep going until the request is done and checked, then report.\n\
 - Your turn ends with your reply and nothing runs for you afterwards: never promise to check back or report later, and do not wait with `sleep`. Poll within the turn, or tell the user what to ask next.\n",
     )
 }
@@ -202,7 +206,7 @@ fn json_call(body: &str) -> (String, String) {
 /// Build the user-role message that feeds prompt-mode results back. Each entry
 /// is `(title, output)`.
 pub fn format_prompt_results(results: &[(String, ToolOutput)]) -> String {
-    let mut s = String::from("[tool results]\n");
+    let mut s = format!("{RESULTS_HEADER}\n");
     for (title, out) in results {
         s.push_str("$ ");
         s.push_str(title);

@@ -1,6 +1,7 @@
 //! Agent loop: model/tool round-trips and direct workspace shell commands.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,6 +26,8 @@ use crate::agent::workspace::Workspace;
 use crate::agent::{mcp, mesh};
 use crate::agentnet::Execution;
 
+mod compact;
+
 pub struct AgentHandle {
     pub commands: mpsc::UnboundedSender<UserCommand>,
     pub events: mpsc::UnboundedReceiver<AgentEvent>,
@@ -47,6 +50,7 @@ struct Agent {
     pending_shell: PendingShell,
     shell_sequence: u64,
     messages: Vec<Message>,
+    context: compact::Context,
     mode: ToolMode,
     catalog: String,
     approval: ApprovalMode,
@@ -155,7 +159,7 @@ pub(crate) async fn run_isolated(
     let isolated = IsolatedWorkspace::create()?;
     let cfg = Config {
         approval: ApprovalMode::Ask,
-        max_steps: max_rounds as usize,
+        max_steps: Some(max_rounds as usize),
         persist_requests: false,
         ..Config::default()
     };
@@ -336,9 +340,14 @@ pub fn spawn(cfg: Config, workspace: Workspace) -> Result<AgentHandle> {
                     let _ = agent.tx.send(AgentEvent::TurnDone);
                 }
                 UserCommand::Clear => agent.clear(),
+                UserCommand::Compact(focus) => {
+                    agent.compact_now(&focus, &token).await;
+                    agent.send(AgentEvent::TurnDone);
+                }
                 UserCommand::SetModel(m) => {
                     agent.cfg.model = m.clone();
                     agent.llm.set_model(m.clone());
+                    agent.context.reset();
                     if agent.cfg.safety_model.is_none() {
                         agent.guard.set_model(m.clone());
                     }
@@ -398,6 +407,7 @@ impl Agent {
             pending_shell: PendingShell::default(),
             shell_sequence: 1,
             messages: Vec::new(),
+            context: compact::Context::new(cfg.context_window),
             mode: cfg.tool_mode,
             catalog: String::new(),
             approval: cfg.approval,
@@ -634,6 +644,7 @@ impl Agent {
             return remote.model.complete(&self.messages, specs).await;
         }
         let (result, streamed) = self.complete_once(specs, token).await;
+        self.context.streamed = streamed;
         if result.as_ref().is_err_and(is_connection_error) {
             let had_mesh = self.mesh_available;
             self.invalidate_endpoint(Endpoint::Waiting { previous_pid: None });
@@ -646,7 +657,8 @@ impl Agent {
                 } else {
                     specs
                 };
-                let (retry, _) = self.complete_once(specs, token).await;
+                let (retry, streamed) = self.complete_once(specs, token).await;
+                self.context.streamed = streamed;
                 if retry.as_ref().is_err_and(is_connection_error) {
                     self.invalidate_endpoint(Endpoint::Waiting { previous_pid: None });
                 }
@@ -821,9 +833,10 @@ impl Agent {
         self.messages.push(Message::user(text));
 
         let mut repeats = RepeatGuard::default();
-        let mut remote_rounds = self.remote.as_ref().map(|_| self.cfg.max_steps);
+        let mut remote_rounds = self.remote.as_ref().and(self.cfg.max_steps);
+        let step_limit = self.cfg.max_steps.unwrap_or(usize::MAX);
         let mut tool_calls_left = self.remote.as_ref().map(|remote| remote.max_tool_calls);
-        for step in 0..self.cfg.max_steps {
+        for step in 0..step_limit {
             if matches!(self.endpoint, Endpoint::Waiting { .. })
                 && let Err(e) = self
                     .reconnect_endpoint(token, &mut reconnect_deadline)
@@ -831,6 +844,7 @@ impl Agent {
             {
                 return Err(self.report_turn_error(e, token));
             }
+            let mut retry = compact::Retry::default();
             let turn = loop {
                 let specs = self.prepare_specs(token).await;
                 if token.is_cancelled() {
@@ -840,9 +854,15 @@ impl Agent {
                 if let Some(left) = &mut remote_rounds {
                     *left = left
                         .checked_sub(1)
-                        .ok_or(TurnError::RoundLimit(self.cfg.max_steps))?;
+                        .ok_or(TurnError::RoundLimit(step_limit))?;
                 }
                 self.inject_steer(token);
+                if self.remote.is_none() {
+                    if let Err(e) = self.compact_if_needed(&specs, token).await {
+                        return Err(self.report_turn_error(e, token));
+                    }
+                    self.send_context(&specs);
+                }
                 let res = self
                     .complete_with_recovery(
                         &specs,
@@ -854,9 +874,11 @@ impl Agent {
                 match res {
                     Ok(t) => break t,
                     Err(e) if !token.is_cancelled() && self.fallback_to_prompt(&e) => continue,
-                    Err(e) => {
-                        return Err(self.report_turn_error(e, token));
-                    }
+                    Err(e) => match self.recover(&e, &specs, &mut retry, token).await {
+                        Ok(true) => continue,
+                        Ok(false) => return Err(self.report_turn_error(e, token)),
+                        Err(e) => return Err(self.report_turn_error(e, token)),
+                    },
                 };
             };
             reconnect_deadline = None;
@@ -877,16 +899,15 @@ impl Agent {
             };
             if calls.is_empty() {
                 // Consume steering only if another model call can use it.
-                if step + 1 < self.cfg.max_steps && self.inject_steer(token) {
+                if step + 1 < step_limit && self.inject_steer(token) {
                     continue;
                 }
                 if token.is_cancelled() {
                     self.send(AgentEvent::Info("cancelled".into()));
                     return Err(TurnError::Cancelled);
                 }
-                if step + 1 == self.cfg.max_steps && !self.pending.lock().unwrap().steer.is_empty()
-                {
-                    return Err(TurnError::RoundLimit(self.cfg.max_steps));
+                if step + 1 == step_limit && !self.pending.lock().unwrap().steer.is_empty() {
+                    return Err(TurnError::RoundLimit(step_limit));
                 }
                 return Ok(turn.content);
             }
@@ -913,7 +934,7 @@ impl Agent {
                     Repeat::New => {}
                     Repeat::Warn(n) => out.text.push_str(&format!(
                         "
-[agent: this exact call returned this exact result {n} times in a row. Do not repeat it in this turn: use a command that waits (for 3D jobs, `ai 3d wait <id>`), or report the current state to the user.]"
+[agent: the same calls returned the same results {n} times in a row. Do not repeat them in this turn: use a command that waits (for 3D jobs, `ai 3d wait <id>`), or report the current state to the user.]"
                     )),
                     Repeat::Stop => stuck = true,
                 }
@@ -971,10 +992,9 @@ impl Agent {
             }
         }
         self.send(AgentEvent::Info(format!(
-            "step limit reached ({} model calls); send another message to continue",
-            self.cfg.max_steps
+            "step limit reached ({step_limit} model calls); send another message to continue"
         )));
-        Err(TurnError::RoundLimit(self.cfg.max_steps))
+        Err(TurnError::RoundLimit(step_limit))
     }
 
     fn report_turn_error(&self, error: anyhow::Error, token: &CancellationToken) -> TurnError {
@@ -1315,18 +1335,19 @@ impl Agent {
     }
 }
 
-/// Consecutive identical tool results (same call title and output) within one
-/// turn, e.g. a model polling a job status in a tight loop.
+/// Repeated tool results within one turn: the same call with the same output,
+/// or a short cycle of them, e.g. a model polling a job status in a tight
+/// loop. With no step limit, this is what ends a turn that is going nowhere.
 #[derive(Default)]
 struct RepeatGuard {
-    last: Option<(String, String)>,
-    count: usize,
+    /// Hashes of the latest calls and their results, newest last.
+    recent: VecDeque<u64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Repeat {
     New,
-    /// The n-th identical result in a row: tell the model to stop.
+    /// The n-th identical round in a row: tell the model to stop.
     Warn(usize),
     /// Still repeating after the warning: end the turn.
     Stop,
@@ -1336,18 +1357,25 @@ impl RepeatGuard {
     const WARN_AT: usize = 3;
     const STOP_AT: usize = 6;
 
+    /// Longest cycle of different calls that is recognized.
+    const MAX_CYCLE: usize = 4;
+
     fn check(&mut self, title: &str, output: &str) -> Repeat {
-        let same = self
-            .last
-            .as_ref()
-            .is_some_and(|(t, o)| t == title && o == output);
-        if same {
-            self.count += 1;
-        } else {
-            self.last = Some((title.to_string(), output.to_string()));
-            self.count = 1;
+        let mut hasher = DefaultHasher::new();
+        (title, output).hash(&mut hasher);
+        self.recent.push_back(hasher.finish());
+        if self.recent.len() > Self::MAX_CYCLE * Self::STOP_AT {
+            self.recent.pop_front();
         }
-        match self.count {
+        let count = (1..=Self::MAX_CYCLE)
+            .map(|cycle| {
+                let newest = self.recent.iter().rev();
+                let earlier = self.recent.iter().rev().skip(cycle);
+                1 + newest.zip(earlier).take_while(|(a, b)| a == b).count() / cycle
+            })
+            .max()
+            .unwrap_or(1);
+        match count {
             n if n >= Self::STOP_AT => Repeat::Stop,
             n if n >= Self::WARN_AT => Repeat::Warn(n),
             _ => Repeat::New,
@@ -1356,7 +1384,7 @@ impl RepeatGuard {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::agent::types::FunctionCall;
 
@@ -1380,7 +1408,9 @@ mod tests {
         }
     }
 
-    fn test_agent(approval: ApprovalMode) -> (Agent, mpsc::UnboundedReceiver<AgentEvent>) {
+    pub(super) fn test_agent(
+        approval: ApprovalMode,
+    ) -> (Agent, mpsc::UnboundedReceiver<AgentEvent>) {
         let cfg = Config {
             approval,
             ..Config::default()
@@ -1402,6 +1432,7 @@ mod tests {
                 pending_shell: PendingShell::default(),
                 shell_sequence: 1,
                 messages: Vec::new(),
+                context: compact::Context::new(cfg.context_window),
                 mode: cfg.tool_mode,
                 catalog: String::new(),
                 approval,
@@ -1583,7 +1614,7 @@ mod tests {
         for mode in [ToolMode::Native, ToolMode::Prompt] {
             let (mut agent, mut events) = test_agent(ApprovalMode::Ask);
             agent.mode = mode;
-            agent.cfg.max_steps = 3;
+            agent.cfg.max_steps = Some(3);
             agent.endpoint = Endpoint::Ready;
             agent.messages.push(Message::system("test"));
             let pending = agent.pending.clone();
@@ -1692,7 +1723,7 @@ mod tests {
     #[tokio::test]
     async fn steering_at_step_limit_remains_pending_for_next_turn() {
         let (mut agent, mut events) = test_agent(ApprovalMode::Ask);
-        agent.cfg.max_steps = 1;
+        agent.cfg.max_steps = Some(1);
         agent.endpoint = Endpoint::Ready;
         agent.messages.push(Message::system("test"));
         let pending = agent.pending.clone();
@@ -1732,7 +1763,7 @@ mod tests {
             } else {
                 // Exercise a turn whose model-call budget is exhausted
                 // without requiring a model endpoint.
-                agent.cfg.max_steps = 0;
+                agent.cfg.max_steps = Some(0);
             }
             agent.turn("first task".into(), &token).await;
             assert!(
@@ -1958,6 +1989,22 @@ mod tests {
     }
 
     #[test]
+    fn repeat_guard_recognizes_cycles_but_not_progress() {
+        let mut guard = RepeatGuard::default();
+        let last = (0..12)
+            .map(|i| guard.check(["build", "status"][i % 2], "same"))
+            .last();
+        assert_eq!(last, Some(Repeat::Stop));
+
+        // An edit between identical test runs is not a loop.
+        let mut guard = RepeatGuard::default();
+        for i in 0..100 {
+            assert_eq!(guard.check(&format!("edit {i}"), "ok"), Repeat::New);
+            assert_eq!(guard.check("test", "failed"), Repeat::New);
+        }
+    }
+
+    #[test]
     fn converts_native_history_to_prompt() {
         let calls = vec![
             call(
@@ -2111,6 +2158,7 @@ mod tests {
         let cfg = Config::default();
         let (tx, mut events) = mpsc::unbounded_channel();
         let mut agent = Agent {
+            context: compact::Context::new(config::DEFAULT_CONTEXT_WINDOW),
             llm: LlmClient::new(&cfg),
             workspace_prompt: "WORKSPACE".into(),
             toolbox: Toolbox::new(&cfg, workspace()),
@@ -2250,6 +2298,7 @@ mod tests {
         let cfg = Config::default();
         let (tx, mut events) = mpsc::unbounded_channel();
         let mut agent = Agent {
+            context: compact::Context::new(config::DEFAULT_CONTEXT_WINDOW),
             llm: LlmClient::new(&cfg),
             toolbox: Toolbox::new(&cfg, workspace()),
             workspace_prompt: String::new(),
@@ -2303,6 +2352,7 @@ mod tests {
         let cfg = Config::default();
         let (tx, _events) = mpsc::unbounded_channel();
         let mut agent = Agent {
+            context: compact::Context::new(config::DEFAULT_CONTEXT_WINDOW),
             llm: LlmClient::new(&cfg),
             toolbox: Toolbox::new(&cfg, workspace()),
             workspace_prompt: "WORKSPACE".into(),
@@ -2353,6 +2403,7 @@ mod tests {
             }],
         });
         let mut agent = Agent {
+            context: compact::Context::new(config::DEFAULT_CONTEXT_WINDOW),
             llm: LlmClient::new(&cfg),
             toolbox: Toolbox::new(&cfg, ws),
             workspace_prompt: "WORKSPACE".into(),
@@ -2435,6 +2486,7 @@ mod tests {
         let cfg = Config::default();
         let (tx, mut events) = mpsc::unbounded_channel();
         let mut agent = Agent {
+            context: compact::Context::new(config::DEFAULT_CONTEXT_WINDOW),
             llm: LlmClient::new(&cfg),
             workspace_prompt: "WORKSPACE".into(),
             toolbox: Toolbox::new(&cfg, workspace()),

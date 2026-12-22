@@ -60,6 +60,14 @@ pub struct AgentArgs {
     /// Executor node ID (optional when this node knows the VM's HA group)
     #[arg(long, requires = "vm")]
     node: Option<String>,
+    /// Stop a turn after this many model calls (default: no limit)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    max_steps: Option<u32>,
+    /// Context window of the model in tokens; older messages are summarized
+    /// before it fills up
+    #[arg(long, value_name = "TOKENS", default_value_t = config::DEFAULT_CONTEXT_WINDOW as u32,
+          value_parser = clap::value_parser!(u32).range(4096..=1_000_000))]
+    context_window: u32,
     /// Print model ids from mistl's local API and exit
     #[arg(long)]
     list_models: bool,
@@ -124,6 +132,8 @@ async fn run_async(cli: AgentArgs) -> Result<()> {
         mcp_enabled: cli.mcp,
         mcp_allow: cli.mcp_allow,
         persist_requests: cli.persist_requests,
+        max_steps: cli.max_steps.map(|n| n as usize),
+        context_window: cli.context_window as usize,
         ..defaults
     };
 
@@ -239,7 +249,7 @@ async fn headless(cfg: config::Config, ws: workspace::Workspace, prompt: String)
                 eprintln!("[error] {m}");
                 failed = true;
             }
-            AgentEvent::Models { .. } | AgentEvent::Steered(_) => {}
+            AgentEvent::Models { .. } | AgentEvent::Steered(_) | AgentEvent::Context { .. } => {}
             AgentEvent::AutoReview {
                 title,
                 allowed,

@@ -298,7 +298,27 @@ Flags: `-p` / `--prompt` runs without the TUI; `-m` / `--model` selects a model;
 ask|auto|yolo` selects the approval mode (default: auto; `-y` / `--yes` = yolo).
 `--tool-mode native|prompt` selects OpenAI tools or fenced tool blocks
 (default: native, with automatic fallback when the provider reports tools
-unsupported).
+unsupported). `--max-steps N` stops a turn after `N` model calls, and
+`--context-window TOKENS` sets the model's context window (default: 128000).
+
+A conversation has no length limit, and neither does the number of model calls
+in one turn; the agent works until the request is done or you press `Esc`. A
+turn does stop when the agent gets the same results from the same calls (or a
+short cycle of calls) six times in a row.
+
+Before the conversation outgrows the context window, the agent asks the model
+to summarize the older messages and continues from the summary, your earlier
+requests and the most recent messages. The TUI transcript keeps everything. The
+header shows the estimated context use, and `/compact [focus]` summarizes at any
+time. If the model refuses a request as too long, the agent compacts, assumes a
+smaller window for that model and tries again. Some servers, such as Ollama,
+silently drop the start of a long prompt instead: set `--context-window` to the
+size the server uses. The conversation is also compacted at 200 messages or
+about 200,000 tokens, whatever the window, to stay within the AI network's
+request limits.
+
+Rate limits and temporary server errors (429, 500, 502, 503, 504, 529) are
+retried with increasing waits as long as no part of the answer has been shown.
 
 Request recovery is off by default. Start with `mistl agent --persist-requests`
 to save queued requests and short turn summaries in your local mistl data
@@ -372,6 +392,7 @@ without approval; its output is shared with the model on your next message.
 | `/mouse [on\|off]` | Toggle mouse capture (off lets the terminal select text; F2 too) |
 | `/copy [all\|tool]` | Copy the last assistant reply, whole transcript, or full latest tool output |
 | `/export [path]` | Save the whole transcript to a new file; refuse to overwrite |
+| `/compact [focus]` | Summarize the conversation to free context; optionally say what to focus on |
 | `/clear`, `/help`, `/quit` | Clear the conversation, show help, or quit |
 
 Typing `/` opens completion: `Up` / `Down` select, `Tab` completes, `Enter`
