@@ -73,6 +73,11 @@ test-tunnel-multi-room-e2e *args:
 test-tunnel-invite-e2e *args:
     node scripts/test-tunnel-invite-e2e.mjs {{args}}
 
+# Two Chromium pages that cannot connect directly talk through a daemon with
+# [peer_relay], on this machine only: --playwright DIR --mistlib DIR [--bin PATH]
+test-peer-relay-e2e *args:
+    node scripts/test-peer-relay-e2e.mjs {{args}}
+
 # Live node ID reuse check with two isolated daemons (needs network access):
 # restart one (stop, SIGKILL, network off/on) and time until DMs get through
 test-node-reuse-e2e *args:

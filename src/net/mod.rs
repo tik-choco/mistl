@@ -108,6 +108,7 @@ pub enum RoomUse {
     Mcp,
     Web,
     AgentNet,
+    PeerRelay,
 }
 
 impl RoomUse {
@@ -126,6 +127,7 @@ impl RoomUse {
             Self::Mcp => "mcp",
             Self::Web => "web",
             Self::AgentNet => "agentnet",
+            Self::PeerRelay => "peer_relay",
         }
     }
 }
@@ -699,6 +701,16 @@ fn engine_config(config: &Config) -> String {
     if let Some(servers) = &config.network.ice_servers {
         value["iceServers"] = json!(servers);
     }
+    let relay = &config.peer_relay;
+    if relay.enabled {
+        value["peerRelay"] = json!({
+            "serve": true,
+            "maxCircuits": relay.max_circuits,
+            "maxCircuitsPerPeer": relay.max_circuits_per_peer,
+            "maxBytesPerSecond": relay.max_bytes_per_second,
+            "maxBytesPerSecondPerPeer": relay.max_bytes_per_second_per_peer,
+        });
+    }
     value.to_string()
 }
 
@@ -979,6 +991,31 @@ mod room_tests {
     }
 
     #[test]
+    fn engine_serves_as_peer_relay_only_when_enabled() {
+        let engine = |app: &Config| {
+            let mut config = mistlib_core::config::Config::new_default();
+            config.update_from_json(&engine_config(app)).unwrap();
+            config.peer_relay
+        };
+        let mut app = Config::default();
+        app.peer_relay.rooms = vec!["room".into()];
+        app.peer_relay.max_circuits = 3;
+        assert_eq!(engine(&app), Default::default());
+
+        app.peer_relay.enabled = true;
+        app.peer_relay.max_circuits_per_peer = 2;
+        app.peer_relay.max_bytes_per_second = 5000;
+        app.peer_relay.max_bytes_per_second_per_peer = 4000;
+        let served = engine(&app);
+        assert!(served.enabled, "this node may still use other relays");
+        assert!(served.serve);
+        assert_eq!(served.max_circuits, 3);
+        assert_eq!(served.max_circuits_per_peer, 2);
+        assert_eq!(served.max_bytes_per_second, 5000);
+        assert_eq!(served.max_bytes_per_second_per_peer, 4000);
+    }
+
+    #[test]
     fn engine_config_distinguishes_default_empty_and_explicit_ice_servers() {
         use mistlib_core::config::{IceServer, default_ice_servers};
 
@@ -1173,6 +1210,7 @@ mod room_tests {
             (RoomUse::Mcp, "mcp"),
             (RoomUse::Web, "web"),
             (RoomUse::AgentNet, "agentnet"),
+            (RoomUse::PeerRelay, "peer_relay"),
         ];
         for (use_, id) in cases {
             assert_eq!(use_.id(), id);

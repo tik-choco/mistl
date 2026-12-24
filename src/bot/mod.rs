@@ -851,7 +851,8 @@ async fn cmd_status(engine: &Arc<BotEngine>, state: &Arc<AppState>) -> Result<Va
 
 /// Collects every room id the daemon knows about -- the well-known
 /// global-articles room, rooms referenced anywhere in config (bot
-/// pipelines, `ai.room_id`, `storage.room_ids`, `chat_relay.rooms`), and
+/// pipelines, `ai.room_id`, `storage.room_ids`, `chat_relay.rooms`,
+/// `peer_relay.rooms`), and
 /// currently-joined rooms -- so the dashboard's pipeline form can offer a
 /// picker instead of a free-text field. Purely advisory: a pipeline may
 /// still name a room that isn't listed here.
@@ -874,6 +875,9 @@ async fn cmd_options(state: &Arc<AppState>) -> Result<Value> {
         add_room(room, &mut rooms);
     }
     for room in &config.chat_relay.rooms {
+        add_room(room, &mut rooms);
+    }
+    for room in &config.peer_relay.rooms {
         add_room(room, &mut rooms);
     }
     for pipeline in &config.bot.pipelines {

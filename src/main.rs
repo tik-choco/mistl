@@ -25,6 +25,7 @@ mod mistsign;
 mod net;
 mod network;
 mod nostr;
+mod peer_relay;
 pub(crate) mod placement;
 mod runtime;
 mod scheduler;

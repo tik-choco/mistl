@@ -91,7 +91,8 @@ pub async fn handle(cmd: &str, _args: Value, state: &Arc<AppState>) -> Result<Va
 ///   `chat_relay` and `store` report every room they are configured for
 ///   (each can join several simultaneously) as `{rooms: [{room, joined}]}`,
 ///   or `null` when nothing is configured (a disabled relay, or a purely
-///   local store with no network join at all).
+///   local store with no network join at all). `peer_relay` is `null` when
+///   off, else its `rooms` plus counters (`crate::peer_relay::status`).
 /// - `consensus`: verbatim `consensus.status` shape (cascade leader
 ///   election: `{active, room?, role?, leader?, peers?}`)
 /// - `stream`: verbatim `stream.status` shape (`{running, rtsp_url?,
@@ -147,13 +148,10 @@ async fn status(state: &Arc<AppState>) -> Result<Value> {
     let consensus = crate::consensus::handle("consensus.status", json!({}), state).await?;
     let stream = crate::stream::handle("stream.status", json!({}), state).await?;
 
-    Ok(build_status(
-        self_info,
-        net_snapshot,
-        module_rooms,
-        consensus,
-        stream,
-    ))
+    let relay = crate::peer_relay::status(state, &net_snapshot.rooms);
+    let mut status = build_status(self_info, net_snapshot, module_rooms, consensus, stream);
+    status["modules"]["peer_relay"] = relay;
+    Ok(status)
 }
 
 /// Per-module room resolution passed to [`build_status`]: ai always resolves

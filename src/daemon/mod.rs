@@ -1340,6 +1340,8 @@ mod tests {
             "escrow.enabled",
             "escrow.rooms",
             "escrow.replication",
+            "peer_relay.enabled",
+            "peer_relay.rooms",
             "chat_relay.enabled",
             "chat_relay.rooms",
             "ai.room_id",

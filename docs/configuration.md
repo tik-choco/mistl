@@ -42,6 +42,14 @@ rooms = []                                   # tc-chat room(s) to relay (require
 signaling_relays = []                        # override public signaling list with up to 16 ws:// or wss:// URLs
 # ice_servers = []                           # omit to use mistlib defaults; empty disables STUN/TURN
 
+[peer_relay]
+enabled = false                              # relay between room members that cannot connect to each other
+rooms = []                                   # up to 16 rooms to stay in for relaying
+max_circuits = 16                            # relayed pairs at a time in each room
+max_circuits_per_peer = 4
+max_bytes_per_second = 2000000               # forwarded in each room
+max_bytes_per_second_per_peer = 1000000      # forwarded per sender
+
 [nostr]
 enabled = false                              # start the relay with the daemon
 listen = "127.0.0.1:7447"                    # loopback by default
@@ -180,6 +188,38 @@ schedules an idle-only daemon restart. Remote dashboard sessions cannot change
 this setting. `mistl config get network.ice_servers` and `mistl config show` mask
 TURN credentials as `***`. Re-enter the real credentials when saving the list,
 or use `mistl config set network.ice_servers null` to restore mistlib's defaults.
+
+### Peer relay
+
+Two browsers in a mistlib room sometimes cannot open a WebRTC connection to each
+other, for example behind strict NATs. A mistl daemon in the same room that both
+can reach carries their traffic instead:
+
+```console
+$ mistl config set peer_relay.rooms '["my-room"]'
+$ mistl config set peer_relay.enabled true
+```
+
+Each change schedules an idle-only daemon restart, and remote dashboard sessions
+cannot make it. External connections must be on. The web app needs no change:
+mistlib looks for a relay when a direct connection is not up after about five
+seconds, keeps trying the direct one, and moves back to it when it works.
+
+- The room name must be the one the app passes to mistlib, and the app must use
+  the signaling namespace shared by tik-choco apps (invite salt `tik-choco-v1`,
+  invite code `tik-choco-public-v1`).
+- One daemon must be directly connected to both members. A chain of two daemons,
+  one next to each browser, is not supported by the bundled mistlib.
+- Each browser still uses WebRTC to reach the daemon.
+- Messages and mistlib storage are relayed. Audio and video tracks are not.
+- Traffic is encrypted between the two members. The relay sees who talks to whom,
+  when and how much, not the content.
+- While enabled, the daemon relays in every room it has joined for any feature,
+  not only in `rooms`. The limits apply to each room separately.
+
+`modules.peer_relay` in the `topology.status` API response reports the rooms, the
+active circuits and the forwarded bytes. `just test-peer-relay-e2e` checks the
+path with two Chromium pages on one machine.
 
 ### AgentNet
 

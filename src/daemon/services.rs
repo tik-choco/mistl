@@ -47,6 +47,7 @@ pub(super) fn spawn(state: Arc<AppState>) {
     // services -- because the whole point is receiving tc-chat traffic
     // while nobody is asking.
     crate::chat_relay::spawn_background(state.clone());
+    crate::peer_relay::spawn_background(state.clone());
     crate::escrow::spawn_background(state.clone());
     crate::board::vault::spawn_background(state.clone());
 

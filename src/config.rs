@@ -44,6 +44,8 @@ pub struct Config {
     #[serde(default)]
     pub network: NetworkConfig,
     #[serde(default)]
+    pub peer_relay: PeerRelayConfig,
+    #[serde(default)]
     pub vm: VmConfig,
     #[serde(default)]
     pub web: WebConfig,
@@ -286,6 +288,71 @@ impl NetworkConfig {
         } else {
             Some(self.membership_allowlist.clone())
         });
+    }
+}
+
+/// Relaying between room members that cannot connect to each other (see
+/// `crate::peer_relay`). All settings require a daemon restart.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PeerRelayConfig {
+    /// Off by default: relaying spends this machine's bandwidth on others.
+    pub enabled: bool,
+    /// Rooms to stay in for relaying. Rooms joined by other features are
+    /// relayed too while `enabled`.
+    pub rooms: Vec<String>,
+    /// Pairs of members relayed at the same time, in total and per member.
+    pub max_circuits: u32,
+    pub max_circuits_per_peer: u32,
+    /// Forwarded bytes per second in each room, in total and per sender.
+    pub max_bytes_per_second: u32,
+    pub max_bytes_per_second_per_peer: u32,
+}
+
+impl Default for PeerRelayConfig {
+    fn default() -> Self {
+        let engine = mistlib_core::config::PeerRelayConfig::default();
+        Self {
+            enabled: false,
+            rooms: Vec::new(),
+            max_circuits: engine.max_circuits,
+            max_circuits_per_peer: engine.max_circuits_per_peer,
+            max_bytes_per_second: engine.max_bytes_per_second,
+            max_bytes_per_second_per_peer: engine.max_bytes_per_second_per_peer,
+        }
+    }
+}
+
+impl PeerRelayConfig {
+    pub fn validate(&self) -> Result<()> {
+        const MAX_ROOMS: usize = 16;
+        if self.rooms.len() > MAX_ROOMS {
+            anyhow::bail!("peer_relay.rooms: at most {MAX_ROOMS} rooms");
+        }
+        for (index, room) in self.rooms.iter().enumerate() {
+            if room.is_empty() || room.len() > 256 || room.trim() != room {
+                anyhow::bail!(
+                    "peer_relay.rooms[{index}]: expected 1-256 bytes without surrounding spaces"
+                );
+            }
+            if self.rooms[..index].contains(room) {
+                anyhow::bail!("peer_relay.rooms[{index}]: {room:?} is listed twice");
+            }
+        }
+        for (name, value) in [
+            ("max_circuits", self.max_circuits),
+            ("max_circuits_per_peer", self.max_circuits_per_peer),
+            ("max_bytes_per_second", self.max_bytes_per_second),
+            (
+                "max_bytes_per_second_per_peer",
+                self.max_bytes_per_second_per_peer,
+            ),
+        ] {
+            if value == 0 {
+                anyhow::bail!("peer_relay.{name} must be greater than zero");
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1963,6 +2030,7 @@ pub fn set_by_path(config: &Config, path: &str, value: serde_json::Value) -> Res
     let updated: Config = serde_json::from_value(tree)
         .with_context(|| format!("invalid value for {section}.{field}"))?;
     updated.network.validate()?;
+    updated.peer_relay.validate()?;
     updated.ai.validate()?;
     updated.escrow.validate()?;
     updated.web.validate()?;
@@ -1982,7 +2050,7 @@ pub fn applies_when(path: &str) -> &'static str {
         // Relay and ICE settings redirect outbound connections and are read once
         // per engine lifetime; use the idle-only restart path, local-only.
         "network.signaling_relays" | "network.ice_servers" => "auto restart",
-        path if path.starts_with("escrow.") => "auto restart",
+        path if path.starts_with("escrow.") || path.starts_with("peer_relay.") => "auto restart",
         // The web host is a process-lifetime OnceCell (state, room, port).
         "web.enabled" | "web.listen" => "auto restart",
         // Read at every publish / install.
@@ -2023,9 +2091,10 @@ pub fn applies_when(path: &str) -> &'static str {
 }
 
 impl Config {
-    /// Validates the `[network]` section (see [`NetworkConfig::validate`]).
+    /// Validates what the shared engine starts with: `[network]` and `[peer_relay]`.
     pub fn validate_network(&self) -> Result<()> {
-        self.network.validate()
+        self.network.validate()?;
+        self.peer_relay.validate()
     }
 
     /// Read an existing config with the usual migrations, without changing it.
@@ -2783,6 +2852,9 @@ mod tests {
             ("stream.cascade", json!(true)),
             ("chat_relay.rooms", json!(["room-a"])),
             ("chat_relay.enabled", json!(true)),
+            ("peer_relay.rooms", json!(["room-a"])),
+            ("peer_relay.enabled", json!(true)),
+            ("peer_relay.max_circuits", json!(8)),
             ("ai.request_timeout_secs", json!(30)),
             ("ai.api_listen", json!("127.0.0.1:6480")),
             (
@@ -3192,6 +3264,24 @@ mod tests {
         assert_eq!(applies_when("scheduler.enabled"), "applied immediately");
     }
 
+    #[test]
+    fn peer_relay_rejects_unusable_rooms_and_limits() {
+        let config = Config::default();
+        for (path, value) in [
+            ("peer_relay.rooms", json!([""])),
+            ("peer_relay.rooms", json!([" room"])),
+            ("peer_relay.rooms", json!(["room", "room"])),
+            ("peer_relay.rooms", json!(vec!["r"; 17])),
+            ("peer_relay.max_circuits", json!(0)),
+            ("peer_relay.max_bytes_per_second", json!(0)),
+        ] {
+            assert!(
+                set_by_path(&config, path, value.clone()).is_err(),
+                "{path} = {value}"
+            );
+        }
+    }
+
     /// The `applies_when` table has one genuinely non-obvious answer worth
     /// pinning: `storage.room_ids` (and its legacy alias `storage.room_id`)
     /// answers "next service start", legacy room settings schedule an automatic
@@ -3219,6 +3309,8 @@ mod tests {
             "escrow.enabled",
             "escrow.rooms",
             "escrow.replication",
+            "peer_relay.enabled",
+            "peer_relay.rooms",
             "web.enabled",
             "web.listen",
         ];
