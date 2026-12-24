@@ -14,7 +14,7 @@ use tokio::sync::{Mutex, RwLock, oneshot};
 use super::controller::{Direction, ForwardSpec, Proto};
 use super::forward_store::{ForwardOrigin, PersistedForward};
 use super::session::SessionContext;
-use crate::net::session::Sender;
+use crate::net::session::AuthenticatedPeer;
 
 struct GraphAuthorizer {
     graph: Arc<GraphState>,
@@ -174,7 +174,7 @@ pub struct GraphState {
     saved: RwLock<Saved>,
     path: RwLock<Option<PathBuf>>,
     remote: RwLock<BTreeMap<String, NodeView>>,
-    inbox: Mutex<VecDeque<(Sender, String, Action)>>,
+    inbox: Mutex<VecDeque<(AuthenticatedPeer, String, Action)>>,
     waiters: Mutex<BTreeMap<String, ReplyWaiter>>,
     tick: Mutex<u64>,
 }
@@ -186,7 +186,7 @@ impl GraphState {
             && self.saved.read().await.policy.allows_traffic(peer)
     }
 
-    pub async fn receive(&self, from: impl Into<Sender>, message: Message) {
+    pub async fn receive(&self, from: impl Into<AuthenticatedPeer>, message: Message) {
         let from = from.into();
         let peer = from.node().to_owned();
         match message {
@@ -542,14 +542,11 @@ impl SessionContext {
             if !self.manager.connected_peers().await.contains(&peer) {
                 continue;
             }
-            // Grants name a node id, which anyone in the room can claim.
-            let applied = match from.authenticated() {
-                Some(_) => self.graph_apply(&peer, action).await,
-                None => Err(anyhow::anyhow!(
-                    "this operation needs an authenticated session; update mistl"
-                )),
-            };
-            let error = applied.err().map(|e| e.to_string());
+            let error = self
+                .graph_apply(&peer, action)
+                .await
+                .err()
+                .map(|e| e.to_string());
             let _ = self
                 .manager
                 .send_graph(&peer, Message::Reply { id, error })

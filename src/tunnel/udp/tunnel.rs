@@ -7,7 +7,7 @@ use tokio::net::UdpSocket;
 use tokio::sync::RwLock;
 use tracing::{debug, error};
 
-use crate::net::session::{AuthenticatedPeer, Sender};
+use crate::net::session::AuthenticatedPeer;
 use crate::tunnel::auth::{AuthRequest, binding_holds};
 use crate::tunnel::rtc::{RTCManager, TunnelMessage};
 
@@ -17,7 +17,11 @@ use super::{
 };
 
 impl UdpManager {
-    pub async fn handle_data(self: &Arc<Self>, from: impl Into<Sender>, tm: &TunnelMessage) {
+    pub async fn handle_data(
+        self: &Arc<Self>,
+        from: impl Into<AuthenticatedPeer>,
+        tm: &TunnelMessage,
+    ) {
         let from = from.into();
         let peer_id = from.node();
         let payload = match &tm.payload {
@@ -102,7 +106,7 @@ impl UdpManager {
         // Serve side: a new session needs authorization first. That can block
         // on a human, so it runs off this message loop; packets for the conn
         // that arrive meanwhile are queued (bounded) on `pending`.
-        let auth = from.authenticated().cloned();
+        let auth = Some(from.clone());
         let sessions = {
             let conns = self.conns.read().await;
             conns.values().filter(|uc| uc.peer_id == peer_id).count()

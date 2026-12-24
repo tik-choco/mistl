@@ -15,7 +15,7 @@ use anyhow::Result;
 use tokio::net::UdpSocket;
 use tokio::sync::RwLock;
 
-use crate::net::session::{AuthenticatedPeer, Sender};
+use crate::net::session::AuthenticatedPeer;
 use crate::tunnel::auth::{SharedAuthorizer, allow_all};
 use crate::tunnel::forward_runtime::{ForwardPeerRuntime, ForwardRuntime};
 use crate::tunnel::rtc::{RTCManager, TunnelMessage};
@@ -135,7 +135,8 @@ impl UdpManager {
             authorizer,
         });
 
-        let (msg_tx, mut msg_rx) = tokio::sync::mpsc::unbounded_channel::<(Sender, Vec<u8>)>();
+        let (msg_tx, mut msg_rx) =
+            tokio::sync::mpsc::unbounded_channel::<(AuthenticatedPeer, Vec<u8>)>();
         let mgr_msg = mgr.clone();
         let msg_runtime = mgr.runtime.clone();
         tokio::spawn(async move {
@@ -173,7 +174,7 @@ impl UdpManager {
         Ok(())
     }
 
-    async fn on_tunnel_message(self: &Arc<Self>, from: Sender, data: &[u8]) {
+    async fn on_tunnel_message(self: &Arc<Self>, from: AuthenticatedPeer, data: &[u8]) {
         let tm: TunnelMessage = match serde_json::from_slice(data) {
             Ok(m) => m,
             Err(_) => return,

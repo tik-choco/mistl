@@ -25,7 +25,7 @@ use tokio::process::Command;
 use tokio::sync::{Mutex, Notify, mpsc, oneshot};
 use tracing::{debug, error};
 
-use crate::net::session::Sender;
+use crate::net::session::AuthenticatedPeer;
 use crate::tunnel::rtc::RTCManager;
 use crate::tunnel::stdio::packet::{StreamType, unwrap_packet, wrap_packet};
 
@@ -42,10 +42,10 @@ const MAX_PENDING_STDIN_BYTES: usize = 64 * 1024;
 /// surrounding them. `Authorized` carries an off-loop authorization result
 /// back into the same ordered timeline.
 enum StdioEvent {
-    Message(Sender, Vec<u8>),
+    Message(AuthenticatedPeer, Vec<u8>),
     Open(String),
     Close(String),
-    Authorized(Sender, bool),
+    Authorized(AuthenticatedPeer, bool),
 }
 
 /// Per-peer "may this peer make me run the configured command?" gate,
@@ -58,7 +58,7 @@ enum StdioEvent {
 /// so this lower-level module needs no dependency on `SessionContext` --
 /// `session::maybe_start_stdio_executor` supplies the closure.
 pub type StdioAuthorizer = Arc<
-    dyn Fn(Sender) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>
+    dyn Fn(AuthenticatedPeer) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>
         + Send
         + Sync,
 >;
@@ -90,7 +90,7 @@ pub struct Executor {
     /// authorization succeeded in `handle_open`), and cleared when that peer
     /// closes or the child exits -- never assigned from an inbound message,
     /// so an unauthorized room peer cannot hijack an authorized shell.
-    active_peer: Arc<Mutex<Option<Sender>>>,
+    active_peer: Arc<Mutex<Option<AuthenticatedPeer>>>,
     stdin_tx: StdinHolder,
     /// Fires the running child's kill switch (see `start_command`).
     kill_tx: Arc<Mutex<Option<oneshot::Sender<()>>>>,
@@ -99,7 +99,7 @@ pub struct Executor {
     generation: Arc<AtomicU64>,
     /// Opens whose authorization is in flight. Someone who only claims the
     /// node id of an authenticated peer is a different key.
-    pending_opens: Arc<Mutex<HashMap<Sender, PendingOpen>>>,
+    pending_opens: Arc<Mutex<HashMap<AuthenticatedPeer, PendingOpen>>>,
     /// Peers whose open was just denied, so their next stdio packets don't
     /// immediately re-raise an approval prompt.
     denied_at: Mutex<HashMap<String, std::time::Instant>>,
@@ -222,7 +222,7 @@ impl Executor {
     /// Only the session peer's stdin is honored. A peer still awaiting
     /// authorization has its (bounded) stdin queued; anything else is
     /// dropped. This never touches `active_peer`.
-    async fn handle_message(&self, peer_id: impl Into<Sender>, data: Vec<u8>) {
+    async fn handle_message(&self, peer_id: impl Into<AuthenticatedPeer>, data: Vec<u8>) {
         let peer_id = peer_id.into();
         let is_session_peer = self.active_peer.lock().await.as_ref() == Some(&peer_id);
         let (stream_type, payload) = unwrap_packet(&data);
@@ -256,7 +256,7 @@ impl Executor {
         }
     }
 
-    async fn handle_open(&self, peer_id: impl Into<Sender>) {
+    async fn handle_open(&self, peer_id: impl Into<AuthenticatedPeer>) {
         let peer_id = peer_id.into();
         if self.active_peer.lock().await.is_some() || self.stdin_tx.lock().await.is_some() {
             return;
@@ -291,7 +291,7 @@ impl Executor {
         });
     }
 
-    async fn handle_authorized(&self, peer_id: Sender, allowed: bool) {
+    async fn handle_authorized(&self, peer_id: AuthenticatedPeer, allowed: bool) {
         // The open may have been withdrawn (peer closed/left) while the
         // decision was pending; then there is nothing to grant.
         let Some(entry) = self.pending_opens.lock().await.remove(&peer_id) else {
@@ -336,7 +336,7 @@ impl Executor {
 
     /// Claims the session for `peer_id` (already authorized) and spawns the
     /// command. The only place `active_peer` is ever assigned.
-    async fn activate(&self, peer_id: Sender) {
+    async fn activate(&self, peer_id: AuthenticatedPeer) {
         *self.active_peer.lock().await = Some(peer_id.clone());
         debug!("Starting proxy command for peer: {}", peer_id.node());
 
@@ -379,7 +379,7 @@ impl Executor {
         cmd: &[String],
         manager: RTCManager,
         peer_id: String,
-        active_peer: Arc<Mutex<Option<Sender>>>,
+        active_peer: Arc<Mutex<Option<AuthenticatedPeer>>>,
         stdin_holder: StdinHolder,
         kill_holder: Arc<Mutex<Option<oneshot::Sender<()>>>>,
         generation: Arc<AtomicU64>,
@@ -515,16 +515,26 @@ mod tests {
     async fn close_for_inactive_peer_is_a_no_op() {
         let executor = test_executor();
 
-        executor.handle_open("peer-a".to_string()).await;
+        executor.handle_open("peer-a").await;
         assert_eq!(
-            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            executor
+                .active_peer
+                .lock()
+                .await
+                .as_ref()
+                .map(AuthenticatedPeer::node),
             Some("peer-a")
         );
 
         executor.handle_close("peer-b".to_string()).await;
 
         assert_eq!(
-            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            executor
+                .active_peer
+                .lock()
+                .await
+                .as_ref()
+                .map(AuthenticatedPeer::node),
             Some("peer-a"),
             "close for a different peer must not clear peer-a's state"
         );
@@ -535,29 +545,33 @@ mod tests {
     #[tokio::test]
     async fn message_from_other_peer_does_not_hijack_session() {
         let executor = test_executor();
-        executor.handle_open("peer-a".to_string()).await;
+        executor.handle_open("peer-a").await;
 
         executor
-            .handle_message(
-                "peer-b".to_string(),
-                wrap_packet(StreamType::Stdin, b"id\n"),
-            )
+            .handle_message("peer-b", wrap_packet(StreamType::Stdin, b"id\n"))
             .await;
         assert_eq!(
-            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            executor
+                .active_peer
+                .lock()
+                .await
+                .as_ref()
+                .map(AuthenticatedPeer::node),
             Some("peer-a")
         );
 
         // With no session at all, a message must not create one either.
         let executor = test_executor();
         executor
-            .handle_message(
-                "peer-b".to_string(),
-                wrap_packet(StreamType::Stdin, b"id\n"),
-            )
+            .handle_message("peer-b", wrap_packet(StreamType::Stdin, b"id\n"))
             .await;
         assert_eq!(
-            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            executor
+                .active_peer
+                .lock()
+                .await
+                .as_ref()
+                .map(AuthenticatedPeer::node),
             None
         );
     }
@@ -568,13 +582,18 @@ mod tests {
     async fn denied_open_leaves_no_session_and_message_cannot_claim_it() {
         let mut executor = test_executor();
         executor.authorizer = Some(fixed_authorizer(false));
-        executor.handle_open("peer-a".to_string()).await;
+        executor.handle_open("peer-a").await;
         pump_one(&executor).await;
         executor
-            .handle_message("peer-a".to_string(), wrap_packet(StreamType::Stdin, b"x"))
+            .handle_message("peer-a", wrap_packet(StreamType::Stdin, b"x"))
             .await;
         assert_eq!(
-            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            executor
+                .active_peer
+                .lock()
+                .await
+                .as_ref()
+                .map(AuthenticatedPeer::node),
             None
         );
         assert!(executor.pending_opens.lock().await.is_empty());
@@ -591,9 +610,14 @@ mod tests {
                 true
             })
         }));
-        executor.handle_open("peer-a".to_string()).await;
+        executor.handle_open("peer-a").await;
         assert_eq!(
-            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            executor
+                .active_peer
+                .lock()
+                .await
+                .as_ref()
+                .map(AuthenticatedPeer::node),
             None
         );
         assert!(
@@ -606,7 +630,12 @@ mod tests {
 
         pump_one(&executor).await;
         assert_eq!(
-            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            executor
+                .active_peer
+                .lock()
+                .await
+                .as_ref()
+                .map(AuthenticatedPeer::node),
             Some("peer-a")
         );
     }
@@ -621,7 +650,7 @@ mod tests {
         assert!(executor.pending_opens.lock().await.is_empty());
 
         executor
-            .handle_message("peer-a".to_string(), wrap_packet(StreamType::Stdin, b"x"))
+            .handle_message("peer-a", wrap_packet(StreamType::Stdin, b"x"))
             .await;
         assert!(
             executor
@@ -632,7 +661,12 @@ mod tests {
         );
         pump_one(&executor).await;
         assert_eq!(
-            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            executor
+                .active_peer
+                .lock()
+                .await
+                .as_ref()
+                .map(AuthenticatedPeer::node),
             Some("peer-a")
         );
     }
@@ -665,13 +699,18 @@ mod tests {
         let command = vec!["sleep".to_string(), "60".to_string()];
         let executor = Executor::new(RTCManager::for_test("self-node"), command);
 
-        executor.handle_open("peer-a".to_string()).await;
+        executor.handle_open("peer-a").await;
         assert!(executor.stdin_tx.lock().await.is_some());
         assert!(executor.kill_tx.lock().await.is_some());
 
         executor.handle_close("peer-a".to_string()).await;
         assert_eq!(
-            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            executor
+                .active_peer
+                .lock()
+                .await
+                .as_ref()
+                .map(AuthenticatedPeer::node),
             None
         );
         assert!(executor.stdin_tx.lock().await.is_none());

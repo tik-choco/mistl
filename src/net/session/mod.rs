@@ -49,9 +49,10 @@ impl Purpose {
             Self::Capability => "capability",
         }
     }
-    /// Whether to try a handshake with a peer that has not announced sessions
-    /// yet. Rooms for the others are full of web apps that never answer.
-    fn probes(self) -> bool {
+    /// Whether nothing is sent or accepted outside a session. The others also
+    /// serve web apps without sessions in open mode, and wait for a peer to
+    /// announce sessions before they try a handshake.
+    fn required(self) -> bool {
         self == Self::Tunnel
     }
     fn from_id(id: &[u8]) -> Option<Self> {
@@ -205,18 +206,19 @@ pub(super) fn note_announced<'a>(room: &str, node: &str, purposes: impl Iterator
 }
 
 /// The sender of a message that arrived outside a session. `None` means drop
-/// it: `node` proved earlier that it uses sessions for `purpose`, so somebody
-/// else sent this, or it is a downgrade.
+/// it: `purpose` requires sessions, or `node` proved earlier that it uses them,
+/// so somebody else sent this, or it is a downgrade.
 pub fn plaintext_sender(node: &str, purpose: Purpose) -> Option<Sender> {
     let known = SERVICE
         .get()
         .is_some_and(|service| service.links().is_known(node, purpose));
-    (!known).then(|| node.into())
+    (!known && !purpose.required()).then(|| node.into())
 }
 
 /// Sends `data` to `node` in a session, setting one up if needed. Without a
-/// session, a node that never proved to use them gets the plain message, which
-/// it treats as unverified; for any other node this is an error.
+/// session, this is an error, unless `purpose` works without one and the node
+/// never proved to use them: it gets the plain message and treats it as
+/// unverified.
 pub async fn send(room: &str, node: &str, purpose: Purpose, data: Vec<u8>) -> Result<()> {
     match seal(room, node, purpose, &data, true).await? {
         Sealed::Queued => Ok(()),
@@ -281,6 +283,7 @@ async fn seal(
     queue: bool,
 ) -> Result<Sealed> {
     let Some(service) = SERVICE.get() else {
+        anyhow::ensure!(!purpose.required(), "peer sessions are not running");
         return Ok(Sealed::Plain);
     };
     let key = LinkKey {
@@ -296,7 +299,7 @@ async fn seal(
         .unanswered()
         .get(&key)
         .is_some_and(|at| at.elapsed() < if known() { RETRY_KNOWN } else { RETRY_UNKNOWN });
-    if !waited && (known() || purpose.probes()) {
+    if !waited && (known() || purpose.required()) {
         for _ in 0..ATTEMPTS {
             if establish(service, &key).await?
                 && let Some(sealed) = try_seal(service, &key, data, queue)?
@@ -314,7 +317,10 @@ async fn seal(
             unanswered.insert(key, Instant::now());
         }
     }
-    anyhow::ensure!(!known(), "no authenticated session with {node}");
+    anyhow::ensure!(
+        !known() && !purpose.required(),
+        "no authenticated session with {node}; it may not be reachable or need a newer mistl"
+    );
     Ok(Sealed::Plain)
 }
 

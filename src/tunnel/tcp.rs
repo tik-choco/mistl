@@ -40,7 +40,7 @@ use tracing::debug;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::net::session::{AuthenticatedPeer, Sender};
+use crate::net::session::AuthenticatedPeer;
 use crate::tunnel::auth::{SharedAuthorizer, allow_all, binding_holds};
 use crate::tunnel::forward_runtime::{ForwardPeerRuntime, ForwardRuntime};
 use crate::tunnel::rtc::{RTCManager, TunnelMessage};
@@ -111,8 +111,8 @@ struct TunnelConn {
     /// [`TunnelMessage::seq`]. See [`tunnel::SeqState`].
     recv_seq: tunnel::SeqState,
     /// The peer this (serve-side) conn was approved for; `None` for locally
-    /// initiated conns and for unverified peers. Payloads that do not come
-    /// from its session are dropped; see `auth::binding_holds`.
+    /// initiated conns, which `peer_id` ties to the serving node. Payloads
+    /// from anyone else are dropped; see `auth::binding_holds`.
     auth: Option<AuthenticatedPeer>,
 }
 
@@ -239,7 +239,8 @@ impl TcpManager {
             keepalive_running: Arc::new(AtomicBool::new(false)),
         });
 
-        let (msg_tx, mut msg_rx) = tokio::sync::mpsc::unbounded_channel::<(Sender, Vec<u8>)>();
+        let (msg_tx, mut msg_rx) =
+            tokio::sync::mpsc::unbounded_channel::<(AuthenticatedPeer, Vec<u8>)>();
         let mgr_msg = mgr.clone();
         let msg_runtime = mgr.runtime.clone();
         tokio::spawn(async move {
@@ -472,7 +473,7 @@ impl TcpManager {
     }
 
     /// Handles a peer-sent `close`: only the conn's owning peer may close it.
-    async fn close_conn_from_peer(&self, conn_id: &str, from: &Sender) {
+    async fn close_conn_from_peer(&self, conn_id: &str, from: &AuthenticatedPeer) {
         let owner_matches = {
             let tc = self.conns.read().await.get(conn_id).cloned();
             match tc {

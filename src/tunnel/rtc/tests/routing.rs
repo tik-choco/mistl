@@ -10,6 +10,7 @@ use super::super::event::{handle_join, handle_leave, handle_payload};
 use super::super::payload::P2pPayload;
 use super::super::state::PeerRole;
 use super::{encode, test_manager};
+use crate::net::session::AuthenticatedPeer;
 use crate::tunnel::wire::TunnelMessage;
 
 fn encode_tunnel(target: &str, conn_id: &str) -> Vec<u8> {
@@ -209,7 +210,7 @@ async fn targeted_tunnel_handlers_receive_only_matching_targets() {
 
     handle_payload(
         manager.inner.clone(),
-        "peer-1".to_string(),
+        AuthenticatedPeer::from("peer-1"),
         encode(P2pPayload::Tunnel {
             data: encode_tunnel("tcp:5432", "conn-5432"),
         }),
@@ -250,7 +251,7 @@ async fn empty_tunnel_target_routes_to_first_registered_target() {
 
     handle_payload(
         manager.inner.clone(),
-        "peer-1".to_string(),
+        AuthenticatedPeer::from("peer-1"),
         encode(P2pPayload::Tunnel {
             data: encode_tunnel("", "legacy-conn"),
         }),
@@ -282,7 +283,7 @@ async fn removed_tunnel_handler_no_longer_receives_targeted_messages() {
     assert!(manager.remove_tunnel_message_handler(handler_id).await);
     handle_payload(
         manager.inner.clone(),
-        "peer-1".to_string(),
+        AuthenticatedPeer::from("peer-1"),
         encode(P2pPayload::Tunnel {
             data: encode_tunnel("tcp:80", "conn-80"),
         }),
@@ -513,7 +514,7 @@ async fn scoped_message_reaches_base_target_handler_only_when_pinned_to_self() {
     // Pinned to a different node -- must not reach the "tcp:80" handler.
     handle_payload(
         manager.inner.clone(),
-        "peer-1".to_string(),
+        AuthenticatedPeer::from("peer-1"),
         encode(P2pPayload::Tunnel {
             data: encode_tunnel("tcp:80@other", "conn-other"),
         }),
@@ -524,7 +525,7 @@ async fn scoped_message_reaches_base_target_handler_only_when_pinned_to_self() {
     // Pinned to "self" -- reaches the "tcp:80" handler.
     handle_payload(
         manager.inner.clone(),
-        "peer-1".to_string(),
+        AuthenticatedPeer::from("peer-1"),
         encode(P2pPayload::Tunnel {
             data: encode_tunnel("tcp:80@self", "conn-self"),
         }),
@@ -555,7 +556,7 @@ async fn base_target_message_reaches_scoped_handler_only_from_pinned_sender() {
     // "tcp:80@peer-a"-scoped handler.
     handle_payload(
         manager.inner.clone(),
-        "peer-b".to_string(),
+        AuthenticatedPeer::from("peer-b"),
         encode(P2pPayload::Tunnel {
             data: encode_tunnel("tcp:80", "conn-from-b"),
         }),
@@ -566,7 +567,7 @@ async fn base_target_message_reaches_scoped_handler_only_from_pinned_sender() {
     // Base-target message from the pinned sender "peer-a" -- reaches it.
     handle_payload(
         manager.inner.clone(),
-        "peer-a".to_string(),
+        AuthenticatedPeer::from("peer-a"),
         encode(P2pPayload::Tunnel {
             data: encode_tunnel("tcp:80", "conn-from-a"),
         }),
@@ -635,7 +636,7 @@ async fn empty_tunnel_target_uses_next_handler_after_default_removed() {
     assert!(manager.remove_tunnel_message_handler(first_handler).await);
     handle_payload(
         manager.inner.clone(),
-        "peer-1".to_string(),
+        AuthenticatedPeer::from("peer-1"),
         encode(P2pPayload::Tunnel {
             data: encode_tunnel("", "legacy-conn"),
         }),

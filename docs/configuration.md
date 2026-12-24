@@ -88,8 +88,8 @@ rooms = []                                   # up to seven additional room ids, 
 auto_accept = false                          # approve every inbound connection without asking (use with care)
 # allow_peers = ["<node-id>"]               # auto-approve only these peers; anything else still prompts
 stdio_enabled = false                        # let approved peers run `stdio_command` on this machine
-# auto_accept, allow_peers and stdio_enabled do not stop a member of the same room from posing
-# as an approved peer; see "Known limitation" in authorization.md
+# the tunnel requires an authenticated session, so a member of the same room cannot pose
+# as an approved peer by stating its node id; sessionless requests are dropped (authorization.md)
 # stdio_command = ["pwsh", "-NoLogo"]       # only used when stdio_enabled = true
 
 [ai]

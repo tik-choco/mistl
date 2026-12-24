@@ -281,11 +281,9 @@ fn session_binding_rejects_a_sender_other_than_the_approved_peer() {
     let elsewhere = AuthenticatedPeer::for_test("other-room", a.did());
 
     // Approved for A: A's traffic passes, anyone else's is dropped.
-    assert!(binding_holds(Some(&a), &a.clone().into()));
-    assert!(!binding_holds(Some(&a), &b.clone().into()));
-    assert!(!binding_holds(Some(&a), &elsewhere.into()));
-    // So is a message that only claims A's node id.
-    assert!(!binding_holds(Some(&a), &a.node().into()));
-    // A connection approved one-off for an unverified peer has no binding.
-    assert!(binding_holds(None, &a.node().into()));
+    assert!(binding_holds(Some(&a), &a));
+    assert!(!binding_holds(Some(&a), &b));
+    assert!(!binding_holds(Some(&a), &elsewhere));
+    // A connection that this node opened has no approved peer.
+    assert!(binding_holds(None, &a));
 }

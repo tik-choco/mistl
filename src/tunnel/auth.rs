@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::net::session::{AuthenticatedPeer, Sender};
+use crate::net::session::AuthenticatedPeer;
 
 pub use audit::{AuthAuditLog, AuthEvent, AuthEventSource};
 #[allow(unused_imports)]
@@ -46,8 +46,8 @@ pub struct AuthRequest {
     pub forward_key: String,
     pub target_addr: String,
     pub proto: String,
-    /// The authenticated session the request arrived in, or `None` when it
-    /// came as plain text and `peer_id` is only the sender's claim.
+    /// The authenticated peer that sent the request. Requests from the network
+    /// always have one; without it nothing is approved by policy.
     #[serde(rename = "did", serialize_with = "did_only")]
     pub auth: Option<AuthenticatedPeer>,
 }
@@ -77,10 +77,11 @@ impl AuthRequest {
 }
 
 /// Whether `from` may use a connection that was approved for `bound`: only the
-/// same peer, in an authenticated session. A new session after a reconnect is
-/// fine. A connection approved for an unverified peer has nothing to compare.
-pub fn binding_holds(bound: Option<&AuthenticatedPeer>, from: &Sender) -> bool {
-    bound.is_none_or(|bound| from.authenticated() == Some(bound))
+/// same peer. A new session after a reconnect is fine. A connection that this
+/// node opened itself has no `bound`; its owner is checked by node id, which
+/// belongs to the DID of `from`.
+pub fn binding_holds(bound: Option<&AuthenticatedPeer>, from: &AuthenticatedPeer) -> bool {
+    bound.is_none_or(|bound| from == bound)
 }
 
 /// Whether config policy auto-approves `req`. Never for an unverified peer.

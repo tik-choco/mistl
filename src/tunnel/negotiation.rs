@@ -24,7 +24,7 @@ use tokio::time::Instant;
 use serde::Serialize;
 use tokio::sync::Mutex;
 
-use crate::net::session::{AuthenticatedPeer, Sender};
+use crate::net::session::AuthenticatedPeer;
 use crate::tunnel::auth::binding_holds;
 
 /// Caps on unanswered incoming proposals: per peer, in total, and how long one
@@ -55,9 +55,9 @@ pub struct IncomingForward {
     /// Protocol-level request id echoed back in the response.
     pub req_id: String,
     pub peer_id: String,
-    /// The session the proposal arrived in; `None` for an unverified peer.
+    /// The peer whose session the proposal arrived in.
     #[serde(skip)]
-    pub auth: Option<AuthenticatedPeer>,
+    pub auth: AuthenticatedPeer,
     pub proto: String,
     /// Address the peer wants to reach on this node (ip:port).
     pub remote_addr: String,
@@ -127,14 +127,13 @@ impl ForwardNegotiator {
     pub async fn record_incoming(
         &self,
         req_id: String,
-        from: impl Into<Sender>,
+        from: impl Into<AuthenticatedPeer>,
         proto: String,
         remote_addr: String,
         target: String,
     ) -> Option<u64> {
-        let from = from.into();
-        let peer_id = from.node().to_owned();
-        let auth = from.authenticated().cloned();
+        let auth = from.into();
+        let peer_id = auth.node().to_owned();
         let mut inner = self.inner.lock().await;
         let now = Instant::now();
         let expired: Vec<u64> = inner
@@ -237,7 +236,7 @@ impl ForwardNegotiator {
     /// Drops the pending incoming proposal `(peer_id, req_id)` because that
     /// peer withdrew it. Bound to its session: only the peer that
     /// sent a proposal can cancel it. Returns whether one was removed.
-    pub async fn cancel_incoming(&self, from: impl Into<Sender>, req_id: &str) -> bool {
+    pub async fn cancel_incoming(&self, from: impl Into<AuthenticatedPeer>, req_id: &str) -> bool {
         let from = from.into();
         let mut inner = self.inner.lock().await;
         let Some(id) = inner
@@ -246,7 +245,7 @@ impl ForwardNegotiator {
             .find(|f| {
                 f.peer_id == from.node()
                     && f.req_id == req_id
-                    && binding_holds(f.auth.as_ref(), &from)
+                    && binding_holds(Some(&f.auth), &from)
             })
             .map(|f| f.id)
         else {
@@ -391,7 +390,7 @@ mod tests {
         let rec = |peer: &str, req: String| {
             neg.record_incoming(
                 req,
-                Sender::from(peer),
+                AuthenticatedPeer::from(peer),
                 "tcp".into(),
                 "127.0.0.1:80".into(),
                 "t".into(),
@@ -409,7 +408,13 @@ mod tests {
     async fn incoming_is_capped_per_peer_and_in_total() {
         let neg = ForwardNegotiator::new();
         let rec = |peer: String, req: String| {
-            neg.record_incoming(req, peer, "tcp".into(), "127.0.0.1:80".into(), "t".into())
+            neg.record_incoming(
+                req,
+                AuthenticatedPeer::from(peer.as_str()),
+                "tcp".into(),
+                "127.0.0.1:80".into(),
+                "t".into(),
+            )
         };
         for i in 0..MAX_INCOMING_PER_PEER {
             assert!(rec("p1".into(), format!("r{i}")).await.is_some());

@@ -17,6 +17,7 @@ use super::super::event::{dispatch_event, raw_event_channel, run_payload_worker}
 use super::super::payload::P2pPayload;
 use super::super::state::PeerRole;
 use super::{encode, test_manager};
+use crate::net::session::AuthenticatedPeer;
 
 /// Regression test for the ordering bug fixed by routing `EVENT_RAW`/
 /// `EVENT_OVERLAY` through a single FIFO worker instead of a per-event
@@ -75,7 +76,7 @@ async fn burst_of_raw_events_is_processed_in_order() {
             &weak,
             &tx,
             mistlib::EVENT_RAW,
-            "peer-1".to_string().into(),
+            AuthenticatedPeer::from("peer-1").into(),
             payload,
         );
     }
@@ -140,7 +141,7 @@ async fn rapid_leave_then_join_always_ends_with_peer_present() {
         &weak,
         &tx,
         mistlib::EVENT_RAW,
-        "sentinel".to_string().into(),
+        AuthenticatedPeer::from("sentinel").into(),
         sentinel,
     );
     done_rx.await.unwrap();

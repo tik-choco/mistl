@@ -80,7 +80,7 @@ use tracing::{info, warn};
 
 use crate::config::TunnelConfig;
 use crate::daemon::AppState;
-use crate::net::session::Sender;
+use crate::net::session::AuthenticatedPeer;
 use crate::tunnel::auth::{
     AuthAuditLog, AuthDecision, AuthEvent, AuthEventSource, AuthFuture, AuthRequest,
     ConnectionAuthorizer, PendingAuthorization, PendingAuthorizations, PendingAuthorizer,
@@ -685,7 +685,7 @@ impl SessionContext {
         self.trust_store
             .remember_for(
                 &req.peer_id,
-                req.auth.as_ref(),
+                Some(&req.auth),
                 &req.target,
                 TrustDecision::Allow,
             )
@@ -743,7 +743,7 @@ impl SessionContext {
         let decision = proposal_rules::evaluate(
             &store.list().await,
             &req.peer_id,
-            req.auth.as_ref(),
+            Some(&req.auth),
             &req.proto,
             &req.remote_addr,
         );
@@ -1066,7 +1066,11 @@ impl SessionContext {
     /// `allow_peers` edit takes effect on the very next stdio-open, matching
     /// the rest of mistl's "config changes apply live" convention (see
     /// `crate::daemon::AppState::config`'s doc comment).
-    pub async fn authorize_stdio_peer(&self, state: &Arc<AppState>, from: &Sender) -> bool {
+    pub async fn authorize_stdio_peer(
+        &self,
+        state: &Arc<AppState>,
+        from: &AuthenticatedPeer,
+    ) -> bool {
         let tunnel_config = state.config().tunnel;
         // Running a local command is a bigger grant than a port forward:
         // `auto_accept` never covers it. Only an explicit trust decision or
@@ -1083,7 +1087,7 @@ impl SessionContext {
             forward_key: STDIO_FORWARD_KEY.to_string(),
             target_addr: tunnel_config.stdio_command.join(" "),
             proto: "stdio".to_string(),
-            auth: from.authenticated().cloned(),
+            auth: Some(from.clone()),
         };
         super::graph::authorizer(self.manager.graph(), authorizer)
             .authorize(&req)
@@ -1209,11 +1213,12 @@ pub(super) fn maybe_start_stdio_executor(
     // live settings edit applies to the very next stdio-open.
     let auth_ctx = ctx.clone();
     let auth_state = state.clone();
-    let authorizer: crate::tunnel::proxy::StdioAuthorizer = Arc::new(move |from: Sender| {
-        let ctx = auth_ctx.clone();
-        let state = auth_state.clone();
-        Box::pin(async move { ctx.authorize_stdio_peer(&state, &from).await })
-    });
+    let authorizer: crate::tunnel::proxy::StdioAuthorizer =
+        Arc::new(move |from: AuthenticatedPeer| {
+            let ctx = auth_ctx.clone();
+            let state = auth_state.clone();
+            Box::pin(async move { ctx.authorize_stdio_peer(&state, &from).await })
+        });
     let executor = Arc::new(crate::tunnel::proxy::Executor::with_authorizer(
         ctx.manager.clone(),
         config.stdio_command.clone(),
@@ -1295,7 +1300,7 @@ async fn purge_after_grace(
 /// * a proposal withdrawal only drops a pending proposal that `from` itself
 ///   sent.
 async fn handle_aux_message(
-    sender: &Sender,
+    sender: &AuthenticatedPeer,
     value: &Value,
     negotiator: &ForwardNegotiator,
     controller: &ForwardController,
@@ -1470,7 +1475,7 @@ fn incoming_forward_json(item: &IncomingForward) -> Value {
         "proto": item.proto,
         "remote_addr": item.remote_addr,
         "target": item.target,
-        "verified": item.auth.is_some(),
+        "verified": true, // proposals only arrive in sessions
     })
 }
 
@@ -1664,7 +1669,7 @@ mod tests {
         }
     }
 
-    async fn proposal_for_test(ctx: &SessionContext, peer: impl Into<Sender>) -> u64 {
+    async fn proposal_for_test(ctx: &SessionContext, peer: impl Into<AuthenticatedPeer>) -> u64 {
         ctx.negotiator
             .record_incoming(
                 "proposal-1".into(),
@@ -1684,38 +1689,10 @@ mod tests {
     #[tokio::test]
     async fn proposal_snapshot_reports_verified_transport_identity() {
         let ctx = test_session_context().await;
-        proposal_for_test(&ctx, "unverified-peer").await;
-        let identity = verify_proposal_peer();
-        proposal_for_test(&ctx, identity.clone()).await;
-        // The same node id, but only claimed.
-        proposal_for_test(&ctx, identity.node()).await;
+        proposal_for_test(&ctx, verify_proposal_peer()).await;
         let snapshot = ctx.snapshot().await.to_json();
         let rows = snapshot["pending_forwards"].as_array().unwrap();
-        assert_eq!(rows[0]["verified"], false);
-        assert_eq!(rows[1]["verified"], true);
-        assert_eq!(rows[2]["verified"], false);
-    }
-
-    #[tokio::test]
-    async fn proposal_allow_rule_does_not_resolve_an_unverified_peer() {
-        let ctx = test_session_context().await;
-        proposal_for_test(&ctx, "unverified-peer").await;
-        let path = std::env::temp_dir()
-            .join(format!(
-                "mistl-proposal-unverified-{:016x}",
-                rand::random::<u64>()
-            ))
-            .join("rules.json");
-        let store = RuleStore::load(&path).await.unwrap();
-        store
-            .add(serde_json::from_value(json!({"action":"allow"})).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(ctx.apply_proposal_rules_from(&store).await, 0);
-        assert_eq!(ctx.negotiator.list_incoming().await.len(), 1);
-        assert!(ctx.controller.list_forwards().await.is_empty());
-        assert!(ctx.trust_store.list().await.is_empty());
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        assert_eq!(rows[0]["verified"], true);
     }
 
     #[tokio::test]

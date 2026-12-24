@@ -27,7 +27,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use super::payload::P2pPayload;
 use super::state::{PeerRole, RTCManagerInner};
-use crate::net::session::{self, Purpose, Sender};
+use crate::net::session::{AuthenticatedPeer, Sender};
 use crate::tunnel::forward_args::split_node_scope;
 use crate::tunnel::wire::TunnelMessage;
 
@@ -298,13 +298,27 @@ pub(super) async fn handle_payload(
 
     // Role and capabilities are room-wide hints for routing. Everything else is
     // addressed to us and may lead to access.
-    if !matches!(
-        payload,
-        P2pPayload::Role { .. } | P2pPayload::Capabilities { .. } | P2pPayload::Chat { .. }
-    ) && is_forged(&from)
-    {
+    let payload = match payload {
+        P2pPayload::Role { role } => {
+            return note_role(&inner, peer_id, &role).await;
+        }
+        P2pPayload::Capabilities { forwards } => {
+            inner
+                .peer_forward_keys
+                .write()
+                .await
+                .insert(peer_id, forwards.into_iter().collect());
+            return;
+        }
+        // Room chat was removed (mistl has direct messages now). Older mistl
+        // builds and the p2p crate still send it, so the variant stays in the
+        // envelope to parse it, and the content is dropped.
+        P2pPayload::Chat { .. } => return,
+        payload => payload,
+    };
+    let Some(from) = in_session(from) else {
         return;
-    }
+    };
 
     match payload {
         P2pPayload::Graph { room, message } => {
@@ -318,29 +332,9 @@ pub(super) async fn handle_payload(
             }
             inner.graph.receive(from, message).await;
         }
-        P2pPayload::Role { role } => {
-            inner
-                .peer_roles
-                .write()
-                .await
-                .insert(peer_id.clone(), PeerRole::from_str(&role));
-            // A peer announces its role when it joins or (re)starts its tunnel.
-            // It may have missed or, up to 0.4.0-beta.1, just dropped what we
-            // advertised before. Capabilities are not answered, so this ends here.
-            let room = inner.room.clone();
-            send_capabilities_to_peer(&inner, &room, peer_id).await;
+        P2pPayload::Role { .. } | P2pPayload::Capabilities { .. } | P2pPayload::Chat { .. } => {
+            unreachable!("handled above")
         }
-        P2pPayload::Capabilities { forwards } => {
-            inner
-                .peer_forward_keys
-                .write()
-                .await
-                .insert(peer_id, forwards.into_iter().collect());
-        }
-        // Room chat was removed (mistl has direct messages now). Older mistl
-        // builds and the p2p crate still send it, so the variant stays in the
-        // envelope to parse it, and the content is dropped.
-        P2pPayload::Chat { .. } => {}
         P2pPayload::Tunnel { data } => {
             if !inner.graph.allows_traffic(&peer_id).await {
                 return;
@@ -414,14 +408,29 @@ pub(super) async fn handle_payload(
     }
 }
 
-/// Plain text in the name of a node that is known to use sessions.
-fn is_forged(from: &Sender) -> bool {
-    let forged = from.authenticated().is_none()
-        && session::plaintext_sender(from.node(), Purpose::Tunnel).is_none();
-    if forged {
-        tracing::debug!(node = %from.node(), "tunnel: dropping a message sent outside the peer's session");
+/// The peer whose session a message came in. Tunnels need one: a message
+/// outside a session is dropped, also when its sender is too old to have any.
+fn in_session(from: Sender) -> Option<AuthenticatedPeer> {
+    match from {
+        Sender::Authenticated(peer) => Some(peer),
+        Sender::Unverified(node) => {
+            tracing::debug!(%node, "tunnel: dropping a message sent outside a session");
+            None
+        }
     }
-    forged
+}
+
+async fn note_role(inner: &Arc<RTCManagerInner>, peer_id: String, role: &str) {
+    inner
+        .peer_roles
+        .write()
+        .await
+        .insert(peer_id.clone(), PeerRole::from_str(role));
+    // A peer announces its role when it joins or (re)starts its tunnel.
+    // It may have missed or, up to 0.4.0-beta.1, just dropped what we
+    // advertised before. Capabilities are not answered, so this ends here.
+    let room = inner.room.clone();
+    send_capabilities_to_peer(inner, &room, peer_id).await;
 }
 
 /// Matches an inbound `msg` (sent by `from`) against a handler registered
@@ -458,9 +467,9 @@ async fn dispatch_aux(inner: &Arc<RTCManagerInner>, from: Sender, data: &[u8]) {
     {
         return;
     }
-    if is_forged(&from) {
+    let Some(from) = in_session(from) else {
         return;
-    }
+    };
     let handlers = inner.aux_handlers.read().await;
     for h in handlers.iter() {
         h(from.clone(), value.clone());

@@ -50,7 +50,7 @@ async fn graph_blocks_data_and_routing_but_keeps_control_plane_available() {
     .await;
     handle_payload(
         manager.inner.clone(),
-        node,
+        session.clone(),
         encode(P2pPayload::Tunnel { data: vec![1] }),
     )
     .await;
@@ -61,7 +61,7 @@ async fn graph_blocks_data_and_routing_but_keeps_control_plane_available() {
     // Transport sender cannot unlock/change broadcast or grant itself rights.
     handle_payload(
         manager.inner.clone(),
-        node,
+        session.clone(),
         encode(P2pPayload::Graph {
             room: "test-room".into(),
             message: Message::Command {
@@ -89,7 +89,7 @@ async fn graph_blocks_data_and_routing_but_keeps_control_plane_available() {
     // A message queued for another room must never become a command here.
     handle_payload(
         manager.inner.clone(),
-        node,
+        session.clone(),
         encode(P2pPayload::Graph {
             room: "old-room".into(),
             message: Message::Command {
@@ -105,7 +105,7 @@ async fn graph_blocks_data_and_routing_but_keeps_control_plane_available() {
     ctx.graph_tick().await;
     assert!(!manager.graph().allows_traffic(node).await);
     // The permission belongs to the node's key, not to whoever states its id.
-    for (sender, allowed) in [(Sender::from(node), false), (session.into(), true)] {
+    for (sender, allowed) in [(Sender::from(node), false), (session.clone().into(), true)] {
         handle_payload(
             manager.inner.clone(),
             sender,
@@ -130,12 +130,71 @@ async fn graph_blocks_data_and_routing_but_keeps_control_plane_available() {
     );
     handle_payload(
         manager.inner.clone(),
-        node,
+        session.clone(),
         encode(P2pPayload::Tunnel { data: vec![1] }),
     )
     .await;
-    assert_eq!(*received.lock().unwrap(), vec![Sender::from(node)]);
+    assert_eq!(*received.lock().unwrap(), vec![session]);
     tokio::fs::remove_dir_all(dir).await.unwrap();
+}
+
+/// Whatever a room member states as its node id, only a session reaches the
+/// tunnel, stdio and proposal handlers, for old peers too.
+#[tokio::test]
+async fn everything_but_routing_hints_needs_a_session() {
+    let manager = test_manager("self", PeerRole::Client);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = |what: &'static str| {
+        let seen = seen.clone();
+        move || seen.lock().unwrap().push(what)
+    };
+    let (tunnel, stdio, open) = (log("tunnel"), log("stdio"), log("stdio-open"));
+    let (request, response, aux) = (log("request"), log("response"), log("aux"));
+    manager.on_tunnel_message(move |_, _| tunnel()).await;
+    manager.on_stdio_message(move |_, _| stdio()).await;
+    manager.on_stdio_open(move |_| open()).await;
+    manager.on_forward_request(move |_, _| request()).await;
+    manager.on_forward_response(move |_, _| response()).await;
+    manager.on_aux_message(move |_, _| aux()).await;
+    let messages = [
+        encode(P2pPayload::Tunnel { data: vec![1] }),
+        encode(P2pPayload::Stdio { data: vec![1] }),
+        encode(P2pPayload::ForwardRequest {
+            req_id: "r".into(),
+            proto: "tcp".into(),
+            remote_addr: "127.0.0.1:80".into(),
+            target: "tcp:80".into(),
+        }),
+        encode(P2pPayload::ForwardResponse {
+            req_id: "r".into(),
+            target: "tcp:80".into(),
+            accepted: true,
+        }),
+        br#"{"t":"mistl-tunnel-auth-v1","state":"pending","forward_key":"k"}"#.to_vec(),
+    ];
+    for message in &messages {
+        handle_payload(manager.inner.clone(), "peer", message.clone()).await;
+    }
+    assert!(seen.lock().unwrap().is_empty());
+    for message in messages {
+        handle_payload(
+            manager.inner.clone(),
+            AuthenticatedPeer::from("peer"),
+            message,
+        )
+        .await;
+    }
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            "tunnel",
+            "stdio-open",
+            "stdio",
+            "request",
+            "response",
+            "aux"
+        ]
+    );
 }
 
 fn test_manager(self_id: &str, self_role: PeerRole) -> RTCManagerHandle {
@@ -212,7 +271,7 @@ async fn message_payloads_are_dispatched_to_registered_handlers() {
     .await;
     handle_payload(
         manager.inner.clone(),
-        "peer-1".to_string(),
+        AuthenticatedPeer::from("peer-1"),
         encode(P2pPayload::Tunnel {
             data: vec![1, 2, 3],
         }),
@@ -220,7 +279,7 @@ async fn message_payloads_are_dispatched_to_registered_handlers() {
     .await;
     handle_payload(
         manager.inner.clone(),
-        "peer-1".to_string(),
+        AuthenticatedPeer::from("peer-1"),
         encode(P2pPayload::Stdio { data: vec![4, 5] }),
     )
     .await;
@@ -265,7 +324,7 @@ async fn legacy_byte_array_payloads_are_still_accepted() {
 
     handle_payload(
         manager.inner.clone(),
-        "peer-1".to_string(),
+        AuthenticatedPeer::from("peer-1"),
         br#"{"kind":"tunnel","data":[1,2,3]}"#.to_vec(),
     )
     .await;
@@ -292,7 +351,7 @@ async fn legacy_hex_byte_payloads_are_still_accepted() {
 
     handle_payload(
         manager.inner.clone(),
-        "peer-1".to_string(),
+        AuthenticatedPeer::from("peer-1"),
         br#"{"kind":"tunnel","data":"010203"}"#.to_vec(),
     )
     .await;
@@ -319,7 +378,7 @@ async fn invalid_and_self_payloads_are_ignored() {
 
     handle_payload(
         manager.inner.clone(),
-        "self".to_string(),
+        AuthenticatedPeer::from("self"),
         encode(P2pPayload::Tunnel { data: vec![1] }),
     )
     .await;
@@ -360,7 +419,7 @@ async fn legacy_chat_payload_is_accepted_and_ignored() {
     assert!(manager.inner.peers.read().await.contains("peer-1"));
     handle_payload(
         manager.inner.clone(),
-        "peer-1".to_string(),
+        AuthenticatedPeer::from("peer-1"),
         encode(P2pPayload::Tunnel { data: vec![9] }),
     )
     .await;
@@ -435,14 +494,14 @@ async fn aux_messages_are_dispatched_by_tag_prefix_with_the_transport_sender() {
 
     handle_payload(
         manager.inner.clone(),
-        "peer-1".to_string(),
+        AuthenticatedPeer::from("peer-1"),
         br#"{"t":"mistl-tunnel-auth-v1","state":"pending","forward_key":"k"}"#.to_vec(),
     )
     .await;
     // Another module's `t` message (consensus / DID hello) is not ours.
     handle_payload(
         manager.inner.clone(),
-        "peer-1".to_string(),
+        AuthenticatedPeer::from("peer-1"),
         br#"{"t":"mistl-did-hello-v1","room":"r"}"#.to_vec(),
     )
     .await;
@@ -458,7 +517,7 @@ async fn aux_messages_are_dispatched_by_tag_prefix_with_the_transport_sender() {
     // Our own echo is dropped before any parsing.
     handle_payload(
         manager.inner.clone(),
-        "self".to_string(),
+        AuthenticatedPeer::from("self"),
         br#"{"t":"mistl-tunnel-auth-v1","state":"pending","forward_key":"k"}"#.to_vec(),
     )
     .await;

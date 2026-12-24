@@ -563,6 +563,7 @@ pub type RTCManager = RTCManagerHandle;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::session::AuthenticatedPeer;
 
     #[tokio::test]
     async fn same_peer_tunnel_and_stdio_stay_in_their_own_room_after_leave() {
@@ -599,7 +600,7 @@ mod tests {
                 route_event(
                     mistlib::EVENT_RAW,
                     room,
-                    "peer".into(),
+                    AuthenticatedPeer::from("peer").into(),
                     &serde_json::to_vec(&payload).unwrap(),
                 );
             }

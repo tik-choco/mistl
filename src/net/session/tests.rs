@@ -455,3 +455,15 @@ fn own_frames_and_foreign_formats_are_ignored() {
         assert!(is_silent(a.links.receive(ROOM, &m.id, data, now)));
     }
 }
+
+/// Tunnels have no plaintext form, whatever is known about the peer.
+#[tokio::test]
+async fn a_required_purpose_never_falls_back_to_plaintext() {
+    use super::{plaintext_sender, send};
+    assert!(plaintext_sender("old-peer", Purpose::Tunnel).is_none());
+    for purpose in [Purpose::Ai, Purpose::Escrow, Purpose::Capability] {
+        assert!(plaintext_sender("old-peer", purpose).is_some());
+    }
+    let error = send("room", "old-peer", Purpose::Tunnel, vec![1]).await;
+    assert!(error.unwrap_err().to_string().contains("session"));
+}

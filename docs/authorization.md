@@ -36,16 +36,32 @@ replayed into another room or for another service.
 
 **Impersonation inside a room.** A session closes the gap where another member
 of the same room could pose as an allowed peer by stating its node id: the
-services above now act on the DID the session authenticated, and drop a
-plaintext message from a peer that has shown it uses sessions. The signed DID
+services above now act on the DID the session authenticated. The signed DID
 hello (`net::peer_auth`) is now only presence, display and addressing.
 
+Two levels of strictness apply to a message that arrives outside a session:
+
+- **Tunnel and stdio require a session, always.** A connect, data, close,
+  forward proposal or stdio open that does not arrive in the peer's session is
+  dropped before any policy, allow rule, trust decision or human approval
+  prompt — in open mode too. A peer too old to run sessions cannot use the
+  tunnel at all; there is no plaintext fallback and no setting to re-enable
+  one. This is the invariant the impersonation fix rests on: a stated node id
+  can no longer reach a forward.
+- **AI, escrow and capability still serve open mode in plaintext.** There a
+  message without a session is accepted but treated as *unverified*
+  (`unverified:<node>`): it never matches an allow rule, capability or
+  per-peer limit, and once a peer has shown it uses sessions for that service,
+  its later plaintext for it is dropped as a downgrade.
+
 **Browsers (until the browser side ships sessions).** A web peer does not open
-sessions yet. In open mode it still works, metered as `unverified:<node>`. In
-allowlist mode, or against an allow rule, capability or per-peer limit, it is
-refused, because it cannot present an authenticated DID. For rooms that must
-serve such peers, keep the service open, use a room name that is hard to guess,
-and keep authentication on anything you forward (SSH keys, passwords).
+sessions yet. For AI, escrow and capability it still works in open mode,
+metered as `unverified:<node>`; in allowlist mode, or against an allow rule,
+capability or per-peer limit, it is refused, because it cannot present an
+authenticated DID. It cannot use the tunnel or stdio at all until it ships
+sessions. For rooms that must serve such peers over AI/escrow, keep the
+service open, use a room name that is hard to guess, and keep authentication
+on anything you forward (SSH keys, passwords).
 
 ## Stage 1 — access control
 

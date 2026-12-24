@@ -43,6 +43,18 @@ impl AuthenticatedPeer {
     }
 }
 
+/// Unit tests name peers freely; such a DID belongs to no key.
+#[cfg(test)]
+impl From<&str> for AuthenticatedPeer {
+    fn from(node: &str) -> Self {
+        Self {
+            room: "test-room".into(),
+            node: node.into(),
+            did: format!("did:test:{node}").into(),
+        }
+    }
+}
+
 impl fmt::Debug for AuthenticatedPeer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "AuthenticatedPeer({} in {})", self.did, self.room)

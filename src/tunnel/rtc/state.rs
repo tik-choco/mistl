@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicU64;
 
 use tokio::sync::RwLock;
 
-use crate::net::session::Sender;
+use crate::net::session::AuthenticatedPeer;
 
 pub(super) type PeerHandler = Arc<dyn Fn(String) + Send + Sync>;
 /// See [`RTCManagerInner::route_pins`].
@@ -22,13 +22,13 @@ pub(super) struct RoutePin {
 /// `RTCManagerInner::peer_epochs`.
 pub(super) type PeerEpochHandler = Arc<dyn Fn(String, u64) + Send + Sync>;
 pub(super) type FwdReqHandler =
-    Arc<dyn Fn(Sender, super::manager::ForwardRequestEvent) + Send + Sync>;
+    Arc<dyn Fn(AuthenticatedPeer, super::manager::ForwardRequestEvent) + Send + Sync>;
 pub(super) type FwdRespHandler =
-    Arc<dyn Fn(Sender, super::manager::ForwardResponseEvent) + Send + Sync>;
+    Arc<dyn Fn(AuthenticatedPeer, super::manager::ForwardResponseEvent) + Send + Sync>;
 /// Handler for `t`-tagged side messages (see [`crate::tunnel::notice`]): `(sender, json)`.
-pub(super) type AuxHandler = Arc<dyn Fn(Sender, serde_json::Value) + Send + Sync>;
+pub(super) type AuxHandler = Arc<dyn Fn(AuthenticatedPeer, serde_json::Value) + Send + Sync>;
 
-pub(super) type DataHandler = Arc<dyn Fn(Sender, Vec<u8>) + Send + Sync>;
+pub(super) type DataHandler = Arc<dyn Fn(AuthenticatedPeer, Vec<u8>) + Send + Sync>;
 
 pub(super) struct DataHandlerEntry {
     pub(super) id: u64,

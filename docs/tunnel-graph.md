@@ -29,10 +29,11 @@ them under **Automatic approval rules** or with the CLI, even while the tunnel s
 
 A rule matches the proposing node, protocol, and the host and port on this node
 that the proposal asks to reach. A matching deny always wins over any matching
-allow, regardless of rule order. A matching allow only auto-approves a peer with
-a verified DID; an unverified peer still needs a manual decision unless a deny
-rule matches. Adding a rule also re-evaluates proposals already waiting for a
-decision. If automatic approval cannot complete, the proposal stays pending.
+allow, regardless of rule order. Only a proposal that arrived in the peer's
+authenticated session is ever considered: one sent outside a session is dropped
+on arrival and never reaches a rule or the pending queue, so every peer a rule
+sees has a verified DID. Adding a rule also re-evaluates proposals already
+waiting for a decision. If automatic approval cannot complete, the proposal stays pending.
 
 By default, a rule matches any peer, protocol, and port, but only loopback
 hosts: `localhost`, addresses in `127.0.0.0/8`, or `::1`. A peer can be a

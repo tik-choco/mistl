@@ -4,7 +4,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tracing::{debug, error, warn};
 
-use crate::net::session::{AuthenticatedPeer, Sender};
+use crate::net::session::AuthenticatedPeer;
 use crate::tunnel::auth::{AuthRequest, binding_holds};
 use crate::tunnel::forward_runtime::ForwardPeerRuntime;
 use crate::tunnel::origin;
@@ -16,7 +16,7 @@ use super::{
 };
 
 impl TcpManager {
-    pub async fn on_tunnel_message(&self, from: impl Into<Sender>, data: &[u8]) {
+    pub async fn on_tunnel_message(&self, from: impl Into<AuthenticatedPeer>, data: &[u8]) {
         let from = from.into();
         if data.is_empty() || data[0] != b'{' {
             return;
@@ -45,7 +45,7 @@ impl TcpManager {
     /// close traffic for this target -- Finding (A)): it tracks a `Pending`
     /// placeholder synchronously and hands authorization off to a spawned
     /// task, so this returns immediately either way.
-    async fn handle_remote_connect(&self, from: &Sender, tm: &TunnelMessage) {
+    async fn handle_remote_connect(&self, from: &AuthenticatedPeer, tm: &TunnelMessage) {
         let peer_id = from.node();
         // Finding (B): `connect` is sent via `send_to_with_retry` and can be
         // delivered twice (a retry whose original send in fact succeeded).
@@ -63,7 +63,7 @@ impl TcpManager {
 
         // The session this arrived in: what the authorizer decides on and what
         // later payloads are checked against.
-        let auth = from.authenticated().cloned();
+        let auth = Some(from.clone());
         if !self
             .track_pending_conn(&tm.conn_id, peer_id, auth.clone())
             .await
@@ -177,7 +177,7 @@ impl TcpManager {
         }
     }
 
-    async fn handle_remote_data(&self, from: &Sender, tm: &TunnelMessage) {
+    async fn handle_remote_data(&self, from: &AuthenticatedPeer, tm: &TunnelMessage) {
         let peer_id = from.node();
         // Look the conn up and run every message (even one with an
         // empty/missing payload) through `recv_seq.observe` *before* any
