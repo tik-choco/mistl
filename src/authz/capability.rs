@@ -23,6 +23,7 @@ pub enum Error {
     Attenuation,
     UntrustedRoot,
     Revoked,
+    Unavailable,
 }
 
 impl fmt::Display for Error {
@@ -39,6 +40,7 @@ impl fmt::Display for Error {
             Self::Attenuation => "delegation widens parent authority",
             Self::UntrustedRoot => "untrusted capability root",
             Self::Revoked => "capability chain is revoked",
+            Self::Unavailable => "authorization state needs repair",
         })
     }
 }

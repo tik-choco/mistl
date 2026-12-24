@@ -186,6 +186,7 @@ struct Store {
     caps: delegation::Book,
     local_did: Option<String>,
     events: events::EventLog,
+    faults: Vec<Fault>,
 }
 
 impl Default for Store {
@@ -201,6 +202,7 @@ impl Default for Store {
             caps: delegation::Book::default(),
             local_did: None,
             events: events::EventLog::default(),
+            faults: Vec::new(),
         }
     }
 }
@@ -209,19 +211,64 @@ impl Store {
     fn load(data_dir: &Path, now: DateTime<Utc>) -> Result<Self> {
         let dir = data_dir.join("authz");
         crate::statefile::create_private_dir(&dir)?;
-        Ok(Self {
-            policy: load_or_recover(&dir, "policy.json", now, Policy::validate),
-            tokens: load_or_recover(&dir, "tokens.json", now, TokenBook::validate),
-            usage: load_or_recover(&dir, "usage.json", now, UsageBook::validate),
-            caps: delegation::Book::load(&dir, now),
+        let mut faults = Vec::new();
+        let f = &mut faults;
+        let mut store = Self {
+            policy: load_or_recover(&dir, "policy.json", now, f, Policy::validate),
+            tokens: load_or_recover(&dir, "tokens.json", now, f, TokenBook::validate),
+            usage: load_or_recover(&dir, "usage.json", now, f, UsageBook::validate),
+            caps: delegation::Book::load(&dir, now, f),
             events: events::EventLog::load(&dir),
             dir: Some(dir),
             last_flush: now,
             ..Self::default()
-        })
+        };
+        store.faults = faults;
+        if store.faults.iter().any(|f| f.file == "policy.json") {
+            store.policy = Policy::locked();
+        }
+        Ok(store)
+    }
+
+    fn unavailable() -> Self {
+        Self {
+            policy: Policy::locked(),
+            faults: [
+                "policy.json",
+                "tokens.json",
+                "usage.json",
+                "issued.json",
+                "held.json",
+                "revoked.json",
+            ]
+            .map(|file| Fault {
+                file,
+                problem: "unreadable",
+                restricted: RESTRICTING.contains(&file),
+                keep: true,
+            })
+            .into(),
+            ..Self::default()
+        }
+    }
+
+    /// Without the deny rules or the revocations, no capability can be trusted.
+    fn caps_blocked(&self) -> bool {
+        self.faults.iter().any(|f| f.restricted)
+    }
+
+    fn ensure_writable(&self, file: &str) -> Result<()> {
+        if let Some(fault) = self.faults.iter().find(|f| f.file == file && f.keep) {
+            bail!(
+                "authz/{file} is {} and was left untouched; repair or restore it, then restart the daemon (see docs/authorization.md)",
+                fault.problem
+            );
+        }
+        Ok(())
     }
 
     fn save<T: Serialize>(&self, file: &str, value: &T) -> Result<()> {
+        self.ensure_writable(file)?;
         if let Some(dir) = &self.dir {
             crate::statefile::write_private(&dir.join(file), &serde_json::to_vec_pretty(value)?)?;
         }
@@ -546,9 +593,11 @@ impl Store {
         ensure!(args.is_object(), "arguments must be an object");
         match cmd {
             "authz.show" => {
-                return Ok(
-                    json!({"policy": self.policy, "tokens": self.tokens.0.iter().map(ApiToken::info).collect::<Vec<_>>()}),
-                );
+                let mut show = json!({"policy": self.policy, "tokens": self.tokens.0.iter().map(ApiToken::info).collect::<Vec<_>>()});
+                if !self.faults.is_empty() {
+                    show["recovery"] = json!(self.faults);
+                }
+                return Ok(show);
             }
             "authz.token.list" => {
                 return Ok(json!(
@@ -865,18 +914,49 @@ fn expiry(args: &Value, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> {
     Ok(expires_at)
 }
 
+/// A state file that could not be used at startup.
+#[derive(Clone, Debug, Serialize)]
+struct Fault {
+    file: &'static str,
+    problem: &'static str,
+    /// Access is refused, rather than opened, until the file is repaired.
+    restricted: bool,
+    /// The original must not be replaced: it still restricts access, or no
+    /// copy of it could be kept.
+    #[serde(skip)]
+    keep: bool,
+}
+
+/// Files whose loss would widen access. They are never reset automatically.
+const RESTRICTING: [&str; 2] = ["policy.json", "revoked.json"];
+
 fn load_or_recover<T: DeserializeOwned + Default>(
     dir: &Path,
-    file: &str,
+    file: &'static str,
     now: DateTime<Utc>,
+    faults: &mut Vec<Fault>,
     validate: impl FnOnce(&T) -> Result<()>,
 ) -> T {
     let path = dir.join(file);
+    let restricted = RESTRICTING.contains(&file);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return T::default(),
+        // A dangling link is configured state that is out of reach, not a first run.
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && std::fs::symlink_metadata(&path)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return T::default();
+        }
         Err(error) => {
-            tracing::warn!(file, %error, "cannot read authorization state; using defaults");
+            tracing::warn!(file, restricted, %error, "cannot read authorization state; leaving it untouched");
+            faults.push(Fault {
+                file,
+                problem: "unreadable",
+                restricted,
+                keep: true,
+            });
             return T::default();
         }
     };
@@ -894,18 +974,54 @@ fn load_or_recover<T: DeserializeOwned + Default>(
         Err(_) => {
             tracing::warn!(
                 file,
-                "corrupt authorization state; preserving a copy and using defaults"
+                restricted,
+                "corrupt authorization state; preserving a copy"
             );
-            let backup = dir.join(format!(
-                "{file}.corrupt-{}-{:08x}",
-                now.timestamp_millis(),
-                rand::random::<u32>()
-            ));
-            if let Err(error) = crate::statefile::write_private(&backup, &bytes) {
+            let preserved = preserve_corrupt(dir, file, &bytes, now);
+            if let Err(error) = &preserved {
                 tracing::warn!(file, %error, "failed to preserve corrupt authorization state");
             }
+            faults.push(Fault {
+                file,
+                problem: "corrupt",
+                restricted,
+                keep: restricted || preserved.is_err(),
+            });
             T::default()
         }
+    }
+}
+
+/// Keeps one copy per distinct content: a file awaiting repair is seen again
+/// on every start.
+fn preserve_corrupt(dir: &Path, file: &str, bytes: &[u8], now: DateTime<Utc>) -> Result<()> {
+    let prefix = format!("{file}.corrupt-");
+    let known = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).any(|entry| {
+        entry.file_name().to_string_lossy().starts_with(&prefix)
+            && entry
+                .metadata()
+                .is_ok_and(|m| m.len() == bytes.len() as u64)
+            && std::fs::read(entry.path()).is_ok_and(|copy| copy == bytes)
+    });
+    if known {
+        return Ok(());
+    }
+    crate::statefile::write_private(
+        &dir.join(format!(
+            "{prefix}{}-{:08x}",
+            now.timestamp_millis(),
+            rand::random::<u32>()
+        )),
+        bytes,
+    )
+}
+
+/// Refuses access when the state directory itself is unavailable, because a
+/// policy may exist there.
+pub fn init_failed() {
+    let mut store = STORE.lock().expect("authz store lock");
+    if store.dir.is_none() {
+        *store = Store::unavailable();
     }
 }
 

@@ -93,26 +93,32 @@ impl Book {
             }
         }
     }
-    pub fn load(dir: &Path, now: DateTime<Utc>) -> Self {
+    pub fn load(dir: &Path, now: DateTime<Utc>, faults: &mut Vec<super::Fault>) -> Self {
         Self {
-            issued: super::load_or_recover(dir, "issued.json", now, |v: &Vec<Issued>| {
+            issued: super::load_or_recover(dir, "issued.json", now, faults, |v: &Vec<Issued>| {
                 validate_caps(
                     &v.iter().map(|i| i.cap.clone()).collect::<Vec<_>>(),
                     MAX_ISSUED,
                 )
             }),
-            held: super::load_or_recover(dir, "held.json", now, |v: &Vec<Value>| {
+            held: super::load_or_recover(dir, "held.json", now, faults, |v: &Vec<Value>| {
                 validate_caps(v, MAX_HELD)
             }),
-            revoked: super::load_or_recover(dir, "revoked.json", now, |v: &Vec<Revoked>| {
-                ensure!(
-                    v.len() <= MAX_REVOKED
-                        && v.iter()
-                            .all(|r| capability::valid_id(&r.id) && r.exp >= r.at && r.at >= 0),
-                    "invalid revocations"
-                );
-                Ok(())
-            }),
+            revoked: super::load_or_recover(
+                dir,
+                "revoked.json",
+                now,
+                faults,
+                |v: &Vec<Revoked>| {
+                    ensure!(
+                        v.len() <= MAX_REVOKED
+                            && v.iter()
+                                .all(|r| capability::valid_id(&r.id) && r.exp >= r.at && r.at >= 0),
+                        "invalid revocations"
+                    );
+                    Ok(())
+                },
+            ),
             ..Self::default()
         }
     }
@@ -310,6 +316,9 @@ impl Store {
         owner: Option<&str>,
         now: DateTime<Utc>,
     ) -> std::result::Result<Capability, capability::Error> {
+        if self.caps_blocked() {
+            return Err(capability::Error::Unavailable);
+        }
         let local = self.local_did.as_deref().unwrap_or("");
         capability::verify(
             wire,
@@ -541,6 +550,12 @@ impl Store {
             }
             _ => bail!("unknown capability command: {cmd}"),
         };
+        const FILES: [&str; 3] = ["issued.json", "held.json", "revoked.json"];
+        let writable = FILES.iter().try_for_each(|f| next.ensure_writable(f));
+        if writable.is_err() && matches!(cmd, "authz.cap.list" | "authz.cap.verify") {
+            return Ok(result); // Still viewable while a file awaits repair.
+        }
+        writable?;
         next.save_caps()?;
         next.caps.dirty = false;
         *self = next;

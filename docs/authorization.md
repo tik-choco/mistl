@@ -12,6 +12,36 @@ State lives in `<data_dir>/authz/` (`policy.json`, `tokens.json`,
 with private file permissions. Manage it with `mistl authz ...` or the
 dashboard's **Access** panel.
 
+### Damaged or unreadable state
+
+Only a file that does not exist counts as "not configured". If a file exists
+but cannot be read or is not valid, the daemon still starts, logs a warning and
+lists the file in `mistl authz show` and the **Access** panel:
+
+| File | Until it is repaired |
+| --- | --- |
+| `policy.json` | Every peer is refused for AI and escrow, capabilities included, and the local API requires a token. Policy changes are refused. |
+| `revoked.json` | Every capability is refused, because a revoked one could not be recognised. Capability changes are refused. Allow rules and open mode keep working. |
+| `tokens.json` | No API token is valid. |
+| `usage.json` | Usage counters start again from zero; the limits themselves still apply. |
+| `issued.json`, `held.json` | The lists are empty. |
+
+`policy.json` and `revoked.json` are never replaced while they are damaged. The
+others are rewritten by the next change, after a copy of the damaged content has
+been kept as `<file>.corrupt-<time>-<random>` in the same directory; a file that
+could not be read or copied is not rewritten.
+
+To recover, repair the file or restore it from a backup, then run
+`mistl daemon restart`. Removing `policy.json` instead starts over with **open
+access** and no deny rules. To start over closed, replace it with:
+
+```json
+{"ai":{"mode":"allowlist"},"escrow":{"mode":"allowlist"},"api":{"require_token":true}}
+```
+
+Replacing `revoked.json` with `[]` accepts capabilities again, including any
+whose revocation was recorded only in that file.
+
 ## Who is asking
 
 Access decisions are made on an **authenticated peer session**, not on the

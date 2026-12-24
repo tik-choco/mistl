@@ -161,6 +161,22 @@ pub struct Policy {
 }
 
 impl Policy {
+    /// Stands in for a policy that exists but cannot be used: nobody is
+    /// allowed and the API needs a token.
+    pub fn locked() -> Self {
+        let closed = ServicePolicy {
+            mode: AccessMode::Allowlist,
+            ..ServicePolicy::default()
+        };
+        Self {
+            ai: closed.clone(),
+            escrow: closed,
+            api: ApiPolicy {
+                require_token: true,
+            },
+        }
+    }
+
     pub fn service(&self, service: Service) -> &ServicePolicy {
         match service {
             Service::Ai => &self.ai,

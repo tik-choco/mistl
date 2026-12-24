@@ -5630,6 +5630,18 @@ fn render_authz_show(response: &Value) -> String {
             authz_subject(&authz_text(local, "did"))
         ));
     }
+    for fault in response["recovery"].as_array().into_iter().flatten() {
+        let effect = if fault["restricted"] == true {
+            "access stays refused until it is repaired and the daemon restarted"
+        } else {
+            "started without its contents"
+        };
+        lines.push(format!(
+            "WARNING: authz/{} is {}; {effect} (docs/authorization.md)",
+            authz_text(fault, "file"),
+            authz_text(fault, "problem")
+        ));
+    }
     lines.push(render_authz_policy(&response["policy"]));
     lines.push(format!("\n{}", render_authz_tokens(&response["tokens"])));
     lines.join("\n")
@@ -5894,6 +5906,18 @@ fn render_authz_cap_verification(response: &Value) -> String {
 #[cfg(test)]
 mod authz_cli_tests {
     use super::*;
+
+    #[test]
+    fn show_warns_about_state_that_needs_repair() {
+        let policy = json!({"ai": {}, "escrow": {}, "api": {}});
+        let healthy = render_authz_show(&json!({"policy": policy, "tokens": []}));
+        assert!(!healthy.contains("WARNING"));
+        let damaged = render_authz_show(&json!({"policy": policy, "tokens": [], "recovery": [
+            {"file": "policy.json", "problem": "corrupt", "restricted": true},
+            {"file": "usage.json", "problem": "unreadable", "restricted": false}]}));
+        assert!(damaged.contains("authz/policy.json is corrupt; access stays refused"));
+        assert!(damaged.contains("authz/usage.json is unreadable; started without"));
+    }
 
     fn parse(args: &[&str]) -> (bool, AuthzAction) {
         let mut argv = vec!["mistl", "authz"];

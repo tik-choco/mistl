@@ -9,7 +9,8 @@ pub(super) fn spawn(state: Arc<AppState>) {
     crate::install::apply_default_autostart();
     if let Err(error) = crate::config::data_dir().and_then(|data_dir| crate::authz::init(&data_dir))
     {
-        tracing::warn!(%error, "failed to initialize authorization state");
+        tracing::warn!(%error, "failed to initialize authorization state; refusing access");
+        crate::authz::init_failed();
         return;
     }
     if state.network.permitted() {

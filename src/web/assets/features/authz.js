@@ -5,6 +5,8 @@
     en: {
       title: 'Access', help: 'Choose who can use this node and how much they can use.', refresh: 'Refresh',
       ai: 'AI', escrow: 'Distributed vault', open: 'Open', allowlist: 'Allowlist',
+      recoveryRestricted: '{file} is {problem}. Access that depends on it stays refused until you repair or restore the file and restart the daemon.',
+      recoveryDefault: '{file} is {problem}. The daemon started without its contents.', corrupt: 'corrupt', unreadable: 'unreadable',
       openHelp: 'Anyone can use this service unless blocked.', allowlistHelp: 'Only allowed peers with a verified identity can use this service.',
       denyHelp: 'Blocks always take priority. Allow rules require a verified identity.',
       allow: 'Allow someone', deny: 'Block someone', limits: 'Limits', mode: 'Change access mode',
@@ -58,6 +60,8 @@
     ja: {
       title: 'アクセス制御', help: 'このノードを利用できる相手と、利用できる量を設定します。', refresh: '更新',
       ai: 'AI', escrow: '分散保管庫', open: '公開', allowlist: '許可リスト',
+      recoveryRestricted: '{file} は{problem}。ファイルを修復または復元してデーモンを再起動するまで、このファイルに基づく利用を拒否します。',
+      recoveryDefault: '{file} は{problem}。内容を読み込まずに起動しました。', corrupt: '壊れています', unreadable: '読み取れません',
       openHelp: 'ブロックした相手以外は誰でも利用できます。', allowlistHelp: '許可した、本人確認済みのピアだけが利用できます。',
       denyHelp: 'ブロックが常に優先されます。許可ルールは本人確認済みの相手に適用されます。',
       allow: '相手を許可', deny: '相手をブロック', limits: '利用上限', mode: 'アクセス方式を変更',
@@ -112,7 +116,7 @@
 
   function mount(host, options) {
     const doc = host.ownerDocument, call = options.call, panel = host.closest('.panel');
-    let policy = null, tokens = [], usage = {}, peers = [], caps = {}, wizard = null, busy = false, destroyed = false, snapshot = '';
+    let policy = null, recovery = [], tokens = [], usage = {}, peers = [], caps = {}, wizard = null, busy = false, destroyed = false, snapshot = '';
     function lang() { return options.lang ? options.lang() : doc.documentElement.lang; }
     function t(key, vars) {
       let value = (words[lang()] || words.en)[key] || words.en[key] || key;
@@ -172,7 +176,7 @@
       try {
         const data = await Promise.all([call('authz.show', {}), call('authz.usage', {}), call('authz.peers', {}), call('authz.token.list', {}), call('authz.cap.list', {})]);
         if (destroyed) return;
-        policy = data[0].policy; usage = data[1] || {}; peers = Array.isArray(data[2]) ? data[2] : []; tokens = Array.isArray(data[3]) ? data[3] : [];
+        policy = data[0].policy; recovery = data[0].recovery || []; usage = data[1] || {}; peers = Array.isArray(data[2]) ? data[2] : []; tokens = Array.isArray(data[3]) ? data[3] : [];
         caps = data[4] || {};
         const next = JSON.stringify(data); if (next !== snapshot) { snapshot = next; render(); }
         error('');
@@ -187,6 +191,7 @@
       const expanded = Array.from(content.querySelectorAll('details[open]')).map(function (n) { return n.dataset.authzDetails; });
       content.replaceChildren();
       if (!policy) { muted(content, t('loading')); return; }
+      recovery.forEach(function (f) { content.append(el('p', 'authz-error', t(f.restricted ? 'recoveryRestricted' : 'recoveryDefault', { file: 'authz/' + f.file, problem: t(f.problem) }))); });
       ['ai', 'escrow'].forEach(function (service) {
         const p = policy[service], card = section(service), head = card.firstChild;
         head.append(btn(p.mode, function () { modeWizard(service); }, 'authz-mode', service + '-mode'));

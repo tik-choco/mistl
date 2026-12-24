@@ -968,3 +968,68 @@ fn a_revocation_counts_from_either_node_id_of_the_issuer_only() {
         assert!(!revokes(&wrong), "{wrong}");
     }
 }
+
+#[test]
+fn losing_the_revocations_or_the_policy_refuses_capabilities_until_repaired() {
+    let issuer = crate::identity::for_test();
+    let root = crate::identity::for_test();
+    let holder = crate::identity::for_test();
+    let dir = std::env::temp_dir().join(format!("mistl-cap-fault-{}", uuid::Uuid::new_v4()));
+    let cap = ai(&issuer, &holder);
+    let other = ai(&issuer, &holder);
+    let mut saved = Store::load(&dir, now()).unwrap();
+    for (cmd, args) in [
+        ("authz.mode.set", json!({"service":"ai","mode":"allowlist"})),
+        (
+            "authz.issuer.add",
+            json!({"service":"ai","did":issuer.did()}),
+        ),
+    ] {
+        saved.command(cmd, &args, now()).unwrap();
+    }
+    // Recorded only in revoked.json: this node did not issue the capability.
+    let revoke = json!({"id":cap["id"],"local":true});
+    saved
+        .cap_command("authz.cap.revoke", &revoke, &root, now())
+        .unwrap();
+
+    let allowed = |cap: &Value| {
+        let mut store = Store::load(&dir, now()).unwrap();
+        store.local_did = Some(root.did().into());
+        receive(&mut store, cap.clone(), &holder, &root);
+        store
+            .authorize_peer(Service::Ai, Action::Infer, principal(&holder), None, now())
+            .is_ok()
+    };
+    assert!(!allowed(&cap));
+    assert!(allowed(&other));
+
+    for file in ["revoked.json", "policy.json"] {
+        let path = dir.join("authz").join(file);
+        let good = std::fs::read(&path).unwrap();
+        std::fs::write(&path, b"[{").unwrap();
+        assert!(!allowed(&cap), "{file}");
+        assert!(!allowed(&other), "{file}");
+        let mut store = Store::load(&dir, now()).unwrap();
+        for (cmd, args) in [
+            ("authz.cap.list", json!({})),
+            ("authz.cap.verify", json!({"cap":other})),
+        ] {
+            let shown = store.cap_command(cmd, &args, &root, now()).unwrap();
+            assert_ne!(shown["ok"], true);
+        }
+        if file == "revoked.json" {
+            let error = store
+                .cap_command("authz.cap.revoke", &revoke, &root, now())
+                .unwrap_err();
+            assert!(error.to_string().contains(file), "{error}");
+        }
+        store.caps.dirty = true;
+        store.flush_best_effort(now());
+        assert_eq!(std::fs::read(&path).unwrap(), b"[{");
+        std::fs::write(&path, good).unwrap();
+        assert!(!allowed(&cap), "{file}");
+        assert!(allowed(&other), "{file}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

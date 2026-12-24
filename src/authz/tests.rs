@@ -489,7 +489,7 @@ fn persistence_round_trip_and_hash_is_absent_from_command_output() {
 }
 
 #[test]
-fn corrupt_files_are_preserved_and_defaulted() {
+fn corrupt_files_are_preserved_and_never_open_access() {
     let dir = temp_dir();
     std::fs::create_dir_all(dir.join("authz")).unwrap();
     for (file, bytes) in [
@@ -500,9 +500,11 @@ fn corrupt_files_are_preserved_and_defaulted() {
         std::fs::write(dir.join("authz").join(file), bytes).unwrap();
     }
     let store = Store::load(&dir, now()).unwrap();
-    assert_eq!(store.policy.ai.mode, AccessMode::Open);
+    assert_eq!(store.policy.ai.mode, AccessMode::Allowlist);
     assert!(store.tokens.0.is_empty());
     assert!(store.usage.ai.is_empty());
+    // Restarting before a repair must not pile up copies.
+    Store::load(&dir, now()).unwrap();
     let copies = std::fs::read_dir(dir.join("authz"))
         .unwrap()
         .filter_map(|e| {
@@ -515,6 +517,122 @@ fn corrupt_files_are_preserved_and_defaulted() {
         .collect::<Vec<_>>();
     assert_eq!(copies.len(), 3);
     assert!(copies.iter().any(|p| std::fs::read(p).unwrap() == b"{"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn assert_locked(store: &mut Store) {
+    for service in [Service::Ai, Service::Escrow] {
+        for verified in [true, false] {
+            let denied = store
+                .authorize_peer(service, Action::Read, peer(verified), None, now())
+                .unwrap_err();
+            assert_eq!(denied.code, "forbidden");
+        }
+    }
+    assert_eq!(
+        store.authorize_api(None, None, now()).unwrap_err().code,
+        "unauthorized"
+    );
+}
+
+#[test]
+fn a_configured_policy_that_cannot_be_used_refuses_until_repaired() {
+    let dir = temp_dir();
+    let path = dir.join("authz/policy.json");
+    let mut store = Store::load(&dir, now()).unwrap();
+    // A first run stays open and is not reported.
+    assert!(allow(&mut store, peer(false), now()).is_ok());
+    assert!(store.authorize_api(None, None, now()).is_ok());
+    let show = store.command("authz.show", &json!({}), now()).unwrap();
+    assert!(show.get("recovery").is_none());
+    let blocked = peer(true);
+    let deny = json!({"service":"ai","subject":blocked.node});
+    store.command("authz.deny.add", &deny, now()).unwrap();
+    let (header, _) = create_token(&mut store, json!({"name":"kept"}));
+    let good = std::fs::read(&path).unwrap();
+
+    let invalid = br#"{"ai":{"deny":[{"subject":"not-a-subject"}]}}"#.as_slice();
+    for bad in [&good[..good.len() / 2], b"".as_slice(), invalid] {
+        std::fs::write(&path, bad).unwrap();
+        for _ in 0..2 {
+            let mut store = Store::load(&dir, now()).unwrap();
+            assert_locked(&mut store);
+            assert!(store.authorize_api(Some(&header), None, now()).is_ok());
+            let show = store.command("authz.show", &json!({}), now()).unwrap();
+            assert_eq!(
+                show["recovery"],
+                json!([{"file":"policy.json","problem":"corrupt","restricted":true}])
+            );
+            // No change may replace the damaged policy, and so drop its rules.
+            let open = json!({"service":"ai","mode":"open"});
+            let error = store.command("authz.mode.set", &open, now()).unwrap_err();
+            assert!(error.to_string().contains("policy.json"), "{error}");
+            assert_locked(&mut store);
+            store.flush_best_effort(now());
+            assert_eq!(std::fs::read(&path).unwrap(), bad);
+        }
+    }
+
+    // A directory cannot be read as a file on any platform or as any user.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let mut store = Store::load(&dir, now()).unwrap();
+    assert_locked(&mut store);
+    assert_eq!(store.faults[0].problem, "unreadable");
+    std::fs::remove_dir(&path).unwrap();
+
+    std::fs::write(&path, &good).unwrap();
+    let mut store = Store::load(&dir, now()).unwrap();
+    assert!(store.faults.is_empty());
+    assert!(allow(&mut store, blocked, now()).is_err());
+    let other = Principal {
+        node: "0000000000000001".into(),
+        did: None,
+    };
+    assert!(allow(&mut store, other, now()).is_ok());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn files_out_of_reach_are_not_mistaken_for_a_first_run_or_replaced() {
+    let dir = temp_dir();
+    let authz = dir.join("authz");
+    std::fs::create_dir_all(&authz).unwrap();
+    for file in ["policy.json", "tokens.json", "usage.json"] {
+        std::os::unix::fs::symlink(dir.join("missing"), authz.join(file)).unwrap();
+    }
+    let mut store = Store::load(&dir, now()).unwrap();
+    assert_locked(&mut store);
+    let create = json!({"name":"new"});
+    assert!(store.command("authz.token.create", &create, now()).is_err());
+    store.usage_dirty = true;
+    store.flush_best_effort(now());
+    for file in ["policy.json", "tokens.json", "usage.json"] {
+        let meta = std::fs::symlink_metadata(authz.join(file)).unwrap();
+        assert!(meta.is_symlink(), "{file} was replaced");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn an_unavailable_state_directory_refuses_and_a_later_init_recovers() {
+    let _lock = TEST_LOCK.lock().await;
+    test_reset();
+    let dir = temp_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("authz"), "not a directory").unwrap();
+    assert!(init(&dir).is_err());
+    init_failed();
+    assert_locked(&mut STORE.lock().unwrap());
+    assert!(api_token_required());
+    assert!(test_command("authz.api.set", json!({"require_token":false})).is_err());
+    std::fs::remove_file(dir.join("authz")).unwrap();
+    init(&dir).unwrap();
+    assert!(!api_token_required());
+    init_failed(); // Never discards a loaded store.
+    assert!(!api_token_required());
+    test_reset();
     std::fs::remove_dir_all(dir).unwrap();
 }
 
