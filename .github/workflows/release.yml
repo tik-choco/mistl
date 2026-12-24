@@ -8,6 +8,11 @@
 # not built on push, since it only receives already-verified develop merges
 # and releases come from tags.
 #
+# Dry run of the Linux files, by hand only:
+#   gh workflow run release.yml --ref develop -f dist=true
+# builds, packages and smoke-tests x86_64 and ARM64 like a tag does. Only a tag
+# *push* publishes: a run started by hand never does, also not on a tag.
+#
 # The version is taken from the tag and stamped into Cargo.toml before
 # building, so `mistl --version` matches the tag without a manual bump.
 #
@@ -36,12 +41,19 @@ on:
       - "LICENSE"
       - ".gitignore"
   workflow_dispatch:
+    inputs:
+      dist:
+        description: Package and smoke-test the Linux files (x86_64, ARM64) without publishing
+        type: boolean
+        default: false
 
+# Only the release job may write.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # A dry run neither cancels the verification of a push nor is cancelled by it.
+  group: release-${{ github.ref }}${{ inputs.dist && '-dist' || '' }}
   # A newer branch push supersedes an older verification; tag builds always finish.
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
@@ -63,6 +75,9 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       prerelease: ${{ steps.ver.outputs.prerelease }}
       matrix: ${{ steps.matrix.outputs.matrix }}
+      package: ${{ steps.matrix.outputs.package }}
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dist }}
     steps:
       - uses: actions/checkout@v4
 
@@ -70,7 +85,11 @@ jobs:
         id: ver
         shell: bash
         run: |
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+          if [ "$DRY_RUN" = "true" ]; then
+            # Never the version of a release, whatever ref was chosen.
+            version=$(sed -nE 's/^version *= *"([^"]+)".*/\1/p' Cargo.toml | head -1)
+            version="${version%%-*}-dryrun.$GITHUB_RUN_NUMBER"
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
             version="${GITHUB_REF_NAME#v}"
             if ! echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
               echo "::error::tag $GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH[-PRERELEASE]"
@@ -86,8 +105,8 @@ jobs:
           echo "version: v$version (prerelease: $prerelease, ref: $GITHUB_REF)"
 
       - name: Pick the targets
-        # Tags build every release target; anything else only tests on
-        # Windows and Linux x86_64.
+        # Tag pushes build every release target, a dry run the Linux ones;
+        # anything else only tests on Windows and Linux x86_64.
         id: matrix
         shell: bash
         run: |
@@ -95,12 +114,20 @@ jobs:
           # Pinned: the binary requires the build host's glibc, so
           # ubuntu-latest (26.04, glibc 2.43) breaks older distros.
           linux='{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"}'
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            extra=',{"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu"}'
-            extra="$extra"',{"os":"macos-latest","target":"aarch64-apple-darwin"}'
-            extra="$extra"',{"os":"macos-latest","target":"x86_64-apple-darwin"}'
+          arm='{"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu"}'
+          mac='{"os":"macos-latest","target":"aarch64-apple-darwin"}'
+          mac="$mac"',{"os":"macos-latest","target":"x86_64-apple-darwin"}'
+          package=true
+          if [ "$DRY_RUN" = "true" ]; then
+            targets="$linux,$arm"
+          elif [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            targets="$windows,$linux,$arm,$mac"
+          else
+            targets="$windows,$linux"
+            package=false
           fi
-          echo "matrix={\"include\":[$windows,$linux${extra:-}]}" >> "$GITHUB_OUTPUT"
+          echo "matrix={\"include\":[$targets]}" >> "$GITHUB_OUTPUT"
+          echo "package=$package" >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
@@ -176,11 +203,11 @@ jobs:
         run: cargo test --workspace -- --test-threads=1
 
       - name: Build
-        if: github.ref_type == 'tag'
+        if: needs.plan.outputs.package == 'true'
         run: cargo build --release --target ${{ matrix.target }}
 
       - name: Package
-        if: github.ref_type == 'tag'
+        if: needs.plan.outputs.package == 'true'
         # Ship BOTH an archive (for humans) and the raw binary named per
         # target. The self-updater (`mistl update`) downloads the raw binary
         # and verifies it against SHA256SUMS.txt, so it never has to unpack an
@@ -202,11 +229,13 @@ jobs:
           esac
 
       - uses: actions/upload-artifact@v4
-        if: github.ref_type == 'tag'
+        if: needs.plan.outputs.package == 'true'
         with:
           name: mistl-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
+          # 0: the default of the repository.
+          retention-days: ${{ github.event_name == 'push' && '0' || '7' }}
 
   # Offline checks of the MISTL LM / Ollama comparison harness (stream
   # parsing, compare rules, and a run of scripts/run-lm-ollama-cpu.mjs with
@@ -228,7 +257,7 @@ jobs:
   # Old clients, state and peers of the pinned releases against this build;
   # see compat.yml. A regression there stops the release.
   compat:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: plan
     uses: ./.github/workflows/compat.yml
     with:
@@ -240,7 +269,7 @@ jobs:
   # the version, commit and checksums. The build job only tests cargo's output
   # on the build host. A failure stops the release.
   dist-smoke:
-    if: github.ref_type == 'tag'
+    if: needs.plan.outputs.package == 'true'
     needs: [plan, build]
     strategy:
       fail-fast: false
@@ -250,8 +279,6 @@ jobs:
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -270,9 +297,12 @@ jobs:
           --commit "$GITHUB_SHA" --target "${{ matrix.target }}"
 
   release:
-    if: github.ref_type == 'tag'
+    # Not for runs started by hand, which can also choose a tag.
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [plan, build, dist-smoke, compat, lm-benchmark]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:

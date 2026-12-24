@@ -82,6 +82,21 @@ $ gh release download v0.4.0-beta.3 --dir dist-check -p '*x86_64-unknown-linux-g
 $ just test-linux-dist dist-check --version 0.4.0-beta.3
 ```
 
+To check the Linux files of a commit on develop before tagging it, start a dry
+run by hand:
+
+```console
+$ gh workflow run release.yml --ref develop -f dist=true
+```
+
+It tests, builds, packages and smoke-tests x86_64 and ARM64 with the jobs a tag
+uses, as version `<Cargo.toml version>-dryrun.<run number>`. The files stay
+artifacts of the run for 7 days. No tag, signature or release is created: the
+release job runs only for a tag push and is the only one with write access.
+Start it on develop, not on a tag: GitHub uses the workflow file of the chosen
+ref, and up to v0.4.0-beta.3 that one publishes for a tag even when started by
+hand. Pushes to develop do not run any of this.
+
 The release notes and the last line of `mistl --help` in a release link to
 `docs/first-run.md` at that release's own tag. Before tagging, make the guides
 match what the tag will contain, and before promoting a beta to stable, let

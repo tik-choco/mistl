@@ -12,7 +12,8 @@
 //! - The release workflow must not publish unless the cross-version run
 //!   passed: `release` needs the `compat` job, without a condition that would
 //!   let it run after a failure. It also needs `dist-smoke`, which starts the
-//!   packaged Linux files in stock containers.
+//!   packaged Linux files in stock containers. Only a tag push publishes, never
+//!   a run started by hand, such as the dry run of the Linux files.
 //!
 //! The live cross-version run (old CLI, HTTP and MCP clients against a new
 //! daemon, P2P between versions, upgrade and downgrade) is
@@ -230,6 +231,49 @@ fn workflow(name: &str) -> String {
     .unwrap()
 }
 
+/// A run started by hand can choose a tag as its ref, so `ref_type` alone would
+/// let it publish.
+const TAG_PUSH: &str = "if: github.event_name == 'push' && github.ref_type == 'tag'";
+
+#[test]
+fn only_a_tag_push_can_publish() {
+    let release = workflow("release.yml");
+    let publish = job(&release, "release");
+    // The job's own condition, not one of its steps.
+    let conditions: Vec<_> = publish
+        .iter()
+        .filter(|line| line.starts_with("    if:"))
+        .map(|line| line.trim())
+        .collect();
+    assert_eq!(conditions, [TAG_PUSH]);
+
+    // Only that job can write to the repository, sees the signing key or
+    // creates a release.
+    let count = |lines: &str, text: &str| lines.matches(text).count();
+    let publish = publish.join("\n");
+    for text in [": write", "secrets.MINISIGN", "action-gh-release"] {
+        assert!(count(&publish, text) > 0, "{text} not in the release job");
+        assert_eq!(count(&release, text), count(&publish, text), "{text}");
+    }
+    assert!(
+        release.contains("\npermissions:\n  contents: read\n"),
+        "the workflow's default permission is not read-only"
+    );
+    assert!(!release.contains("write-all"));
+
+    // Packaging without publishing is off unless asked for.
+    let input = release
+        .split_once("\n      dist:\n")
+        .expect("dry-run input")
+        .1;
+    let input: Vec<_> = input
+        .lines()
+        .take_while(|line| line.starts_with("        "))
+        .map(str::trim)
+        .collect();
+    assert!(input.contains(&"default: false"), "{input:?}");
+}
+
 #[test]
 fn a_release_is_published_only_after_the_cross_version_check_passed() {
     let release = workflow("release.yml");
@@ -239,7 +283,7 @@ fn a_release_is_published_only_after_the_cross_version_check_passed() {
         has(&compat, "uses: ./.github/workflows/compat.yml"),
         "{compat:#?}"
     );
-    assert!(has(&compat, "if: github.ref_type == 'tag'"), "{compat:#?}");
+    assert!(has(&compat, TAG_PUSH), "{compat:#?}");
     let publish = job(&release, "release");
     let needs = publish
         .iter()
