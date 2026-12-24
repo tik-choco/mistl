@@ -5,8 +5,8 @@
 //!   release wrote for a fresh instance. This version must accept them with
 //!   `daemon state-check` (the check the updater runs before an update) and
 //!   must not change them while checking.
-//! - `tests/compat/cli-v0.4.0-beta.1.txt` lists every command and long option
-//!   of the published releases. Scripts written against them must keep
+//! - `tests/compat/cli-<tag>.txt` lists every command and long option of a
+//!   published release. Scripts written against them must keep
 //!   working, so none may disappear. Deprecate instead, see docs/compatibility.md.
 //!
 //! - The release workflow must not publish unless the cross-version run
@@ -25,10 +25,9 @@ use std::process::{Command, Output, Stdio};
 
 const CHANNEL: &str = env!("MISTL_CHANNEL");
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/compat/fixtures");
-const CLI_SURFACE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/compat/cli-v0.4.0-beta.1.txt"
-);
+const COMPAT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/compat");
+/// v0.3.0 has the commands of v0.4.0-beta.1, v0.4.0-beta.2 those of v0.4.0-beta.3.
+const CLI_SURFACES: [&str; 2] = ["cli-v0.4.0-beta.1.txt", "cli-v0.4.0-beta.3.txt"];
 
 struct Scratch(PathBuf);
 impl Drop for Scratch {
@@ -115,6 +114,21 @@ fn fixture_tags() -> Vec<String> {
     tags
 }
 
+/// A release pinned for the cross-version run also needs its state here.
+#[test]
+fn every_pinned_release_has_a_state_fixture() {
+    let pins = std::fs::read(Path::new(COMPAT).join("releases.json")).unwrap();
+    let pins: serde_json::Value = serde_json::from_slice(&pins).unwrap();
+    let mut pinned: Vec<_> = pins["releases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|release| release["tag"].as_str().unwrap().to_owned())
+        .collect();
+    pinned.sort();
+    assert_eq!(pinned, fixture_tags());
+}
+
 #[test]
 fn state_written_by_published_releases_passes_the_pre_update_check_unchanged() {
     for tag in fixture_tags() {
@@ -162,7 +176,9 @@ fn state_from_a_newer_format_or_a_damaged_file_is_refused() {
 #[test]
 fn every_command_and_option_of_published_releases_still_exists() {
     let mut options: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for line in std::fs::read_to_string(CLI_SURFACE).unwrap().lines() {
+    let surfaces =
+        CLI_SURFACES.map(|file| std::fs::read_to_string(Path::new(COMPAT).join(file)).unwrap());
+    for line in surfaces.iter().flat_map(|surface| surface.lines()) {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }

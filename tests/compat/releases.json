@@ -23,6 +23,30 @@
         }
       },
       "build_id": "a824dfea8f7443f88dad6b6ab374208c19db0863e58fc01039761ae73ccc3633"
+    },
+    {
+      "tag": "v0.4.0-beta.2",
+      "commit": "a1b154c309b3a280f9ba76fc3b73d62743640f32",
+      "published": "2026-12-22T03:37:05Z",
+      "assets": {
+        "x86_64-unknown-linux-gnu": {
+          "name": "mistl-v0.4.0-beta.2-x86_64-unknown-linux-gnu",
+          "sha256": "5d04df80401efe589d38d8e549b37d8051b4238dce84bdcbaac00aa971cb65ed"
+        }
+      },
+      "build_id": "61410985cbf3cd15d2b61852789fd2081fca590e6fe411786cf549c4cea9afa1"
+    },
+    {
+      "tag": "v0.4.0-beta.3",
+      "commit": "45f04ef200adb15b2624c9c34b37d55dae40d008",
+      "published": "2026-12-22T11:40:49Z",
+      "assets": {
+        "x86_64-unknown-linux-gnu": {
+          "name": "mistl-v0.4.0-beta.3-x86_64-unknown-linux-gnu",
+          "sha256": "32ce156d914c8fc7f46d120f75ebaa6b25a71b3e83a7ab15eac13fd3877eb355"
+        }
+      },
+      "build_id": "4b80e9477473005d6d901284ebd3fcd2cc9be89c1dc6b196e4b00b6457ae9a99"
     }
   ]
 }

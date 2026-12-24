@@ -7,14 +7,14 @@ binary itself is covered in [updates.md](updates.md).
 ## What is kept
 
 For every release pinned in [`tests/compat/releases.json`](../tests/compat/releases.json)
-(today v0.3.0 and v0.4.0-beta.1):
+(today v0.3.0 and v0.4.0-beta.1 to v0.4.0-beta.3):
 
 | Surface | Kept |
 | --- | --- |
 | CLI | Every command and long option stays. The old CLI works against a new daemon, the new CLI against an old daemon |
 | HTTP | Dashboard pages and assets, `/api/*` downloads, Service API `/service/v1/*`, the OpenAI-compatible `/v1/*`: same status codes and top-level JSON keys |
 | MCP | `mistl mcp` (stdio) of either version against the daemon of the other: `initialize` and `tools/list` |
-| State | A new version opens the state an old one wrote: identity (same DID), profile, settings, stored content, API tokens, scheduled jobs. The old version opens it again afterwards, also after the new one saved its settings |
+| State | A new version opens the state an old one wrote: identity (same DID), profile, settings, stored content, API tokens, scheduled jobs, and board posts without metadata (since v0.4.0-beta.2). The old version opens it again afterwards, also after the new one saved its settings |
 | Identity backup | `key export` of one version imports into the other, same DID |
 | P2P | DMs between versions |
 
@@ -27,7 +27,7 @@ with metadata. These are refused in shared channels until you allow them, and
 
 | Check | When | Covers |
 | --- | --- | --- |
-| `cargo test --test compat_state` ([`tests/compat_state.rs`](../tests/compat_state.rs)) | Every push, with the other tests (`just ci`, `release.yml`) | The state files the releases wrote ([`tests/compat/fixtures/`](../tests/compat/fixtures)) pass `daemon state-check` unchanged; a newer state format and a damaged file are refused; every command and option in [`tests/compat/cli-v0.4.0-beta.1.txt`](../tests/compat/cli-v0.4.0-beta.1.txt) still exists. Offline, a few seconds |
+| `cargo test --test compat_state` ([`tests/compat_state.rs`](../tests/compat_state.rs)) | Every push, with the other tests (`just ci`, `release.yml`) | The state files the releases wrote ([`tests/compat/fixtures/`](../tests/compat/fixtures)) pass `daemon state-check` unchanged; a newer state format and a damaged file are refused; every pinned release has such files; every command and option in [`cli-v0.4.0-beta.1.txt`](../tests/compat/cli-v0.4.0-beta.1.txt) and [`cli-v0.4.0-beta.3.txt`](../tests/compat/cli-v0.4.0-beta.3.txt) still exists. Offline, a few seconds |
 | `just test-compat-e2e` ([`scripts/test-compat-e2e.mjs`](../scripts/test-compat-e2e.mjs)) | By hand; weekly and before every release in CI ([`compat.yml`](../.github/workflows/compat.yml)) | Everything in the table above with the real release binaries, each SHA-256 checked against the pin. Offline except `--p2p` (public signaling). About 10 s, 20 s with `--p2p` |
 | `just test-board-compat-e2e --old <v0.4.0-beta.3>` ([`scripts/test-board-compat-e2e.mjs`](../scripts/test-board-compat-e2e.mjs)) | By hand | Board metadata with the real release: a shared channel with an older member, and going back and updating again without losing posts. Loopback only, about 90 s |
 | `ONLY=state just test-migration-e2e <old> <new>` | By hand | The updater's data check and state snapshot, see [updates.md](updates.md#what-was-checked) |
@@ -59,12 +59,36 @@ x86_64 binaries are pinned.
 Add the release to `tests/compat/releases.json` (tag, commit, SHA-256 of the
 Linux x86_64 binary from `SHA256SUMS.txt`, build id from `mistl --version`), and
 add a fixture: start the release on a fresh instance, set a setting, stop it,
-and copy `config/config.toml`, `data/ui-state.json` and `data/network-state.json`
-to `tests/compat/fixtures/<tag>/`. Never add identity keys, dashboard or API
-tokens. If the release added commands or options, regenerate the CLI list from
-its `--help` output.
+and copy `config/config.toml`, `data/ui-state.json`, `data/network-state.json`
+and, since v0.4.0-beta.2, `data/state-format.json` to
+`tests/compat/fixtures/<tag>/`. Never add identity keys, dashboard or API
+tokens. If the release added commands or options, add a CLI list made from its
+`--help` output and name it in `tests/compat_state.rs`. What only newer releases
+have (commands, dashboard files, board posts) is checked from the release that
+added it, see `hasBeta2` in the script.
 
 ## Results
+
+### Develop `fe1a11e`, with v0.4.0-beta.2 and v0.4.0-beta.3 pinned
+
+2026-12-25, x86_64 Linux, isolated like the release candidate below. A stable
+channel `lab` build of `fe1a11e` (version not stamped, `0.1.0`) against the four
+published binaries, each matching its release's `SHA256SUMS.txt`:
+
+| | v0.3.0 | v0.4.0-beta.1 | v0.4.0-beta.2 | v0.4.0-beta.3 |
+| --- | --- | --- | --- | --- |
+| Passed | 112 | 112 | 141 | 141 |
+| Failed | 0 | 0 | 0 | 0 |
+| `n/a` | 10 | 10 | 7 | 7 |
+| Changed | 1 | 1 | 1 | 1 |
+
+The change is one more key, `notice`, in `GET /service/v1/caps`. A key that is
+only added does not fail the check (it does with `--strict`). For the two newer
+releases the run also covers the commands and dashboard files they added, the
+local AI API of the old daemon, and board posts through update and downgrade.
+
+P2P with v0.4.0-beta.2 and v0.4.0-beta.3 was **not** run: nothing was exchanged
+over a real network.
 
 ### Release candidate `0d912c1`
 

@@ -342,10 +342,22 @@ class Matrix {
 }
 
 const configValues = { 'stream.frame_rate': 25, 'stream.max_width': 640, 'scheduler.enabled': false };
+// Commands, assets and state that v0.4.0-beta.2 added. Older releases have
+// nothing to compare them with. The pins are listed oldest first.
+const beta2 = 'v0.4.0-beta.2';
+const pinnedTags = readJson(path.join(repo, 'tests/compat/releases.json')).releases.map(release => release.tag);
+assert(pinnedTags.includes(beta2), 'Missing pin ' + beta2);
+const hasBeta2 = tag => pinnedTags.indexOf(tag) >= pinnedTags.indexOf(beta2);
 const configValue = (config, key) => key.split('.').reduce((value, part) => value?.[part], config);
 const directions = (old, newer) => [
   ['old client → new daemon', old, newer, 'new'],
   ['new client → old daemon', newer, old, 'old'],
+];
+
+const beta2Reads = [
+  ['agent', 'ls'], ['board', 'ls', '--json'], ['board', 'task', 'ls', '--json'],
+  ['agentnet', 'status'], ['agentnet', 'net', 'list'], ['companion', 'ls'],
+  ['diag', 'storage'], ['vm', 'templates'],
 ];
 
 async function cliCase(m, old, newer) {
@@ -362,6 +374,7 @@ async function cliCase(m, old, newer) {
           ['store', 'ls', '--json'], ['sched', 'ls'], ['authz', 'token', 'list', '--json'],
           ['vm', 'ls', '--json'], ['tunnel', 'ls'], ['update', 'status'], ['nostr', 'status', '--json'],
           ['web', 'ls', '--json'],
+          ...(hasBeta2(m.old) ? beta2Reads : []),
         ];
         for (const args of reads) await cmd(args);
         for (const key of Object.keys(configValues)) {
@@ -414,6 +427,12 @@ const dashboardRoutes = [
   ['/api/ai/media/missing/0', '', 404],
   ['/api/escrow/export', '', 200],
 ];
+
+// Added by v0.4.0-beta.2, same files.
+const beta2Routes = [
+  'agentnet.js', 'diagnostics.js', 'diagnostics.css', 'local-models.js', 'local-models.css',
+  'tunnel-panel.js', 'tunnel-panel.css',
+].map(file => ['/assets/features/' + file, '', 200]);
 
 // v0.4.0-beta.1 docs/service-api.md (usage/management) and
 // src/web/service_api.rs dispatch (MCP inventory and pairing status).
@@ -537,7 +556,7 @@ async function httpProbes(box, side) {
     }
   };
 
-  for (const [route, query, expected] of dashboardRoutes) {
+  for (const [route, query, expected] of [...dashboardRoutes, ...(hasBeta2(box.old) ? beta2Routes : [])]) {
     const label = 'GET ' + route + (typeof query !== 'function' ? '' :
       route === '/' ? '?token=…' : route.endsWith('/download') ? '?cid=…' : '?path=…');
     await probe(label, expected, () => dashboardGet(route + (typeof query === 'function' ? query(ctx) : query)), missingDashboard);
@@ -691,6 +710,15 @@ function did(box) {
   return value;
 }
 
+// Only fields the older release knows: a new version may add others.
+function readBoard(box) {
+  const pick = ({ id, kind, channel, author, body, status }) => ({ id, kind, channel, author, body, status });
+  return {
+    threads: box.json(['board', 'ls', '--json']).threads.map(pick),
+    tasks: box.json(['board', 'task', 'ls', '--json']).tasks.map(pick),
+  };
+}
+
 function readState(box) {
   const config = box.json(['config', 'show']);
   const tokens = box.json(['authz', 'token', 'list', '--json']);
@@ -708,6 +736,7 @@ function readState(box) {
     store: box.json(['store', 'ls', '--json']),
     tokens: tokenMetadata,
     jobs,
+    ...(hasBeta2(box.old) ? { board: readBoard(box) } : {}),
   };
 }
 
@@ -742,7 +771,13 @@ async function migrationCase(m, old, newer, selected) {
         checked(job, 'sched add');
         m.add(seedCase, undefined, 'seed disabled scheduler job', 'pass', start);
       }
+      if (hasBeta2(m.old)) {
+        box.json(['agent', 'register', 'compat', '--json']);
+        box.json(['board', 'post', 'compat', 'Compat post', '--json']);
+        box.json(['board', 'task', 'add', 'compat', 'Compat task', '--json']);
+      }
       baseline = readState(box);
+      if (hasBeta2(m.old)) assert.equal(baseline.board.threads.length, 2, 'Seeded board threads');
       assert.deepEqual(baseline.config, configValues, 'Seeded config values');
       assert(baseline.tokens.some(row => row.name === 'compat' && row.scopes?.includes('usage')), 'Missing seeded usage token');
       await serviceTokenCheck(box, secret, baseline.did);
@@ -783,6 +818,15 @@ async function migrationCase(m, old, newer, selected) {
             }
             assert(isDeepStrictEqual(readState(box).config, configValues), 'Config values changed on save');
           });
+          if (hasBeta2(m.old)) {
+            // As the agent the old version registered. The downgrade reads it back.
+            await m.check(phase, undefined, 'new daemon adds a board post', () => {
+              box.json(['board', 'post', 'compat', 'Compat post after the update', '--json']);
+              const board = readBoard(box);
+              assert.equal(board.threads.length, baseline.board.threads.length + 1, 'Board threads');
+              baseline.board = board;
+            });
+          }
         }
       });
     });
