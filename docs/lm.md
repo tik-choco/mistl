@@ -81,6 +81,9 @@ $ mistl lm doctor                          # GPUs, VRAM, and why one is not used
   size apart. Apple Silicon GPU memory is shared with system RAM. A cached,
   verified Metal engine can report the device name and memory; doctor does not
   download it just to inspect the machine.
+- On Windows the `GPU` lines of `doctor` come from NVIDIA's driver tool only, so
+  an AMD or Intel GPU is missing there. The Vulkan engine lists GPUs of any
+  vendor; they appear under `Backend vulkan` once that engine is in the cache.
 - A failure in the middle of an answer ends the session; `auto` does not switch
   then.
 

@@ -306,17 +306,28 @@ async fn check_cache(cache: &Cache, hw: &Hardware, report: &mut Report, offline:
     }
 }
 
+/// What an empty `gpu::adapters` means. Outside Linux it covers only NVIDIA,
+/// while a Vulkan engine lists the GPUs of every vendor itself.
+fn no_adapter_detail(all_vendors: bool, vulkan: bool) -> &'static str {
+    match (all_vendors, vulkan) {
+        (true, _) => "None found.",
+        (false, true) => {
+            "The system check found no NVIDIA GPU. It does not cover other vendors; the Vulkan engine looks for those itself, see Backend vulkan."
+        }
+        (false, false) => "The system check found no NVIDIA GPU. It does not cover other vendors.",
+    }
+}
+
 /// A machine without a usable GPU is fine, so nothing here is a failure.
 async fn check_gpus(cache: &Cache, adapters: &[Adapter], report: &mut Report, offline: bool) {
     if adapters.is_empty() {
         report.add(
             "ok",
             "GPU",
-            if cfg!(target_os = "linux") {
-                "None found."
-            } else {
-                "No NVIDIA GPU found. mistl does not look for others on this system."
-            },
+            no_adapter_detail(
+                cfg!(target_os = "linux"),
+                engine::pin(Backend::Vulkan).is_ok(),
+            ),
         );
     }
     for adapter in adapters {
@@ -485,6 +496,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn an_empty_system_list_does_not_rule_out_what_the_engine_may_find() {
+        assert_eq!(no_adapter_detail(true, true), "None found.");
+        let partial = no_adapter_detail(false, true);
+        assert!(partial.contains("no NVIDIA GPU") && partial.contains("Backend vulkan"));
+        // Nothing to point to where no Vulkan engine is pinned.
+        assert!(!no_adapter_detail(false, false).contains("Vulkan"));
+
+        let dir = cache::test_dir();
+        let cache = Cache::open(&dir.0).unwrap();
+        let mut report = Report {
+            checks: Vec::new(),
+            machine: false,
+        };
+        check_gpus(&cache, &[], &mut report, true).await;
+        let find = |name: &str| report.checks.iter().find(|check| check.check == name);
+        let gpu = find("GPU").unwrap();
+        assert_eq!(gpu.status, "ok");
+        assert_eq!(gpu.detail == "None found.", cfg!(target_os = "linux"));
+        // The check that the text names.
+        assert!(find("Backend vulkan").is_some());
     }
 
     #[tokio::test]
