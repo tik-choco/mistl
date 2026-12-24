@@ -3,11 +3,11 @@
 use std::io::{Read, Write};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 
-use super::credentials;
+use super::{Meta, credentials};
 use crate::cli::request;
 
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
@@ -31,6 +31,12 @@ enum BoardAction {
     /// List threads, most recently active first
     Ls {
         channel: Option<String>,
+        /// Include expired and superseded threads
+        #[arg(long)]
+        all: bool,
+        /// Match this metadata on the first post (repeatable)
+        #[arg(long, value_name = "KEY=VALUE", value_parser = meta_pair)]
+        meta: Vec<(String, String)>,
         #[arg(long, default_value_t = super::DEFAULT_LIMIT)]
         limit: usize,
     },
@@ -40,6 +46,9 @@ enum BoardAction {
         /// Text, or - to read it from stdin
         #[arg(allow_hyphen_values = true)]
         text: String,
+        /// Attach metadata to the post (repeatable)
+        #[arg(long, value_name = "KEY=VALUE", value_parser = meta_pair)]
+        meta: Vec<(String, String)>,
     },
     /// Show the whole thread of a post and mark it as read
     Read {
@@ -53,6 +62,9 @@ enum BoardAction {
         /// Text, or - to read it from stdin
         #[arg(allow_hyphen_values = true)]
         text: String,
+        /// Attach metadata to the reply (repeatable)
+        #[arg(long, value_name = "KEY=VALUE", value_parser = meta_pair)]
+        meta: Vec<(String, String)>,
     },
     /// Find posts containing all the given words, newest first
     Search {
@@ -63,6 +75,12 @@ enum BoardAction {
         /// Rank by meaning with the configured embedding model
         #[arg(long)]
         semantic: bool,
+        /// Include expired and superseded posts
+        #[arg(long)]
+        all: bool,
+        /// Match this metadata (repeatable)
+        #[arg(long, value_name = "KEY=VALUE", value_parser = meta_pair)]
+        meta: Vec<(String, String)>,
         #[arg(long, default_value_t = super::DEFAULT_LIMIT)]
         limit: usize,
     },
@@ -127,6 +145,9 @@ enum TaskAction {
         /// Text, or - to read it from stdin
         #[arg(allow_hyphen_values = true)]
         text: String,
+        /// Attach metadata to the task (repeatable)
+        #[arg(long, value_name = "KEY=VALUE", value_parser = meta_pair)]
+        meta: Vec<(String, String)>,
     },
     /// List unfinished tasks, oldest first
     Ls {
@@ -283,10 +304,18 @@ pub fn run(args: BoardArgs) -> Result<()> {
         _ => credentials::token(args.agent)?.map(|(token, _)| token),
     };
     match args.action {
-        BoardAction::Ls { channel, limit } => {
+        BoardAction::Ls {
+            channel,
+            limit,
+            all,
+            meta,
+        } => {
             let response = request(
                 "board.ls",
-                json!({ "token": token, "channel": channel, "limit": limit }),
+                json!({
+                    "token": token, "channel": channel, "limit": limit, "all": all,
+                    "meta": collect_meta(meta)?,
+                }),
             )?;
             if json_out {
                 return print_json(&response);
@@ -298,14 +327,24 @@ pub fn run(args: BoardArgs) -> Result<()> {
             report_rest(&response, threads.len(), "threads");
             Ok(())
         }
-        BoardAction::Post { channel, text } => {
+        BoardAction::Post {
+            channel,
+            text,
+            meta,
+        } => {
+            let meta = collect_meta(meta)?;
             let body = read_body(text)?;
-            let args = json!({ "token": token, "channel": channel, "body": body });
+            let args = json!({ "token": token, "channel": channel, "body": body, "meta": meta });
             print_posted(&request("board.post", args)?, json_out)
         }
-        BoardAction::Reply { post_id, text } => {
+        BoardAction::Reply {
+            post_id,
+            text,
+            meta,
+        } => {
+            let meta = collect_meta(meta)?;
             let body = read_body(text)?;
-            let args = json!({ "token": token, "id": post_id, "body": body });
+            let args = json!({ "token": token, "id": post_id, "body": body, "meta": meta });
             print_posted(&request("board.reply", args)?, json_out)
         }
         BoardAction::Read { post_id } => {
@@ -323,12 +362,15 @@ pub fn run(args: BoardArgs) -> Result<()> {
             channel,
             semantic,
             limit,
+            all,
+            meta,
         } => {
             let query = words.join(" ");
             let response = request(
                 "board.search",
                 json!({
                     "query": query, "channel": channel, "limit": limit, "semantic": semantic,
+                    "all": all, "meta": collect_meta(meta)?,
                 }),
             )?;
             print_previews(&response, json_out, &query)
@@ -385,9 +427,14 @@ pub fn run(args: BoardArgs) -> Result<()> {
 
 fn task(action: TaskAction, token: Option<String>, json_out: bool) -> Result<()> {
     let (cmd, args) = match action {
-        TaskAction::Add { channel, text } => {
+        TaskAction::Add {
+            channel,
+            text,
+            meta,
+        } => {
+            let meta = collect_meta(meta)?;
             let body = read_body(text)?;
-            let args = json!({ "token": token, "channel": channel, "body": body });
+            let args = json!({ "token": token, "channel": channel, "body": body, "meta": meta });
             return print_posted(&request("board.task.add", args)?, json_out);
         }
         TaskAction::Ls {
@@ -582,11 +629,31 @@ fn read_body(text: String) -> Result<String> {
     Ok(body)
 }
 
+fn meta_pair(arg: &str) -> Result<(String, String), &'static str> {
+    arg.split_once('=')
+        .filter(|(key, value)| !key.is_empty() && !value.is_empty())
+        .map(|(key, value)| (key.into(), value.into()))
+        .ok_or("expected KEY=VALUE with a nonempty key and value")
+}
+
+fn collect_meta(pairs: Vec<(String, String)>) -> Result<Meta> {
+    let mut meta = Meta::new();
+    for (key, value) in pairs {
+        ensure!(!meta.contains_key(&key), "duplicate metadata key {key:?}");
+        meta.insert(key, value);
+    }
+    Ok(meta)
+}
+
 fn print_posted(post: &Value, json_out: bool) -> Result<()> {
     if json_out {
         return print_json(post);
     }
-    outln(short(text(post, "id")))
+    outln(&format!(
+        "{}{}",
+        short(text(post, "id")),
+        meta_summary(post)
+    ))
 }
 
 fn print_previews(response: &Value, json_out: bool, query: &str) -> Result<()> {
@@ -620,13 +687,25 @@ fn header(post: &Value) -> String {
         kind => format!("  [{kind}]"),
     };
     format!(
-        "{}  {}  #{}  {}@{}{kind}",
+        "{}  {}  #{}  {}@{}{kind}{}",
         short(text(post, "id")),
         time(&post["created_ms"]),
         text(post, "channel"),
         text(post, "author"),
-        daemon(post)
+        daemon(post),
+        meta_summary(post),
     )
+}
+
+fn meta_summary(post: &Value) -> String {
+    let Some(meta) = post["meta"].as_object().filter(|meta| !meta.is_empty()) else {
+        return String::new();
+    };
+    let pairs: Vec<_> = meta
+        .iter()
+        .map(|(key, value)| format!("{key}={}", value))
+        .collect();
+    format!("  [{}]", preview(&pairs.join(" "), ""))
 }
 
 /// Enough of an id to copy; commands accept unique prefixes.
@@ -766,7 +845,7 @@ mod tests {
             let args = board(&args);
             assert_eq!(args.agent.as_deref(), Some("dev"));
             assert!(args.json);
-            let BoardAction::Post { channel, text } = args.action else {
+            let BoardAction::Post { channel, text, .. } = args.action else {
                 panic!("expected post");
             };
             assert_eq!(
@@ -782,6 +861,49 @@ mod tests {
             panic!("expected reply");
         };
         assert_eq!(text, "-");
+    }
+
+    #[test]
+    fn metadata_flags_parse_for_posts_and_filters() {
+        let BoardAction::Post { text, meta, .. } = board(&[
+            "post",
+            "dev",
+            "--meta",
+            "repo=mistl",
+            "-",
+            "--meta",
+            "commit=a=b",
+        ])
+        .action
+        else {
+            panic!("expected post");
+        };
+        assert_eq!(text, "-");
+        assert_eq!(collect_meta(meta).unwrap()["commit"], "a=b");
+        assert!(matches!(
+            board(&["reply", "abcd", "text", "--meta=repo=mistl"]).action,
+            BoardAction::Reply { meta, .. } if meta.len() == 1
+        ));
+        assert!(matches!(
+            board(&["task", "add", "dev", "text", "--meta=repo=mistl"]).action,
+            BoardAction::Task { action: TaskAction::Add { meta, .. } } if meta.len() == 1
+        ));
+        assert!(matches!(
+            board(&["ls", "--all", "--meta=repo=mistl", "--meta", "commit=v1", "dev"]).action,
+            BoardAction::Ls { all: true, meta, .. } if meta.len() == 2
+        ));
+        assert!(matches!(
+            board(&["search", "--all", "needle", "--meta=repo=mistl", "--semantic"]).action,
+            BoardAction::Search { all: true, semantic: true, meta, .. } if meta.len() == 1
+        ));
+        assert!(meta_pair("repo").is_err());
+        assert!(
+            collect_meta(vec![
+                meta_pair("repo=a").unwrap(),
+                meta_pair("repo=b").unwrap()
+            ])
+            .is_err()
+        );
     }
 
     #[test]

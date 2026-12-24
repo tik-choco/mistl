@@ -1,6 +1,9 @@
 //! Signed board entries. The same signed form is stored, synced and relayed.
 
+use std::collections::BTreeMap;
+
 use anyhow::{Context, Result, ensure};
+use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -13,6 +16,11 @@ pub(crate) const MAX_BODY_BYTES: usize = 16 * 1024;
 /// Leaves room for AgentNet's encryption and envelope in one 64 KiB message.
 pub(crate) const MAX_POST_BYTES: usize = 40 * 1024;
 const MAX_NAME_CHARS: usize = 64;
+const MAX_META_KEYS: usize = 16;
+const MAX_META_KEY_BYTES: usize = 32;
+const MAX_META_VALUE_BYTES: usize = 512;
+
+pub(crate) type Meta = BTreeMap<String, String>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -62,6 +70,8 @@ pub(crate) struct Post {
     pub until_ms: Option<u64>,
     pub body: String,
     pub created_ms: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub meta: Meta,
     #[serde(default)]
     pub signature: String,
 }
@@ -129,6 +139,32 @@ impl Post {
             self.body.len() <= MAX_BODY_BYTES,
             "post text exceeds {MAX_BODY_BYTES} bytes"
         );
+        ensure!(
+            self.meta.is_empty() || matches!(self.kind, Kind::Post | Kind::Task),
+            "metadata is only allowed on posts and tasks"
+        );
+        ensure!(
+            self.meta.len() <= MAX_META_KEYS,
+            "metadata has more than {MAX_META_KEYS} keys"
+        );
+        for (key, value) in &self.meta {
+            ensure!(
+                key.len() <= MAX_META_KEY_BYTES
+                    && key.starts_with(|c: char| c.is_ascii_lowercase())
+                    && key.bytes().all(|c| {
+                        c.is_ascii_lowercase()
+                            || c.is_ascii_digit()
+                            || matches!(c, b'-' | b'_' | b'.')
+                    }),
+                "invalid metadata key {key:?}: use 1 to {MAX_META_KEY_BYTES} lowercase letters, digits, `-`, `_` or `.`, starting with a lowercase letter"
+            );
+            ensure!(
+                !value.is_empty()
+                    && value.len() <= MAX_META_VALUE_BYTES
+                    && !value.chars().any(char::is_control),
+                "invalid value for metadata key {key:?}: use 1 to {MAX_META_VALUE_BYTES} bytes without control characters"
+            );
+        }
         // Leaves room for a signature that is not there yet.
         ensure!(
             serde_json::to_vec(self)?.len() + 128 <= MAX_POST_BYTES,
@@ -156,6 +192,19 @@ impl Post {
     pub fn is_news(&self) -> bool {
         matches!(self.kind, Kind::Post | Kind::Task | Kind::Done)
     }
+
+    pub fn expires(&self) -> Option<DateTime<FixedOffset>> {
+        self.meta
+            .get("expires")
+            .and_then(|value| parse_expiry(value))
+    }
+
+    pub fn supersedes(&self) -> Option<&str> {
+        self.meta
+            .get("supersedes")
+            .map(String::as_str)
+            .filter(|id| valid_id(id))
+    }
 }
 
 /// A stored post with its local position (arrival order) and id.
@@ -171,15 +220,24 @@ impl Entry {
         self.post.thread.as_deref().unwrap_or(&self.id)
     }
 
-    pub fn view(&self) -> Value {
+    pub fn view(&self, superseded_by: Option<&str>) -> Value {
         let post = &self.post;
         json!({
             "id": self.id, "seq": self.seq, "thread": self.thread(), "reply_to": post.reply_to,
             "channel": post.channel, "kind": post.kind, "author": post.agent.name,
             "agent_id": post.agent.id, "session_id": post.session, "daemon": post.daemon(),
             "body": post.body, "until_ms": post.until_ms, "created_ms": post.created_ms,
+            "meta": post.meta, "superseded_by": superseded_by,
         })
     }
+}
+
+pub(super) fn parse_expiry(value: &str) -> Option<DateTime<FixedOffset>> {
+    // Chrono also accepts a space separator, outside RFC 3339's date-time grammar.
+    if !matches!(value.as_bytes().get(10), Some(b'T' | b't')) {
+        return None;
+    }
+    DateTime::parse_from_rfc3339(value).ok()
 }
 
 pub(crate) fn fresh_id() -> String {

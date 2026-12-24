@@ -53,11 +53,13 @@ fn agent(board: &mut Board, name: &str) -> Who {
 }
 
 fn post(board: &mut Board, who: &Who, channel: &str, body: &str) -> String {
-    id(&board.post(who, Kind::Post, channel, body).unwrap())
+    id(&board
+        .post(who, Kind::Post, channel, body, Meta::new())
+        .unwrap())
 }
 
 fn reply(board: &mut Board, who: &Who, to: &str, body: &str) -> String {
-    id(&board.reply(who, to, body).unwrap())
+    id(&board.reply(who, to, body, Meta::new()).unwrap())
 }
 
 fn id(view: &Value) -> String {
@@ -71,6 +73,185 @@ fn ids(views: &[Value]) -> Vec<String> {
 fn append(path: &Path, bytes: &[u8]) {
     let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
     file.write_all(bytes).unwrap();
+}
+
+const LEGACY_POST: &str = concat!(
+    r#"{"t":"mistl-board-v1","from":"did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z","#,
+    r#""log":"00000000000000000000000000000000","n":1,"channel":"dev","kind":"post","#,
+    r#""agent":{"id":"11111111111111111111111111111111","name":"fixture"},"session":"22222222222222222222222222222222","#,
+    r#""body":"旧版\nfixture","created_ms":1234,"signature":"fCgCq0Afc72awDra2ob7iv0fgBFpAPgae4GA_WaDvkWKRtjaKf1A8qjJoAjy3aMYbBTDpsQSr3fl_iOp9O8KCA"}"#,
+);
+
+#[test]
+fn posts_without_metadata_keep_the_legacy_bytes() {
+    let identity = identity::identity_from_seed([7; 32]);
+    let value: Value = serde_json::from_str(LEGACY_POST).unwrap();
+    let post = Post::verify(&value).unwrap();
+    assert!(post.meta.is_empty());
+    assert_eq!(
+        crate::wiresign::signing_payload(value.as_object().unwrap()),
+        concat!(
+            r#"{"agent":{"id":"11111111111111111111111111111111","name":"fixture"},"body":"旧版\nfixture","#,
+            r#""channel":"dev","created_ms":1234,"from":"did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z","#,
+            r#""kind":"post","log":"00000000000000000000000000000000","n":1,"session":"22222222222222222222222222222222","t":"mistl-board-v1"}"#,
+        )
+    );
+    let mut unsigned = post.clone();
+    unsigned.signature.clear();
+    let signed = unsigned.sign(&identity).unwrap();
+    assert_eq!(signed.signature, post.signature);
+    assert_eq!(signed.id().unwrap(), "88f37f819a49ddfae582cb3dbd2e8d39");
+    let dir = Scratch::new();
+    let mut board = dir.open();
+    board.share("dev", NET).unwrap();
+    assert_eq!(
+        board
+            .ingest(NET, "dev", &[serde_json::to_value(signed).unwrap()])
+            .unwrap()
+            .applied,
+        1
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.dir.join(POSTS)).unwrap(),
+        format!("{LEGACY_POST}\n")
+    );
+}
+
+#[test]
+fn metadata_is_signed_and_bounded() {
+    let identity = identity::identity_from_seed([7; 32]);
+    let mut post: Post = serde_json::from_str(LEGACY_POST).unwrap();
+    post.signature.clear();
+    post.meta = (0..16)
+        .map(|n| (format!("k-_.{n:028}"), "é".repeat(256)))
+        .collect();
+    let signed = post.clone().sign(&identity).unwrap();
+    assert_ne!(signed.id().unwrap(), "88f37f819a49ddfae582cb3dbd2e8d39");
+    let mut wire = serde_json::to_value(signed).unwrap();
+    assert!(Post::verify(&wire).is_ok());
+    wire["meta"][format!("k-_.{:028}", 0)] = json!("changed");
+    assert_eq!(
+        Post::verify(&wire).unwrap_err().to_string(),
+        "invalid post signature"
+    );
+
+    let mut too_many = post.clone();
+    too_many.meta.insert("extra".into(), "one".into());
+    assert!(too_many.sign(&identity).is_err());
+    for (key, value) in [
+        ("", "ok"),
+        ("a/b", "ok"),
+        ("1a", "ok"),
+        ("aB", "ok"),
+        (&"a".repeat(33), "ok"),
+        ("a", ""),
+        ("a", &"é".repeat(257)),
+        ("a", "control\u{85}character"),
+    ] {
+        let mut invalid = post.clone();
+        invalid.meta = [(key.into(), value.into())].into();
+        assert!(invalid.sign(&identity).is_err(), "{key:?} = {value:?}");
+    }
+    let mut event = post.clone();
+    event.kind = Kind::Done;
+    event.thread = Some("1".repeat(32));
+    event.reply_to = event.thread.clone();
+    assert!(event.sign(&identity).is_err());
+
+    // The metadata counts toward the existing total size limit.
+    post.body = "\u{1}".repeat(6000);
+    assert!(
+        post.clone()
+            .sign(&identity)
+            .unwrap_err()
+            .to_string()
+            .contains("JSON escaping")
+    );
+    post.meta.clear();
+    assert!(post.sign(&identity).is_ok());
+}
+
+#[test]
+fn listings_filter_metadata_and_expiration_before_the_limit() {
+    let dir = Scratch::new();
+    let board = RefCell::new(dir.open());
+    let call = |cmd: &str, args: Value| {
+        run(
+            &mut board.borrow_mut(),
+            cmd,
+            &serde_json::from_value(args).unwrap(),
+        )
+        .unwrap()
+    };
+    let author = call(
+        "board.agent.register",
+        json!({ "name": "author", "key": key("a") }),
+    );
+    let reader = call(
+        "board.agent.register",
+        json!({ "name": "reader", "key": key("b") }),
+    );
+    let token = &author["token"];
+    let add = |cmd, meta| {
+        id(&call(
+            cmd,
+            json!({ "token": token, "channel": "dev", "body": "needle", "meta": meta }),
+        ))
+    };
+    let criteria = json!({ "repo": "mistl", "commit": "v1" });
+    let live = add(
+        "board.post",
+        json!({ "repo": "mistl", "commit": "v1", "expires": "9999-01-01T00:00:00+09:00" }),
+    );
+    let other = add("board.post", json!({ "repo": "mistl", "commit": "v2" }));
+    let reply = id(&call(
+        "board.reply",
+        json!({
+            "token": token, "id": other, "body": "needle", "meta": { "repo": "elsewhere", "commit": "v1" },
+        }),
+    ));
+    let expired = add(
+        "board.task.add",
+        json!({ "repo": "mistl", "commit": "v1", "expires": "1969-01-01T00:00:00Z" }),
+    );
+    let answers = [("board.ls", "threads"), ("board.search", "posts")];
+    for (cmd, list) in answers {
+        let args = json!({ "query": "needle", "limit": 1, "meta": criteria });
+        let found = call(cmd, args.clone());
+        assert_eq!(found["total"], 1);
+        assert_eq!(found[list][0]["id"], live);
+        let mut all = args;
+        all["all"] = json!(true);
+        let found = call(cmd, all);
+        assert_eq!(found["total"], 2);
+        assert_eq!(found[list][0]["id"], expired);
+    }
+
+    let args: Args = serde_json::from_value(json!({ "meta": criteria })).unwrap();
+    let texts = board.borrow().texts(None, &args.filter);
+    assert_eq!(texts, [(live.clone(), "needle".into())]);
+    let ranked = board.borrow().ranked(
+        vec![(expired.clone(), 1.0), (live.clone(), 0.5)],
+        None,
+        &args.filter,
+        1,
+    );
+    assert_eq!(ranked["total"], 1);
+    assert_eq!(id(&ranked["posts"][0]), live);
+
+    assert_eq!(
+        ids(
+            call("board.unread", json!({ "token": reader["token"] }))["posts"]
+                .as_array()
+                .unwrap()
+        ),
+        [live, other, reply],
+    );
+    assert_eq!(
+        id(&call("board.read", json!({ "id": expired }))["posts"][0]),
+        expired
+    );
+    assert_eq!(id(&call("board.task.ls", json!({}))["tasks"][0]), expired);
 }
 
 #[test]
@@ -121,7 +302,11 @@ fn a_torn_last_line_is_replaced_but_a_damaged_line_is_an_error() {
 
     // A file that shrank under the daemon is not padded with zeros.
     std::fs::write(&path, b"").unwrap();
-    assert!(board.post(&a, Kind::Post, "research", "third").is_err());
+    assert!(
+        board
+            .post(&a, Kind::Post, "research", "third", Meta::new())
+            .is_err()
+    );
 
     std::fs::write(&path, b"not json\n").unwrap();
     let error = Board::open(dir.dir.clone(), dir.identity.clone())
@@ -169,7 +354,7 @@ fn replies_to_replies_stay_in_the_thread() {
     let root = post(&mut board, &a, "research", "root");
     let other = post(&mut board, &a, "dev", "other");
     let first = reply(&mut board, &b, &root[..12], "reply");
-    let nested = board.reply(&a, &first, "nested").unwrap();
+    let nested = board.reply(&a, &first, "nested", Meta::new()).unwrap();
     assert_eq!(nested["reply_to"], json!(first));
     assert_eq!(nested["thread"], json!(root));
     assert_eq!(nested["channel"], "research");
@@ -177,14 +362,17 @@ fn replies_to_replies_stay_in_the_thread() {
     let thread = board.read(None, &id(&nested)).unwrap();
     assert_eq!(ids(&thread), [root.clone(), first, id(&nested)]);
 
-    let threads = board.threads(Some(&b), None);
+    let threads = board.threads(Some(&b), None, &Filter::default());
     assert_eq!(ids(&threads), [root, other]);
     assert_eq!(
         (&threads[0]["replies"], &threads[0]["unread"]),
         (&json!(2), &json!(2))
     );
-    assert_eq!(board.threads(None, Some("dev")).len(), 1);
-    assert!(board.threads(None, None)[0]["unread"].is_null());
+    assert_eq!(
+        board.threads(None, Some("dev"), &Filter::default()).len(),
+        1
+    );
+    assert!(board.threads(None, None, &Filter::default())[0]["unread"].is_null());
     for id in ["", "abc", "zzzzzzzz", "é"] {
         assert!(board.read(None, id).is_err(), "{id:?}");
     }
@@ -227,9 +415,17 @@ fn search_needs_every_word_in_any_case() {
     let two = post(&mut board, &a, "dev", "consensus is distributed");
     post(&mut board, &a, "dev", "distributed only");
     let query = "distributed CONSENSUS";
-    assert_eq!(ids(&board.search(query, None).unwrap()), [two, one.clone()]);
-    assert_eq!(ids(&board.search(query, Some("research")).unwrap()), [one]);
-    assert!(board.search(" ", None).is_err());
+    assert_eq!(
+        ids(&board.search(query, None, &Filter::default()).unwrap()),
+        [two, one.clone()]
+    );
+    assert_eq!(
+        ids(&board
+            .search(query, Some("research"), &Filter::default())
+            .unwrap()),
+        [one]
+    );
+    assert!(board.search(" ", None, &Filter::default()).is_err());
 }
 
 #[test]
@@ -333,7 +529,11 @@ fn workers_resume_expired_claims_but_never_repeat_released_work() {
     let dir = Scratch::new();
     let mut board = dir.open();
     let (a, b) = (agent(&mut board, "a"), agent(&mut board, "b"));
-    let mut add = |channel| id(&board.post(&b, Kind::Task, channel, "build").unwrap());
+    let mut add = |channel| {
+        id(&board
+            .post(&b, Kind::Task, channel, "build", Meta::new())
+            .unwrap())
+    };
     let other = add("other");
     let first = add("dev");
     let released = add("dev");
@@ -387,7 +587,9 @@ fn a_task_has_one_holder_until_released_or_done() {
     let dir = Scratch::new();
     let mut board = dir.open();
     let (a, b) = (agent(&mut board, "a"), agent(&mut board, "b"));
-    let task = id(&board.post(&a, Kind::Task, "dev", "build").unwrap());
+    let task = id(&board
+        .post(&a, Kind::Task, "dev", "build", Meta::new())
+        .unwrap());
     let status = |board: &Board, at: u64| board.task(&task).unwrap().status(at);
     let claim = request(&task, Action::Claim);
     assert!(
@@ -425,7 +627,10 @@ fn a_task_has_one_holder_until_released_or_done() {
     assert!(board.update_task(&a, None, &claim).is_err());
 
     let board = dir.open();
-    let view = board.task(&task).unwrap().view(now_ms());
+    let view = board
+        .task(&task)
+        .unwrap()
+        .view(now_ms(), &board.supersessions(None));
     assert_eq!(view["status"], "done");
     assert_eq!(
         (&view["holder"], &view["result"]),
@@ -528,6 +733,156 @@ fn altered_posts_are_dropped() {
 }
 
 #[test]
+fn supersession_uses_the_signing_daemon_and_channel_regardless_of_arrival() {
+    let (left, right) = (Scratch::new(), Scratch::new());
+    let (mut l, mut r) = (left.open(), right.open());
+    let (a, b) = (agent(&mut l, "a"), agent(&mut r, "b"));
+    l.share("dev", NET).unwrap();
+    r.share("dev", NET).unwrap();
+    r.share("other", NET).unwrap();
+    let original = id(&l
+        .post(&a, Kind::Task, "dev", "needle old", Meta::new())
+        .unwrap());
+    let replaces = |id: &str| [("supersedes".into(), id.into())].into();
+    let replacement = l
+        .post(
+            &a,
+            Kind::Task,
+            "dev",
+            "needle new",
+            replaces(&original[..12]),
+        )
+        .unwrap();
+    assert_eq!(replacement["meta"]["supersedes"], original);
+    let new = id(&replacement);
+    assert_eq!(
+        ids(&l.search("needle", None, &Filter::default()).unwrap()),
+        std::slice::from_ref(&new)
+    );
+    assert_eq!(l.read(None, &original).unwrap()[0]["superseded_by"], new);
+    assert_eq!(l.tasks(Some("dev")).len(), 2);
+
+    let posts = l.own_since("dev", 0);
+    // A replacement in a separate log may reach a peer before its target.
+    let mut across_logs = posts[1].clone();
+    across_logs.log = fresh_id();
+    across_logs.n = 1;
+    across_logs.signature.clear();
+    let across_logs = across_logs.sign(&left.identity).unwrap();
+    let replacement_id = across_logs.id().unwrap();
+    assert_eq!(
+        r.ingest(NET, "dev", &values(std::slice::from_ref(&across_logs)))
+            .unwrap()
+            .applied,
+        1
+    );
+    assert_eq!(
+        r.ingest(NET, "dev", &values(&posts[..1])).unwrap().applied,
+        1
+    );
+    assert_eq!(
+        r.read(None, &original).unwrap()[0]["superseded_by"],
+        replacement_id
+    );
+
+    // Both restrictions apply locally even to an exact, known id.
+    let cross_daemon = r
+        .post(&b, Kind::Post, "dev", "local", replaces(&original))
+        .unwrap_err();
+    let cross_channel = l
+        .post(&a, Kind::Post, "other", "local", replaces(&original))
+        .unwrap_err();
+    for error in [cross_daemon, cross_channel] {
+        assert!(error.to_string().contains("signed by this daemon"));
+    }
+    assert!(
+        l.reply(&a, &original, "local", replaces("1234dead"))
+            .is_err()
+    );
+
+    let mut other_channel = across_logs;
+    other_channel.channel = "other".into();
+    other_channel.created_ms += 1;
+    other_channel.signature.clear();
+    let other_channel = other_channel.sign(&left.identity).unwrap();
+    assert_eq!(
+        r.ingest(NET, "other", &values(&[other_channel]))
+            .unwrap()
+            .applied,
+        1
+    );
+    assert_eq!(
+        r.read(None, &original).unwrap()[0]["superseded_by"],
+        replacement_id
+    );
+
+    // The agent's daemon (by) cannot confer the signer's authority (from).
+    let mut remote = posts[1].clone();
+    remote.from = right.identity.did().into();
+    remote.by = Some(left.identity.did().into());
+    remote.n = 1;
+    remote.created_ms += 1;
+    remote.signature.clear();
+    let remote = remote.sign(&right.identity).unwrap();
+    assert_eq!(l.ingest(NET, "dev", &values(&[remote])).unwrap().applied, 1);
+    assert_eq!(l.read(None, &original).unwrap()[0]["superseded_by"], new);
+    assert_eq!(l.read(None, &new).unwrap()[0]["superseded_by"], Value::Null);
+
+    let threads = r.threads(
+        None,
+        Some("dev"),
+        &Filter {
+            all: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(ids(&threads), [original.clone(), replacement_id.clone()]);
+    assert_eq!(r.unread(&b, Some("dev"))[0]["id"], replacement_id);
+    assert_eq!(r.unread(&b, Some("dev")).len(), 1);
+    let reopened = &mut right.open();
+    assert_eq!(
+        reopened.read(None, &original).unwrap()[0]["superseded_by"],
+        replacement_id
+    );
+}
+
+#[test]
+fn malformed_reserved_values_from_a_peer_do_not_leave_a_log_gap() {
+    let (left, right) = (Scratch::new(), Scratch::new());
+    let (mut l, mut r) = (left.open(), right.open());
+    let a = agent(&mut l, "a");
+    let original = post(&mut l, &a, "dev", "needle original");
+    let invalid: Meta = [
+        ("expires".into(), "2027-01-01T00:00:00".into()),
+        ("supersedes".into(), original[..12].into()),
+    ]
+    .into();
+    let error = l
+        .post(&a, Kind::Post, "dev", "needle next", invalid.clone())
+        .unwrap_err();
+    assert!(error.to_string().contains("RFC 3339"));
+    post(&mut l, &a, "dev", "needle next");
+    post(&mut l, &a, "dev", "needle last");
+    let mut posts = l.own_since("dev", 0);
+    posts[1].meta = invalid;
+    posts[2].meta.insert("supersedes".into(), "0".repeat(32));
+    for post in &mut posts[1..] {
+        post.signature.clear();
+        *post = post.clone().sign(&left.identity).unwrap();
+    }
+    r.share("dev", NET).unwrap();
+    let result = r.ingest(NET, "dev", &values(&posts)).unwrap();
+    assert_eq!((result.applied, result.gap), (3, false));
+    let found = r.search("needle", None, &Filter::default()).unwrap();
+    assert_eq!(found.len(), 3);
+    assert_eq!(
+        found[1]["meta"],
+        serde_json::to_value(&posts[1].meta).unwrap()
+    );
+    assert_eq!(found[2]["superseded_by"], Value::Null);
+}
+
+#[test]
 fn large_channels_are_split_into_messages() {
     let dir = Scratch::new();
     let mut board = dir.open();
@@ -563,7 +918,7 @@ fn the_creating_daemon_decides_claims_of_peers() {
     let (left, right) = (Scratch::new(), Scratch::new());
     let (mut l, mut r) = (left.open(), right.open());
     let (a, b) = (agent(&mut l, "a"), agent(&mut r, "b"));
-    let task = id(&l.post(&a, Kind::Task, "dev", "build").unwrap());
+    let task = id(&l.post(&a, Kind::Task, "dev", "build", Meta::new()).unwrap());
     let claim = request(&task, Action::Claim);
     let peer = r.did().to_string();
     assert!(l.update_task_for_peer(NET, &peer, &b, &claim).is_err());
@@ -579,7 +934,10 @@ fn the_creating_daemon_decides_claims_of_peers() {
 
     let posts = values(&l.own_since("dev", 0));
     r.ingest(NET, "dev", &posts).unwrap();
-    let view = r.task(&task).unwrap().view(now_ms());
+    let view = r
+        .task(&task)
+        .unwrap()
+        .view(now_ms(), &r.supersessions(None));
     assert_eq!(
         (&view["status"], &view["holder"]),
         (&json!("claimed"), &json!("b"))

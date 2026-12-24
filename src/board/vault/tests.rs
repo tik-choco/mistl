@@ -104,7 +104,16 @@ async fn members_find_shared_posts_whose_author_is_gone() {
     let dir = Scratch::new();
     let slots = Vault::for_test(dir.0.join("escrow")).await;
     let mut a = Daemon::shared(&dir.0, "a").await;
-    let task = a.service.post_for_test(&a.who, "dev", "task", true).await;
+    let task = a
+        .service
+        .post_with_meta_for_test(
+            &a.who,
+            "dev",
+            "task",
+            true,
+            [("repo".into(), "mistl".into())].into(),
+        )
+        .await;
     a.post("dev", "two").await;
     a.post("notes", "private").await;
     let reports = a.sync(&slots).await;
@@ -116,11 +125,12 @@ async fn members_find_shared_posts_whose_author_is_gone() {
     assert_eq!(counts(&b.sync(&slots).await, "dev"), (2, 0));
     assert_eq!(b.bodies("dev").await, ["task", "two"]);
     // Ids and signatures are those of the original.
-    assert!(
+    assert_eq!(
         b.service
-            .with(move |board| board.task(&task).is_ok())
+            .with(move |board| board.task(&task).unwrap().entry.post.meta["repo"].clone())
             .await
-            .unwrap()
+            .unwrap(),
+        "mistl",
     );
     b.post("dev", "three").await;
     assert_eq!(counts(&b.sync(&slots).await, "dev"), (3, 0));

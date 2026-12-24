@@ -156,7 +156,7 @@ impl Fixture {
             .board
             .with(move |board| {
                 if action == Action::Release {
-                    board.reply(&who, &task, &body).unwrap();
+                    board.reply(&who, &task, &body, Default::default()).unwrap();
                 }
                 board
                     .update_task(
@@ -335,7 +335,7 @@ async fn concurrent_confirms_post_once_and_board_completion_becomes_one_envelope
         .board
         .with({
             let task = task.clone();
-            move |b| b.find(&task).unwrap().view()
+            move |b| b.view(b.find(&task).unwrap())
         })
         .await
         .unwrap();

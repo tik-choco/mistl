@@ -26,8 +26,10 @@ use crate::daemon::AppState;
 use crate::identity::Identity;
 
 pub(crate) use crate::net::peer_auth::now_ms;
+use post::Meta;
 pub(crate) use post::{Author, MAX_BODY_BYTES, Post, check_name, fresh_id};
 pub(crate) use state::Who;
+use store::Filter;
 pub(crate) use store::{Action, Board, Heads, Scope, TaskOutcome, TaskRequest};
 
 const DEFAULT_LIMIT: usize = 20;
@@ -110,6 +112,18 @@ impl Service {
     }
 
     pub async fn post_for_test(&self, who: &Who, channel: &str, body: &str, task: bool) -> String {
+        self.post_with_meta_for_test(who, channel, body, task, Meta::new())
+            .await
+    }
+
+    pub async fn post_with_meta_for_test(
+        &self,
+        who: &Who,
+        channel: &str,
+        body: &str,
+        task: bool,
+        meta: Meta,
+    ) -> String {
         let (who, channel, body) = (who.clone(), channel.to_owned(), body.to_owned());
         let kind = if task {
             post::Kind::Task
@@ -117,7 +131,7 @@ impl Service {
             post::Kind::Post
         };
         let post = self
-            .with(move |board| board.post(&who, kind, &channel, &body).unwrap())
+            .with(move |board| board.post(&who, kind, &channel, &body, meta).unwrap())
             .await
             .unwrap();
         self.notify();
@@ -137,7 +151,8 @@ struct Args {
     body: Option<String>,
     query: Option<String>,
     semantic: bool,
-    all: bool,
+    #[serde(flatten)]
+    filter: Filter,
     limit: Option<usize>,
     after_seq: Option<u64>,
     lease_minutes: Option<u64>,
@@ -245,6 +260,7 @@ fn run(board: &mut Board, cmd: &str, args: &Args) -> Result<Value> {
                 kind,
                 need(&args.channel, "channel")?,
                 need(&args.body, "post text")?,
+                args.filter.meta.clone(),
             )
         }
         "board.reply" => {
@@ -253,6 +269,7 @@ fn run(board: &mut Board, cmd: &str, args: &Args) -> Result<Value> {
                 &who,
                 need(&args.id, "post id")?,
                 need(&args.body, "post text")?,
+                args.filter.meta.clone(),
             )
         }
         "board.read" => {
@@ -261,10 +278,13 @@ fn run(board: &mut Board, cmd: &str, args: &Args) -> Result<Value> {
         }
         "board.ls" => {
             let who = args.reader(board)?;
-            Ok(args.page("threads", board.threads(who.as_ref(), channel)))
+            Ok(args.page(
+                "threads",
+                board.threads(who.as_ref(), channel, &args.filter),
+            ))
         }
         "board.search" => {
-            let found = board.search(need(&args.query, "search text")?, channel)?;
+            let found = board.search(need(&args.query, "search text")?, channel, &args.filter)?;
             Ok(args.page("posts", found))
         }
         "board.unread" => {
@@ -277,11 +297,12 @@ fn run(board: &mut Board, cmd: &str, args: &Args) -> Result<Value> {
         }
         "board.task.ls" => {
             let now = now_ms();
+            let supersessions = board.supersessions(channel);
             let tasks = board
                 .tasks(channel)
                 .iter()
-                .filter(|task| args.all || task.status(now) != "done")
-                .map(|task| task.view(now))
+                .filter(|task| args.filter.all || task.status(now) != "done")
+                .map(|task| task.view(now, &supersessions))
                 .collect();
             Ok(args.page("tasks", tasks))
         }
@@ -369,7 +390,7 @@ async fn task_action(
         match result {
             Ok(until_ms) => {
                 let mut view = service
-                    .with(move |board| board.find(&task).map(post::Entry::view))
+                    .with(move |board| board.find(&task).map(|entry| board.view(entry)))
                     .await??;
                 view["until_ms"] = json!(until_ms);
                 view["status"] = json!(match action {
@@ -395,9 +416,9 @@ async fn semantic_search(service: &Service, args: Args, state: &Arc<AppState>) -
     state.network.require_online()?;
     let query = need(&args.query, "search text")?.to_string();
     ensure!(!query.trim().is_empty(), "search text is empty");
-    let channel = args.channel.clone();
+    let (channel, filter) = (args.channel.clone(), args.filter.clone());
     let texts = service
-        .with(move |board| board.texts(channel.as_deref()))
+        .with(move |board| board.texts(channel.as_deref(), &filter))
         .await?;
     let ranked = service
         .vectors
@@ -409,20 +430,14 @@ async fn semantic_search(service: &Service, args: Args, state: &Arc<AppState>) -
         .await?;
     service
         .with(move |board| {
-            let total = ranked.len();
-            let limit = args.limit.unwrap_or(DEFAULT_LIMIT);
-            let posts = ranked
-                .into_iter()
-                .take(limit)
-                .map(|(id, score)| {
-                    let mut view = board.find(&id)?.view();
-                    view["score"] = json!(score);
-                    Ok(view)
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Ok(json!({ "posts": posts, "total": total }))
+            board.ranked(
+                ranked,
+                args.channel.as_deref(),
+                &args.filter,
+                args.limit.unwrap_or(DEFAULT_LIMIT),
+            )
         })
-        .await?
+        .await
 }
 
 #[cfg(test)]

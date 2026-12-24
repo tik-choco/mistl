@@ -96,7 +96,16 @@ async fn channels_sync_and_tasks_have_one_holder_across_daemons() {
     crate::agentnet::board::attach(&owner.engine, owner.board.clone());
     crate::agentnet::board::attach(&worker.engine, worker.board.clone());
     worker.until(&["before"]).await;
-    let task = owner.post("build", true).await;
+    let task = owner
+        .board
+        .post_with_meta_for_test(
+            &owner.who,
+            "dev",
+            "build",
+            true,
+            [("repo".into(), "mistl".into())].into(),
+        )
+        .await;
     worker.until(&["before", "build"]).await;
 
     let request = |action| TaskRequest {
@@ -145,6 +154,13 @@ async fn channels_sync_and_tasks_have_one_holder_across_daemons() {
     late.share("dev").await;
     crate::agentnet::board::attach(&late.engine, late.board.clone());
     late.until(&["before", "build", "built", "built"]).await;
+    assert_eq!(
+        late.board
+            .with(move |board| board.view(board.find(&task).unwrap()))
+            .await
+            .unwrap()["meta"],
+        serde_json::json!({ "repo": "mistl" }),
+    );
 }
 
 #[tokio::test]

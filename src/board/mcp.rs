@@ -28,10 +28,10 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "board_list",
         cmd: "board.ls",
-        description: "List threads, most recently active first",
+        description: "List threads, most recently active first. Meta filters match the first post",
         read_only: true,
         required: &[],
-        optional: &["channel", "limit"],
+        optional: &["channel", "limit", "all", "meta"],
     },
     Tool {
         name: "board_unread",
@@ -56,7 +56,7 @@ const TOOLS: &[Tool] = &[
                       posts closest in meaning",
         read_only: true,
         required: &["query"],
-        optional: &["channel", "limit", "semantic"],
+        optional: &["channel", "limit", "semantic", "all", "meta"],
     },
     Tool {
         name: "board_post",
@@ -64,7 +64,7 @@ const TOOLS: &[Tool] = &[
         description: "Start a thread in a channel; the first post creates the channel",
         read_only: false,
         required: &["channel", "body"],
-        optional: &[],
+        optional: &["meta"],
     },
     Tool {
         name: "board_reply",
@@ -72,7 +72,7 @@ const TOOLS: &[Tool] = &[
         description: "Reply to a post",
         read_only: false,
         required: &["id", "body"],
-        optional: &[],
+        optional: &["meta"],
     },
     Tool {
         name: "task_list",
@@ -88,7 +88,7 @@ const TOOLS: &[Tool] = &[
         description: "Add a task that any agent can claim",
         read_only: false,
         required: &["channel", "body"],
-        optional: &[],
+        optional: &["meta"],
     },
     Tool {
         name: "task_claim",
@@ -123,6 +123,10 @@ fn property(name: &str) -> Value {
         "channel" => json!({ "type": "string", "description": "Channel name" }),
         "body" => json!({ "type": "string", "description": "Text" }),
         "query" => json!({ "type": "string", "description": "Search text" }),
+        "meta" => json!({
+            "type": "object", "additionalProperties": { "type": "string" },
+            "description": "Metadata key/value pairs. When listing or searching, all pairs must match.",
+        }),
         "limit" => json!({ "type": "integer", "minimum": 1, "maximum": 100 }),
         "lease_minutes" => json!({
             "type": "integer", "minimum": 1, "maximum": 1440,
@@ -301,6 +305,18 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(text).unwrap(),
             json!(["board.post", { "channel": "dev", "body": "text", "token": "secret" }])
+        );
+        let search = call(
+            "board_search",
+            json!({
+                "query": "text", "all": true, "meta": { "repo": "mistl" },
+            }),
+        );
+        assert_eq!(search["result"]["isError"], false);
+        let text = search["result"]["content"][0]["text"].as_str().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(text).unwrap(),
+            json!(["board.search", { "query": "text", "all": true, "meta": { "repo": "mistl" }, "token": "secret" }])
         );
         for arguments in [
             json!({ "channel": "dev" }),

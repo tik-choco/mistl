@@ -7,11 +7,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::now_ms;
-use super::post::{Entry, Kind, MAX_POST_BYTES, Post, check_name, fresh_id};
+use super::post::{Entry, Kind, MAX_POST_BYTES, Meta, Post, check_name, fresh_id, parse_expiry};
 use super::state::{State, Who};
 use crate::identity::Identity;
 
@@ -67,8 +68,8 @@ impl Task<'_> {
         }
     }
 
-    pub fn view(&self, now: u64) -> Value {
-        let mut view = self.entry.view();
+    pub fn view(&self, now: u64, supersessions: &Supersessions<'_>) -> Value {
+        let mut view = supersessions.view(self.entry);
         let status = self.status(now);
         view["status"] = json!(status);
         let holder = match status {
@@ -113,6 +114,60 @@ struct Draft<'a> {
     parent: Option<(String, String)>,
     until_ms: Option<u64>,
     body: &'a str,
+    meta: Meta,
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Filter {
+    pub all: bool,
+    pub meta: Meta,
+}
+
+// Keyed by the target's channel, signing daemon, and full id.
+#[derive(Default)]
+pub(super) struct Supersessions<'a>(HashMap<(&'a str, &'a str, &'a str), &'a Entry>);
+
+impl Supersessions<'_> {
+    fn by(&self, entry: &Entry) -> Option<&str> {
+        self.0
+            .get(&(
+                entry.post.channel.as_str(),
+                entry.post.from.as_str(),
+                entry.id.as_str(),
+            ))
+            .map(|replacement| replacement.id.as_str())
+    }
+
+    pub fn view(&self, entry: &Entry) -> Value {
+        entry.view(self.by(entry))
+    }
+}
+
+struct Listing<'a> {
+    filter: &'a Filter,
+    supersessions: Supersessions<'a>,
+    now: DateTime<Utc>,
+}
+
+impl Listing<'_> {
+    fn visible(&self, entry: &Entry) -> bool {
+        self.filter.all
+            || (self.supersessions.by(entry).is_none()
+                && entry
+                    .post
+                    .expires()
+                    .is_none_or(|expires| expires > self.now))
+    }
+
+    fn includes(&self, entry: &Entry) -> bool {
+        self.visible(entry)
+            && self
+                .filter
+                .meta
+                .iter()
+                .all(|(key, value)| entry.post.meta.get(key) == Some(value))
+    }
 }
 
 pub(crate) struct Board {
@@ -211,6 +266,7 @@ impl Board {
             parent: None,
             until_ms: None,
             body,
+            meta: Meta::new(),
         };
         Ok(self
             .append_at(who, draft, now_ms().max(confirmed_ms))?
@@ -332,6 +388,7 @@ impl Board {
             until_ms: draft.until_ms,
             body: draft.body.trim_end().into(),
             created_ms,
+            meta: draft.meta,
             signature: String::new(),
         };
         post.n = self.head(&post) + 1;
@@ -340,7 +397,14 @@ impl Board {
         Ok(self.entries.last().expect("post just saved"))
     }
 
-    pub fn post(&mut self, who: &Who, kind: Kind, channel: &str, body: &str) -> Result<Value> {
+    pub(super) fn post(
+        &mut self,
+        who: &Who,
+        kind: Kind,
+        channel: &str,
+        body: &str,
+        meta: Meta,
+    ) -> Result<Value> {
         let draft = Draft {
             channel,
             kind,
@@ -348,11 +412,12 @@ impl Board {
             parent: None,
             until_ms: None,
             body,
+            meta: self.prepare_meta(channel, meta)?,
         };
-        Ok(self.append(who, draft)?.view())
+        Ok(self.append(who, draft)?.view(None))
     }
 
-    pub fn reply(&mut self, who: &Who, id: &str, body: &str) -> Result<Value> {
+    pub(crate) fn reply(&mut self, who: &Who, id: &str, body: &str, meta: Meta) -> Result<Value> {
         let parent = self.find(id)?;
         let channel = parent.post.channel.clone();
         let draft = Draft {
@@ -362,8 +427,27 @@ impl Board {
             parent: Some((parent.thread().into(), parent.id.clone())),
             until_ms: None,
             body,
+            meta: self.prepare_meta(&channel, meta)?,
         };
-        Ok(self.append(who, draft)?.view())
+        Ok(self.append(who, draft)?.view(None))
+    }
+
+    fn prepare_meta(&self, channel: &str, mut meta: Meta) -> Result<Meta> {
+        if let Some(value) = meta.get("expires") {
+            ensure!(
+                parse_expiry(value).is_some(),
+                "expires must be an RFC 3339 date and time with a UTC offset (for example, 2027-01-01T00:00:00Z)"
+            );
+        }
+        if let Some(id) = meta.get_mut("supersedes") {
+            let target = self.find(id).context("invalid supersedes target")?;
+            ensure!(
+                target.post.channel == channel && target.post.from == self.did(),
+                "supersedes must refer to a post in #{channel} signed by this daemon"
+            );
+            *id = target.id.clone();
+        }
+        Ok(meta)
     }
 
     /// Look up a post by id or unique id prefix.
@@ -393,7 +477,11 @@ impl Board {
             .in_channel(Some(&found.post.channel))
             .filter(|entry| entry.thread() == found.thread())
             .collect();
-        let views = thread.iter().map(|entry| entry.view()).collect();
+        let supersessions = self.supersessions(Some(&found.post.channel));
+        let views = thread
+            .iter()
+            .map(|entry| supersessions.view(entry))
+            .collect();
         if let (Some(who), Some(last)) = (who, thread.last()) {
             let last = (*last).clone();
             self.state.mark_read(&who.agent.id, &last)?;
@@ -416,8 +504,46 @@ impl Board {
             .filter(move |entry| channel.is_none_or(|channel| entry.post.channel == channel))
     }
 
+    pub(super) fn supersessions(&self, channel: Option<&str>) -> Supersessions<'_> {
+        let mut map = Supersessions::default();
+        for entry in self.in_channel(channel) {
+            if let Some(target) = entry.post.supersedes() {
+                let key = (
+                    entry.post.channel.as_str(),
+                    entry.post.from.as_str(),
+                    target,
+                );
+                let replacement = map.0.entry(key).or_insert(entry);
+                // Choose the same replacement regardless of arrival order.
+                if (entry.post.created_ms, &entry.id)
+                    > (replacement.post.created_ms, &replacement.id)
+                {
+                    *replacement = entry;
+                }
+            }
+        }
+        map
+    }
+
+    pub(crate) fn view(&self, entry: &Entry) -> Value {
+        self.supersessions(Some(&entry.post.channel)).view(entry)
+    }
+
+    fn listing<'a>(&'a self, channel: Option<&str>, filter: &'a Filter) -> Listing<'a> {
+        Listing {
+            filter,
+            supersessions: self.supersessions(channel),
+            now: Utc::now(),
+        }
+    }
+
     /// Threads by latest activity, newest first.
-    pub fn threads(&self, who: Option<&Who>, channel: Option<&str>) -> Vec<Value> {
+    pub(super) fn threads(
+        &self,
+        who: Option<&Who>,
+        channel: Option<&str>,
+        filter: &Filter,
+    ) -> Vec<Value> {
         struct Thread<'a> {
             first: &'a Entry,
             last: &'a Entry,
@@ -426,6 +552,7 @@ impl Board {
         }
         let mut threads: Vec<Thread> = Vec::new();
         let mut index: HashMap<(&str, &str), usize> = HashMap::new();
+        let listing = self.listing(channel, filter);
         for entry in self
             .in_channel(channel)
             .filter(|entry| entry.post.is_news())
@@ -447,13 +574,23 @@ impl Board {
             }
             thread.last = entry;
             thread.replies += usize::from(entry.post.reply_to.is_some());
-            thread.unread += usize::from(who.is_some_and(|who| self.is_unread(who, entry)));
+            thread.unread += usize::from(
+                who.is_some_and(|who| self.is_unread(who, entry)) && listing.visible(entry),
+            );
         }
         threads.sort_by_key(|thread| std::cmp::Reverse(thread.last.seq));
         threads
             .iter()
+            .filter(|thread| {
+                if thread.first.post.thread.is_none() {
+                    listing.includes(thread.first)
+                } else {
+                    // The first synced reply is only a placeholder until the root arrives.
+                    filter.meta.is_empty() && listing.visible(thread.first)
+                }
+            })
             .map(|thread| {
-                let mut view = thread.first.view();
+                let mut view = listing.supersessions.view(thread.first);
                 view["replies"] = json!(thread.replies);
                 view["updated_ms"] = json!(thread.last.post.created_ms);
                 view["unread"] = json!(who.map(|_| thread.unread));
@@ -464,34 +601,76 @@ impl Board {
 
     /// News from other agents that `who` has not read, oldest first.
     pub fn unread(&self, who: &Who, channel: Option<&str>) -> Vec<Value> {
+        let filter = Filter::default();
+        let listing = self.listing(channel, &filter);
         self.in_channel(channel)
-            .filter(|entry| self.is_unread(who, entry))
-            .map(Entry::view)
+            .filter(|entry| self.is_unread(who, entry) && listing.visible(entry))
+            .map(|entry| listing.supersessions.view(entry))
             .collect()
     }
 
     /// Posts containing every word of `query` in any letter case, newest first.
-    pub fn search(&self, query: &str, channel: Option<&str>) -> Result<Vec<Value>> {
+    pub(super) fn search(
+        &self,
+        query: &str,
+        channel: Option<&str>,
+        filter: &Filter,
+    ) -> Result<Vec<Value>> {
         let query = query.to_lowercase();
         let words: Vec<&str> = query.split_whitespace().collect();
         ensure!(!words.is_empty(), "search text is empty");
+        let listing = self.listing(channel, filter);
         Ok(self
             .in_channel(channel)
             .rev()
+            .filter(|entry| listing.includes(entry))
             .filter(|entry| {
                 let body = entry.post.body.to_lowercase();
                 words.iter().all(|word| body.contains(word))
             })
-            .map(Entry::view)
+            .map(|entry| listing.supersessions.view(entry))
             .collect())
     }
 
     /// Id and text of everything semantic search covers.
-    pub fn texts(&self, channel: Option<&str>) -> Vec<(String, String)> {
+    pub(super) fn texts(&self, channel: Option<&str>, filter: &Filter) -> Vec<(String, String)> {
+        let listing = self.listing(channel, filter);
         self.in_channel(channel)
-            .filter(|entry| entry.post.is_news() && !entry.post.body.is_empty())
+            .filter(|entry| {
+                entry.post.is_news() && !entry.post.body.is_empty() && listing.includes(entry)
+            })
             .map(|entry| (entry.id.clone(), entry.post.body.clone()))
             .collect()
+    }
+
+    pub(super) fn ranked(
+        &self,
+        ranked: Vec<(String, f32)>,
+        channel: Option<&str>,
+        filter: &Filter,
+        limit: usize,
+    ) -> Value {
+        let listing = self.listing(channel, filter);
+        let entries: HashMap<_, _> = self
+            .in_channel(channel)
+            .map(|entry| (entry.id.as_str(), entry))
+            .collect();
+        let found: Vec<_> = ranked
+            .into_iter()
+            .filter_map(|(id, score)| Some((*entries.get(id.as_str())?, score)))
+            .filter(|(entry, _)| listing.includes(entry))
+            .collect();
+        let total = found.len();
+        let posts: Vec<_> = found
+            .into_iter()
+            .take(limit)
+            .map(|(entry, score)| {
+                let mut view = listing.supersessions.view(entry);
+                view["score"] = json!(score);
+                view
+            })
+            .collect();
+        json!({ "posts": posts, "total": total })
     }
 
     /// The next posts after `after` and the position to continue from.
@@ -509,7 +688,17 @@ impl Board {
             Some(last) if found.len() == SINCE_BATCH => last.seq,
             _ => self.last_seq(),
         };
-        (found.into_iter().map(Entry::view).collect(), seq)
+        if found.is_empty() {
+            return (Vec::new(), seq);
+        }
+        let supersessions = self.supersessions(channel);
+        (
+            found
+                .into_iter()
+                .map(|entry| supersessions.view(entry))
+                .collect(),
+            seq,
+        )
     }
 
     /// Tasks in posting order.
@@ -719,6 +908,7 @@ impl Board {
             parent: Some((id.clone(), id)),
             until_ms,
             body: &request.body,
+            meta: Meta::new(),
         };
         self.append(who, draft)?;
         Ok(until_ms)
