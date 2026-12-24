@@ -107,5 +107,60 @@ for (const match of fs.readFileSync(new URL('../src/web/assets/features/storage.
   const occurrences = html.split(`"${match[1]}":`).length - 1;
   assert.equal(occurrences, 3, `${match[1]} must be translated in EN, JA and ZH`);
 }
+
+// Folder access: a revocation reports what the daemon saved, and the list is read back from it.
+{
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const folder = { folder_id: 'folder-1', folder_name: '<b>Docs</b>', allowed_requesters: ['node-a', 'node-b'], revoked_requesters: [] };
+  let reply = {}, failure = null, state = { pending: [], allowlists: [folder] };
+  const calls = [];
+  const access = window.MistlStorage.createFolderAccess({
+    mount,
+    t: key => key,
+    call: async (cmd, args) => {
+      if (cmd === 'store.folder-access.ls') return structuredClone(state);
+      calls.push([cmd, args]);
+      if (failure) throw new Error(failure);
+      return reply;
+    },
+  });
+  const settled = () => new Promise(resolve => setTimeout(resolve, 5));
+  const listed = () => [...mount.querySelectorAll('.store-access-who')].map(el => el.textContent);
+  const click = async index => { mount.querySelectorAll('button')[index].click(); await settled(); };
+  const message = () => mount.querySelector('.store-access-message');
+  await access.refresh();
+  assert.deepEqual(listed(), ['node-a', 'node-b']);
+  assert.equal(mount.querySelector('b'), null, 'Folder names never become HTML');
+
+  failure = 'could not save';
+  await click(0);
+  assert.equal(message().getAttribute('role'), 'alert');
+  assert.match(message().textContent, /could not save/);
+  assert.deepEqual(listed(), ['node-a', 'node-b'], 'A failed revocation keeps the entry');
+  assert.equal(mount.querySelector('button').disabled, false);
+
+  failure = null;
+  reply = { ok: true, removed: ['node-a'], unresolved: ['node-b'], auto_grant: false };
+  folder.allowed_requesters = ['node-b'];
+  folder.revoked_requesters = [{ node_id: 'node-a', entries: ['node-b'] }];
+  await click(0);
+  assert.deepEqual({ ...calls.at(-1)[1] }, { folder_id: 'folder-1', requester: 'node-a' });
+  assert.equal(message().getAttribute('role'), 'status');
+  assert.match(message().textContent, /still listed/);
+  assert.deepEqual(listed(), ['node-b']);
+  assert.match(mount.textContent, /revoked node node-a/);
+
+  reply = { ok: true, removed: [], unresolved: [], auto_grant: true };
+  await click(0);
+  assert.equal(message().getAttribute('role'), 'alert', 'Automatic granting is not reported as a plain success');
+  assert.match(message().textContent, /was not on the allowlist.*Automatic granting is on/);
+
+  reply = { ok: true, removed: ['node-b'], unresolved: [], auto_grant: false };
+  state = { pending: [], allowlists: [{ ...folder, allowed_requesters: [], revoked_requesters: [] }] };
+  await click(0);
+  assert.match(message().textContent, /^Revoked\. New requests/);
+  assert.deepEqual(listed(), []);
+}
 console.log('PASS: storage workspace structure, filtering, natural sorting, safe filenames, details, polling draft preservation, save/download adapters, grid view, focus and localization');
 window.happyDOM.abort();

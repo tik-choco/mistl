@@ -261,19 +261,42 @@
       if (text != null) result.textContent = String(text);
       return result;
     }
-    var lastSnapshot = null;
-    function act(button, cmd, args) {
+    var lastSnapshot = null, lastData = {}, message = null;
+    /* The lists always show what `ls` reads back from the saved table. */
+    function act(button, cmd, args, describe) {
       button.disabled = true;
-      options.call(cmd, args).then(refresh, function () { button.disabled = false; });
+      options.call(cmd, args).then(function (reply) {
+        message = describe ? describe(reply || {}) : null;
+        return refresh();
+      }, function (error) {
+        button.disabled = false;
+        message = { error: true, text: label("store.access.failed", "Not changed or not sent:") + " " + (error && error.message || error) };
+        return refresh();
+      });
     }
-    function render(pending) {
-      var snapshot = JSON.stringify(pending);
+    function describeRevoke(reply) {
+      var text = (reply.unresolved || []).length
+        ? label("store.access.unresolved", "Revoked. Entries that may be this peer's other node ID are still listed, but no longer apply to it. Revoke by DID to remove them now.")
+        : (reply.removed || []).length
+          ? label("store.access.revoked", "Revoked. New requests need your approval. A key that was already sent is not taken back.")
+          : label("store.access.notListed", "This requester was not on the allowlist.");
+      if (reply.auto_grant) text += " " + label("store.access.autoGrant", "Automatic granting is on (storage.folder_auto_grant), so everyone with the share link still gets the key.");
+      return { error: !!reply.auto_grant, text: text };
+    }
+    function render(data) {
+      var pending = Array.isArray(data.pending) ? data.pending : [];
+      var allowlists = (Array.isArray(data.allowlists) ? data.allowlists : []).filter(function (folder) { return (folder.allowed_requesters || []).length; });
+      var snapshot = JSON.stringify([pending, allowlists, message, label("store.access.title", "")]);
       if (snapshot === lastSnapshot) return;
       lastSnapshot = snapshot;
       mount.textContent = "";
-      mount.hidden = pending.length === 0;
-      if (!pending.length) return;
-      mount.appendChild(node("h3", "store-access-title", label("store.access.title", "Folder access requests")));
+      mount.hidden = !pending.length && !allowlists.length && !message;
+      if (message) {
+        var status = node("p", "store-access-message", message.text);
+        status.setAttribute("role", message.error ? "alert" : "status");
+        mount.appendChild(status);
+      }
+      if (pending.length) mount.appendChild(node("h3", "store-access-title", label("store.access.title", "Folder access requests")));
       pending.forEach(function (req) {
         var row = node("div", "store-access-row");
         var info = node("div", "store-access-info");
@@ -293,11 +316,31 @@
         row.appendChild(actions);
         mount.appendChild(row);
       });
+      if (allowlists.length) mount.appendChild(node("h3", "store-access-title", label("store.access.allowed", "Requesters that get the key automatically")));
+      allowlists.forEach(function (folder) {
+        folder.allowed_requesters.forEach(function (requester) {
+          var row = node("div", "store-access-row");
+          var info = node("div", "store-access-info");
+          info.appendChild(node("strong", null, folder.folder_name || folder.folder_id));
+          info.appendChild(node("span", "store-access-who", requester));
+          var revokedBy = (folder.revoked_requesters || []).filter(function (r) { return (r.entries || []).indexOf(requester) >= 0; });
+          if (revokedBy.length) info.appendChild(node("span", "store-access-meta", label("store.access.exceptFor", "Does not apply to the revoked node") + " " + revokedBy.map(function (r) { return r.node_id; }).join(", ")));
+          var actions = node("div", "store-access-actions");
+          var revoke = node("button", null, label("store.access.revoke", "Revoke"));
+          revoke.type = "button";
+          revoke.addEventListener("click", function () { act(revoke, "store.folder-access.revoke", { folder_id: folder.folder_id, requester: requester }, describeRevoke); });
+          actions.appendChild(revoke);
+          row.appendChild(info);
+          row.appendChild(actions);
+          mount.appendChild(row);
+        });
+      });
     }
     function refresh() {
       return options.call("store.folder-access.ls", {}).then(function (data) {
-        render(Array.isArray(data && data.pending) ? data.pending : []);
-      }, function () {});
+        lastData = data || {};
+        render(lastData);
+      }, function () { render(lastData); });
     }
     mount.hidden = true;
     return { refresh: refresh };

@@ -127,6 +127,15 @@ matched against the authenticated DID, so they hold for both ids. Quotas are
 counted under the 64-bit id. In relay consensus a DID is one member, under the
 id it was first seen with.
 
+Shared folder allowlists are stored, and only the DID links the two ids. A node
+id on such a list is therefore replaced by the DID once that peer makes a signed
+request. If a node id is revoked before its DID is known, the revocation is
+saved with the entries that may be the peer's other id: they stop applying to
+that peer, also after a restart, and are removed at its next request. `mistl
+store folder-access revoke` lists them as `unresolved`; revoking by DID removes
+them at once. Builds without this do not keep the note, so revoke by DID before
+going back to one.
+
 Before mistl or its peers switch to key-bound ids, the places that build an id
 from a DID, rather than check one, have to follow:
 

@@ -754,7 +754,12 @@ pub enum StoreFolderAccessAction {
         folder_id: String,
         requester: String,
     },
-    /// Remove a requester from a folder's allowlist
+    /// Remove a requester (DID or node id) from a folder's allowlist
+    ///
+    /// Covers both node ids of the same peer. If only a node id is known,
+    /// entries that may be its other id are listed as `unresolved`: they stay,
+    /// but no longer apply to that peer. Later requests then wait for approval;
+    /// a key that was already sent is not taken back.
     Revoke {
         folder_id: String,
         requester: String,

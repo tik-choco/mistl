@@ -143,39 +143,235 @@ pub struct SharedFolder {
     /// which case nobody is pre-approved.
     #[serde(default)]
     pub allowed_requesters: Vec<String>,
+    /// Revocations by node id that still wait for the DID behind it. Builds
+    /// that do not know this field ignore it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revoked_requesters: Vec<RevokedRequester>,
 }
 
 /// Upper bound on a folder's allowlist (keeps the table small even if the
 /// owner approves-and-remembers indefinitely).
 const MAX_ALLOWED_REQUESTERS: usize = 256;
 
-impl SharedFolder {
-    /// True if `did` (a signature-verified requester DID) is allowlisted,
-    /// either directly or through one of its node ids.
-    fn is_allowed(&self, did: &str) -> bool {
-        self.allowed_requesters
-            .iter()
-            .any(|a| a == did || did_has_node_id(did, a))
+/// A revocation by node id while the DID behind it was unknown. A peer has two
+/// node ids, and only its DID links them, so the entries that may name the same
+/// peer under its other id are kept but no longer apply to whoever turns out to
+/// own `node_id` (see [`SharedFolder::settle`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevokedRequester {
+    node_id: String,
+    /// The allowlist entries it may concern.
+    entries: Vec<String>,
+}
+
+/// Node ids as they are derived; the 64-bit one may be typed in uppercase.
+fn normalized_requester(requester: &str) -> String {
+    let lower = requester.to_ascii_lowercase();
+    if lower.len() == 16 && crate::identity::is_node_id(&lower) {
+        lower
+    } else {
+        requester.to_owned()
     }
 }
 
-/// Drops every entry that names the same identity as `requester` (a DID or a
-/// node id). A node id leads to its other id only through a DID, taken from
-/// the list itself or from `known` (the peers verified right now).
-fn revoke_requester(
-    allowed: &mut Vec<String>,
-    requester: &str,
-    known: &[(String, String, String)],
-) {
-    let mut dids: Vec<String> = known
-        .iter()
-        .map(|(_, _, did)| did.as_str())
-        .chain(allowed.iter().map(String::as_str))
-        .filter(|did| did_has_node_id(did, requester))
-        .map(str::to_owned)
+/// The DIDs known right now, each proven by a signature: verified peers and
+/// requesters waiting for approval.
+fn known_dids() -> Vec<String> {
+    let mut dids: Vec<String> = crate::net::peer_auth::verified_peers()
+        .into_iter()
+        .map(|(_, _, did)| did)
         .collect();
-    dids.push(requester.to_owned());
-    allowed.retain(|a| !dids.iter().any(|did| a == did || did_has_node_id(did, a)));
+    let pending = pending_lock();
+    dids.extend(pending.entries.iter().map(|e| e.requester_did.clone()));
+    dids.sort();
+    dids.dedup();
+    dids
+}
+
+impl SharedFolder {
+    /// True if `did` (a signature-verified requester DID) is allowlisted,
+    /// either directly or through one of its node ids that was not revoked.
+    fn is_allowed(&self, did: &str) -> bool {
+        self.allowed_requesters
+            .iter()
+            .any(|a| a == did || (did_has_node_id(did, a) && !self.is_revoked(did, a)))
+    }
+
+    fn is_revoked(&self, did: &str, entry: &str) -> bool {
+        self.revoked_requesters
+            .iter()
+            .any(|r| did_has_node_id(did, &r.node_id) && r.entries.iter().any(|e| e == entry))
+    }
+
+    /// Rewrites the node ids of `did` in the allowlist to the DID, or drops
+    /// them if they were revoked. From then on a revocation finds the peer by
+    /// any of its names, online or not. Returns whether anything changed.
+    fn settle(&mut self, did: &str) -> bool {
+        if !self
+            .allowed_requesters
+            .iter()
+            .any(|a| did_has_node_id(did, a))
+        {
+            return false;
+        }
+        let allowed = self.is_allowed(did);
+        self.allowed_requesters
+            .retain(|a| a != did && !did_has_node_id(did, a));
+        if allowed {
+            self.allowed_requesters.push(did.to_owned());
+        }
+        self.prune_revoked();
+        true
+    }
+
+    fn prune_revoked(&mut self) {
+        let allowed = &self.allowed_requesters;
+        self.revoked_requesters.retain_mut(|r| {
+            r.entries.retain(|e| allowed.contains(e));
+            !r.entries.is_empty()
+        });
+    }
+
+    /// Adds `requester` (a DID or node id), as its DID if `known` tells it.
+    /// Returns the entry that now stands for it.
+    fn allow(&mut self, requester: &str, known: &[String]) -> Result<String> {
+        let mut entry = normalized_requester(requester);
+        let owners: Vec<&String> = known
+            .iter()
+            .chain(&self.allowed_requesters)
+            .filter(|did| did_has_node_id(did, &entry))
+            .collect();
+        if let Some(did) = owners.first()
+            && owners.iter().all(|other| other == did)
+        {
+            entry = (*did).clone();
+        }
+        self.settle(&entry);
+        for revoked in &mut self.revoked_requesters {
+            revoked.entries.retain(|e| *e != entry);
+        }
+        self.prune_revoked();
+        if !self.allowed_requesters.contains(&entry) {
+            if self.allowed_requesters.len() >= MAX_ALLOWED_REQUESTERS {
+                bail!("allowlist is full");
+            }
+            self.allowed_requesters.push(entry.clone());
+        }
+        Ok(entry)
+    }
+
+    /// Drops every entry that names the same peer as `requester` (a DID or a
+    /// node id) and returns them. If only a node id is known, the entries that
+    /// may be its other id are recorded in `revoked_requesters`.
+    fn revoke(&mut self, requester: &str, known: &[String]) -> Result<Vec<String>> {
+        let requester = normalized_requester(requester);
+        let is_node_id = crate::identity::is_node_id(&requester);
+        let dids: Vec<String> = if is_node_id {
+            known
+                .iter()
+                .chain(&self.allowed_requesters)
+                .filter(|did| did_has_node_id(did, &requester))
+                .cloned()
+                .collect()
+        } else {
+            vec![requester.clone()]
+        };
+        let (removed, kept): (Vec<_>, Vec<_>) =
+            self.allowed_requesters.iter().cloned().partition(|a| {
+                normalized_requester(a) == requester
+                    || dids.iter().any(|did| a == did || did_has_node_id(did, a))
+            });
+        if removed.is_empty() && !is_node_id && !super::folder_share::is_ed25519_did_key(&requester)
+        {
+            bail!("{REQUESTER_FORMS}");
+        }
+        self.allowed_requesters = kept;
+        self.prune_revoked();
+        if is_node_id && dids.is_empty() {
+            let bound = crate::identity::is_key_bound_node_id;
+            let entries: Vec<String> = self
+                .allowed_requesters
+                .iter()
+                .filter(|a| {
+                    crate::identity::is_node_id(a) && bound(a.as_str()) != bound(&requester)
+                })
+                .cloned()
+                .collect();
+            self.revoked_requesters.retain(|r| r.node_id != requester);
+            if !entries.is_empty() {
+                if self.revoked_requesters.len() >= MAX_ALLOWED_REQUESTERS {
+                    bail!("too many revocations by node id; revoke by did:key instead");
+                }
+                self.revoked_requesters.push(RevokedRequester {
+                    node_id: requester,
+                    entries,
+                });
+            }
+        }
+        Ok(removed)
+    }
+}
+
+const REQUESTER_FORMS: &str =
+    "`requester` must be an Ed25519 did:key or a node id (16 hex, or k1 and 32 lowercase hex)";
+
+/// `store.folder-access.allow` / `revoke`. The reply describes the table as it
+/// was saved, so nothing is reported before it holds.
+async fn change_access(
+    store: &Store,
+    folder_id: &str,
+    requester: &str,
+    adding: bool,
+    known: &[String],
+) -> Result<serde_json::Value> {
+    let is_node_id = crate::identity::is_node_id(&normalized_requester(requester));
+    if adding && !is_node_id && !super::folder_share::is_ed25519_did_key(requester) {
+        bail!("{REQUESTER_FORMS}");
+    }
+    let _guard = TABLE_LOCK.lock().await;
+    let mut table = read_table_file(store).await?;
+    let entry = table
+        .iter_mut()
+        .find(|e| e.folder_id == folder_id)
+        .context("no such shared folder")?;
+    let mut reply = if adding {
+        serde_json::json!({ "ok": true, "allowed": entry.allow(requester, known)? })
+    } else {
+        let removed = entry.revoke(requester, known)?;
+        let node = normalized_requester(requester);
+        let unresolved = entry
+            .revoked_requesters
+            .iter()
+            .find(|r| r.node_id == node)
+            .map_or_else(Vec::new, |r| r.entries.clone());
+        serde_json::json!({ "ok": true, "removed": removed, "unresolved": unresolved })
+    };
+    reply["allowed_requesters"] = serde_json::json!(entry.allowed_requesters);
+    write_table_file(store, &table).await?;
+    Ok(reply)
+}
+
+/// The table for answering `envelope`, after [`SharedFolder::settle`] for its
+/// sender. Only a request that is valid for one of our folders changes it.
+async fn settle_requester(
+    store: &Store,
+    own_did: &str,
+    envelope: &super::folder_share::ShareEnvelope,
+) -> Result<Vec<SharedFolder>> {
+    let _guard = TABLE_LOCK.lock().await;
+    let mut table = read_table_file(store).await?;
+    let folder_id = validate_access_request(own_did, &table, envelope)
+        .map(|(entry, _, _)| entry.folder_id.clone());
+    if let Some(entry) = table
+        .iter_mut()
+        .find(|e| Some(&e.folder_id) == folder_id.as_ref())
+        && entry.settle(&envelope.from)
+        && let Err(err) = write_table_file(store, &table).await
+    {
+        // The answer is right either way; the next request tries again.
+        warn!(%err, "folder-share (owner): failed to persist the requester's DID");
+    }
+    Ok(table)
 }
 
 // -- pending access requests ---------------------------------------------
@@ -426,6 +622,7 @@ pub async fn share_folder(
         files: Vec::new(),
         path_index,
         allowed_requesters: Vec::new(),
+        revoked_requesters: Vec::new(),
     };
 
     progress(&format!("scanning {}…", root_path.display()));
@@ -692,10 +889,7 @@ async fn dispatch_envelope(
             if !access_throttle_allows(&envelope.from) {
                 return Ok(());
             }
-            let entries = {
-                let _guard = TABLE_LOCK.lock().await;
-                read_table_file(store).await?
-            };
+            let entries = settle_requester(store, identity.did(), &envelope).await?;
             // The grant broadcast can retry for ~10s; run it off the loop so
             // it can't make the envelope bus lag, with bounded concurrency.
             let Ok(permit) = ACCESS_SLOTS.clone().try_acquire_owned() else {
@@ -927,6 +1121,7 @@ pub async fn handle_access_command(
                             "folder_id": e.folder_id,
                             "folder_name": e.folder_name,
                             "allowed_requesters": e.allowed_requesters,
+                            "revoked_requesters": e.revoked_requesters,
                         })
                     })
                     .collect()
@@ -954,11 +1149,9 @@ pub async fn handle_access_command(
                     pending_lock().remove(id);
                     bail!("folder is no longer shared");
                 };
-                if remember
-                    && !entry.is_allowed(&req.requester_did)
-                    && entry.allowed_requesters.len() < MAX_ALLOWED_REQUESTERS
-                {
-                    entry.allowed_requesters.push(req.requester_did.clone());
+                if remember {
+                    // Fails before the key is sent if there is no room left.
+                    entry.allow(&req.requester_did, &[])?;
                     let snapshot = entry.clone();
                     write_table_file(store, &table).await?;
                     snapshot
@@ -973,7 +1166,12 @@ pub async fn handle_access_command(
                 &req.requester_did,
                 &req.access_public_key,
             )
-            .await?;
+            .await
+            .context(if remember {
+                "the requester is on the allowlist now, but the key was not sent"
+            } else {
+                "the key was not sent"
+            })?;
             pending_lock().remove(id);
             Ok(json!({ "approved": true, "remembered": remember }))
         }
@@ -1018,35 +1216,11 @@ pub async fn handle_access_command(
             let folder_id = str_arg("folder_id")?;
             let requester = str_arg("requester")?;
             let adding = cmd == "store.folder-access.allow";
-            let is_node_id = (requester.len() == 16
-                && requester.chars().all(|c| c.is_ascii_hexdigit()))
-                || crate::identity::is_key_bound_node_id(requester);
-            if adding && !is_node_id && !super::folder_share::is_ed25519_did_key(requester) {
-                bail!(
-                    "`requester` must be an Ed25519 did:key or a node id (16 hex, or k1 and 32 lowercase hex)"
-                );
-            }
-            let _guard = TABLE_LOCK.lock().await;
-            let mut table = read_table_file(store).await?;
-            let entry = table
-                .iter_mut()
-                .find(|e| e.folder_id == folder_id)
-                .context("no such shared folder")?;
-            if adding {
-                if !entry.allowed_requesters.iter().any(|a| a == requester) {
-                    if entry.allowed_requesters.len() >= MAX_ALLOWED_REQUESTERS {
-                        bail!("allowlist is full");
-                    }
-                    entry.allowed_requesters.push(requester.to_string());
-                }
-            } else {
-                // Revoke by DID or node id: drop every entry naming the same
-                // identity.
-                let verified = crate::net::peer_auth::verified_peers();
-                revoke_requester(&mut entry.allowed_requesters, requester, &verified);
-            }
-            write_table_file(store, &table).await?;
-            Ok(json!({ "ok": true }))
+            let mut reply =
+                change_access(store, folder_id, requester, adding, &known_dids()).await?;
+            // With this on, the allowlist does not matter.
+            reply["auto_grant"] = json!(state.config().storage.folder_auto_grant);
+            Ok(reply)
         }
         _ => bail!("unknown store command: {cmd}"),
     }
@@ -1815,6 +1989,7 @@ mod tests {
             files: Vec::new(),
             path_index,
             allowed_requesters: Vec::new(),
+            revoked_requesters: Vec::new(),
         }
     }
 
@@ -2271,25 +2446,201 @@ mod tests {
         assert_eq!(plain, "test folder passphrase");
     }
 
-    #[test]
-    fn revoking_a_requester_drops_every_form_of_its_name() {
-        let (id, other) = (crate::identity::for_test(), crate::identity::for_test());
-        let short = id.node_id();
+    /// A folder saved with `allowed`, and what a restarted daemon reads back.
+    async fn access_fixture(dir: &TempDir, allowed: &[&str]) -> SharedFolder {
+        let mut entry = test_entry(dir.path().to_path_buf(), "dummy-passphrase");
+        entry.allowed_requesters = allowed.iter().map(|a| a.to_string()).collect();
+        let store = test_store(dir.path()).await;
+        write_table_file(&store, std::slice::from_ref(&entry))
+            .await
+            .unwrap();
+        entry
+    }
+
+    async fn restarted(dir: &TempDir) -> SharedFolder {
+        let store = test_store(dir.path()).await;
+        read_table_file(&store).await.unwrap().remove(0)
+    }
+
+    async fn revoke(dir: &TempDir, folder: &SharedFolder, name: &str) -> serde_json::Value {
+        let store = test_store(dir.path()).await;
+        let reply = change_access(&store, &folder.folder_id, name, false, &[])
+            .await
+            .unwrap();
+        // What is reported is what was saved.
+        assert_eq!(
+            reply["allowed_requesters"],
+            serde_json::json!(restarted(dir).await.allowed_requesters)
+        );
+        reply
+    }
+
+    /// The table after a signed access request, as the daemon answers it.
+    async fn requested(
+        dir: &TempDir,
+        folder: &SharedFolder,
+        requester: &crate::identity::Identity,
+    ) -> SharedFolder {
+        let owner = crate::identity::for_test();
+        let key = super::super::folder_share::create_access_request_key();
+        let env = request_envelope(requester, owner.did(), folder, "access-1", &key);
+        let store = test_store(dir.path()).await;
+        let table = settle_requester(&store, owner.did(), &env).await.unwrap();
+        let saved = restarted(dir).await;
+        assert_eq!(table[0].allowed_requesters, saved.allowed_requesters);
+        saved
+    }
+
+    /// The three names of a peer: its DID and both node ids.
+    fn names(id: &crate::identity::Identity) -> [String; 3] {
         let bound = crate::identity::key_bound_node_id_for_did(id.did());
-        let names = [id.did().to_owned(), short.clone(), bound.clone()];
-        let kept = [
-            other.node_id(),
-            crate::identity::key_bound_node_id_for_did(other.did()),
-        ];
-        for name in &names {
-            let mut allowed = [&names[..], &kept[..]].concat();
-            revoke_requester(&mut allowed, name, &[]);
-            assert_eq!(allowed, kept);
+        [id.did().to_owned(), id.node_id(), bound]
+    }
+
+    #[tokio::test]
+    async fn a_revocation_holds_offline_and_after_a_restart_under_any_name() {
+        let (peer, other) = (crate::identity::for_test(), crate::identity::for_test());
+        let (names, kept) = (names(&peer), names(&other));
+        for allowed in [
+            vec![0],
+            vec![1],
+            vec![2],
+            vec![0, 1],
+            vec![0, 2],
+            vec![1, 2],
+            vec![0, 1, 2],
+        ] {
+            for revoked in &names {
+                for other_name in &kept {
+                    let dir = TempDir::new("revoke");
+                    let mut list: Vec<&str> = allowed.iter().map(|i| &names[*i][..]).collect();
+                    list.push(other_name);
+                    let folder = access_fixture(&dir, &list).await;
+                    let reply = revoke(&dir, &folder, revoked).await;
+                    let case = format!("{allowed:?} {revoked} {reply}");
+
+                    let saved = restarted(&dir).await;
+                    assert!(!saved.is_allowed(peer.did()), "{case}");
+                    assert!(saved.is_allowed(other.did()), "{case}");
+                    // The peer comes back: its leftovers go, for good.
+                    let saved = requested(&dir, &folder, &peer).await;
+                    assert!(!saved.is_allowed(peer.did()), "{case}");
+                    assert!(
+                        !names.iter().any(|n| saved.allowed_requesters.contains(n)),
+                        "{case}"
+                    );
+                    let saved = requested(&dir, &folder, &other).await;
+                    assert_eq!(saved.allowed_requesters, [other.did()], "{case}");
+                    assert!(saved.revoked_requesters.is_empty(), "{case}");
+                }
+            }
         }
-        // Without the DID in the list, a verified peer connects the two ids.
-        let known = [("room".to_owned(), short.clone(), id.did().to_owned())];
-        let mut allowed = vec![short];
-        revoke_requester(&mut allowed, &bound, &known);
-        assert!(allowed.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_served_node_id_becomes_its_did_so_the_other_id_revokes_it() {
+        let peer = crate::identity::for_test();
+        let [did, short, bound] = names(&peer);
+        for (listed, revoked) in [(&short, &bound), (&bound, &short)] {
+            let dir = TempDir::new("settle");
+            let folder = access_fixture(&dir, &[listed]).await;
+            let saved = requested(&dir, &folder, &peer).await;
+            assert_eq!(saved.allowed_requesters, [did.clone()]);
+            assert!(saved.is_allowed(&did));
+            let reply = revoke(&dir, &folder, revoked).await;
+            assert_eq!(reply["removed"], serde_json::json!([did]));
+            assert_eq!(reply["unresolved"], serde_json::json!([]));
+            assert!(restarted(&dir).await.allowed_requesters.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn the_reply_tells_what_a_revocation_did() {
+        let peer = crate::identity::for_test();
+        let [did, short, bound] = names(&peer);
+        let dir = TempDir::new("reply");
+        let folder = access_fixture(&dir, &[&short]).await;
+        // The DID is unknown, so it is not known whether this is the same peer.
+        let reply = revoke(&dir, &folder, &bound).await;
+        assert_eq!(reply["removed"], serde_json::json!([]));
+        assert_eq!(reply["unresolved"], serde_json::json!([short]));
+        let reply = revoke(&dir, &folder, &did).await;
+        assert_eq!(reply["removed"], serde_json::json!([short]));
+        let reply = revoke(&dir, &folder, &did).await;
+        assert_eq!(reply["removed"], serde_json::json!([]));
+        // Something that can name nobody is an error, not a success.
+        let store = test_store(dir.path()).await;
+        for wrong in ["", "nobody", &bound.to_uppercase(), &bound[..33]] {
+            let result = change_access(&store, &folder.folder_id, wrong, false, &[]).await;
+            assert!(result.is_err(), "{wrong}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_table_is_an_error_and_is_not_overwritten() {
+        let peer = crate::identity::for_test();
+        let dir = TempDir::new("unreadable");
+        let folder = access_fixture(&dir, &[peer.did()]).await;
+        let store = test_store(dir.path()).await;
+        let path = table_path(&store);
+        let good = std::fs::read(&path).unwrap();
+        std::fs::write(&path, b"not json").unwrap();
+        let result = change_access(&store, &folder.folder_id, peer.did(), false, &[]).await;
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"not json");
+        std::fs::write(&path, good).unwrap();
+        assert!(restarted(&dir).await.is_allowed(peer.did()));
+    }
+
+    #[tokio::test]
+    async fn allowing_again_ends_a_revocation() {
+        let peer = crate::identity::for_test();
+        let names = names(&peer);
+        let [did, short, bound] = &names;
+        for (listed, revoked) in [(short, bound), (bound, short)] {
+            for name in &names {
+                for known in [vec![], vec![did.clone()]] {
+                    let dir = TempDir::new("again");
+                    let folder = access_fixture(&dir, &[listed]).await;
+                    revoke(&dir, &folder, revoked).await;
+                    let store = test_store(dir.path()).await;
+                    change_access(&store, &folder.folder_id, name, true, &known)
+                        .await
+                        .unwrap();
+                    assert!(restarted(&dir).await.is_allowed(did));
+                    let saved = requested(&dir, &folder, &peer).await;
+                    assert_eq!(saved.allowed_requesters, [did.clone()]);
+                    revoke(&dir, &folder, revoked).await;
+                    assert!(restarted(&dir).await.allowed_requesters.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn allowing_a_known_peer_stores_its_did_and_typed_case_does_not_matter() {
+        let peer = crate::identity::for_test();
+        let [did, short, _] = names(&peer);
+        let mut entry = test_entry(PathBuf::from("/tmp/example"), "dummy-passphrase");
+        let known = [did.clone()];
+        assert_eq!(entry.allow(&short, &known).unwrap(), did);
+        entry.revoke(&did, &[]).unwrap();
+        assert_eq!(entry.allow(&short.to_uppercase(), &[]).unwrap(), short);
+        assert!(entry.is_allowed(&did));
+        // A row that an older build saved as typed.
+        entry.allowed_requesters = vec![short.to_uppercase()];
+        assert_eq!(entry.revoke(&short, &[]).unwrap(), [short.to_uppercase()]);
+        assert!(entry.allowed_requesters.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_request_that_is_not_valid_does_not_change_the_table() {
+        let peer = crate::identity::for_test();
+        let [_, short, _] = names(&peer);
+        let dir = TempDir::new("invalid-request");
+        let mut folder = access_fixture(&dir, &[&short]).await;
+        folder.folder_key_hash = "0".repeat(64);
+        let saved = requested(&dir, &folder, &peer).await;
+        assert_eq!(saved.allowed_requesters, [short]);
     }
 }
