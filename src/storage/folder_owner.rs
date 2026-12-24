@@ -75,6 +75,7 @@ use tracing::warn;
 
 use super::{Store, guess_mime, sha256_hex};
 use crate::daemon::AppState;
+use crate::identity::{did_has_node_id, node_id_for_did};
 use crate::net::RoomUse;
 
 /// `tc-storage-folder-access-grant-v1` HMAC domain prefix for
@@ -136,7 +137,7 @@ pub struct SharedFolder {
     /// rather than kept in a separate table.
     #[serde(default)]
     path_index: PathIndex,
-    /// Requesters (DIDs, or 16-hex node ids derived from a DID) that receive
+    /// Requesters (DIDs, or node ids of a DID) that receive
     /// the folder key automatically. Everyone else waits for owner approval
     /// (see [`PendingQueue`]). Absent in tables written by older builds, in
     /// which case nobody is pre-approved.
@@ -148,26 +149,33 @@ pub struct SharedFolder {
 /// owner approves-and-remembers indefinitely).
 const MAX_ALLOWED_REQUESTERS: usize = 256;
 
-/// Node id (first 16 hex of `sha256(did)`) -- same derivation as
-/// `identity::Identity::node_id`.
-fn node_id_of_did(did: &str) -> String {
-    use sha2::Digest;
-    Sha256::digest(did.as_bytes())
-        .iter()
-        .take(8)
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
 impl SharedFolder {
     /// True if `did` (a signature-verified requester DID) is allowlisted,
-    /// either directly or through its derived node id.
+    /// either directly or through one of its node ids.
     fn is_allowed(&self, did: &str) -> bool {
-        let node_id = node_id_of_did(did);
         self.allowed_requesters
             .iter()
-            .any(|a| a == did || *a == node_id)
+            .any(|a| a == did || did_has_node_id(did, a))
     }
+}
+
+/// Drops every entry that names the same identity as `requester` (a DID or a
+/// node id). A node id leads to its other id only through a DID, taken from
+/// the list itself or from `known` (the peers verified right now).
+fn revoke_requester(
+    allowed: &mut Vec<String>,
+    requester: &str,
+    known: &[(String, String, String)],
+) {
+    let mut dids: Vec<String> = known
+        .iter()
+        .map(|(_, _, did)| did.as_str())
+        .chain(allowed.iter().map(String::as_str))
+        .filter(|did| did_has_node_id(did, requester))
+        .map(str::to_owned)
+        .collect();
+    dids.push(requester.to_owned());
+    allowed.retain(|a| !dids.iter().any(|did| a == did || did_has_node_id(did, a)));
 }
 
 // -- pending access requests ---------------------------------------------
@@ -902,7 +910,7 @@ pub async fn handle_access_command(
                             "folder_id": e.folder_id,
                             "folder_name": e.folder_name,
                             "requester_did": e.requester_did,
-                            "requester_node_id": node_id_of_did(&e.requester_did),
+                            "requester_node_id": node_id_for_did(&e.requester_did),
                             "first_seen": e.first_seen,
                             "last_seen_secs": e.last_seen.elapsed().as_secs(),
                         })
@@ -1010,10 +1018,13 @@ pub async fn handle_access_command(
             let folder_id = str_arg("folder_id")?;
             let requester = str_arg("requester")?;
             let adding = cmd == "store.folder-access.allow";
-            let is_node_id =
-                requester.len() == 16 && requester.chars().all(|c| c.is_ascii_hexdigit());
+            let is_node_id = (requester.len() == 16
+                && requester.chars().all(|c| c.is_ascii_hexdigit()))
+                || crate::identity::is_key_bound_node_id(requester);
             if adding && !is_node_id && !super::folder_share::is_ed25519_did_key(requester) {
-                bail!("`requester` must be an Ed25519 did:key or a 16-hex node id");
+                bail!(
+                    "`requester` must be an Ed25519 did:key or a node id (16 hex, or k1 and 32 lowercase hex)"
+                );
             }
             let _guard = TABLE_LOCK.lock().await;
             let mut table = read_table_file(store).await?;
@@ -1031,14 +1042,8 @@ pub async fn handle_access_command(
             } else {
                 // Revoke by DID or node id: drop every entry naming the same
                 // identity.
-                let target_node = if is_node_id {
-                    requester.to_string()
-                } else {
-                    node_id_of_did(requester)
-                };
-                entry.allowed_requesters.retain(|a| {
-                    a != requester && *a != target_node && node_id_of_did(a) != target_node
-                });
+                let verified = crate::net::peer_auth::verified_peers();
+                revoke_requester(&mut entry.allowed_requesters, requester, &verified);
             }
             write_table_file(store, &table).await?;
             Ok(json!({ "ok": true }))
@@ -2157,7 +2162,7 @@ mod tests {
         entry.allowed_requesters.push(requester.did().to_string());
         assert!(entry.is_allowed(requester.did()));
         assert!(!entry.is_allowed(other.did()));
-        entry.allowed_requesters = vec![node_id_of_did(requester.did())];
+        entry.allowed_requesters = vec![node_id_for_did(requester.did())];
         assert!(entry.is_allowed(requester.did()));
         assert!(!entry.is_allowed(other.did()));
     }
@@ -2264,5 +2269,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plain, "test folder passphrase");
+    }
+
+    #[test]
+    fn revoking_a_requester_drops_every_form_of_its_name() {
+        let (id, other) = (crate::identity::for_test(), crate::identity::for_test());
+        let short = id.node_id();
+        let bound = crate::identity::key_bound_node_id_for_did(id.did());
+        let names = [id.did().to_owned(), short.clone(), bound.clone()];
+        let kept = [
+            other.node_id(),
+            crate::identity::key_bound_node_id_for_did(other.did()),
+        ];
+        for name in &names {
+            let mut allowed = [&names[..], &kept[..]].concat();
+            revoke_requester(&mut allowed, name, &[]);
+            assert_eq!(allowed, kept);
+        }
+        // Without the DID in the list, a verified peer connects the two ids.
+        let known = [("room".to_owned(), short.clone(), id.did().to_owned())];
+        let mut allowed = vec![short];
+        revoke_requester(&mut allowed, &bound, &known);
+        assert!(allowed.is_empty());
     }
 }

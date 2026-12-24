@@ -21,8 +21,8 @@
       revoked: 'Revoked', expired: 'Expired', active: 'Active', revoke: 'Revoke', delete: 'Delete',
       next: 'Next', back: 'Back', close: 'Close', confirm: 'Confirm', done: 'Done', copy: 'Copy', copied: 'Copied',
       who: 'Who should this rule apply to?', manual: 'Enter DID / node id', subject: 'DID / node id',
-      subjectHelp: 'Use a did:key identity or a 16-character lowercase hexadecimal node ID.',
-      invalidSubject: 'Enter a valid did:key identity or 16-character lowercase hexadecimal node ID.',
+      subjectHelp: 'Use a did:key identity or a node ID (16 lowercase hexadecimal characters, or k1 and 32 of them).',
+      invalidSubject: 'Enter a valid did:key identity or a node ID (16 lowercase hexadecimal characters, or k1 and 32 of them).',
       duration: 'How long should this last?', forever: 'Forever', day1: '1 day', day7: '7 days', day30: '30 days',
       scope: 'Whose limits do you want to change?', defaults: 'Default for every peer', individual: 'One peer',
       period: 'When should counters reset?', day: 'Daily (UTC)', month: 'Monthly (UTC)', total: 'Never (total)',
@@ -74,8 +74,8 @@
       revoked: '失効済み', expired: '期限切れ', active: '有効', revoke: '失効', delete: '削除',
       next: '次へ', back: '戻る', close: '閉じる', confirm: '確定', done: '完了', copy: 'コピー', copied: 'コピーしました',
       who: 'どの相手に適用しますか？', manual: 'DID / ノード ID を入力', subject: 'DID / ノード ID',
-      subjectHelp: 'did:key 形式の ID、または小文字の16進数16文字のノード ID を入力してください。',
-      invalidSubject: '有効な did:key 形式の ID、または小文字の16進数16文字のノード ID を入力してください。',
+      subjectHelp: 'did:key 形式の ID、またはノード ID（小文字の16進数16文字、または k1 と小文字の16進数32文字）を入力してください。',
+      invalidSubject: '有効な did:key 形式の ID、またはノード ID（小文字の16進数16文字、または k1 と小文字の16進数32文字）を入力してください。',
       duration: '有効期間は？', forever: '無期限', day1: '1 日', day7: '7 日', day30: '30 日',
       scope: '誰の利用上限を変更しますか？', defaults: 'すべてのピアの既定値', individual: '特定のピア',
       period: '利用量の集計期間は？', day: '毎日（UTC）', month: '毎月（UTC）', total: 'リセットなし（累計）',
@@ -413,7 +413,7 @@
         input.maxLength = 100; muted(parent, t(didOnly ? 'didHelp' : 'subjectHelp'));
       }, validate: function (w) {
         const subject = w.values.peer === 'manual' ? (w.values.manual || '').trim() : w.values.peer;
-        const pattern = didOnly ? /^did:key:z6Mk[1-9A-HJ-NP-Za-km-z]{44}$/ : /^(?:[0-9a-f]{16}|did:key:z6Mk[1-9A-HJ-NP-Za-km-z]{44})$/;
+        const pattern = didOnly ? /^did:key:z6Mk[1-9A-HJ-NP-Za-km-z]{44}$/ : /^(?:[0-9a-f]{16}|k1[0-9a-f]{32}|did:key:z6Mk[1-9A-HJ-NP-Za-km-z]{44})$/;
         if (!pattern.test(subject || '')) { showError(w, didOnly ? 'invalidDid' : 'invalidSubject'); return false; }
         w.values.subject = subject;
         if (w.values.loadLimits) { w.values.loadLimits(subject); }

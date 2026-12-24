@@ -85,8 +85,8 @@ pub fn binding_holds(bound: Option<&AuthenticatedPeer>, from: &AuthenticatedPeer
 }
 
 /// Whether config policy auto-approves `req`. Never for an unverified peer.
-/// `allow_peers` holds DIDs and/or legacy node ids; a node id only matches
-/// when the peer is authenticated (its DID then hashes to it).
+/// `allow_peers` holds DIDs and/or node ids; a node id only matches when it
+/// belongs to the authenticated DID, whichever of its ids the peer uses.
 pub(crate) fn policy_allows(
     auto_accept: bool,
     allow_peers: &HashSet<String>,
@@ -95,7 +95,12 @@ pub(crate) fn policy_allows(
     let Some(did) = req.verified_did() else {
         return false;
     };
-    auto_accept || allow_peers.contains(did) || allow_peers.contains(&req.peer_id)
+    auto_accept
+        || allow_peers.contains(did)
+        || allow_peers.contains(&req.peer_id)
+        || allow_peers
+            .iter()
+            .any(|entry| crate::identity::did_has_node_id(did, entry))
 }
 
 /// Turns a remember-request into a one-off decision when it cannot be

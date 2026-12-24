@@ -166,9 +166,7 @@ impl UsageBook {
                         || account
                             .strip_prefix("node:")
                             .or_else(|| account.strip_prefix("unverified:"))
-                            .is_some_and(|n| {
-                                super::policy::validate_subject(n).is_ok() && n.len() == 16
-                            })
+                            .is_some_and(crate::identity::is_node_id)
                         || ["token:", "cap:"].iter().any(|prefix| account
                             .strip_prefix(prefix)
                             .is_some_and(|id| !id.is_empty()

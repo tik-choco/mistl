@@ -1,5 +1,5 @@
 //! Signed control envelopes on the escrow mesh room (`t` = "mistl-escrow-mesh-v1").
-use crate::identity::{Identity, node_id_for_did, pubkey_from_did};
+use crate::identity::{Identity, did_has_node_id, is_node_id, pubkey_from_did};
 use crate::wiresign::{sign_wire, verify_wire};
 use anyhow::{Context, Result, ensure};
 use rand::RngCore;
@@ -76,7 +76,7 @@ const RATE_MESSAGES: u32 = 50;
 
 impl Guard {
     /// Checks size, tag, signature, room, skew, nonce replay, that
-    /// node_id_for_did(fromId) == `transport_from`, and a per-peer rate cap.
+    /// `transport_from` is a node id of `fromId`, and a per-peer rate cap.
     /// Membership authorization is the caller's job.
     pub fn open(
         &mut self,
@@ -113,7 +113,7 @@ impl Guard {
             "replayed escrow mesh message"
         );
         ensure!(
-            node_id_for_did(did) == transport_from,
+            did_has_node_id(did, transport_from),
             "escrow mesh sender differs from transport"
         );
         let kind = raw["type"].as_str().context("missing escrow mesh type")?;
@@ -134,7 +134,7 @@ impl Guard {
     }
 
     fn record_message(&mut self, transport_from: &str, now_ms: u64) -> Result<()> {
-        ensure!(valid_hex(transport_from, 16), "invalid transport node id");
+        ensure!(is_node_id(transport_from), "invalid transport node id");
         self.peers
             .retain(|_, rate| now_ms >= rate.start && now_ms - rate.start < RATE_WINDOW_MS);
         ensure!(
@@ -333,5 +333,20 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_key_bound_node_id_is_accepted_only_for_its_own_key() {
+        let id = crate::identity::for_test();
+        let accepts = |node: &str| {
+            let bytes = crate::identity::resign_as(&request(&id, 1), &id, node);
+            Guard::default().open(&bytes, "test-room", node, 1).is_ok()
+        };
+        let bound = crate::identity::key_bound_node_id_for_did(id.did());
+        assert!(accepts(&bound));
+        assert!(accepts(&id.node_id()));
+        for wrong in crate::identity::wrong_node_ids_for_did(id.did()) {
+            assert!(!accepts(&wrong), "{wrong}");
+        }
     }
 }

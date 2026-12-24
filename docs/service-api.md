@@ -128,7 +128,7 @@ Request: `GET /service/v1/usage/events?after=42&limit=100`
 
 A grant combines an allow rule and optional per-subject limit override.
 `service` must be `ai` or `escrow`; a subject is a verified Ed25519 `did:key`
-or its 16-character lowercase hex node ID. Percent-encode the subject as a
+or one of its node IDs (16 lowercase hex characters, or `k1` and 32 of them). Percent-encode the subject as a
 path segment (for example `did%3Akey%3A...`). Grant access applies to a
 verified peer, and explicit deny rules still win. Configure the service's
 mode to `allowlist` if customers should need a grant; open mode permits

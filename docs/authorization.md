@@ -26,6 +26,9 @@ decrypts in that session carries the peer's real DID; anything else is
   its session. A stated node id alone never grants access.
 - A **deny** rule matches a node id even when it is unverified, or a
   session DID. Deny always wins.
+- A DID can have two [node ids](peer-session.md#node-ids). A rule that names
+  either one holds for the session DID whichever id the peer uses, and both
+  share one usage account.
 - Rules can expire (`--ttl 7d`, `--expires <RFC3339>`).
 - Usage and per-peer limits are metered on the session DID. An unverified
   sender is metered apart, under `unverified:<node>`, so a claimed node id

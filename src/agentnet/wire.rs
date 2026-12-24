@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 use zeroize::Zeroize;
 
-use crate::identity::{ED25519_DID_KEY_LEN, Identity, node_id_for_did};
+use crate::identity::{ED25519_DID_KEY_LEN, Identity, did_has_node_id};
 use crate::wiresign::{sign_wire_from, verify_wire_from};
 
 pub(super) const TAG: &str = "mistl-agentnet-v1";
@@ -308,7 +308,7 @@ fn check_fields(
         return Err(Reject::NodeMismatch);
     }
     let from = value["from"].as_str().ok_or(Reject::Malformed)?;
-    if !did_shape(from) || node_id_for_did(from) != node {
+    if !did_shape(from) || !did_has_node_id(from, node) {
         return Err(Reject::DidMismatch);
     }
     let to = value["to"].as_str().ok_or(Reject::Malformed)?;

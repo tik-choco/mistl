@@ -83,12 +83,93 @@ impl Identity {
 
 /// Derive the mistlib node id from a DID: first 16 hex chars of `sha256(did)`.
 ///
-/// Public so peer-authentication code (`crate::net::peer_auth`,
-/// `crate::consensus`) can check that a DID-signed message's `fromId`
-/// really is the transport-level sender's DID.
+/// To check that a sender's id belongs to its DID use [`did_has_node_id`]:
+/// peers may also use a key-bound id.
 pub fn node_id_for_did(did: &str) -> String {
     let digest = Sha256::digest(did.as_bytes());
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Domain separation for [`key_bound_node_id`].
+const KEY_BOUND_NODE_ID_CONTEXT: &[u8] = b"mistlib/node-id/v1\0";
+
+/// The 128-bit node id bound to an Ed25519 public key: `k1` and the first 16
+/// bytes of `sha256("mistlib/node-id/v1" || 0x00 || raw key)` in lowercase
+/// hex. Peers may use it; this node's own id is still [`node_id_for_did`].
+fn key_bound_node_id(pubkey: &[u8; 32]) -> String {
+    let digest = Sha256::new()
+        .chain_update(KEY_BOUND_NODE_ID_CONTEXT)
+        .chain_update(pubkey)
+        .finalize();
+    format!("k1{}", hex::encode(&digest[..16]))
+}
+
+fn is_lower_hex(text: &str, len: usize) -> bool {
+    text.len() == len
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Whether `node` has the form of a key-bound id: `k1` + 32 lowercase hex.
+pub fn is_key_bound_node_id(node: &str) -> bool {
+    node.strip_prefix("k1")
+        .is_some_and(|hash| is_lower_hex(hash, 32))
+}
+
+/// Whether `node` has the form of a node id, 64-bit or key-bound.
+pub fn is_node_id(node: &str) -> bool {
+    is_lower_hex(node, 16) || is_key_bound_node_id(node)
+}
+
+/// Whether `node` is a node id of `did`. This is the only check that ties the
+/// two together: a key-bound id is compared with the key alone and never falls
+/// back to the 64-bit id; anything else is compared with [`node_id_for_did`].
+///
+/// A rule that names a node id is matched with this too, so it holds for an
+/// authenticated DID no matter which of its ids the peer currently uses.
+pub fn did_has_node_id(did: &str, node: &str) -> bool {
+    if is_key_bound_node_id(node) {
+        pubkey_from_did(did).is_ok_and(|key| key_bound_node_id(&key) == node)
+    } else {
+        node_id_for_did(did) == node
+    }
+}
+
+/// The key-bound node id of a test identity.
+#[cfg(test)]
+pub(crate) fn key_bound_node_id_for_did(did: &str) -> String {
+    key_bound_node_id(&pubkey_from_did(did).unwrap())
+}
+
+/// Node ids close to those of `did` that must not pass for it.
+#[cfg(test)]
+pub(crate) fn wrong_node_ids_for_did(did: &str) -> Vec<String> {
+    let id = key_bound_node_id_for_did(did);
+    let did_hash = hex::encode(&Sha256::digest(did.as_bytes())[..16]);
+    vec![
+        key_bound_node_id_for_did(for_test().did()),
+        format!("k1{did_hash}"),
+        id.to_uppercase(),
+        format!("k1{}", id[2..].to_uppercase()),
+        format!("K1{}", &id[2..]),
+        id[..33].to_owned(),
+        format!("{id}0"),
+        id[2..].to_owned(),
+        format!("k1{}", node_id_for_did(did)),
+        format!("k2{}", &id[2..]),
+    ]
+}
+
+/// A signed message of `identity`, as sent by a peer that uses `node` as its
+/// id: every mention of the 64-bit id is replaced before signing again.
+#[cfg(test)]
+pub(crate) fn resign_as(bytes: &[u8], identity: &Identity, node: &str) -> Vec<u8> {
+    let text = std::str::from_utf8(bytes).unwrap();
+    let text = text.replace(&identity.node_id(), node);
+    let mut wire: Value = serde_json::from_str(&text).unwrap();
+    crate::wiresign::sign_wire(&mut wire, identity).unwrap();
+    serde_json::to_vec(&wire).unwrap()
 }
 
 /// Verify an Ed25519 signature against a `did:key` DID.
@@ -773,5 +854,63 @@ mod tests {
         assert_eq!(profile.display_name, None);
         assert_eq!(profile.avatar_cid, None);
         assert!(!profile.extra.contains_key("custom_field"));
+    }
+
+    #[test]
+    fn key_bound_node_id_matches_the_shared_values() {
+        let mut key = [0u8; 32];
+        for (i, byte) in key.iter_mut().enumerate() {
+            *byte = i as u8;
+        }
+        assert_eq!(
+            key_bound_node_id(&key),
+            "k190341b12c3cd96df257152606395ce69"
+        );
+        // From the protocol's auth-session vectors (dummy seeds).
+        for (did, short, bound) in [
+            (
+                "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+                "256caa6764a528a2",
+                "k1e7e979985837d1caf784f6946dc79136",
+            ),
+            (
+                "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2",
+                "6eb973e4adf21fb3",
+                "k118e4571f9513f1af33b33331b68d7f2b",
+            ),
+        ] {
+            assert!(did_has_node_id(did, short));
+            assert!(did_has_node_id(did, bound));
+            assert!(is_node_id(short) && is_node_id(bound));
+            for wrong in [
+                "k1be75aa028de3a1b71f5a40ad9de5fc70",
+                "k1256caa6764a528a224a869c3a262233a",
+                "k1E7E979985837D1CAF784F6946DC79136",
+                "k1e7e979985837d1caf784f6946dc7913",
+                "e7e979985837d1caf784f6946dc79136",
+                "k1256caa6764a528a2",
+                "",
+                "k1",
+            ] {
+                assert!(!did_has_node_id(did, wrong), "{wrong}");
+            }
+            for wrong in wrong_node_ids_for_did(did) {
+                assert!(!did_has_node_id(did, &wrong), "{wrong}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_did_without_a_key_has_no_key_bound_node_id() {
+        let did = "did:key:z6MkExampleDidForNodeIdTesting";
+        assert!(did_has_node_id(did, "d1a9220e96a8afd0"));
+        assert!(!did_has_node_id(did, "k190341b12c3cd96df257152606395ce69"));
+    }
+
+    #[test]
+    fn the_own_node_id_is_still_the_64_bit_one() {
+        let identity = identity_from_seed([1; 32]);
+        assert_eq!(identity.node_id(), node_id_for_did(identity.did()));
+        assert_eq!(identity.node_id().len(), 16);
     }
 }

@@ -80,6 +80,8 @@ impl Rule {
             self.peer = peer.to_string();
         } else if peer.len() == 16 && peer.bytes().all(|c| c.is_ascii_hexdigit()) {
             self.peer = peer.to_ascii_lowercase();
+        } else if crate::identity::is_key_bound_node_id(peer) {
+            self.peer = peer.to_string();
         } else if peer.len() <= 256
             && peer.strip_prefix("did:key:z").is_some_and(|key| {
                 !key.is_empty()
@@ -91,7 +93,7 @@ impl Rule {
             self.peer = peer.to_string();
         } else {
             bail!(
-                "peer must be *, a 16-hex node id, or a did:key:z identifier (at most 256 chars)"
+                "peer must be *, a node id (16 hex, or k1 and 32 lowercase hex), or a did:key:z identifier (at most 256 chars)"
             );
         }
         self.proto = self.proto.trim().to_ascii_lowercase();
@@ -234,7 +236,9 @@ pub fn evaluate(
     for rule in rules {
         let peer_matches = rule.peer == "*"
             || (rule.peer.starts_with("did:key:") && did == Some(rule.peer.as_str()))
-            || (!rule.peer.starts_with("did:") && rule.peer == peer_id);
+            || (!rule.peer.starts_with("did:")
+                && (rule.peer == peer_id
+                    || did.is_some_and(|did| crate::identity::did_has_node_id(did, &rule.peer))));
         if !peer_matches
             || (rule.proto != "*" && !rule.proto.eq_ignore_ascii_case(proto))
             || (rule.ports != "*"
@@ -766,5 +770,45 @@ mod tests {
         assert!(store.add(patch(json!({"action":"allow"}))).await.is_err());
         assert!(store.list().await.is_empty());
         std::fs::remove_file(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn node_id_rules_hold_under_either_id_of_the_peer() {
+        let identity = crate::identity::for_test();
+        let did = identity.did();
+        let short = AuthenticatedPeer::for_test("room", did);
+        let bound = AuthenticatedPeer::key_bound_for_test("room", did);
+        let addr = "127.0.0.1:22";
+        for name in [short.node(), bound.node()] {
+            for action in [Action::Allow, Action::Deny] {
+                let mut r = rule(action);
+                r.apply(patch(json!({"peer": name}))).unwrap();
+                assert_eq!(r.peer, name);
+                for peer in [&short, &bound] {
+                    let expected = match r.action {
+                        Action::Allow => Decision::AutoAllow(r.id.clone()),
+                        Action::Deny => Decision::AutoDeny(r.id.clone()),
+                    };
+                    let rules = [r.clone()];
+                    assert_eq!(
+                        evaluate(&rules, peer.node(), Some(peer), "tcp", addr),
+                        expected
+                    );
+                }
+                let other = crate::identity::for_test();
+                let other = AuthenticatedPeer::key_bound_for_test("room", other.did());
+                assert_eq!(
+                    evaluate(&[r], other.node(), Some(&other), "tcp", addr),
+                    Decision::Ask
+                );
+            }
+        }
+        for wrong in [&bound.node().to_uppercase(), &bound.node()[..33]] {
+            assert!(
+                rule(Action::Deny)
+                    .apply(patch(json!({"peer": wrong})))
+                    .is_err()
+            );
+        }
     }
 }

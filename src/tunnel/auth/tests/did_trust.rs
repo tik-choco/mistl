@@ -287,3 +287,49 @@ fn session_binding_rejects_a_sender_other_than_the_approved_peer() {
     // A connection that this node opened has no approved peer.
     assert!(binding_holds(None, &a));
 }
+
+#[tokio::test]
+async fn node_id_entries_apply_when_the_peer_uses_its_other_id() {
+    let did = crate::identity::for_test().did().to_owned();
+    let short = AuthenticatedPeer::for_test("test-room", &did);
+    let bound = AuthenticatedPeer::key_bound_for_test("test-room", &did);
+    let key = |peer: &AuthenticatedPeer| TrustKey {
+        peer_id: peer.node().into(),
+        forward_key: "tcp:80".into(),
+    };
+    use TrustDecision::{Allow, Deny};
+    for (rows, expected) in [
+        (vec![(&short, Deny)], Deny),
+        (vec![(&short, Allow)], Allow),
+        // A deny under either id wins.
+        (vec![(&short, Deny), (&bound, Allow)], Deny),
+        (vec![(&short, Allow), (&bound, Deny)], Deny),
+    ] {
+        let store = TrustStore::load(temp_store_path("other-id")).await.unwrap();
+        for (peer, decision) in &rows {
+            store.remember(key(peer), *decision).await.unwrap();
+        }
+        let found = store.lookup(bound.node(), Some(&bound), "tcp:80").await;
+        assert_eq!(found, Some(expected));
+        // Moved to the DID, so it holds for both ids from now on.
+        assert_eq!(store.list().await.len(), 1);
+        let found = store.lookup(short.node(), Some(&short), "tcp:80").await;
+        assert_eq!(found, Some(expected));
+    }
+}
+
+#[test]
+fn allow_peers_matches_either_node_id_of_a_verified_peer() {
+    let did = crate::identity::for_test().did().to_owned();
+    let short = AuthenticatedPeer::for_test("test-room", &did);
+    let bound = AuthenticatedPeer::key_bound_for_test("test-room", &did);
+    for entry in [short.node(), bound.node()] {
+        let allowed = std::iter::once(entry.to_owned()).collect();
+        for peer in [&short, &bound] {
+            let mut req = request(peer.node(), "tcp:80");
+            assert!(!policy_allows(false, &allowed, &req));
+            req.auth = Some(peer.clone());
+            assert!(policy_allows(false, &allowed, &req));
+        }
+    }
+}

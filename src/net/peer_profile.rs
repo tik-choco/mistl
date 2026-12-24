@@ -78,7 +78,7 @@ fn timestamp(value: Option<&str>) -> Option<DateTime<FixedOffset>> {
 fn valid_fields(p: &PeerProfile) -> bool {
     p.did.len() == crate::identity::ED25519_DID_KEY_LEN
         && crate::identity::pubkey_from_did(&p.did).is_ok()
-        && crate::identity::node_id_for_did(&p.did) == p.node_id
+        && crate::identity::did_has_node_id(&p.did, &p.node_id)
         && p.name.as_ref().is_none_or(|v| v.chars().count() <= 64)
         && p.bio.as_ref().is_none_or(|v| v.chars().count() <= 280)
         && p.avatar_cid
@@ -114,7 +114,7 @@ fn check_wire(data: &[u8], from: &str, now_ms: u64) -> Result<PeerProfile> {
         .and_then(Value::as_str)
         .context("missing DID")?;
     if did.len() != crate::identity::ED25519_DID_KEY_LEN
-        || crate::identity::node_id_for_did(did) != from
+        || !crate::identity::did_has_node_id(did, from)
     {
         bail!("profile DID differs from transport sender");
     }
@@ -467,7 +467,7 @@ pub(super) fn start(identity: Arc<Identity>, runtime: tokio::runtime::Handle) {
     let own_node = identity.node_id();
     super::register_room_handler(move |event, _room, from, data| {
         if event != super::EVENT_RAW
-            || from.len() != 16
+            || !crate::identity::is_node_id(from)
             || from == own_node
             || data.len() > MAX_BYTES
             || !data.windows(TAG.len()).any(|w| w == TAG.as_bytes())
@@ -819,5 +819,22 @@ mod tests {
         assert_eq!(peers[2]["online"], false);
         assert_eq!(peers[2]["rooms"], json!([]));
         assert_eq!(peers[2]["last_seen_ms"], 1);
+    }
+
+    #[test]
+    fn a_key_bound_node_id_is_accepted_only_for_its_own_key() {
+        let id = crate::identity::for_test();
+        let now = 1_000_000;
+        let accepts = |node: &str| {
+            let bytes = serde_json::to_vec(&wire(&id, now)).unwrap();
+            check_wire(&crate::identity::resign_as(&bytes, &id, node), node, now)
+                .is_ok_and(|profile| valid_fields(&profile))
+        };
+        let bound = crate::identity::key_bound_node_id_for_did(id.did());
+        assert!(accepts(&bound));
+        assert!(accepts(&id.node_id()));
+        for wrong in crate::identity::wrong_node_ids_for_did(id.did()) {
+            assert!(!accepts(&wrong), "{wrong}");
+        }
     }
 }

@@ -9,7 +9,7 @@
 //! up in `crate::net::connected_nodes()`.
 //!
 //! Every member is DID-verified: a peer only enters through a signed relay
-//! hello whose DID hashes to its node id (checked by the caller before
+//! hello whose DID has its node id (checked by the caller before
 //! [`Membership::record_hello`]), and its DID is kept here so every later
 //! signed Raft message can be matched against it ([`Membership::accept_raft`]),
 //! together with a per-sender replay window.
@@ -110,7 +110,8 @@ impl Membership {
     /// just a liveness refresh, and a hello that loops back to ourselves is
     /// ignored entirely. A known node id presenting a different DID is
     /// ignored too (node ids are a 64-bit DID hash prefix; the first binding
-    /// wins).
+    /// wins), and so is a known DID under its other node id: one key is one
+    /// voter. That id gets in once the first one has left or expired.
     pub fn record_hello(&mut self, node: &str, did: &str, now: Instant) -> bool {
         if node == self.self_id {
             return false;
@@ -123,7 +124,7 @@ impl Membership {
         }
         // Bound the peer set so a flood of distinct ids can't inflate the
         // Raft quorum or grow memory without limit; known peers still refresh.
-        if self.peers.len() >= MAX_PEERS {
+        if self.peers.len() >= MAX_PEERS || self.peers.values().any(|peer| peer.did == did) {
             return false;
         }
         self.peers.insert(
@@ -378,5 +379,17 @@ mod tests {
             m.peers_with_self(),
             vec!["a".to_string(), "self".to_string()]
         );
+    }
+
+    #[test]
+    fn one_did_is_one_member_under_either_node_id() {
+        let mut m = Membership::new("self".into());
+        let t0 = Instant::now();
+        assert!(m.record_hello("short", "did-a", t0));
+        assert!(!m.record_hello("bound", "did-a", t0));
+        assert!(!m.contains("bound"));
+        // The other id gets in once the first one is gone.
+        assert!(m.remove("short"));
+        assert!(m.record_hello("bound", "did-a", t0));
     }
 }

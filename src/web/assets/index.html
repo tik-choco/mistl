@@ -4004,7 +4004,7 @@
       "tunnel.rules.noNodes": "No other nodes are currently in the room.",
       "tunnel.rules.enterNode": "Enter a node ID or did:key",
       "tunnel.rules.peerPlaceholder": "Node ID or did:key",
-      "tunnel.rules.badPeer": "Enter a 16-character hexadecimal node ID or a valid did:key.",
+      "tunnel.rules.badPeer": "Enter a node ID (16 hexadecimal characters, or k1 and 32 lowercase ones) or a valid did:key.",
       "tunnel.rules.askPorts": "Which ports?",
       "tunnel.rules.specificPorts": "Specific ports",
       "tunnel.rules.portsPlaceholder": "22, 80, 8000-8100",
@@ -5364,7 +5364,7 @@
       "tunnel.rules.noNodes": "現在ルーム内に他のノードはありません。",
       "tunnel.rules.enterNode": "ノード ID または did:key を入力",
       "tunnel.rules.peerPlaceholder": "ノード ID または did:key",
-      "tunnel.rules.badPeer": "16 桁の 16 進数のノード ID または有効な did:key を入力してください。",
+      "tunnel.rules.badPeer": "ノード ID（16 桁の 16 進数、または k1 と小文字の 16 進数 32 桁）か、有効な did:key を入力してください。",
       "tunnel.rules.askPorts": "どのポートですか？",
       "tunnel.rules.specificPorts": "ポートを指定",
       "tunnel.rules.portsPlaceholder": "22, 80, 8000-8100",
@@ -6724,7 +6724,7 @@
       "tunnel.rules.noNodes": "房间中目前没有其他节点。",
       "tunnel.rules.enterNode": "输入节点 ID 或 did:key",
       "tunnel.rules.peerPlaceholder": "节点 ID 或 did:key",
-      "tunnel.rules.badPeer": "请输入 16 位十六进制节点 ID 或有效的 did:key。",
+      "tunnel.rules.badPeer": "请输入节点 ID（16 位十六进制，或 k1 加 32 位小写十六进制）或有效的 did:key。",
       "tunnel.rules.askPorts": "哪些端口？",
       "tunnel.rules.specificPorts": "指定端口",
       "tunnel.rules.portsPlaceholder": "22, 80, 8000-8100",
@@ -11072,6 +11072,7 @@
   function tunnelRuleValidPeer(value) {
     value = value.trim();
     if (/^[0-9a-f]{16}$/i.test(value)) return value.toLowerCase();
+    if (/^k1[0-9a-f]{32}$/.test(value)) return value;
     if (/^did:key:z[1-9A-HJ-NP-Za-km-z]+$/.test(value) && value.length <= 256) return value;
     return null;
   }

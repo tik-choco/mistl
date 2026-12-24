@@ -9,12 +9,12 @@
 //! with its `did:key` via [`crate::wiresign`]:
 //!
 //! ```json
-//! {"t":"mistl-did-hello-v1","room":"...","node":"<16 hex>","fromId":"did:key:z6Mk...",
+//! {"t":"mistl-did-hello-v1","room":"...","node":"<node id>","fromId":"did:key:z6Mk...",
 //!  "ts":1700000000000,"nonce":"<32 hex>","re":false,"ses":["tunnel","ai"],"signature":"..."}
 //! ```
 //!
 //! A receiver accepts it only when the signature verifies, `node` equals the
-//! transport sender, `sha256(fromId)[..16 hex] == from` (the node id rule),
+//! transport sender, `from` is a node id of `fromId` (`identity::did_has_node_id`),
 //! `room` is the room the event actually arrived in, `ts` is within
 //! [`MAX_CLOCK_SKEW_MS`] of the local clock, and the nonce hasn't been seen
 //! before. Verified `(room, node_id) -> did` pairs are kept in a bounded,
@@ -102,7 +102,7 @@ pub enum ProofError {
     WrongRoom,
     /// `node` differs from the transport sender.
     NodeMismatch,
-    /// `sha256(fromId)[..16 hex]` differs from the transport sender.
+    /// The transport sender is not a node id of `fromId`.
     DidMismatch,
     /// `ts` too far from the local clock.
     Stale,
@@ -182,7 +182,7 @@ pub fn check_proof(
 }
 
 /// Stateless verification of an already-parsed proof: tag, room binding,
-/// `node == from`, `node_id(fromId) == from`, freshness, and signature (in
+/// `node == from`, `from` is a node id of `fromId`, freshness, and signature (in
 /// that order, so the expensive signature check runs last). Replay is the
 /// caller's job (see [`accept_proof`]).
 pub fn check_proof_value(
@@ -215,7 +215,7 @@ pub fn check_proof_value(
         .and_then(Value::as_str)
         .ok_or(ProofError::Malformed)?;
     if did.len() != crate::identity::ED25519_DID_KEY_LEN
-        || crate::identity::node_id_for_did(did) != from
+        || !crate::identity::did_has_node_id(did, from)
     {
         return Err(ProofError::DidMismatch);
     }
@@ -956,5 +956,22 @@ mod tests {
         assert!(admits(Some(&list), "did:key:zAlice"));
         assert!(!admits(Some(&list), "did:key:zMallory"));
         assert!(!admits(Some(&[]), "did:key:zAlice"));
+    }
+
+    #[test]
+    fn a_key_bound_node_id_is_accepted_only_for_its_own_key() {
+        let id = crate::identity::for_test();
+        let now = now_ms();
+        let accepts = |node: &str| {
+            let bytes = crate::identity::resign_as(&proof_for(&id, "room-a", now, "n1"), &id, node);
+            check_proof(&bytes, HELLO_TAG, "room-a", node, now)
+                .is_ok_and(|proof| proof.did == id.did() && proof.node == node)
+        };
+        let bound = crate::identity::key_bound_node_id_for_did(id.did());
+        assert!(accepts(&bound));
+        assert!(accepts(&id.node_id()));
+        for wrong in crate::identity::wrong_node_ids_for_did(id.did()) {
+            assert!(!accepts(&wrong), "{wrong}");
+        }
     }
 }

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::config::AgentNetAccept;
-use crate::identity::{Identity, node_id_for_did, pubkey_from_did};
+use crate::identity::{Identity, did_has_node_id, pubkey_from_did};
 
 use super::card::CACHE_CAPACITY;
 use super::membership::{Member, OWNER_EXPIRY, Revocation, Role};
@@ -343,8 +343,7 @@ impl PrivateState {
 
     pub fn admits_node(&self, network: &Network, node: &str, now: u64) -> bool {
         self.peers.iter().any(|(did, peer)| {
-            node_id_for_did(did) == node
-                && peer.active(&network.owner, self.revocation.as_ref(), now)
+            did_has_node_id(did, node) && peer.active(&network.owner, self.revocation.as_ref(), now)
         })
     }
 

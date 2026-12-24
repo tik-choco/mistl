@@ -749,7 +749,7 @@ pub enum StoreFolderAccessAction {
     },
     /// Refuse a pending request
     Deny { id: String },
-    /// Add a requester (DID or 16-hex node id) to a folder's allowlist
+    /// Add a requester (DID or node id) to a folder's allowlist
     Allow {
         folder_id: String,
         requester: String,

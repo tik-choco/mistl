@@ -9,7 +9,7 @@
 //! currently verified and decrypts it into its sandbox on `dm.download`.
 //!
 //! Trust model: a message is authentic iff its signature verifies for
-//! `fromId`, `node_id(fromId)` equals the transport sender, and it is
+//! `fromId`, the transport sender is a node id of it, and it is
 //! addressed (signed `to`) to our DID. The transport itself (WebRTC) provides
 //! confidentiality in transit; there is no extra end-to-end layer for the
 //! text. The file key is delivered inside the signed message, so it is only
@@ -122,7 +122,7 @@ impl Service {
         now: Instant,
         admit: &dyn Fn(&str) -> bool,
     ) -> Outcome {
-        // Stateless: size, tag, node == from, node_id(fromId) == from,
+        // Stateless: size, tag, node == from, from is an id of fromId,
         // to == us, ts window, field shapes.
         let pre = match wire::precheck(data, from, self.identity.did(), now_ms) {
             Ok(pre) => pre,

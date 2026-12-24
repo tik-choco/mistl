@@ -467,3 +467,80 @@ async fn a_required_purpose_never_falls_back_to_plaintext() {
     let error = send("room", "old-peer", Purpose::Tunnel, vec![1]).await;
     assert!(error.unwrap_err().to_string().contains("session"));
 }
+
+impl Node {
+    /// A node that uses `id(did)` as its node id.
+    fn stating(id: impl FnOnce(&str) -> String) -> Self {
+        let identity = for_test();
+        let did = identity.did().to_owned();
+        let id = id(&did);
+        Self {
+            links: Links::claiming(Arc::new(identity), &id),
+            id,
+            did,
+        }
+    }
+}
+
+#[test]
+fn a_key_bound_node_id_is_accepted_on_either_side() {
+    use crate::identity::key_bound_node_id_for_did as bound;
+    let now = Instant::now();
+    for (mut a, mut b) in [
+        (Node::stating(bound), Node::new()),
+        (Node::new(), Node::stating(bound)),
+        (Node::stating(bound), Node::stating(bound)),
+    ] {
+        connect(&mut a, &mut b, Purpose::Tunnel, now);
+        for forward in [true, false] {
+            let (from, to) = if forward {
+                (&mut a, &mut b)
+            } else {
+                (&mut b, &mut a)
+            };
+            let frames = from.seal(&to.id, Purpose::Tunnel, b"hi", now);
+            let got = exchange(from, to, frames, now);
+            assert_eq!(got.len(), 1);
+            let peer = &got[0].1;
+            assert_eq!((peer.did(), peer.node()), (&from.did[..], &from.id[..]));
+        }
+    }
+}
+
+#[test]
+fn a_node_id_that_only_resembles_the_key_bound_one_is_refused() {
+    let count = crate::identity::wrong_node_ids_for_did(for_test().did()).len();
+    let now = Instant::now();
+    for i in 0..count {
+        let wrong = |did: &str| crate::identity::wrong_node_ids_for_did(did).swap_remove(i);
+        let (mut m, mut b) = (Node::stating(wrong), Node::new());
+        let id = m.id.clone();
+        // It opens the session.
+        let init = m.init(&b.id, Purpose::Tunnel, now);
+        exchange(&mut m, &mut b, vec![init], now);
+        assert!(!b.has(&id, Purpose::Tunnel, now), "{id}");
+        // It answers one.
+        let (mut m, mut b) = (Node::stating(wrong), Node::new());
+        let id = m.id.clone();
+        let init = b.init(&id, Purpose::Tunnel, now);
+        exchange(&mut b, &mut m, vec![init], now);
+        assert!(!b.has(&id, Purpose::Tunnel, now), "{id}");
+    }
+}
+
+#[test]
+fn both_node_ids_of_a_peer_share_one_account() {
+    let did = for_test().did().to_owned();
+    let short = AuthenticatedPeer::for_test(ROOM, &did);
+    let bound = AuthenticatedPeer::key_bound_for_test(ROOM, &did);
+    assert_ne!(short.node(), bound.node());
+    assert_eq!(short.account(), short.node());
+    assert_eq!(
+        Sender::from(short).account(),
+        Sender::from(bound.clone()).account()
+    );
+    assert_ne!(
+        Sender::from(bound.node()).account(),
+        Sender::from(bound.clone()).account()
+    );
+}

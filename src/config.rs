@@ -1377,7 +1377,8 @@ pub enum SourceConfig {
         #[serde(default)]
         langs: Vec<String>,
         /// Author allowlist: signer DIDs (`did:key:...`) and/or node ids
-        /// (16 hex chars = first 8 bytes of `sha256(did)`). Matched only
+        /// (16 hex chars = first 8 bytes of `sha256(did)`, or `k1` and 32
+        /// lowercase hex chars derived from the key). Matched only
         /// against the wire's *signature-verified* `fromId`. Empty means
         /// every author is accepted (the historical behaviour).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

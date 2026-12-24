@@ -37,7 +37,7 @@ waiting for a decision. If automatic approval cannot complete, the proposal stay
 
 By default, a rule matches any peer, protocol, and port, but only loopback
 hosts: `localhost`, addresses in `127.0.0.0/8`, or `::1`. A peer can be a
-16-character node ID, a verified `did:key`, or `*` for any node. Ports can be a
+node ID (16 hex characters, or `k1` and 32 lowercase ones), a verified `did:key`, or `*` for any node. Ports can be a
 number, an inclusive range, a comma-separated list of either, or `*`. Hosts can
 be `loopback`, a comma-separated list of exact host names or IP addresses, or
 `*`. Host list matching is case-insensitive. In an allow rule, `--hosts "*"`
@@ -83,7 +83,7 @@ Broadcast means making the node visible in the room and allowing communication. 
 
 ## Permissions
 
-On your own node, open `Node settings` → “Connection permissions” to grant each of the following individually for a peer's Node ID. All are denied by default.
+On your own node, open `Node settings` → “Connection permissions” to grant each of the following individually for a peer's Node ID. All are denied by default. Links and permissions apply to a verified peer under either of its [node IDs](peer-session.md#node-ids).
 
 - Change links involving this node
 - Add forwards (including publishing local services)

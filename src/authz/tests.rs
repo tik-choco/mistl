@@ -1190,3 +1190,84 @@ fn a_verified_hello_is_not_enough_for_the_allowlist() {
     assert!(allow(&mut store, claimed, now()).is_err());
     pa::forget_room(&room);
 }
+
+/// `did` as the peer behind it appears with its key-bound node id.
+fn key_bound(did: &str) -> Principal {
+    Principal::from(&Sender::from(AuthenticatedPeer::key_bound_for_test(
+        "test-room",
+        did,
+    )))
+}
+
+#[test]
+fn rules_hold_under_either_node_id_of_a_peer() {
+    let identity = crate::identity::for_test();
+    let did = identity.did();
+    let bound = crate::identity::key_bound_node_id_for_did(did);
+    let subjects = [did.to_owned(), identity.node_id(), bound.clone()];
+    let principals = [
+        Principal {
+            node: identity.node_id(),
+            did: Some(did.into()),
+        },
+        key_bound(did),
+    ];
+    for subject in &subjects {
+        policy::validate_subject(subject).unwrap();
+        for principal in &principals {
+            let mut store = Store::default();
+            store.policy.ai.deny = vec![rule(subject)];
+            assert!(allow(&mut store, principal.clone(), now()).is_err());
+
+            let mut store = Store::default();
+            store.policy.ai.mode = AccessMode::Allowlist;
+            assert!(allow(&mut store, principal.clone(), now()).is_err());
+            store.policy.ai.allow = vec![rule(subject)];
+            assert!(allow(&mut store, principal.clone(), now()).is_ok());
+            // A stated id alone is still not enough, nor is another key.
+            let stated = Principal {
+                did: None,
+                ..principal.clone()
+            };
+            assert!(allow(&mut store, stated, now()).is_err());
+            let other = key_bound(crate::identity::for_test().did());
+            assert!(allow(&mut store, other, now()).is_err());
+
+            store.policy.ai.overrides = vec![LimitOverride {
+                subject: subject.clone(),
+                limits: Limits {
+                    max_requests: Some(7),
+                    ..Limits::default()
+                },
+            }];
+            assert_eq!(store.policy.ai.limits_for(principal).max_requests, Some(7));
+        }
+    }
+    for wrong in [bound.to_uppercase(), bound[..33].into(), bound[2..].into()] {
+        assert!(policy::validate_subject(&wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn both_node_ids_of_a_peer_share_one_quota_and_usage_stays_loadable() {
+    let identity = crate::identity::for_test();
+    let short = Principal {
+        node: identity.node_id(),
+        did: Some(identity.did().into()),
+    };
+    let bound = key_bound(identity.did());
+    assert_eq!(short.account(), bound.account());
+    assert_eq!(short.account(), format!("node:{}", identity.node_id()));
+
+    let limits = Limits::default();
+    let mut book = UsageBook::default();
+    let stated = Principal {
+        did: None,
+        ..bound.clone()
+    };
+    for principal in [&short, &bound, &stated] {
+        book.record(Service::Ai, &principal.account(), &limits, 1, 0, now());
+    }
+    assert_eq!(book.ai[&short.account()].requests, 2);
+    book.validate().unwrap();
+}

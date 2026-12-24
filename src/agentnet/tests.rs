@@ -614,3 +614,20 @@ fn tool_allowlist_requires_exact_builtin_names() {
         "{error}"
     );
 }
+
+#[test]
+fn a_key_bound_node_id_is_accepted_only_for_its_own_key() {
+    let (id, to) = (identity::for_test(), identity::for_test());
+    let accepts = |node: &str| {
+        let bytes = wire::build(&id, Op::Query, GLOBAL, "*", NOW, &json!({})).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        let bytes = text.replace(&id.node_id(), node).into_bytes();
+        wire::precheck(&bytes, node, to.did(), GLOBAL, NOW).is_ok()
+    };
+    let bound = crate::identity::key_bound_node_id_for_did(id.did());
+    assert!(accepts(&bound));
+    assert!(accepts(&id.node_id()));
+    for wrong in crate::identity::wrong_node_ids_for_did(id.did()) {
+        assert!(!accepts(&wrong), "{wrong}");
+    }
+}

@@ -9,7 +9,7 @@
 //! Both are DID-signed (v2). Identity comes from DIDs, not transport sender
 //! ids (see `crate::net::peer_auth`'s module doc), so each message carries its
 //! signer's `did:key` (`fromId`) and a [`crate::wiresign`] signature, and is
-//! only accepted when `sha256(fromId)[..16 hex] == from`:
+//! only accepted when `from` is a node id of that DID:
 //!
 //! - `mistl-raft-v2`: a bincode-serialized `RaftMessage`, base64-encoded,
 //!   plus `room`, `node`, `boot`/`seq` (per-process random boot id and
@@ -189,7 +189,7 @@ fn decode_raft(value: &Value, room: &str, from: &str, now_ms: u64) -> Option<Sig
     }
     let did = value.get("fromId")?.as_str()?;
     if did.len() != crate::identity::ED25519_DID_KEY_LEN
-        || crate::identity::node_id_for_did(did) != from
+        || !crate::identity::did_has_node_id(did, from)
     {
         return None;
     }
@@ -484,5 +484,33 @@ mod tests {
             decode(Plane::Nostr, &rpc, "room-a", &id.node_id(), now),
             Some(WireMessage::Raft(_))
         ));
+    }
+
+    #[test]
+    fn a_key_bound_node_id_is_accepted_only_for_its_own_key() {
+        let id = crate::identity::for_test();
+        let now = peer_auth::now_ms();
+        let plane = Plane::StreamRelay;
+        let accepts = |node: &str| {
+            let vote = RaftMessage::RequestVote {
+                term: 7,
+                candidate_id: NodeId(node.to_owned()),
+                last_log_index: 3,
+                last_log_term: 2,
+            };
+            let raft = encode_raft_message(plane, "room-a", &id, 9, 1, now, &vote).unwrap();
+            [raft, encode_hello(plane, "room-a", &id)]
+                .iter()
+                .all(|bytes| {
+                    let bytes = crate::identity::resign_as(bytes, &id, node);
+                    decode(plane, &bytes, "room-a", node, now).is_some()
+                })
+        };
+        let bound = crate::identity::key_bound_node_id_for_did(id.did());
+        assert!(accepts(&bound));
+        assert!(accepts(&id.node_id()));
+        for wrong in crate::identity::wrong_node_ids_for_did(id.did()) {
+            assert!(!accepts(&wrong), "{wrong}");
+        }
     }
 }

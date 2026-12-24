@@ -78,9 +78,9 @@ encrypted in the fresh Noise transport: a JSON object `{"v":1,"did":...,
 ```
 
 with `<role>` the signer's role (`initiator` / `responder`). A proof is
-accepted only if the signature verifies **and** the DID hashes to the node id
-the frame came from (`sha256(did)[..16]`), so no one can complete a handshake
-as another node. A failed handshake or binding consumes the state.
+accepted only if the signature verifies **and** the node id the frame came from is
+one of the [DID's node ids](#node-ids), so no one can complete a handshake as
+another node. A failed handshake or binding consumes the state.
 
 ### Data
 
@@ -105,6 +105,38 @@ A `RESET` names a sid and carries no body. It is unauthenticated, so it only
 makes the receiver start a fresh handshake before its next send; it never
 tears down a live session. A node that lost its keys (a restart) answers an
 unknown DATA sid with one RESET, at most once a second per peer.
+
+## Node IDs
+
+A peer may use either of two node ids that belong to its DID:
+
+- **64-bit**: the first 16 hex characters of `sha256(did)`. mistl uses this one
+  for itself.
+- **Key-bound**, 128-bit: `k1` and the first 16 bytes of
+  `sha256("mistlib/node-id/v1" || 0x00 || raw Ed25519 public key)` in lowercase
+  hex. mistl accepts it from peers.
+
+`identity::did_has_node_id` is the only check. An id of the form `k1` + 32
+lowercase hex characters is compared with the key-bound id alone and never
+falls back to the 64-bit one. Everything else, such as an uppercase or
+shortened `k1` id, is compared with the 64-bit id and so refused. The prologue
+always contains the ids exactly as they arrived.
+
+Rules, trust decisions, graph links and permissions that name a node id are
+matched against the authenticated DID, so they hold for both ids. Quotas are
+counted under the 64-bit id. In relay consensus a DID is one member, under the
+id it was first seen with.
+
+Before mistl or its peers switch to key-bound ids, the places that build an id
+from a DID, rather than check one, have to follow:
+
+- `Identity::node_id` (this node's own id);
+- agentnet direct sends (`src/agentnet/mod.rs`);
+- the escrow mesh's fetch sources (`src/escrow/mesh/service.rs`);
+- the `requester_node_id` shown for folder access requests
+  (`src/storage/folder_owner.rs`);
+- stored ids: escrow and VM members, `migration_seed`, `target@node` forwards
+  and invite links, and a remote node's graph link to this node.
 
 ## Lifetime, limits and races
 

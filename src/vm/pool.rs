@@ -298,7 +298,7 @@ impl Packet {
         );
         identity::pubkey_from_did(&packet.did)?;
         ensure!(
-            identity::node_id_for_did(&packet.did) == from,
+            identity::did_has_node_id(&packet.did, from),
             "VM pool DID does not match the transport sender"
         );
         Ok(packet)
@@ -2024,5 +2024,24 @@ mod tests {
             (SIZE.memory_mb, SIZE.cpus, SIZE.disk_gb)
         );
         assert!(autostart && !start);
+    }
+
+    #[test]
+    fn a_key_bound_node_id_is_accepted_only_for_its_own_key() {
+        let id = identity::for_test();
+        let pool = PoolState::new();
+        let accepts = |node: &str| {
+            let mut packet = packet(&pool, 1);
+            packet.did = id.did().into();
+            packet.from = node.into();
+            let bytes = packet.encode(&pool.key).unwrap();
+            Packet::verify(&bytes, node, &pool, 1).is_ok()
+        };
+        let bound = crate::identity::key_bound_node_id_for_did(id.did());
+        assert!(accepts(&bound));
+        assert!(accepts(&id.node_id()));
+        for wrong in crate::identity::wrong_node_ids_for_did(id.did()) {
+            assert!(!accepts(&wrong), "{wrong}");
+        }
     }
 }

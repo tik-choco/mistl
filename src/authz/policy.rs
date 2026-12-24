@@ -187,22 +187,24 @@ impl Policy {
 }
 
 fn subject_matches(subject: &str, principal: &Principal) -> bool {
-    subject == principal.node || principal.did.as_deref() == Some(subject)
+    // A rule with either node id of an authenticated peer holds for it, so a
+    // deny survives the peer switching to its other id.
+    subject == principal.node
+        || principal
+            .did
+            .as_deref()
+            .is_some_and(|did| did == subject || crate::identity::did_has_node_id(did, subject))
 }
 
 pub fn validate_subject(subject: &str) -> Result<()> {
-    if subject.len() == 16
-        && subject
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    if crate::identity::is_node_id(subject) {
         return Ok(());
     }
     crate::identity::pubkey_from_did(subject)
         .map(|_| ())
         .map_err(|_| {
             anyhow::anyhow!(
-                "subject must be a 16-character lowercase hex node id or an Ed25519 did:key"
+                "subject must be a node id (16 lowercase hex, or k1 and 32 lowercase hex) or an Ed25519 did:key"
             )
         })
 }

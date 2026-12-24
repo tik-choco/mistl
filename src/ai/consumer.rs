@@ -84,13 +84,14 @@ pub struct ProviderInfo {
 }
 
 /// Whether the verified `did` matches one `trusted` entry: a full did:key, or
-/// a 16-hex node id that the verified DID hashes to. An unverified peer
+/// a node id of the verified DID (16 hex, or `k1` and 32 hex). An unverified peer
 /// (`did == None`) never matches.
 fn provider_matches(trusted: &[String], did: Option<&str>) -> bool {
     let Some(did) = did else { return false };
-    trusted
-        .iter()
-        .any(|t| t == did || t.eq_ignore_ascii_case(&crate::identity::node_id_for_did(did)))
+    let node = crate::identity::node_id_for_did(did);
+    trusted.iter().any(|t| {
+        t == did || t.eq_ignore_ascii_case(&node) || crate::identity::did_has_node_id(did, t)
+    })
 }
 
 /// Internal events routed to an in-flight [`Consumer::request`] call.
@@ -2422,5 +2423,24 @@ mod tests {
             },
         );
         assert!(handle.await.unwrap().is_err());
+    }
+
+    #[test]
+    fn trusted_node_ids_match_either_id_of_the_did() {
+        let did = did_a();
+        let bound = crate::identity::key_bound_node_id_for_did(&did);
+        for entry in [crate::identity::node_id_for_did(&did), bound.clone()] {
+            let (send, _sent) = fake_send();
+            let consumer = Consumer::new(send);
+            consumer.set_trusted_providers(vec![entry]);
+            consumer.handle_message(&bound, &hello());
+            assert!(consumer.provider().is_none());
+            let peer = AuthenticatedPeer::key_bound_for_test("room", &did);
+            consumer.handle_message(peer, &hello());
+            assert_eq!(consumer.provider().unwrap().node_id, bound);
+        }
+        for wrong in crate::identity::wrong_node_ids_for_did(&did) {
+            assert!(!provider_matches(&[wrong], Some(&did)));
+        }
     }
 }

@@ -274,6 +274,10 @@ pub(super) async fn handle_payload(
         return;
     }
 
+    if let Some(peer) = from.authenticated() {
+        inner.graph.note_peer(peer).await;
+    }
+
     // Receiving any message proves the peer is connected. `EVENT_PEER_CONNECTED` only
     // fires for peers that join after us, so the later-joining side would
     // otherwise never register peers that were already in the room.

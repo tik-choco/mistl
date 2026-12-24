@@ -20,7 +20,7 @@ pub struct AuthenticatedPeer {
 impl AuthenticatedPeer {
     /// `None` when the DID does not belong to `node`.
     pub(super) fn new(room: &str, node: &str, did: &str) -> Option<Self> {
-        (crate::identity::node_id_for_did(did) == node).then(|| Self {
+        crate::identity::did_has_node_id(did, node).then(|| Self {
             room: room.into(),
             node: node.into(),
             did: did.into(),
@@ -32,6 +32,12 @@ impl AuthenticatedPeer {
         Self::new(room, &crate::identity::node_id_for_did(did), did).unwrap()
     }
 
+    /// A peer that uses its key-bound node id.
+    #[cfg(test)]
+    pub(crate) fn key_bound_for_test(room: &str, did: &str) -> Self {
+        Self::new(room, &crate::identity::key_bound_node_id_for_did(did), did).unwrap()
+    }
+
     pub fn room(&self) -> &str {
         &self.room
     }
@@ -40,6 +46,15 @@ impl AuthenticatedPeer {
     }
     pub fn did(&self) -> &str {
         &self.did
+    }
+    /// The node id this peer is metered under: the 64-bit one, whichever of
+    /// its ids it uses, so a second id brings no second quota.
+    pub fn account(&self) -> String {
+        if crate::identity::is_key_bound_node_id(&self.node) {
+            crate::identity::node_id_for_did(&self.did)
+        } else {
+            self.node().to_owned()
+        }
     }
 }
 
@@ -80,7 +95,7 @@ impl Sender {
     /// the peer that really has that id.
     pub fn account(&self) -> String {
         match self {
-            Self::Authenticated(peer) => peer.node().to_owned(),
+            Self::Authenticated(peer) => peer.account(),
             Self::Unverified(node) => format!("unverified:{node}"),
         }
     }

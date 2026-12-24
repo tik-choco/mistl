@@ -84,17 +84,48 @@ impl Default for Policy {
     }
 }
 
+/// Whether an entry for the node id `entry` is about `peer`, whose
+/// authenticated DID is `did`: under either of its node ids.
+fn names_peer(entry: &str, peer: &str, did: Option<&str>) -> bool {
+    entry == peer || did.is_some_and(|did| crate::identity::did_has_node_id(did, entry))
+}
+
 impl Policy {
-    pub fn allows_traffic(&self, peer: &str) -> bool {
-        self.broadcast || self.links.contains(peer)
+    pub fn allows_traffic(&self, peer: &str, did: Option<&str>) -> bool {
+        self.broadcast || self.linked(peer, did)
     }
 
-    fn authorize(&self, actor: &str, owner: &str, action: &Action) -> Result<()> {
+    fn linked(&self, peer: &str, did: Option<&str>) -> bool {
+        self.links.iter().any(|entry| names_peer(entry, peer, did))
+    }
+
+    /// What `peer` may do. With entries under both of its node ids, only what
+    /// both grant, so a permission taken back under one id stays taken back.
+    fn permissions_of(&self, peer: &str, did: Option<&str>) -> Permissions {
+        self.permissions
+            .iter()
+            .filter(|(entry, _)| names_peer(entry, peer, did))
+            .map(|(_, granted)| granted.clone())
+            .reduce(|a, b| Permissions {
+                edit_links: a.edit_links && b.edit_links,
+                add_forwards: a.add_forwards && b.add_forwards,
+                remove_forwards: a.remove_forwards && b.remove_forwards,
+            })
+            .unwrap_or_default()
+    }
+
+    fn authorize(
+        &self,
+        actor: &str,
+        did: Option<&str>,
+        owner: &str,
+        action: &Action,
+    ) -> Result<()> {
         if actor == owner {
             return Ok(());
         }
         ensure!(!self.locked, "node is locked by its owner");
-        let grants = self.permissions.get(actor).cloned().unwrap_or_default();
+        let grants = self.permissions_of(actor, did);
         let allowed = match action {
             Action::Link { .. } => grants.edit_links,
             Action::AddForward { .. } => grants.add_forwards,
@@ -174,6 +205,9 @@ pub struct GraphState {
     saved: RwLock<Saved>,
     path: RwLock<Option<PathBuf>>,
     remote: RwLock<BTreeMap<String, NodeView>>,
+    /// The authenticated DID of each present peer, to apply entries written
+    /// for its other node id.
+    dids: RwLock<BTreeMap<String, String>>,
     inbox: Mutex<VecDeque<(AuthenticatedPeer, String, Action)>>,
     waiters: Mutex<BTreeMap<String, ReplyWaiter>>,
     tick: Mutex<u64>,
@@ -181,9 +215,25 @@ pub struct GraphState {
 
 impl GraphState {
     pub async fn allows_traffic(&self, peer: &str) -> bool {
-        !self.suspended.load(Ordering::Acquire)
-            && !self.closed.load(Ordering::Acquire)
-            && self.saved.read().await.policy.allows_traffic(peer)
+        !self.suspended.load(Ordering::Acquire) && !self.closed.load(Ordering::Acquire) && {
+            let did = self.did_of(peer).await;
+            let saved = self.saved.read().await;
+            saved.policy.allows_traffic(peer, did.as_deref())
+        }
+    }
+
+    async fn did_of(&self, peer: &str) -> Option<String> {
+        self.dids.read().await.get(peer).cloned()
+    }
+
+    /// `from` sent a message in its session.
+    pub(crate) async fn note_peer(&self, from: &AuthenticatedPeer) {
+        if self.dids.read().await.get(from.node()).map(String::as_str) != Some(from.did()) {
+            self.dids
+                .write()
+                .await
+                .insert(from.node().to_owned(), from.did().to_owned());
+        }
     }
 
     pub async fn receive(&self, from: impl Into<AuthenticatedPeer>, message: Message) {
@@ -235,6 +285,7 @@ impl GraphState {
         *self.path.write().await = Some(path);
         *self.saved.write().await = saved;
         self.remote.write().await.clear();
+        self.dids.write().await.clear();
         self.inbox.lock().await.clear();
         // Dropping senders cancels requests from the previous room.
         self.waiters.lock().await.clear();
@@ -255,6 +306,7 @@ impl GraphState {
 
     pub async fn forget_peer(&self, peer: &str) {
         self.remote.write().await.remove(peer);
+        self.dids.write().await.remove(peer);
         self.waiters.lock().await.retain(|_, (id, _)| id != peer);
     }
 
@@ -354,14 +406,19 @@ impl SessionContext {
         let owner = self.manager.self_id();
         let mut next = graph.saved.read().await.clone();
         let previous_policy = next.policy.clone();
-        next.policy.authorize(actor, owner, &action)?;
+        let actor_did = graph.did_of(actor).await;
+        next.policy
+            .authorize(actor, actor_did.as_deref(), owner, &action)?;
         match action {
             Action::Link { peer_id, connected } => {
                 validate_peer(&peer_id, owner)?;
                 if connected {
                     next.policy.links.insert(peer_id);
                 } else {
-                    next.policy.links.remove(&peer_id);
+                    let did = graph.did_of(&peer_id).await;
+                    next.policy
+                        .links
+                        .retain(|entry| !names_peer(entry, &peer_id, did.as_deref()));
                 }
             }
             Action::Broadcast { enabled } => next.policy.broadcast = enabled,
@@ -371,6 +428,11 @@ impl SessionContext {
                 permissions,
             } => {
                 validate_peer(&peer_id, owner)?;
+                // Replaces what was set under the peer's other node id.
+                let did = graph.did_of(&peer_id).await;
+                next.policy
+                    .permissions
+                    .retain(|entry, _| !names_peer(entry, &peer_id, did.as_deref()));
                 next.policy.permissions.insert(peer_id, permissions);
             }
             Action::AddForward {
@@ -393,7 +455,11 @@ impl SessionContext {
                     let peer = peer.ok_or_else(|| {
                         anyhow::anyhow!("direct forwards require a node-scoped target")
                     })?;
-                    ensure!(next.policy.allows_traffic(peer), "connect the nodes first");
+                    let did = graph.did_of(peer).await;
+                    ensure!(
+                        next.policy.allows_traffic(peer, did.as_deref()),
+                        "connect the nodes first"
+                    );
                     let remote = graph.remote.read().await;
                     let node = remote
                         .get(peer)
@@ -455,8 +521,9 @@ impl SessionContext {
         }
         graph.persist(&next).await?;
         for peer in self.manager.connected_peers().await {
-            let allowed = next.policy.allows_traffic(&peer);
-            if previous_policy.allows_traffic(&peer) != allowed {
+            let did = graph.did_of(&peer).await;
+            let allowed = next.policy.allows_traffic(&peer, did.as_deref());
+            if previous_policy.allows_traffic(&peer, did.as_deref()) != allowed {
                 self.manager.graph_connection_changed(&peer, allowed).await;
             }
         }
@@ -575,16 +642,17 @@ impl SessionContext {
             })
             .collect();
         for peer in self.manager.connected_peers().await {
+            let did = graph.did_of(&peer).await;
+            let mut links = saved.policy.links.clone();
+            // The peer looks for the id it uses, not for its other one.
+            if saved.policy.linked(&peer, did.as_deref()) {
+                links.insert(peer.clone());
+            }
             let node = NodeView {
                 broadcast: saved.policy.broadcast,
                 locked: saved.policy.locked,
-                links: saved.policy.links.clone(),
-                permissions: saved
-                    .policy
-                    .permissions
-                    .get(&peer)
-                    .cloned()
-                    .unwrap_or_default(),
+                links,
+                permissions: saved.policy.permissions_of(&peer, did.as_deref()),
                 forwards: forwards.clone(),
             };
             let _ = self
@@ -946,7 +1014,7 @@ pub(crate) mod tests {
             peer_id: "b".into(),
             connected: true,
         };
-        assert!(policy.authorize("a", "owner", &link).is_err());
+        assert!(policy.authorize("a", None, "owner", &link).is_err());
         policy.permissions.insert(
             "a".into(),
             Permissions {
@@ -954,32 +1022,101 @@ pub(crate) mod tests {
                 ..Default::default()
             },
         );
-        assert!(policy.authorize("a", "owner", &link).is_ok());
+        assert!(policy.authorize("a", None, "owner", &link).is_ok());
         assert!(
             policy
-                .authorize("a", "owner", &Action::Lock { locked: false })
+                .authorize("a", None, "owner", &Action::Lock { locked: false })
                 .is_err()
         );
         assert!(
             policy
-                .authorize("a", "owner", &Action::RemoveForward { target: "x".into() })
+                .authorize(
+                    "a",
+                    None,
+                    "owner",
+                    &Action::RemoveForward { target: "x".into() }
+                )
                 .is_err()
         );
         policy.locked = true;
-        assert!(policy.authorize("a", "owner", &link).is_err());
-        assert!(policy.authorize("owner", "owner", &link).is_ok());
+        assert!(policy.authorize("a", None, "owner", &link).is_err());
+        assert!(policy.authorize("owner", None, "owner", &link).is_ok());
+    }
+
+    #[tokio::test]
+    async fn entries_hold_under_either_node_id_of_a_peer() {
+        let did = crate::identity::for_test().did().to_owned();
+        let short = AuthenticatedPeer::for_test("test-room", &did);
+        let bound = AuthenticatedPeer::key_bound_for_test("test-room", &did);
+        let link = |peer: &AuthenticatedPeer, connected| Action::Link {
+            peer_id: peer.node().into(),
+            connected,
+        };
+        let permission = |peer: &AuthenticatedPeer, edit_links| Action::Permission {
+            peer_id: peer.node().into(),
+            permissions: Permissions {
+                edit_links,
+                ..Default::default()
+            },
+        };
+        let edit = Action::Link {
+            peer_id: "other".into(),
+            connected: true,
+        };
+        let (ctx, dir) = context().await;
+        let graph = ctx.manager.graph();
+        let broadcast = Action::Broadcast { enabled: false };
+        ctx.graph_apply("self", broadcast).await.unwrap();
+        ctx.graph_apply("self", link(&short, true)).await.unwrap();
+        ctx.graph_apply("self", permission(&short, true))
+            .await
+            .unwrap();
+        // A stated id that never proved its DID gets nothing.
+        assert!(!graph.allows_traffic(bound.node()).await);
+        assert!(ctx.graph_apply(bound.node(), edit.clone()).await.is_err());
+
+        graph.note_peer(&bound).await;
+        assert!(graph.allows_traffic(bound.node()).await);
+        ctx.graph_apply(bound.node(), edit.clone()).await.unwrap();
+
+        // Taking something back under one id takes it back under both.
+        ctx.graph_apply("self", permission(&bound, false))
+            .await
+            .unwrap();
+        ctx.graph_apply("self", link(&bound, false)).await.unwrap();
+        graph.note_peer(&short).await;
+        for peer in [&short, &bound] {
+            assert!(!graph.allows_traffic(peer.node()).await);
+            assert!(ctx.graph_apply(peer.node(), edit.clone()).await.is_err());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_permission_taken_back_under_one_node_id_stays_taken_back() {
+        let identity = crate::identity::for_test();
+        let bound = crate::identity::key_bound_node_id_for_did(identity.did());
+        let mut policy = Policy::default();
+        let granted = Permissions {
+            edit_links: true,
+            ..Default::default()
+        };
+        policy.permissions.insert(identity.node_id(), granted);
+        policy.permissions.insert(bound, Permissions::default());
+        let found = policy.permissions_of(&identity.node_id(), Some(identity.did()));
+        assert!(!found.edit_links);
     }
 
     #[test]
     fn broadcast_and_explicit_links_control_traffic() {
         let mut policy = Policy::default();
-        assert!(policy.allows_traffic("a"));
+        assert!(policy.allows_traffic("a", None));
         policy.broadcast = false;
         policy.links.insert("b".into());
-        assert!(!policy.allows_traffic("a"));
-        assert!(policy.allows_traffic("b"));
+        assert!(!policy.allows_traffic("a", None));
+        assert!(policy.allows_traffic("b", None));
         policy.links.remove("b");
-        assert!(!policy.allows_traffic("b"));
+        assert!(!policy.allows_traffic("b", None));
     }
 
     #[test]

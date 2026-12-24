@@ -103,10 +103,9 @@ impl TrustStore {
     /// Entries are keyed on the peer's DID (`peer_id` field = `did:key:...`).
     /// Old node-id-keyed entries still load, but a node id alone is not an
     /// identity, so they are honored like this:
-    /// - authenticated `peer` (must be `peer_id`): the DID entry wins; a
-    ///   legacy `(peer_id, key)` entry is migrated to the DID on the spot
-    ///   (afterwards both the DID and its node id must match, since lookups
-    ///   are by the DID verified for this very `peer_id`);
+    /// - authenticated `peer` (must be `peer_id`): the DID entry wins; legacy
+    ///   entries under any node id of that DID are migrated to it on the spot,
+    ///   and a deny among them wins;
     /// - unverified (`None`): only a legacy *deny* applies. A legacy
     ///   allow is ignored (the peer is prompted instead): trust is only
     ///   granted to a verified DID.
@@ -142,11 +141,29 @@ impl TrustStore {
         if !legacy_ok {
             return None;
         }
-        let decision = self.get(&legacy).await?;
-        // Migrate: attach the DID, drop the node-id row. If persisting the
-        // new row fails keep the old one so nothing is lost.
+        // The peer may have been remembered under its other node id.
+        let rows: Vec<(TrustKey, TrustDecision)> = self
+            .entries
+            .read()
+            .await
+            .iter()
+            .filter(|(key, _)| {
+                key.forward_key == forward_key
+                    && (key.peer_id == peer_id
+                        || crate::identity::did_has_node_id(did, &key.peer_id))
+            })
+            .map(|(key, decision)| (key.clone(), *decision))
+            .collect();
+        let decision = rows
+            .iter()
+            .map(|(_, decision)| *decision)
+            .reduce(|a, b| if a == TrustDecision::Deny { a } else { b })?;
+        // Migrate: attach the DID, drop the node-id rows. If persisting the
+        // new row fails keep the old ones so nothing is lost.
         if self.remember(did_key, decision).await.is_ok() {
-            let _ = self.remove(&legacy).await;
+            for (key, _) in &rows {
+                let _ = self.remove(key).await;
+            }
         }
         Some(decision)
     }

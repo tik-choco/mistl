@@ -223,9 +223,7 @@ pub fn decode(
         || voters.len() > MAX_VOTERS
         || voters.iter().collect::<HashSet<_>>().len() != voters.len()
         || !super::super::valid_room(room)
-        || !voters
-            .iter()
-            .all(|id| super::super::protocol::hex_string(id, 16))
+        || !voters.iter().all(|id| super::super::valid_voter(id))
         || !voters.iter().any(|id| id == from)
         || !super::super::protocol::hex_string(cluster, 64)
     {
@@ -241,7 +239,7 @@ pub fn decode(
     }
     let did = value.get("fromId")?.as_str()?;
     if did.len() != crate::identity::ED25519_DID_KEY_LEN
-        || crate::identity::node_id_for_did(did) != from
+        || !crate::identity::did_has_node_id(did, from)
     {
         return None;
     }
@@ -556,5 +554,23 @@ mod tests {
         collision.did = "other-did".into();
         assert!(!replay.accept(&collision, 1000));
         assert_eq!(replay.peers.len(), MAX_VOTERS);
+    }
+
+    #[test]
+    fn a_key_bound_node_id_is_accepted_only_for_its_own_key() {
+        let id = crate::identity::for_test();
+        let accepts = |node: &str| {
+            let voters = vec![node.to_owned()];
+            let cluster = cluster_hash("room-a", &voters);
+            let raw = encode_at("room-a", &cluster, &id, 9, 1, &vote(&id), 1000).unwrap();
+            let raw = crate::identity::resign_as(&raw, &id, node);
+            decode(&raw, "room-a", &cluster, node, &voters, 1000).is_some()
+        };
+        let bound = crate::identity::key_bound_node_id_for_did(id.did());
+        assert!(accepts(&bound));
+        assert!(accepts(&id.node_id()));
+        for wrong in crate::identity::wrong_node_ids_for_did(id.did()) {
+            assert!(!accepts(&wrong), "{wrong}");
+        }
     }
 }

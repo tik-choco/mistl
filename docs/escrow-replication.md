@@ -8,7 +8,7 @@ Raft assumes members execute the storage protocol correctly. It tolerates node o
 
 ## Bootstrap a cluster
 
-Configure the same escrow room and original voter IDs on each participating daemon. Node IDs are the canonical 16-character lowercase hexadecimal IDs from each daemon's identity/status output; the values below are placeholders.
+Configure the same escrow room and original voter IDs on each participating daemon. Node IDs are the ones from each daemon's identity/status output (16 lowercase hexadecimal characters; the `k1` form of a [node ID](peer-session.md#node-ids) is accepted too); the values below are placeholders.
 
 ```toml
 [escrow]

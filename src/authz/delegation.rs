@@ -613,7 +613,7 @@ impl Store {
                     return false;
                 };
                 // Broadcast in plain text: the signature below is what counts.
-                if crate::identity::node_id_for_did(did) != from {
+                if !crate::identity::did_has_node_id(did, from) {
                     return false;
                 }
                 let Some(ts) = wire["ts"].as_i64() else {
@@ -820,7 +820,7 @@ pub(super) fn start(identity: Arc<Identity>, runtime: tokio::runtime::Handle) {
     let handler_runtime = runtime.clone();
     let receive = Arc::new(move |sender: Sender, data: &[u8]| {
         let from = sender.node();
-        if from.len() != 16
+        if !crate::identity::is_node_id(from)
             || from == handler_identity.node_id()
             || data.len() > capability::MAX_BYTES + 128
             || !data

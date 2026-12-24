@@ -553,11 +553,12 @@ fn check_transforms_resolve(config: &Config, transforms: &[TransformConfig]) -> 
 /// examples (`preset "worker" not found in ai.presets`, an unset sink
 /// target, ...), each paired with the config path and a fix command.
 /// A `trusted_authors` entry must be a leaf or delegation root `did:key:` DID,
-/// or the corresponding 16-hex node id.
+/// or a corresponding node id (16 hex, or `k1` and 32 lowercase hex).
 fn is_valid_trusted_author(entry: &str) -> bool {
     let entry = entry.trim();
     entry.starts_with("did:key:")
         || (entry.len() == 16 && entry.bytes().all(|b| b.is_ascii_hexdigit()))
+        || crate::identity::is_key_bound_node_id(entry)
 }
 
 fn validate_pipeline(config: &Config, pipeline: &PipelineConfig) -> Vec<String> {
@@ -575,7 +576,7 @@ fn validate_pipeline(config: &Config, pipeline: &PipelineConfig) -> Vec<String> 
     for entry in trusted_authors {
         if !is_valid_trusted_author(entry) {
             warnings.push(format!(
-                "{prefix}.source.trusted_authors entry {entry:?} is neither a did:key nor a 16-hex node id; it will never match"
+                "{prefix}.source.trusted_authors entry {entry:?} is neither a did:key nor a node id (16 hex, or k1 and 32 lowercase hex); it will never match"
             ));
         }
     }

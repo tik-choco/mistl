@@ -944,3 +944,27 @@ async fn public_p2p_authorization_uses_verified_presentation_and_records_cap_usa
     assert!(!super::super::access_allowed(Service::Ai, &peer));
     super::super::test_reset();
 }
+
+#[test]
+fn a_revocation_counts_from_either_node_id_of_the_issuer_only() {
+    let root = crate::identity::for_test();
+    let holder = crate::identity::for_test();
+    let verifier = crate::identity::for_test();
+    let cap = ai(&root, &holder);
+    let id = cap["id"].as_str().unwrap().to_owned();
+    let wire = revocation(&root, std::slice::from_ref(&id));
+    let revokes = |node: &str| {
+        let mut store = store(&verifier);
+        store.policy.ai.issuers.push(root.did().into());
+        receive(&mut store, cap.clone(), &holder, &verifier);
+        store.receive_cap(node, None, &wire, &verifier, now());
+        store.caps.is_revoked(&id, now().timestamp_millis())
+    };
+    assert!(revokes(&root.node_id()));
+    assert!(revokes(&crate::identity::key_bound_node_id_for_did(
+        root.did()
+    )));
+    for wrong in crate::identity::wrong_node_ids_for_did(root.did()) {
+        assert!(!revokes(&wrong), "{wrong}");
+    }
+}

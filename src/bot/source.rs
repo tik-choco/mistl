@@ -135,22 +135,20 @@ fn timestamp_too_far_ahead(timestamp_ms: i64, now_ms: i64) -> bool {
 
 /// True when the signature-verified leaf or its verified delegation root is
 /// allowed by `trusted`. An empty list allows everyone; otherwise an entry
-/// must equal either DID or its node id (first 16 hex of `sha256(did)`,
+/// must equal either DID or one of its node ids (the 64-bit one is
 /// case-insensitive). The root must come from a verified delegation.
 fn author_trusted(trusted: &[String], from_id: &str, root: Option<&str>) -> bool {
     if trusted.is_empty() {
         return true;
     }
-    let node_id = crate::identity::node_id_for_did(from_id);
-    let root_node_id = root.map(crate::identity::node_id_for_did);
+    let names = |entry: &str, did: &str| {
+        entry == did
+            || entry.eq_ignore_ascii_case(&crate::identity::node_id_for_did(did))
+            || crate::identity::did_has_node_id(did, entry)
+    };
     trusted.iter().any(|entry| {
         let entry = entry.trim();
-        entry == from_id
-            || entry.eq_ignore_ascii_case(&node_id)
-            || root.is_some_and(|root| entry == root)
-            || root_node_id
-                .as_ref()
-                .is_some_and(|node_id| entry.eq_ignore_ascii_case(node_id))
+        names(entry, from_id) || root.is_some_and(|root| names(entry, root))
     })
 }
 
@@ -1302,5 +1300,18 @@ mod tests {
         // Also pins down that the id generator (`new_history_request_id`)
         // produces a fresh, non-colliding id on every call.
         assert_ne!(new_history_request_id(), new_history_request_id());
+    }
+
+    #[test]
+    fn author_trusted_matches_the_key_bound_node_id() {
+        let (leaf, root) = (crate::identity::for_test(), crate::identity::for_test());
+        let bound = crate::identity::key_bound_node_id_for_did;
+        assert!(author_trusted(&[bound(leaf.did())], leaf.did(), None));
+        let trusted = [bound(root.did())];
+        assert!(author_trusted(&trusted, leaf.did(), Some(root.did())));
+        assert!(!author_trusted(&trusted, leaf.did(), None));
+        for wrong in crate::identity::wrong_node_ids_for_did(leaf.did()) {
+            assert!(!author_trusted(&[wrong], leaf.did(), None));
+        }
     }
 }

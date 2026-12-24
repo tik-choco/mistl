@@ -4,7 +4,7 @@
 //! tc-chat / mistai / tunnel / storage handlers ignore them):
 //!
 //! ```json
-//! {"t":"mistl-dm-v1","node":"<16 hex>","fromId":"did:key:...","to":"did:key:...",
+//! {"t":"mistl-dm-v1","node":"<node id>","fromId":"did:key:...","to":"did:key:...",
 //!  "id":"<32 hex>","ts":1700000000000,"text":"...","file":{"cid","name","size","mime","key"},
 //!  "signature":"..."}
 //! {"t":"mistl-dm-ack-v1","node","fromId","to","id","ts","signature"}
@@ -22,7 +22,7 @@
 use anyhow::{Result, bail};
 use serde_json::{Map, Value, json};
 
-use crate::identity::{Identity, node_id_for_did};
+use crate::identity::{Identity, did_has_node_id};
 
 pub const MSG_TAG: &str = "mistl-dm-v1";
 pub const ACK_TAG: &str = "mistl-dm-ack-v1";
@@ -85,7 +85,7 @@ pub enum Reject {
     Malformed,
     /// `node` differs from the transport sender.
     NodeMismatch,
-    /// `sha256(fromId)[..16 hex]` differs from the transport sender.
+    /// The transport sender is not a node id of `fromId`.
     DidMismatch,
     /// `to` is not our DID.
     WrongRecipient,
@@ -276,7 +276,7 @@ pub fn precheck(data: &[u8], from: &str, our_did: &str, now_ms: u64) -> Result<P
         return Err(Reject::NodeMismatch);
     }
     let did = str_field(obj, "fromId")?;
-    if did.len() != crate::identity::ED25519_DID_KEY_LEN || node_id_for_did(did) != from {
+    if did.len() != crate::identity::ED25519_DID_KEY_LEN || !did_has_node_id(did, from) {
         return Err(Reject::DidMismatch);
     }
     if str_field(obj, "to")? != our_did {
@@ -628,5 +628,26 @@ mod tests {
             check_incoming(&bad_file, &a.node_id(), b.did(), now).unwrap_err(),
             Reject::Malformed
         );
+    }
+
+    #[test]
+    fn a_key_bound_node_id_is_accepted_only_for_its_own_key() {
+        let (id, to) = (for_test(), for_test());
+        let now = now_ms();
+        let accepts = |node: &str| {
+            let message = build_message(&id, to.did(), &fresh_id(), now, Some("hi"), None).unwrap();
+            [message, build_ack(&id, to.did(), &fresh_id(), now)]
+                .iter()
+                .all(|bytes| {
+                    let bytes = crate::identity::resign_as(bytes, &id, node);
+                    check_incoming(&bytes, node, to.did(), now).is_ok()
+                })
+        };
+        let bound = crate::identity::key_bound_node_id_for_did(id.did());
+        assert!(accepts(&bound));
+        assert!(accepts(&id.node_id()));
+        for wrong in crate::identity::wrong_node_ids_for_did(id.did()) {
+            assert!(!accepts(&wrong), "{wrong}");
+        }
     }
 }

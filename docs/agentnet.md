@@ -96,7 +96,7 @@ explicitly.
 ### Envelope
 
 ```json
-{"t":"mistl-agentnet-v1","op":"offer","net":"<network id>","node":"<16 hex>",
+{"t":"mistl-agentnet-v1","op":"offer","net":"<network id>","node":"<node id>",
  "from":"did:key:...","to":"did:key:...|*","id":"<32 hex>","ts":1700000000000,
  "body":{...},"signature":"..."}
 ```

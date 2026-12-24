@@ -55,7 +55,11 @@ impl From<&Sender> for Principal {
 impl Principal {
     /// Whoever only claims a node id is metered apart from its owner.
     pub fn account(&self) -> String {
-        match self.did {
+        match &self.did {
+            // One account per DID, whichever of its node ids is in use.
+            Some(did) if crate::identity::is_key_bound_node_id(&self.node) => {
+                format!("node:{}", crate::identity::node_id_for_did(did))
+            }
             Some(_) => format!("node:{}", self.node),
             None => format!("unverified:{}", self.node),
         }
@@ -467,7 +471,7 @@ impl Store {
                 let limits = if let Some(node) = account.strip_prefix("node:") {
                     let did = peers
                         .iter()
-                        .find(|(_, n, _)| n == node)
+                        .find(|(_, _, did)| crate::identity::did_has_node_id(did, node))
                         .map(|(_, _, d)| d.clone());
                     row["node"] = json!(node);
                     if let Some(did) = &did {
@@ -521,7 +525,7 @@ impl Store {
             for (node, stored) in crate::escrow::owner_usage() {
                 let did = peers
                     .iter()
-                    .find(|(_, n, _)| *n == node)
+                    .find(|(_, _, did)| crate::identity::did_has_node_id(did, &node))
                     .map(|(_, _, d)| d.clone());
                 let principal = Principal {
                     node: node.clone(),

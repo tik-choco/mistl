@@ -57,7 +57,7 @@ pub fn valid_room(room: &str) -> bool {
 }
 
 pub fn valid_voter(node: &str) -> bool {
-    protocol::hex_string(node, 16)
+    crate::identity::is_node_id(node)
 }
 
 struct Service {
