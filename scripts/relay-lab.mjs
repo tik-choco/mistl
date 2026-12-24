@@ -55,13 +55,14 @@ export const echo = port => new Promise(ok => {
   s.once('error', () => done(false)).once('close', () => done(false));
 });
 
-/** `options`: `env` for the daemon, `network` (lines of `[network]`, instead of the relay's address). */
+/** `options`: `env` for the daemon, `network` (lines of `[network]`, instead of the relay's address),
+ * `nostr: false` for a daemon with neither the relay nor a tunnel. */
 export class Node {
   constructor(bin, root, name, relayPort, tunnelRoom, chatRoom, options = {}) {
     Object.assign(this, { bin, root, name, relayPort, tunnelRoom, chatRoom, options });
   }
   async prepare() {
-    const relay = !this.tunnelRoom;
+    const relay = this.options.nostr ?? !this.tunnelRoom;
     const p = async () => `127.0.0.1:${await freePort()}`;
     const toml = `[update]
 auto_check = false
@@ -85,7 +86,7 @@ rooms = []
 signaling_bridge = false
 upstreams = []
 bridge_relays = []
-${relay ? '' : `[tunnel]
+${!this.tunnelRoom ? '' : `[tunnel]
 enabled = true
 auto_accept = true
 room_id = "${this.tunnelRoom}"

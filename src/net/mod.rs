@@ -257,14 +257,13 @@ pub async fn ensure_started(
     use_: RoomUse,
     room: String,
 ) -> Result<Arc<Transport>> {
-    state.network.require_online()?;
-    let engine = ENGINE
-        .get_or_try_init(|| async { start_engine(state).await })
-        .await?;
+    let engine = ensure_engine(state).await?;
 
     {
         let mut rooms = ROOMS.lock().await;
         if !rooms.contains_key(&room) {
+            // A session mistlib runs for a page: its peers were not reported.
+            let present = room_connections().await;
             // Before the join: its outcome may be reported at any time after.
             JOIN_STATES
                 .write()
@@ -277,6 +276,14 @@ pub async fn ensure_started(
                     .remove(&room);
                 return Err(error);
             }
+            for (_, peers) in present.iter().filter(|(joined, _)| *joined == room) {
+                for (peer, state) in peers {
+                    if state.eq_ignore_ascii_case("connected") {
+                        rejoin::observe(EVENT_PEER_CONNECTED, &room, peer);
+                        notify_handlers(EVENT_PEER_CONNECTED, &room, peer, b"");
+                    }
+                }
+            }
         }
         rooms.entry(room.clone()).or_default().acquire(use_);
     }
@@ -285,6 +292,18 @@ pub async fn ensure_started(
         node_id: engine.node_id.clone(),
         room,
     }))
+}
+
+async fn ensure_engine(state: &Arc<AppState>) -> Result<&'static Arc<Engine>> {
+    state.network.require_online()?;
+    ENGINE
+        .get_or_try_init(|| async { start_engine(state).await })
+        .await
+}
+
+/// Starts the engine without joining a room, for features it serves itself.
+pub async fn start(state: &Arc<AppState>) -> Result<()> {
+    ensure_engine(state).await.map(drop)
 }
 
 async fn start_join(room: &str) -> Result<()> {
@@ -402,8 +421,8 @@ pub async fn shutdown() {
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Register a module's event handler. May be called before or after
-/// [`ensure_started`]; handlers receive every engine event -- from every
-/// joined room -- from registration onward, and never get unregistered.
+/// [`ensure_started`]; handlers receive the events of every room a
+/// feature holds from registration onward, and never get unregistered.
 pub fn register_handler(handler: impl Fn(u32, &str, &[u8]) + Send + Sync + 'static) {
     HANDLERS
         .write()
@@ -607,18 +626,44 @@ unsafe extern "C" fn dispatch_room_event(
         let mut states = JOIN_STATES.write().expect("net join states poisoned");
         record_join_event(&mut states, event_type, &room, data);
     }
+    // mistlib joins further rooms for web pages (`peer_relay.local_link`). They
+    // are none of the features' business: no DID hello, no messages.
+    // Disconnects always pass, since one may follow our own leave.
+    if event_type != EVENT_PEER_DISCONNECTED && !is_held(&room) {
+        return;
+    }
     rejoin::observe(event_type, &room, &from);
     if event_type == EVENT_RAW {
         record_rx(&room, &from, data.len());
     } else if event_type == EVENT_PEER_DISCONNECTED {
         forget_peer_activity(&room, &from);
     }
-    let handlers = ROOM_HANDLERS
+    notify_handlers(event_type, &room, &from, data);
+}
+
+fn notify_handlers(event_type: u32, room: &str, from: &str, data: &[u8]) {
+    for handler in HANDLERS
         .read()
-        .expect("net room handler registry poisoned");
-    for handler in handlers.iter() {
-        handler(event_type, &room, &from, data);
+        .expect("net handler registry poisoned")
+        .iter()
+    {
+        handler(event_type, from, data);
     }
+    for handler in ROOM_HANDLERS
+        .read()
+        .expect("net room handler registry poisoned")
+        .iter()
+    {
+        handler(event_type, room, from, data);
+    }
+}
+
+/// Whether a feature holds `room`, or is joining it.
+pub(crate) fn is_held(room: &str) -> bool {
+    JOIN_STATES
+        .read()
+        .expect("net join states poisoned")
+        .contains_key(room)
 }
 
 /// Capacity of the bounded mistlib media notice queues (track ends and
@@ -710,8 +755,23 @@ fn engine_config(config: &Config) -> String {
             "maxBytesPerSecond": relay.max_bytes_per_second,
             "maxBytesPerSecondPerPeer": relay.max_bytes_per_second_per_peer,
         });
+        // An engine without it rejects the whole configuration.
+        if relay.local_link && crate::peer_relay::local_link_supported() {
+            value["localLink"] = local_link_config(relay);
+        }
     }
     value.to_string()
+}
+
+fn local_link_config(relay: &crate::config::PeerRelayConfig) -> Value {
+    let origins = relay.local_origins.iter();
+    json!({
+        "listen": relay.local_listen,
+        "allowedOrigins": origins
+            .filter_map(|origin| crate::config::normalize_origin(origin))
+            .collect::<Vec<_>>(),
+        "joinRooms": true,
+    })
 }
 
 /// One-time process-wide setup: identity load, engine init, media-track
@@ -783,20 +843,7 @@ async fn start_engine(state: &Arc<AppState>) -> Result<Arc<Engine>> {
         }
     });
 
-    // The one process-wide raw handler: fan out to module handlers,
-    // regardless of which of our joined rooms the event came from.
-    mistlib::app::register_raw_handler(move |event_type, from_id, data| {
-        let handlers = HANDLERS.read().expect("net handler registry poisoned");
-        for handler in handlers.iter() {
-            handler(event_type, &from_id, &data);
-        }
-    });
-
-    // Room-tagged sibling of the raw handler above, for callers that need to
-    // know which joined room an event arrived from -- see
-    // `register_room_handler`'s doc comment. Both this and the plain raw
-    // handler fire for every event; registering this one doesn't change the
-    // other's behavior.
+    // The one process-wide event callback; it fans out to both kinds of handler.
     rejoin::start(state);
     mistlib::app::register_event_callback_v2(dispatch_room_event);
 
@@ -1013,6 +1060,32 @@ mod room_tests {
         assert_eq!(served.max_circuits_per_peer, 2);
         assert_eq!(served.max_bytes_per_second, 5000);
         assert_eq!(served.max_bytes_per_second_per_peer, 4000);
+    }
+
+    #[test]
+    fn local_link_never_breaks_the_engine_config() {
+        let mut app = Config::default();
+        app.peer_relay.local_link = true;
+        app.peer_relay.local_origins = vec!["https://A.example/".into()];
+        let link = |app: &Config| -> Value {
+            let json = engine_config(app);
+            let mut engine = mistlib_core::config::Config::new_default();
+            engine.update_from_json(&json).unwrap();
+            assert_eq!(engine.peer_relay.serve, app.peer_relay.enabled);
+            serde_json::from_str::<Value>(&json).unwrap()["localLink"].take()
+        };
+        assert_eq!(link(&app), Value::Null);
+        app.peer_relay.enabled = true;
+        let expected = json!({
+            "listen": "127.0.0.1:6491",
+            "allowedOrigins": ["https://a.example"],
+            "joinRooms": true,
+        });
+        assert_eq!(local_link_config(&app.peer_relay), expected);
+        let supported = crate::peer_relay::local_link_supported();
+        assert_eq!(link(&app), if supported { expected } else { Value::Null });
+        app.peer_relay.local_link = false;
+        assert_eq!(link(&app), Value::Null);
     }
 
     #[test]

@@ -60,16 +60,21 @@ pub(super) async fn with_scope<F: std::future::Future>(scope: ResolveScope, fut:
 
 /// Reads blocks without resolving misses remotely or consulting the file index.
 /// mistlib invokes providers for inbound requests in a room session only.
-/// Every joined room may read local blocks, except that the web room, which
+/// Every room a feature joined may read local blocks, but not a room mistlib
+/// joined only for a page (`peer_relay.local_link`), and the web room, which
 /// every node joins by default, only gets blocks of hosted sites.
 /// `Store::rooms` restricts default outbound fetching, not inbound publication.
 struct StoreBlockProvider {
     store: Arc<super::Store>,
+    is_held: fn(&str) -> bool,
 }
 
 #[async_trait]
 impl BlockProvider for StoreBlockProvider {
     async fn get_block(&self, room_id: &str, _from: &NodeId, cid: &str) -> Option<Vec<u8>> {
+        if !(self.is_held)(room_id) {
+            return None;
+        }
         if room_id == crate::web_host::wire::ROOM && !crate::web_host::may_serve(cid).await {
             return None;
         }
@@ -86,6 +91,7 @@ pub(super) fn ensure_block_provider_registered(store: &Arc<super::Store>) {
     PROVIDER.get_or_init(|| {
         register_block_provider(Arc::new(StoreBlockProvider {
             store: store.clone(),
+            is_held: crate::net::is_held,
         }))
     });
 }

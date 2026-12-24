@@ -3326,6 +3326,9 @@ fn status_overview(brief: bool) -> Result<()> {
     if let Some(note) = rooms_waiting_note(&daemon) {
         eprintln!("{note}");
     }
+    if let Some(note) = local_link_note(&daemon) {
+        eprintln!("{note}");
+    }
     Ok(())
 }
 
@@ -3336,6 +3339,19 @@ fn network_off_note(daemon: &Value) -> Option<&'static str> {
         "note: external connections are OFF; chat, tunnels, the AI network and sharing with \
          other PCs need them. Turn them on with `mistl network on`",
     )
+}
+
+/// Browsers without WebRTC were let in, but cannot connect.
+fn local_link_note(daemon: &Value) -> Option<String> {
+    let link = &daemon["peer_relay"]["local_link"];
+    (daemon["network"]["state"] == "on" && link["listening"] == false).then(|| {
+        format!(
+            "note: not listening on {} for browsers without WebRTC. If this does not change, \
+             another program uses the port: stop it, or set peer_relay.local_listen here and \
+             the same port in the app",
+            link["listen"].as_str().unwrap_or_default()
+        )
+    })
 }
 
 /// Held rooms whose session has not started, typically because no signaling

@@ -1002,6 +1002,7 @@ async fn dispatch_routed(
             "build": crate::runtime::build_info(),
             "network": state.network.status(),
             "rooms": crate::net::room_counts(),
+            "peer_relay": crate::peer_relay::status(state, &crate::net::joined_rooms().await),
             "pid": std::process::id(),
             "uptime_secs": state.started_at.elapsed().as_secs(),
             "version": env!("CARGO_PKG_VERSION"),

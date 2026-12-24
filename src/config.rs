@@ -307,6 +307,14 @@ pub struct PeerRelayConfig {
     /// Forwarded bytes per second in each room, in total and per sender.
     pub max_bytes_per_second: u32,
     pub max_bytes_per_second_per_peer: u32,
+    /// Accept browsers on this machine that have no WebRTC. A page may name
+    /// any room; the engine joins it for as long as a page uses it.
+    pub local_link: bool,
+    /// Loopback `address:port` for them. Apps need to know it, so the default
+    /// is fixed and no other port is tried when it is taken.
+    pub local_listen: String,
+    /// Web origins whose pages may connect there. Empty: none.
+    pub local_origins: Vec<String>,
 }
 
 impl Default for PeerRelayConfig {
@@ -319,6 +327,9 @@ impl Default for PeerRelayConfig {
             max_circuits_per_peer: engine.max_circuits_per_peer,
             max_bytes_per_second: engine.max_bytes_per_second,
             max_bytes_per_second_per_peer: engine.max_bytes_per_second_per_peer,
+            local_link: false,
+            local_listen: "127.0.0.1:6491".into(),
+            local_origins: DEFAULT_API_ALLOWED_ORIGINS.map(String::from).to_vec(),
         }
     }
 }
@@ -351,6 +362,25 @@ impl PeerRelayConfig {
             if value == 0 {
                 anyhow::bail!("peer_relay.{name} must be greater than zero");
             }
+        }
+        let loopback = |listen: &str| {
+            listen
+                .parse::<std::net::SocketAddr>()
+                .is_ok_and(|addr| addr.ip().is_loopback() && addr.port() != 0)
+        };
+        if !loopback(&self.local_listen) {
+            anyhow::bail!(
+                "peer_relay.local_listen: expected a loopback address and port such as 127.0.0.1:6491"
+            );
+        }
+        if let Some(bad) = self
+            .local_origins
+            .iter()
+            .find(|origin| normalize_origin(origin).is_none())
+        {
+            anyhow::bail!(
+                "peer_relay.local_origins: {bad:?} is not an origin; use http(s)://host[:port] (no path, no wildcard)"
+            );
         }
         Ok(())
     }
@@ -2031,6 +2061,13 @@ pub fn set_by_path(config: &Config, path: &str, value: serde_json::Value) -> Res
         .with_context(|| format!("invalid value for {section}.{field}"))?;
     updated.network.validate()?;
     updated.peer_relay.validate()?;
+    // Only here: a saved value must not keep an older build from starting.
+    if path == "peer_relay.local_link" && updated.peer_relay.local_link {
+        anyhow::ensure!(
+            crate::peer_relay::local_link_supported(),
+            "peer_relay.local_link: the mistlib in this build has no local link"
+        );
+    }
     updated.ai.validate()?;
     updated.escrow.validate()?;
     updated.web.validate()?;
@@ -2855,6 +2892,9 @@ mod tests {
             ("peer_relay.rooms", json!(["room-a"])),
             ("peer_relay.enabled", json!(true)),
             ("peer_relay.max_circuits", json!(8)),
+            ("peer_relay.local_link", json!(false)),
+            ("peer_relay.local_listen", json!("127.0.0.1:6500")),
+            ("peer_relay.local_origins", json!(["https://a.example"])),
             ("ai.request_timeout_secs", json!(30)),
             ("ai.api_listen", json!("127.0.0.1:6480")),
             (
@@ -3274,12 +3314,27 @@ mod tests {
             ("peer_relay.rooms", json!(vec!["r"; 17])),
             ("peer_relay.max_circuits", json!(0)),
             ("peer_relay.max_bytes_per_second", json!(0)),
+            ("peer_relay.local_listen", json!("0.0.0.0:6491")),
+            ("peer_relay.local_listen", json!("127.0.0.1:0")),
+            ("peer_relay.local_listen", json!("6491")),
+            ("peer_relay.local_listen", json!("")),
+            ("peer_relay.local_origins", json!(["*"])),
+            ("peer_relay.local_origins", json!(["https://a.example/app"])),
         ] {
             assert!(
                 set_by_path(&config, path, value.clone()).is_err(),
                 "{path} = {value}"
             );
         }
+    }
+
+    #[test]
+    fn peer_relay_local_link_needs_an_engine_that_has_it() {
+        let result = set_by_path(&Config::default(), "peer_relay.local_link", json!(true));
+        assert_eq!(result.is_ok(), crate::peer_relay::local_link_supported());
+        // A file saved by a build that has it still loads.
+        let config: Config = toml::from_str("[peer_relay]\nlocal_link = true\n").unwrap();
+        config.validate_network().unwrap();
     }
 
     /// The `applies_when` table has one genuinely non-obvious answer worth

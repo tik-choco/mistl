@@ -90,7 +90,9 @@ identity, join state and graph describe the primary.
 mistl keeps its blocks in `NativeBlockStore` and file metadata in
 `store-index.json`. A process-wide `mistlib::storage::BlockProvider` registration
 serves local blocks to peers in every joined room, including rooms joined by
-bots, folder shares or other features outside `storage.room_ids`. The exception
+bots, folder shares or other features outside `storage.room_ids`. Rooms that
+mistlib joined only for a web page (`peer_relay.local_link`) are not served.
+Another exception
 is the public web room `mistl-web-v1`: there the provider answers only for
 blocks of sites published or installed here (`src/web_host/serving.rs`). When
 the provider declines, mistlib still looks in its own storage cache, which mistl

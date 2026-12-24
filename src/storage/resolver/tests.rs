@@ -19,6 +19,7 @@ async fn provider_serves_local_manifests_and_chunks_in_other_features_rooms() {
     let root = store.put("shared.bin", data.clone()).await.unwrap();
     let provider: Arc<dyn BlockProvider> = Arc::new(StoreBlockProvider {
         store: Arc::new(store),
+        is_held: |room| room != "page-room",
     });
     let _handle = register_block_provider(provider.clone());
     let peer = NodeId("browser-peer".into());
@@ -43,6 +44,9 @@ async fn provider_serves_local_manifests_and_chunks_in_other_features_rooms() {
         assert_eq!(provider.get_block(web, &peer, cid).await, None);
     }
 
+    // Neither does a room mistlib joined only because a web page asked for it.
+    assert_eq!(provider.get_block("page-room", &peer, &root).await, None);
+
     let missing = compute_cid(b"not stored", MULTICODEC_RAW);
     assert!(!provider.has_block("bot-room", &peer, &missing).await);
     assert_eq!(provider.get_block("bot-room", &peer, &missing).await, None);
@@ -56,6 +60,7 @@ async fn remote_fetch_uses_all_scoped_rooms_and_cancels_losing_attempts() {
     let cid = compute_cid(&data, MULTICODEC_RAW);
     let provider = Arc::new(StoreBlockProvider {
         store: Arc::new(store),
+        is_held: |room| room != "page-room",
     });
     let cancelled = Arc::new(AtomicUsize::new(0));
     let attempted = Arc::new(std::sync::Mutex::new(Vec::new()));

@@ -65,6 +65,11 @@ fn main() {
         println!("cargo:rerun-if-changed={input}");
         hash_tree(Path::new(input), &mut hash);
     }
+    // Only a mistlib that has the local link exports what `src/peer_relay.rs` uses.
+    println!("cargo:rustc-check-cfg=cfg(mistlib_local_link)");
+    if Path::new(".mistlib-src/mistlib-core/src/transport/local_link.rs").is_file() {
+        println!("cargo:rustc-cfg=mistlib_local_link");
+    }
     for input in [
         &channel,
         &target,

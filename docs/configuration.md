@@ -49,6 +49,9 @@ max_circuits = 16                            # relayed pairs at a time in each r
 max_circuits_per_peer = 4
 max_bytes_per_second = 2000000               # forwarded in each room
 max_bytes_per_second_per_peer = 1000000      # forwarded per sender
+local_link = false                           # accept browsers on this machine that have no WebRTC; needs a later mistlib
+local_listen = "127.0.0.1:6491"              # where they connect; loopback only
+local_origins = ["https://tik-choco.github.io", "https://app.tik-choco.com"]  # sites that may connect there
 
 [nostr]
 enabled = false                              # start the relay with the daemon
@@ -210,16 +213,62 @@ seconds, keeps trying the direct one, and moves back to it when it works.
   invite code `tik-choco-public-v1`).
 - One daemon must be directly connected to both members. A chain of two daemons,
   one next to each browser, is not supported by the bundled mistlib.
-- Each browser still uses WebRTC to reach the daemon.
+- Each browser uses WebRTC to reach the daemon, unless it uses the local link below.
 - Messages and mistlib storage are relayed. Audio and video tracks are not.
 - Traffic is encrypted between the two members. The relay sees who talks to whom,
   when and how much, not the content.
 - While enabled, the daemon relays in every room it has joined for any feature,
   not only in `rooms`. The limits apply to each room separately.
 
-`modules.peer_relay` in the `topology.status` API response reports the rooms, the
-active circuits and the forwarded bytes. `just test-peer-relay-e2e` checks the
-path with two Chromium pages on one machine.
+`peer_relay` in the output of `mistl status` reports the rooms, the active circuits
+and the forwarded bytes. `just test-peer-relay-e2e` checks the
+path with two Chromium pages on one machine, and with `--local-link` the one below.
+
+#### Browsers without WebRTC
+
+> [!NOTE]
+> The mistlib bundled with this version does not have this yet, and
+> `mistl config set peer_relay.local_link true` says so. It works in a build whose
+> mistlib has `localLink`.
+
+When both people run mistl, each browser can use the daemon on its own machine and
+the daemons connect to each other over QUIC:
+
+```text
+browser - WebSocket on 127.0.0.1 - mistl - QUIC - mistl - WebSocket on 127.0.0.1 - browser
+```
+
+On both machines:
+
+```console
+$ mistl config set peer_relay.local_origins '["https://app.example.com"]'
+$ mistl config set peer_relay.local_link true
+$ mistl config set peer_relay.enabled true
+```
+
+The app passes `localLink: { connect: "ws://127.0.0.1:6491" }` in its mistlib
+configuration. Versions of mistlib without the local link reject a configuration
+that has this key.
+
+The port is fixed so that apps can rely on it. When another program uses 6491, the
+daemon does not pick another port: `mistl status` says so and the daemon keeps
+trying. Free the port, or set `peer_relay.local_listen` and the app's `connect` to
+the same other port. A second mistl instance on the machine needs its own port too.
+
+- `peer_relay.rooms` can stay empty. The daemon joins the room a page asks for and
+  leaves it 60 seconds after the last page, unless a feature of mistl uses the room.
+  At most 16 rooms are joined this way.
+- In a room joined only for a page the daemon just relays. Its features ignore the
+  room: it sends no DID, accepts no direct messages and does not serve its storage.
+- Pages of a listed origin can make the daemon join any room. List only sites you
+  trust. The list starts with the project's own sites and has no wildcard.
+- On an `https` page the browser may ask for permission to reach the local network,
+  or refuse.
+- WebSocket signaling and other invite settings do not work, as above.
+
+`peer_relay` in the output of `mistl status` shows `local_link` (the address, whether
+the daemon is `listening`, and the number of connected `pages`) and `quic_peers`, the
+nodes connected over QUIC.
 
 ### AgentNet
 
