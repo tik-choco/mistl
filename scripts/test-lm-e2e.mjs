@@ -1,9 +1,13 @@
 // Live `mistl lm` check in an empty home: nothing but the mistl binary is
 // provided, so it must fetch, verify and run the engine and the model itself.
 // Full flow: Linux. --gpu: Linux, Windows x86_64, or Apple Silicon macOS. Needs network access unless --cache points at a filled cache.
-//   node scripts/test-lm-e2e.mjs [--bin PATH] [--cache DIR] [--log FILE] [--gpu]
+//   node scripts/test-lm-e2e.mjs [--bin PATH] [--cache DIR] [--log FILE] [--gpu | --offline-auto]
 // --gpu only compares the devices with qwen3:4b (2.4 GB) and prints layers,
 // GPU memory (shared on Apple Silicon), time to the first token and tokens/s; everything else uses the CPU.
+// --offline-auto only checks `run auto`, in a namespace without a network or GPU
+// devices (Linux, bwrap): it must refuse without an engine, a model or a known
+// fit, and download nothing. With --cache it also answers from a copy of DIR,
+// which must be filled and stays unchanged; without it that part is not checked.
 // --cache keeps DIR (it is created and filled when empty); without it a
 // temporary cache is used and removed. The mistl daemon runs in an isolated
 // state directory, and external connections stay OFF.
@@ -11,14 +15,28 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { createServer as createTcpServer } from 'node:net';
+import { networkInterfaces, tmpdir } from 'node:os';
 import path from 'node:path';
 
 const opt = name => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
 const bin = path.resolve(opt('--bin') || 'target/debug/mistl');
 const logFile = opt('--log') && path.resolve(opt('--log'));
+const offlineAuto = process.argv.includes('--offline-auto');
 const root = mkdtempSync(path.join(tmpdir(), 'mistl-lm-e2e-'));
-const cache = path.resolve(opt('--cache') || path.join(root, 'cache'));
+if (offlineAuto && !process.env.MISTL_LM_E2E_MEMINFO) {
+  // A copy the inner run can empty, so that mistl cannot tell the free RAM.
+  const meminfo = path.join(root, 'meminfo');
+  writeFileSync(meminfo, readFileSync('/proc/meminfo'));
+  const filled = opt('--cache') && path.resolve(opt('--cache'));
+  const r = spawnSync('bwrap', ['--unshare-user', '--unshare-net', '--unshare-pid', '--die-with-parent', '--bind', '/', '/',
+    '--dev', '/dev', '--proc', '/proc', '--bind', meminfo, '/proc/meminfo', '--tmpfs', '/run/user', ...(filled ? ['--ro-bind', filled, filled] : []),
+    '--setenv', 'MISTL_LM_E2E_MEMINFO', meminfo, process.execPath, ...process.argv.slice(1)], { stdio: 'inherit' });
+  if (r.error) console.error(`bwrap: ${r.error.message}`);
+  rmSync(root, { recursive: true, force: true });
+  process.exit(r.status ?? 1);
+}
+const cache = path.resolve((!offlineAuto && opt('--cache')) || path.join(root, 'cache'));
 const home = path.join(root, 'home');
 mkdirSync(home);
 // No PATH: an installed ollama, python or docker cannot help.
@@ -102,9 +120,92 @@ function devices(model, prompt) {
   log(gpus.length ? `GPU used: ${gpus.join(', ')}` : 'NO GPU WAS USED on this machine; the reasons are above');
 }
 
+async function offlineAutoOnly() {
+  assert.deepEqual(Object.keys(networkInterfaces()), ['lo'], 'this must run without a network');
+  // A proxy and an AI provider that would take over; contact is counted.
+  let contacts = 0;
+  const outside = createTcpServer(socket => { contacts++; socket.destroy(); });
+  await new Promise(r => outside.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${outside.address().port}`;
+  const extra = { HTTPS_PROXY: url, https_proxy: url, HTTP_PROXY: url, http_proxy: url, ALL_PROXY: url };
+  ok(['config', 'set', 'ai.providers', JSON.stringify([{ id: 'remote', label: 'remote', base_url: `${url}/v1`, api_key: '', enabled: true, models: ['remote-model'] }])]);
+  const files = () => ['engines', 'models', 'downloads'].flatMap(name => {
+    const dir = path.join(cache, name);
+    return existsSync(dir) ? readdirSync(dir, { recursive: true }).map(file => path.join(name, file)) : [];
+  }).sort();
+  const refuses = async (pattern, { offline = true, installed = false } = {}) => {
+    const before = files();
+    for (const name of ['auto', 'auto:fast', 'auto:quality']) {
+      const r = fails(['lm', ...(offline ? ['--offline'] : []), 'run', name, 'hi', '--device', 'auto'], pattern, { extra, timeout: 60000 });
+      assert.match(r.stderr, /No automatic recommendation\./);
+      assert.equal(r.stdout, '');
+      assert.equal(/Installed/.test(r.stderr), installed);
+    }
+    await sleep(100); // A connection made during spawnSync is only counted now.
+    assert.equal(contacts, 0, 'nothing may be contacted');
+    assert.deepEqual(files(), before, 'nothing may be downloaded');
+    assert(!engineRunning());
+  };
+  const withUnknownRam = async check => {
+    const meminfo = readFileSync('/proc/meminfo');
+    writeFileSync(process.env.MISTL_LM_E2E_MEMINFO, '');
+    try { await check(); } finally { writeFileSync(process.env.MISTL_LM_E2E_MEMINFO, meminfo); }
+  };
+
+  step('auto, offline: empty cache');
+  await refuses(/cpu engine is not in the cache, and --offline does not download it[^]*fit: engine unavailable/);
+  assert.deepEqual(files(), []);
+
+  step('auto, downloads allowed: unknown fit');
+  // Offline, the missing engine would be the reason instead.
+  await withUnknownRam(() => refuses(/fit: ram unknown/, { offline: false }));
+
+  step('auto, offline: a model without an engine');
+  // A made-up file of the right size with a matching verification record.
+  const { model, installed_path } = JSON.parse(ok(['lm', '--json', 'show', 'qwen3']).stdout);
+  const file = path.join(cache, installed_path);
+  mkdirSync(path.dirname(file));
+  writeFileSync(file, '');
+  truncateSync(file, model.size);
+  const { mtimeNs } = statSync(file, { bigint: true });
+  writeFileSync(path.join(path.dirname(file), 'verified.json'), `{"sha256":"${model.sha256}","size":${model.size},"mtime":${mtimeNs}}`);
+  await refuses(/cpu engine is not in the cache, and --offline does not download it/, { installed: true });
+
+  step('control: an allowed download does reach the counted proxy');
+  const pull = spawn(bin, [...global, 'lm', 'pull', 'qwen3', '--device', 'cpu'], { env: { ...env, ...extra }, stdio: 'ignore' });
+  assert.equal(await new Promise(r => pull.once('exit', r)), 1);
+  assert(contacts > 0, 'the check above would not notice a download');
+  contacts = 0;
+
+  if (!opt('--cache')) {
+    outside.close();
+    log('\nPASS: refusals. NOT CHECKED: an answer from a real model and engine (needs --cache DIR, already filled)');
+    return;
+  }
+  step('auto, offline: a real model and engine');
+  rmSync(cache, { recursive: true });
+  // Not cpSync: the verification record holds the modification time in nanoseconds.
+  assert.equal(spawnSync('cp', ['-a', '--reflink=auto', path.resolve(opt('--cache')), cache], { stdio: 'inherit' }).status, 0);
+  const before = files();
+  for (const name of ['auto', 'auto:fast']) {
+    const r = ok(['lm', '--offline', 'run', name, ask.at(-1), '--verbose'], { extra });
+    assert.match(r.stderr, /Selected qwen3:/);
+    assert.match(r.stderr, /Engine ready in .* on cpu\./);
+    assert.match(r.stdout, /43/);
+  }
+  assert.deepEqual(files(), before);
+  await withUnknownRam(() => refuses(/fit: ram unknown/, { installed: true }));
+  rmSync(engines, { recursive: true });
+  await refuses(/cpu engine is not in the cache, and --offline does not download it/, { installed: true });
+  outside.close();
+  log('\nPASS');
+}
+
 try {
   log(`mistl ${spawnSync(bin, ['--version'], { encoding: 'utf8' }).stdout.trim()}, ${process.platform}-${process.arch}`);
-  if (process.argv.includes('--gpu')) {
+  if (offlineAuto) {
+    await offlineAutoOnly();
+  } else if (process.argv.includes('--gpu')) {
     devices('qwen3:4b', 'Explain in about 150 words why the sky is blue.');
     log('\nPASS');
   } else {
