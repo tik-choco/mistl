@@ -222,13 +222,29 @@ fn job(workflow: &str, name: &str) -> Vec<String> {
         .collect()
 }
 
-fn workflow(name: &str) -> String {
-    std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(".github/workflows")
-            .join(name),
-    )
-    .unwrap()
+/// The workflow `name` in `dir`. Git for Windows checks these files out with
+/// CRLF; YAML reads both line endings alike, so the checks see LF only.
+fn workflow(dir: &Path, name: &str) -> String {
+    std::fs::read_to_string(dir.join(name))
+        .unwrap()
+        .replace("\r\n", "\n")
+}
+
+/// Run `check` on the workflows as checked out with LF and with CRLF, so that
+/// a check that depends on the line ending fails on every platform.
+fn with_both_line_endings(check: impl Fn(&Path)) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    let root = scratch("workflows");
+    for (label, ending) in [("lf", "\n"), ("crlf", "\r\n")] {
+        let dir = root.0.join(label);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["release.yml", "compat.yml"] {
+            let text = workflow(&source, name).replace('\n', ending);
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        println!("workflows with {label} line endings");
+        check(&dir);
+    }
 }
 
 /// A run started by hand can choose a tag as its ref, so `ref_type` alone would
@@ -237,7 +253,11 @@ const TAG_PUSH: &str = "if: github.event_name == 'push' && github.ref_type == 't
 
 #[test]
 fn only_a_tag_push_can_publish() {
-    let release = workflow("release.yml");
+    with_both_line_endings(check_only_a_tag_push_can_publish);
+}
+
+fn check_only_a_tag_push_can_publish(workflows: &Path) {
+    let release = workflow(workflows, "release.yml");
     let publish = job(&release, "release");
     // The job's own condition, not one of its steps.
     let conditions: Vec<_> = publish
@@ -276,7 +296,11 @@ fn only_a_tag_push_can_publish() {
 
 #[test]
 fn a_release_is_published_only_after_the_cross_version_check_passed() {
-    let release = workflow("release.yml");
+    with_both_line_endings(check_release_waits_for_the_checks);
+}
+
+fn check_release_waits_for_the_checks(workflows: &Path) {
+    let release = workflow(workflows, "release.yml");
     let compat = job(&release, "compat");
     let has = |lines: &[String], text: &str| lines.iter().any(|line| line.trim() == text);
     assert!(
@@ -322,7 +346,7 @@ fn a_release_is_published_only_after_the_cross_version_check_passed() {
         }
     }
 
-    let called = workflow("compat.yml");
+    let called = workflow(workflows, "compat.yml");
     assert!(
         called.contains("\n  workflow_call:"),
         "compat.yml is not callable"
