@@ -31,11 +31,13 @@ applications built on top ([scope](docs/architecture.md#scope)).
 
 > [!IMPORTANT]
 > This page describes the development version. Features marked **(dev)** are not
-> in the stable release, v0.3.0, nor in v0.4.0-beta.1.
+> in the stable release, v0.3.0, nor in v0.4.0-beta.1. Features marked **(beta)**
+> are not in v0.3.0 either, but are in the prerelease [v0.4.0-beta.3](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.3).
 
 | You want to | Use | Guide |
 | --- | --- | --- |
 | Try MISTL now | [v0.3.0](https://github.com/tik-choco/mistl/releases/tag/v0.3.0), the stable release | [Try the stable release](docs/try-stable.md): from the download to a first answer |
+| Share a port with an invite link **(beta)** | [v0.4.0-beta.3](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.3), a prerelease | [Tunnel invite links](docs/tunnel-invite.md): which versions have it, and how to share and join |
 | Try the **(dev)** features | The `develop` branch, [built from source](docs/building.md) | [First-run guide](docs/first-run.md): set up a model and check each feature |
 
 ## Features
@@ -103,8 +105,13 @@ Only in the development version:
 
 ```console
 $ mistl lm run qwen3                    # local chat; downloads a small model the first time
-$ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
 $ mistl sign ./report.pdf               # -> report.pdf.tcsig via mistsign (set up: mistl key link-mistsign)
+```
+
+Not in v0.3.0, but in v0.4.0-beta.3:
+
+```console
+$ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
 ```
 
 See [Tunnel Node Graph](docs/tunnel-graph.md#proposal-rules) for proposal rule
@@ -130,7 +137,7 @@ These guides describe the development version. For v0.3.0, read
 | [Companion API](docs/companion.md) (dev) | Pair screens with an OpenClaw VM for errands and conversation |
 | [Web sites and games](docs/web.md) | `mistl upload`, playing sites on localhost, security model |
 | [Distributed vault](docs/escrow.md) | Encrypted checkpoint escrow and replication |
-| [Tunnel invite links](docs/tunnel-invite.md) (dev) | Share a service with one link, join, reconnect, use from other apps |
+| [Tunnel invite links](docs/tunnel-invite.md) (beta) | Share a service with one link, join, reconnect, use from other apps |
 | [Tunnel node graph](docs/tunnel-graph.md) | Dashboard links, port forwards, proposal rules |
 | [Configuration](docs/configuration.md) | `config.toml` keys and where data lives |
 | [AI configuration](docs/ai-config.md) | Providers, rooms and the local API |

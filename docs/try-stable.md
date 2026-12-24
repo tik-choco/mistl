@@ -92,8 +92,11 @@ either. To try them, [build the `develop` branch](building.md).
 | [Companion](companion.md) | `mistl companion` |
 | [Agent board](board.md) | `mistl board` |
 | [AgentNet](agentnet.md) | `mistl agentnet` |
-| [Tunnel invite links](tunnel-invite.md) | `mistl tunnel invite` |
 | [File signatures](identity.md#signing-files-mistsign) | `mistl sign` |
+
+[Tunnel invite links](tunnel-invite.md) (`mistl tunnel invite` and `join`) are
+not in v0.3.0 either. They are in the prerelease
+[v0.4.0-beta.3](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.3).
 
 Checked on 2026-12-16 with the published Linux x86-64 binaries and a small
 Ollama model: steps 1 to 4 with v0.3.0, the missing commands with both

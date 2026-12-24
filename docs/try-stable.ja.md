@@ -79,8 +79,9 @@ v0.3.0 だけではモデルを動かせません。用意がない場合は、�
 | [コンパニオン](companion.md) | `mistl companion` |
 | [エージェント掲示板](board.md) | `mistl board` |
 | [AgentNet](agentnet.md) | `mistl agentnet` |
-| [トンネルの招待リンク](tunnel-invite.md) | `mistl tunnel invite` |
 | [ファイル署名](identity.md#signing-files-mistsign) | `mistl sign` |
+
+[トンネルの招待リンク](tunnel-invite.md)（英語。`mistl tunnel invite` と `join`）も v0.3.0 にはありません。プレリリースの [v0.4.0-beta.3](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.3) で使えます。
 
 2026-12-16 に、公開されている Linux x86-64 版と Ollama の小さなモデルで確かめました。手順1〜4は v0.3.0 で、コマンドがないことは両方の版で確認しています。
 Windows と macOS では未確認です。

@@ -1,12 +1,31 @@
 # Tunnel invite links
 
-> **Development version only.** `mistl tunnel invite` and `join` are not in v0.3.0 or v0.4.0-beta.1.
-> To use them, [build the `develop` branch](building.md). For the stable release, see
-> [Try the stable release](try-stable.md).
+> **Not in the stable release yet.** Use the prerelease [v0.4.0-beta.3](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.3).
+> The [version table](#which-versions-have-it) shows what was checked.
 
 An invite link lets someone reach a TCP or UDP service on your PC, such as a
 game server or a web app, without typing room ids and ports. The guest needs
 only MISTL and the application itself. No ports are opened on either router.
+
+## Which versions have it
+
+| Version | `tunnel invite` and `tunnel join` | Connection test |
+| --- | --- | --- |
+| [v0.3.0](https://github.com/tik-choco/mistl/releases/tag/v0.3.0) (stable) | No | |
+| [v0.4.0-beta.1](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.1) | No | |
+| [v0.4.0-beta.2](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.2) | Yes | Passed on one PC |
+| [v0.4.0-beta.3](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.3) | Yes | Passed on one PC |
+
+Checked on 2026-12-25 with the published Linux x86-64 binaries. The second
+column only says that the commands exist. The connection test is the two scripts
+in [Checking it](#checking-it), run with those binaries: all daemons were on one
+PC and the service was a test echo server over TCP. Two PCs on different
+networks, UDP, the dashboard steps, Windows and macOS were not checked.
+
+A prerelease may still change. With v0.3.0 you can forward ports without a link:
+see [its CLI reference](https://github.com/tik-choco/mistl/blob/v0.3.0/docs/cli.md).
+The `develop` branch also has these commands, if you
+[build from source](building.md) anyway.
 
 ## Host
 
@@ -43,8 +62,9 @@ service need no approval. It is not kept for an unverified peer.
 
 ## Guest
 
-1. Get the same development version of MISTL and turn external connections on
-   (the dashboard switch, or `mistl network on`).
+1. Get the same version of MISTL as the host
+   ([versions that have `join`](#which-versions-have-it)) and turn external
+   connections on (the dashboard switch, or `mistl network on`).
 2. Open **Join room** in the Tunnel panel, paste the link into **Room id or invite link**, check the
    host and services shown, and confirm. Or run `mistl tunnel join <link>`.
    `mistl tunnel join -` reads the link from stdin and keeps it out of the
@@ -138,3 +158,6 @@ the host were each restarted. It needs network access. It does not cover two
 separate networks or a real application. For that, follow the steps above on
 two PCs with different internet connections, then restart each side in turn
 and open the same address again.
+
+Both scripts test `target/debug/mistl`. To test a downloaded release, add
+`--bin <path>`.

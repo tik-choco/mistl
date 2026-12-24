@@ -79,8 +79,9 @@ v0.3.0 自身不能运行模型。如果没有，请只做第 1 步和第 2 步�
 | [伙伴](companion.md) | `mistl companion` |
 | [智能体公告板](board.md) | `mistl board` |
 | [AgentNet](agentnet.md) | `mistl agentnet` |
-| [隧道邀请链接](tunnel-invite.md) | `mistl tunnel invite` |
 | [文件签名](identity.md#signing-files-mistsign) | `mistl sign` |
+
+v0.3.0 中也没有[隧道邀请链接](tunnel-invite.md)（英文，`mistl tunnel invite` 和 `join`）。预发布版 [v0.4.0-beta.3](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.3) 中已提供。
 
 2026-12-16 使用已发布的 Linux x86-64 版本和一个小型 Ollama 模型确认：第 1 至 4 步使用 v0.3.0，缺少的命令在两个版本上都已确认。
 尚未在 Windows 和 macOS 上确认。

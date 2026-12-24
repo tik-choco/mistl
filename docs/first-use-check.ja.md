@@ -7,7 +7,7 @@
 
 公開後のタグは書き換えられないので、次の項目はタグを打つ前に済ませます。
 
-- [ ] タグに入る機能から **（開発版）**、**(dev)**、**（开发版）** の印と `Development version only` の注記を外す。対象は README、`docs/first-run*`、`docs/vm.md` などと `llms.txt`。`git grep -n -e "開発版" -e "(dev" -e "开发版" -e "Development version only" -e "development version"` で探せる
+- [ ] タグに入る機能から **（開発版）**、**(dev)**、**（开发版）** の印、招待リンクの **（ベータ版）**、**(beta)**、**（测试版）** の印と `Development version only` の注記を外す。対象は README、`docs/first-run*`、`docs/vm.md` などと `llms.txt`。`git grep -n -e "開発版" -e "(dev" -e "开发版" -e "Development version only" -e "development version" -e "(beta)" -e "ベータ版）" -e "测试版"` で探せる
 - [ ] `docs/first-run*` の入手手順を、ソースからのビルドから、その版のリリースページに変える
 - [ ] `docs/first-run*` を、候補と同じコミットのバイナリで上から順に実行する
 

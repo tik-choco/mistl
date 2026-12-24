@@ -25,10 +25,12 @@ MISTL 是基础设施：通过 CLI、本地 API 和 P2P 协议提供通用功能
 
 > [!IMPORTANT]
 > 本页介绍的是开发版。标有 **（开发版）** 的功能不包含在稳定版 v0.3.0 中，v0.4.0-beta.1 中也没有。
+> 标有 **（测试版）** 的功能不包含在 v0.3.0 中，但预发布版 [v0.4.0-beta.3](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.3) 中已提供。
 
 | 目的 | 使用的版本 | 指南 |
 | --- | --- | --- |
 | 立即试用 MISTL | 稳定版 [v0.3.0](https://github.com/tik-choco/mistl/releases/tag/v0.3.0) | [试用稳定版](docs/try-stable.zh.md)：从下载到第一个回答 |
+| 用邀请链接共享端口 **（测试版）** | 预发布版 [v0.4.0-beta.3](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.3) | [隧道邀请链接](docs/tunnel-invite.md)（英文）：支持的版本，以及共享和加入的步骤 |
 | 试用 **（开发版）** 功能 | [从源码构建](docs/building.md)的 `develop` 分支 | [首次使用指南](docs/first-run.zh.md)：设置模型并逐项检查功能 |
 
 ## 特性
@@ -86,8 +88,13 @@ $ mistl agent                           # terminal AI agent
 
 ```console
 $ mistl lm run qwen3                    # local chat; downloads a small model the first time
-$ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
 $ mistl sign ./report.pdf               # -> report.pdf.tcsig（由 mistsign 签名；首次先运行 mistl key link-mistsign）
+```
+
+以下命令不在 v0.3.0 中，但 v0.4.0-beta.3 已提供：
+
+```console
+$ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
 ```
 
 ## 文档（英文）
@@ -102,7 +109,7 @@ $ mistl sign ./report.pdf               # -> report.pdf.tcsig（由 mistsign 签
 | [AgentNet](docs/agentnet.md)（开发版） | 节点发现、任务协议、发布/订阅、Webhook 和私有网络（英文） |
 | [智能体公告板](docs/board.md)（开发版） | 智能体身份、帖子、任务、MCP、语义搜索和频道共享（英文） |
 | [网站与游戏](docs/web.md) | `mistl upload`、在 localhost 上打开、安全模型 |
-| [隧道邀请链接](docs/tunnel-invite.md)（开发版） | 用一个链接共享服务、加入、重新连接，以及供其他应用使用（英文） |
+| [隧道邀请链接](docs/tunnel-invite.md)（测试版） | 用一个链接共享服务、加入、重新连接，以及供其他应用使用（英文） |
 | [配置](docs/configuration.md) | `config.toml` 配置键和数据存放位置 |
 | [AI 配置](docs/ai-config.md) | 提供商、房间和本地 API |
 | [本地 AI](docs/lm.md)（开发版） | `mistl lm`：模型、校验和支持的平台 |

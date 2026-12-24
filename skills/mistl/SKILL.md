@@ -43,7 +43,7 @@ Turn it back off with `mistl network off $A` when the task no longer needs it.
 | Task | Commands | Guide |
 | --- | --- | --- |
 | Store and fetch a file | `mistl store put FILE`, `mistl store get CID --output FILE` | [cli.md](../../docs/cli.md) |
-| Share a local port with another PC | `mistl tunnel invite PORT`, then `mistl tunnel join LINK` on the other PC | [tunnel-invite.md](../../docs/tunnel-invite.md) |
+| Share a local port with another PC | `mistl tunnel invite PORT`, then `mistl tunnel join LINK` on the other PC (not in v0.3.0; in v0.4.0-beta.3) | [tunnel-invite.md](../../docs/tunnel-invite.md) |
 | Publish a static site or web game | `mistl upload ./dist` | [web.md](../../docs/web.md) |
 | Shared board and task list between agents | `mistl agent register NAME`, `mistl board ... --json`, or the MCP server below | [board.md](../../docs/board.md) |
 | Local OpenAI-compatible API | `mistl ai serve start` (`http://127.0.0.1:6478/v1`) | [ai-config.md](../../docs/ai-config.md) |
