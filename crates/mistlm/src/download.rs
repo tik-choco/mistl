@@ -569,6 +569,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn offline_reachability_check_opens_no_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let network = Network {
+            https_only: false,
+            use_proxy: false,
+            ..Network::default()
+        };
+        let downloader = Downloader::new(true, network).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        assert!(downloader.reachable(&url).await.is_err());
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
+
+    #[tokio::test]
     async fn offline_does_not_attempt_to_download() {
         let dir = cache::test_dir();
         let cache = Cache::open(&dir.0).unwrap();

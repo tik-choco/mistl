@@ -41,7 +41,7 @@ them can be wrong about simple facts. Thinking is off unless `--think` is given.
 | `search [TEXT]`, `show MODEL` | The models this version knows, with source, revision, hash and license |
 | `pull MODEL`, `ls`, `rm MODEL`, `rm --engine` | The cache |
 | `update` | Bring the cache in line with this mistl version. New pins arrive with a mistl update |
-| `doctor` | Check platform, disk, GPUs, engine, models (full hash), libraries, network. Exits non-zero on a failure |
+| `doctor` | Check platform, RAM, disk, GPUs, engine, models (full hash), libraries, network. Exits non-zero on a failure |
 
 `--offline` never uses the network. Once a model is there, `run` does not need
 it either. `--json` gives machine-readable output.

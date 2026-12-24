@@ -7,6 +7,12 @@ RAM is estimated from free + inactive pages; it is not dedicated VRAM.
 Windows reports available physical memory. Missing values are shown as
 unknown instead of being substituted with a guess.
 
+`mistl lm doctor` shows the same total and available RAM. For each installed
+model it compares the RAM estimate below, at the default context, with the RAM
+available now, as `search` does. Total RAM never stands in for unknown available
+RAM: the fit is then `Unknown`. Available RAM changes, so two commands run at
+different times can differ. `mistl lm --offline doctor` makes no network request.
+
 `mistl lm search` includes the hardware report and local fit estimates for the
 pinned Qwen3 catalog, including non-fitting rows and their reasons. For example:
 

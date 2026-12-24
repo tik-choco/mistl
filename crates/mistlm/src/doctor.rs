@@ -1,9 +1,11 @@
 use crate::{
+    DEFAULT_CONTEXT_TOKENS,
     cache::{self, Cache, Scratch},
-    catalog::MODELS,
+    catalog::{MODELS, Model},
     download::Downloader,
     engine,
-    gpu::{self, Backend},
+    gpu::{self, Adapter, Backend},
+    hardware::Hardware,
     output, output_json, session,
 };
 use anyhow::{Result, bail};
@@ -62,17 +64,30 @@ impl Report {
 }
 
 pub(crate) async fn run(path: &Path, downloads: &Downloader, machine: bool) -> Result<()> {
+    let cache = Cache::open(path);
+    let report = inspect(path, &cache, downloads, machine).await;
+    report.print(cache.as_ref().map_or(path, |cache| cache.root.as_path()))
+}
+
+async fn inspect(
+    path: &Path,
+    cache: &Result<Cache>,
+    downloads: &Downloader,
+    machine: bool,
+) -> Report {
     let mut report = Report {
         checks: Vec::new(),
         machine,
     };
+    // The snapshot `search` and `hardware` use, taken before anything is hashed.
+    let hw = Hardware::probe(path);
     match engine::pin(Backend::Cpu) {
         Ok(pin) => report.add("ok", "Platform", format!("{} has a pin for llama.cpp {}.", pin.platform, engine::BUILD)),
         Err(error) => report.error("fail", "Platform", "There is no pinned engine for this platform. See mistl releases for supported platforms.", &error),
     }
-    let cache = Cache::open(path);
-    match &cache {
-        Ok(cache) => check_cache(cache, &mut report, downloads.offline).await,
+    check_ram(&hw, &mut report);
+    match cache {
+        Ok(cache) => check_cache(cache, &hw, &mut report, downloads.offline).await,
         Err(error) => report.error(
             "fail",
             "Cache",
@@ -112,10 +127,48 @@ pub(crate) async fn run(path: &Path, downloads: &Downloader, machine: bool) -> R
             }
         }
     }
-    report.print(cache.as_ref().map_or(path, |cache| cache.root.as_path()))
+    report
 }
 
-async fn check_cache(cache: &Cache, report: &mut Report, offline: bool) {
+fn check_ram(hw: &Hardware, report: &mut Report) {
+    report.add(
+        if hw.ram_known() { "ok" } else { "warn" },
+        "RAM",
+        format!("{}.", hw.ram_text()),
+    );
+}
+
+/// The estimate of `search` at the default context, for an installed model.
+fn check_model_ram(hw: &Hardware, model: &Model, report: &mut Report) {
+    let ctx = DEFAULT_CONTEXT_TOKENS;
+    let fit = hw.ram_fit(model, ctx);
+    let need = format!(
+        "Estimated need is {} with --ctx {ctx}",
+        cache::mib(fit.need)
+    );
+    let available = fit.available.map(cache::mib).unwrap_or_default();
+    let (status, detail) = match fit.fits() {
+        None => (
+            "warn",
+            format!("Unknown. {need}, but available RAM is unknown."),
+        ),
+        Some(true) => ("ok", format!("{need}; {available} available now.")),
+        Some(false) => (
+            "warn",
+            format!(
+                "{need}, but only {available} are available now. {}",
+                if fit.exceeds_total() {
+                    "Try a smaller model or --ctx, or add RAM."
+                } else {
+                    "Close other programs, or try a smaller model or --ctx."
+                }
+            ),
+        ),
+    };
+    report.add(status, format!("RAM for {}", model.alias()), detail);
+}
+
+async fn check_cache(cache: &Cache, hw: &Hardware, report: &mut Report, offline: bool) {
     let writable = [
         &cache.root,
         &cache.engines,
@@ -169,7 +222,7 @@ async fn check_cache(cache: &Cache, report: &mut Report, offline: bool) {
         return;
     }
 
-    check_gpus(cache, report, offline).await;
+    check_gpus(cache, hw.gpus(), report, offline).await;
 
     if let Ok(pin) = engine::pin(Backend::Cpu) {
         let dir = pin.dir(cache);
@@ -195,12 +248,6 @@ async fn check_cache(cache: &Cache, report: &mut Report, offline: bool) {
         }
     }
 
-    let ram = total_ram();
-    if let Some(ram) = ram {
-        report.add("ok", "RAM", format!("{} total.", cache::mib(ram)));
-    } else {
-        report.add("warn", "RAM", "Total RAM is unknown on this machine.");
-    }
     for model in MODELS {
         let alias = model.alias();
         match model.has_cached_files(cache) {
@@ -211,16 +258,7 @@ async fn check_cache(cache: &Cache, report: &mut Report, offline: bool) {
                     Ok(false) => report.add("fail", &alias, format!("Model verification failed. Run `mistl lm pull {alias}` online.")),
                     Err(error) => report.error("fail", &alias, &format!("Could not verify the model. Check the cache and run `mistl lm pull {alias}` online."), &error),
                 }
-                if ram.is_some_and(|ram| ram <= model.size) {
-                    report.add(
-                        "warn",
-                        format!("RAM for {alias}"),
-                        format!(
-                            "The model alone needs {}. Try a smaller model or add RAM.",
-                            cache::mib(model.size)
-                        ),
-                    );
-                }
+                check_model_ram(hw, model, report);
             }
         }
     }
@@ -269,8 +307,7 @@ async fn check_cache(cache: &Cache, report: &mut Report, offline: bool) {
 }
 
 /// A machine without a usable GPU is fine, so nothing here is a failure.
-async fn check_gpus(cache: &Cache, report: &mut Report, offline: bool) {
-    let adapters = gpu::adapters();
+async fn check_gpus(cache: &Cache, adapters: &[Adapter], report: &mut Report, offline: bool) {
     if adapters.is_empty() {
         report.add(
             "ok",
@@ -282,7 +319,7 @@ async fn check_gpus(cache: &Cache, report: &mut Report, offline: bool) {
             },
         );
     }
-    for adapter in &adapters {
+    for adapter in adapters {
         match &adapter.blocked {
             None => report.add(
                 "ok",
@@ -313,7 +350,7 @@ async fn check_gpus(cache: &Cache, report: &mut Report, offline: bool) {
             }
         };
         let size = cache::mib(pin.download_size());
-        let runtime = match gpu::blocked(backend, &adapters) {
+        let runtime = match gpu::blocked(backend, adapters) {
             Ok(runtime) => runtime,
             Err(error) => {
                 report.add(
@@ -356,7 +393,7 @@ async fn check_gpus(cache: &Cache, report: &mut Report, offline: bool) {
             format!("Installed. Pinned download is {size}."),
         );
         let devices = match pin.verify(cache) {
-            Ok(()) => engine::devices(&pin.dir(cache), cache, backend, &adapters).await,
+            Ok(()) => engine::devices(&pin.dir(cache), cache, backend, adapters).await,
             Err(error) => Err(error),
         };
         match devices {
@@ -395,20 +432,72 @@ async fn check_gpus(cache: &Cache, report: &mut Report, offline: bool) {
     );
 }
 
-fn total_ram() -> Option<u64> {
-    #[cfg(target_os = "linux")]
-    {
-        let meminfo = fs::read_to_string("/proc/meminfo").ok()?;
-        let amount = meminfo
-            .lines()
-            .find_map(|line| line.strip_prefix("MemTotal:"))?;
-        amount
-            .split_whitespace()
-            .next()?
-            .parse::<u64>()
-            .ok()?
-            .checked_mul(1024)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        download::Network,
+        hardware::tests::{hw_with_ram, search_status},
+    };
+
+    #[test]
+    fn ram_and_model_fit_agree_with_search() {
+        const GIB: u64 = 1 << 30;
+        for (total, available) in [
+            (Some(64 * GIB), Some(32 * GIB)),
+            (Some(64 * GIB), Some(3 * GIB)),
+            (Some(2 * GIB), Some(GIB)),
+            (Some(64 * GIB), None),
+            (None, Some(32 * GIB)),
+            (None, None),
+        ] {
+            let hw = hw_with_ram(total, available);
+            let mut report = Report {
+                checks: Vec::new(),
+                machine: false,
+            };
+            check_ram(&hw, &mut report);
+            let ram = report.checks.pop().unwrap();
+            let known = total.is_some() && available.is_some();
+            assert_eq!(ram.status, if known { "ok" } else { "warn" });
+            assert!(
+                hw.human()
+                    .contains(&format!("RAM: {}\n", ram.detail.trim_end_matches('.')))
+            );
+            for model in MODELS {
+                check_model_ram(&hw, model, &mut report);
+                let check = report.checks.pop().unwrap();
+                let search = search_status(&hw, model, DEFAULT_CONTEXT_TOKENS);
+                let expected = match search {
+                    "fits_estimate" => "ok",
+                    "insufficient_ram_estimate" | "ram_unknown" => "warn",
+                    other => panic!("{other}"),
+                };
+                assert_eq!(check.status, expected, "{}", check.detail);
+                assert_eq!(
+                    check.detail.starts_with("Unknown."),
+                    search == "ram_unknown"
+                );
+                assert!(check.detail.contains("Estimated need is "));
+                if search == "insufficient_ram_estimate" {
+                    let add = total == Some(2 * GIB);
+                    assert_eq!(check.detail.contains("add RAM"), add, "{}", check.detail);
+                }
+            }
+        }
     }
-    #[cfg(not(target_os = "linux"))]
-    None
+
+    #[tokio::test]
+    async fn offline_doctor_diagnoses_without_reachability_checks() {
+        let dir = cache::test_dir();
+        let cache = Cache::open(&dir.0);
+        let downloads = Downloader::new(true, Network::default()).unwrap();
+        let report = inspect(&dir.0, &cache, &downloads, true).await;
+        let find = |name: &str| report.checks.iter().find(|check| check.check == name);
+        assert!(find("Internet").unwrap().detail.contains("skipped"));
+        assert!(find("github.com").is_none() && find("huggingface.co").is_none());
+        for name in ["RAM", "Free disk", "Engine", "qwen3:0.6b", "--device auto"] {
+            assert!(find(name).is_some(), "{name}");
+        }
+    }
 }

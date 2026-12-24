@@ -57,17 +57,42 @@ impl Hardware {
         }
     }
 
+    pub(crate) fn gpus(&self) -> &[Adapter] {
+        &self.gpus
+    }
+
+    pub(crate) fn ram_known(&self) -> bool {
+        self.ram_total_bytes.is_some() && self.ram_available_bytes.is_some()
+    }
+
+    /// Total and currently available RAM and where the latter comes from.
+    pub(crate) fn ram_text(&self) -> String {
+        format!(
+            "{} total / {} available ({})",
+            amount(self.ram_total_bytes),
+            amount(self.ram_available_bytes),
+            self.ram_source,
+        )
+    }
+
+    /// Shared by `search`, `recommend`, `run auto` and `doctor`.
+    pub(crate) fn ram_fit(&self, model: &Model, ctx: u32) -> RamFit {
+        let (need, _) = estimates(model, ctx);
+        RamFit {
+            need,
+            available: self.ram_available_bytes,
+            total: self.ram_total_bytes,
+        }
+    }
+
     pub(crate) fn human(&self) -> String {
-        let amount = |bytes: Option<u64>| bytes.map_or_else(|| "unknown".into(), cache::mib);
         let mut s = format!(
-            "{} · {} · {} logical CPUs\nRAM: {} total / {} available ({})\nFree cache disk: {}",
+            "{} · {} · {} logical CPUs\nRAM: {}\nFree cache disk: {}",
             self.platform,
             self.cpu_model.as_deref().unwrap_or("CPU model unknown"),
             self.logical_cpus
                 .map_or_else(|| "unknown number of".into(), |n| n.to_string()),
-            amount(self.ram_total_bytes),
-            amount(self.ram_available_bytes),
-            self.ram_source,
+            self.ram_text(),
             amount(self.free_cache_disk_bytes),
         );
         if self.gpus.is_empty() {
@@ -82,6 +107,30 @@ impl Hardware {
             }
         }
         s
+    }
+}
+
+fn amount(bytes: Option<u64>) -> String {
+    bytes.map_or_else(|| "unknown".into(), cache::mib)
+}
+
+/// The estimated RAM of a model against what the system reports.
+pub(crate) struct RamFit {
+    pub(crate) need: u64,
+    pub(crate) available: Option<u64>,
+    total: Option<u64>,
+}
+
+impl RamFit {
+    /// Judged by the RAM available now. `None`: it is unknown, and the total
+    /// is no substitute for it.
+    pub(crate) fn fits(&self) -> Option<bool> {
+        self.available.map(|available| self.need <= available)
+    }
+
+    /// Whether freeing RAM cannot help.
+    pub(crate) fn exceeds_total(&self) -> bool {
+        self.total.is_some_and(|total| self.need > total)
     }
 }
 
@@ -483,18 +532,15 @@ fn candidate(
     engine_bytes: Option<u64>,
     offline: bool,
 ) -> Candidate {
-    let (ram, gpu) = estimates(model, ctx);
+    let (_, gpu) = estimates(model, ctx);
+    let ram = hw.ram_fit(model, ctx);
     let disk = (if cached { 0 } else { model.size }) + engine_bytes.unwrap_or_default();
     let disk = disk + if disk == 0 { 0 } else { DISK_RESERVE };
-    let status = match (
-        engine_bytes,
-        hw.ram_available_bytes,
-        hw.free_cache_disk_bytes,
-    ) {
+    let status = match (engine_bytes, ram.fits(), hw.free_cache_disk_bytes) {
         (None, _, _) => "engine_unavailable",
         (_, _, _) if offline && !cached => "not_cached",
         (_, None, _) => "ram_unknown",
-        (_, Some(available), _) if available < ram => "insufficient_ram_estimate",
+        (_, Some(false), _) => "insufficient_ram_estimate",
         (_, _, None) if disk > 0 => "cache_disk_unknown",
         (_, _, Some(free)) if free < disk => "insufficient_cache_disk",
         _ => "fits_estimate",
@@ -519,7 +565,7 @@ fn candidate(
         },
         license: model.license,
         model_bytes: model.size,
-        ram_estimate_bytes: ram,
+        ram_estimate_bytes: ram.need,
         gpu_memory_estimate_bytes: gpu,
         additional_disk_estimate_bytes: disk,
         dedicated_gpu_fit_estimate: target.vram_fit(&hw.gpus, gpu),
@@ -1015,8 +1061,30 @@ pub(crate) fn memory() -> (Option<u64>, Option<u64>, &'static str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn hw_with_ram(total: Option<u64>, available: Option<u64>) -> Hardware {
+        Hardware {
+            ram_total_bytes: total,
+            ..hw(available, None)
+        }
+    }
+
+    /// The status `search` and `recommend` give a cached model.
+    pub(crate) fn search_status(hw: &Hardware, model: &Model, ctx: u32) -> &'static str {
+        candidate(model, hw, &cpu(), ctx, true, Some(0), true).status
+    }
+
+    /// Runs on every system of the CI. Only the plausibility is checked.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn this_system_reports_total_and_available_ram() {
+        let (total, available, source) = memory();
+        let (total, available) = (total.expect(source), available.expect(source));
+        assert!(total >= 256 * MIB, "{total} bytes in total");
+        assert!(available <= total, "{available} of {total} bytes available");
+    }
 
     #[test]
     fn parallel_memory_budget_accounts_for_each_slots_context() {
