@@ -1159,3 +1159,37 @@ async fn public_record_logs_unmetered_escrow() {
     assert_eq!(event["op"], "put");
     assert_eq!(event["node"], "0123456789abcdef");
 }
+
+#[test]
+fn verified_did_does_not_carry_over_to_another_room() {
+    use crate::net::peer_auth as pa;
+    let peer = crate::identity::for_test();
+    let node = peer.node_id();
+    let room = format!("room-{}", uuid::Uuid::new_v4());
+    let other = format!("room-{}", uuid::Uuid::new_v4());
+    let now_ms = pa::now_ms();
+    let hello = pa::build_proof(
+        pa::HELLO_TAG,
+        &room,
+        &peer,
+        now_ms,
+        &pa::fresh_nonce(),
+        false,
+    );
+    let proof = pa::check_proof(&hello, pa::HELLO_TAG, &room, &node, now_ms).unwrap();
+    pa::accept_proof(&room, &proof).unwrap();
+
+    let mut store = Store::default();
+    store.policy.ai.mode = AccessMode::Allowlist;
+    store.policy.ai.allow = vec![rule(peer.did())];
+    let here = Principal::resolve(Some(&room), &node);
+    assert!(allow(&mut store, here, now()).is_ok());
+    let elsewhere = Principal::resolve(Some(&other), &node);
+    assert_eq!(elsewhere.did, None);
+    assert!(allow(&mut store, elsewhere, now()).is_err());
+    // A caller that does not know the room gets no verified DID either.
+    let no_room = Principal::resolve(None, &node);
+    assert_eq!(no_room.did, None);
+    assert!(allow(&mut store, no_room, now()).is_err());
+    pa::forget_room(&room);
+}

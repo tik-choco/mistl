@@ -61,16 +61,16 @@ impl AuthRequest {
     }
 }
 
-/// The DID `peer_auth` verified for transport node `peer_id`: in `room` when
-/// known, otherwise (or failing that) in any joined room. Always re-checked
-/// against `node_id_for_did`, so the result provably belongs to `peer_id`.
+/// The DID `peer_auth` verified for transport node `peer_id` in `room`. A
+/// verification from another room never counts, and a caller without a room
+/// gets `None` (unverified). Always re-checked against `node_id_for_did`, so
+/// the DID provably hashes to `peer_id`.
 ///
 /// This only says "the holder of this DID key answered a signed hello as this
-/// node id".
+/// node id". `peer_id` itself is a claim made by the sender, so this does not
+/// authenticate the message being handled.
 pub fn verified_did_for_peer(room: Option<&str>, peer_id: &str) -> Option<String> {
-    use crate::net::peer_auth::{verified_did, verified_did_any_room};
-    room.and_then(|room| verified_did(room, peer_id))
-        .or_else(|| verified_did_any_room(peer_id))
+    crate::net::peer_auth::verified_did(room?, peer_id)
         .filter(|did| crate::identity::node_id_for_did(did) == peer_id)
 }
 

@@ -94,8 +94,12 @@ impl PoolState {
         let pool_id = store::new_server_id();
         let mut key = [0; 32];
         OsRng.fill_bytes(&mut key);
+        // The room name admits anyone who knows it, and `pool_id` is only
+        // 64 bits and appears in status output, so do not derive it from that.
+        let mut room = [0; 16];
+        OsRng.fill_bytes(&mut room);
         Self {
-            room: format!("mistl-vm-pool-{pool_id}"),
+            room: format!("mistl-vm-pool-{}", hex::encode(room)),
             pool_id,
             key,
             created_at: chrono::Utc::now().to_rfc3339(),
@@ -1578,6 +1582,9 @@ mod tests {
         let code = pool.invite().unwrap();
         assert!(code.starts_with(INVITE_PREFIX));
         assert!(pool.same_pool(&PoolState::from_invite(&code).unwrap()));
+        let room = pool.room.strip_prefix("mistl-vm-pool-").unwrap();
+        assert_eq!(room.len(), 32);
+        assert!(!room.contains(&pool.pool_id));
 
         let dir = std::env::temp_dir().join(format!("mistl-vm-pool-{}", store::new_server_id()));
         fs::create_dir(&dir).unwrap();

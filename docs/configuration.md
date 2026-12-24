@@ -83,11 +83,13 @@ sync_days = 7                                # history requested when a mesh pee
 
 [tunnel]
 enabled = false                              # join all saved tunnel rooms at daemon start (set by `tunnel start`, cleared by `tunnel stop`)
-# room_id = "a1b2c3d4"                      # primary room, generated on first start if blank
+# room_id = "0123456789abcdef0123456789abcdef"  # primary room, generated on first start if blank
 rooms = []                                   # up to seven additional room ids, e.g. ["team", "lab"]
 auto_accept = false                          # approve every inbound connection without asking (use with care)
 # allow_peers = ["<node-id>"]               # auto-approve only these peers; anything else still prompts
 stdio_enabled = false                        # let approved peers run `stdio_command` on this machine
+# auto_accept, allow_peers and stdio_enabled do not stop a member of the same room from posing
+# as an approved peer; see "Known limitation" in authorization.md
 # stdio_command = ["pwsh", "-NoLogo"]       # only used when stdio_enabled = true
 
 [ai]

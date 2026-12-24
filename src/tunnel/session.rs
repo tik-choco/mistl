@@ -207,14 +207,14 @@ pub struct Snapshot {
     pub approvals: Vec<ApprovalMark>,
 }
 
-/// Generates an 8-hex-character room id (4 random bytes, hex-encoded).
-/// Ported unchanged from upstream `app::generate_room_id`; kept here rather
-/// than in a (deleted) `app.rs` since this is the natural shared home for
+/// Generates a 32-hex-character room id (16 random bytes, hex-encoded).
+/// Knowing the room name is all it takes to join, so it must not be guessable.
+/// Kept here since this is the natural shared home for
 /// something both the CLI (`mistl tunnel room`) and the daemon's autostart
 /// path (`crate::tunnel::spawn_background`, when `tunnel.room_id` is blank)
 /// need.
 pub fn generate_room_id() -> String {
-    let mut buf = [0u8; 4];
+    let mut buf = [0u8; 16];
     rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut buf);
     hex::encode(buf)
 }
@@ -1591,6 +1591,14 @@ mod tests {
             LEGACY_STDIO_FORWARD_KEY
         ));
         assert_ne!(STDIO_FORWARD_KEY, LEGACY_STDIO_FORWARD_KEY);
+    }
+
+    #[test]
+    fn generated_room_ids_are_128_bit_hex() {
+        let room = generate_room_id();
+        assert_eq!(room.len(), 32);
+        assert!(room.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(room, generate_room_id());
     }
 
     #[test]

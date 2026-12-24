@@ -41,11 +41,12 @@ const ED25519_SIGNATURE_B64URL_LEN: usize = 86;
 /// Deterministic, key-sorted JSON stringification, byte-for-byte compatible
 /// with tc-chat/tc-news's `stableStringify` (`src/lib/wireSign.ts`):
 ///
-/// - Object keys are sorted (TS sorts with `String.prototype.localeCompare`;
-///   every field name used by tik-choco wire contracts is plain ASCII
-///   lowercase/camelCase, for which `localeCompare` agrees with ordinal
-///   byte/code-point order, so `str::cmp` here matches it exactly -- see the
-///   same reasoning documented in `tc-chat/cli/src/stable_json.rs`).
+/// - Object keys are sorted by byte order (`str::cmp`), which for ASCII field
+///   names equals the UTF-16 code unit order of a plain `<` in JS. TS
+///   implementations that sort with `localeCompare` can differ from it, even
+///   for ASCII names: Czech and Slovak collate `ch` after `h` (so `channel`
+///   follows `cid`), and `updatedAt` / `updated_at` swap in every locale. Such
+///   a mismatch fails verification; it never makes a forged wire valid.
 /// - Arrays keep their original order.
 /// - Strings use the same escaping `JSON.stringify` uses (control chars,
 ///   `"`/`\` escaped; non-ASCII text incl. Japanese/emoji is emitted raw,

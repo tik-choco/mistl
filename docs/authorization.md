@@ -25,6 +25,26 @@ has been verified (`net::peer_auth`).
   verified DID. Deny always wins.
 - Rules can expire (`--ttl 7d`, `--expires <RFC3339>`).
 
+A verification counts only in the room where the peer's hello arrived. It does
+not carry over to other rooms.
+
+**Known limitation: rules do not stop impersonation inside a room.** The signed
+hello proves that the holder of a DID was recently present in the room. Later
+messages are matched to that DID only by their sender node id, which the sender
+states itself. Another member of the same room can therefore pose as an allowed
+peer. This applies to allow rules, capabilities and per-peer limits for AI and
+escrow, and to `allow_peers`, `auto_accept`, remembered trust, proposal rules
+and stdio in the tunnel. Until these checks are bound to an authenticated
+session:
+
+- Enable them only in rooms where you trust every member.
+- Use a room name that is hard to guess, such as a generated one. Anyone who
+  knows the name can join.
+- Keep authentication on the services you forward (SSH keys, passwords).
+
+The daemon logs a warning when the tunnel starts with `auto_accept`,
+`allow_peers` or `stdio_enabled` set.
+
 ## Stage 1 — access control
 
 ```

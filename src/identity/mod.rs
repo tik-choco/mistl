@@ -106,7 +106,8 @@ pub fn verify(did: &str, data: &[u8], signature: &[u8]) -> Result<bool> {
 /// `pub(crate)` (rather than private) so [`delegation`] and [`pairing`] can
 /// reuse it to validate a delegation's `leaf`/`root` without re-implementing
 /// did:key decoding -- there must be exactly one did:key implementation in
-/// this crate.
+/// this crate. Keys that would make a signature ambiguous are rejected (see
+/// [`is_ambiguous_pubkey`]).
 pub(crate) fn pubkey_from_did(did: &str) -> Result<[u8; 32]> {
     // Untrusted peer input reaches this (wiresign::verify_wire on mistlib's
     // dispatch thread) and bs58 decoding is quadratic in the input length,
@@ -129,7 +130,20 @@ pub(crate) fn pubkey_from_did(did: &str) -> Result<[u8; 32]> {
     }
     let mut pubkey = [0u8; 32];
     pubkey.copy_from_slice(&bytes[2..]);
+    if is_ambiguous_pubkey(&pubkey) {
+        bail!("DID key is a small-order or non-canonical Ed25519 public key");
+    }
     Ok(pubkey)
+}
+
+/// Whether one signature could hold for many messages (small-order point) or
+/// one point could have several DIDs (y >= p = 2^255 - 19). Generated keys are
+/// never affected. Values off the curve are not reported: no signature
+/// verifies with them.
+fn is_ambiguous_pubkey(pubkey: &[u8; 32]) -> bool {
+    let non_canonical_y =
+        pubkey[0] >= 0xed && pubkey[1..31] == [0xff; 30] && pubkey[31] & 0x7f == 0x7f;
+    non_canonical_y || VerifyingKey::from_bytes(pubkey).is_ok_and(|key| key.is_weak())
 }
 
 /// Build a `did:key:z...` string from a raw 32-byte Ed25519 public key.
@@ -661,6 +675,30 @@ mod tests {
         let signature = identity.sign(b"data");
         assert!(verify("did:key:znotbase58!!", b"data", &signature).is_err());
         assert!(verify("not-a-did", b"data", &signature).is_err());
+    }
+
+    /// Shared with mistsign (`test/didkey/weak-keys.json`).
+    #[test]
+    fn weak_and_non_canonical_did_keys_are_rejected() {
+        let vectors: Value = serde_json::from_str(include_str!("fixtures/weak-keys.json")).unwrap();
+        let cases = vectors["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 52);
+        // R = identity, S = 0: holds for every message under the identity key.
+        let mut constant = [0u8; 64];
+        constant[0] = 1;
+        for case in cases {
+            let id = &case["id"];
+            let did = case["input"]["did"].as_str().unwrap();
+            let mut pubkey = [0u8; 32];
+            hex::decode_to_slice(case["input"]["publicKeyHex"].as_str().unwrap(), &mut pubkey)
+                .unwrap();
+            assert_eq!(did_from_pubkey(&pubkey), did, "{id}");
+            let valid = case["expected"]["valid"].as_bool().unwrap();
+            assert_eq!(pubkey_from_did(did).is_ok(), valid, "{id}");
+            for message in [b"one", b"two"] {
+                assert!(!verify(did, message, &constant).unwrap_or(false), "{id}");
+            }
+        }
     }
 
     #[test]

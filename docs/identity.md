@@ -79,6 +79,9 @@ store:
 ```
 
 - `did` — the owner's `did:key` (Ed25519), the stable key other apps index by.
+  mistl rejects a `did:key` whose public key is a small-order point or a
+  non-canonical encoding, as mistsign and mistai do. Generated keys are never
+  affected.
 - `display_name`, `bio` — optional free-text fields.
 - `avatar_cid` — optional. The **root CID of the profile image in the shared
   content store** (the same store as `store put` / `POST /api/store/upload`,
