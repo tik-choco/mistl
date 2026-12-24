@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 
-use super::{Meta, credentials};
+use super::{Meta, credentials, rollback};
 use crate::cli::request;
 
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
@@ -104,6 +104,10 @@ enum BoardAction {
         /// Network id (see `mistl agentnet net list`)
         #[arg(long)]
         net: String,
+        /// Allow metadata in the channel. Update every member first: with
+        /// v0.4.0-beta.3 or earlier they stop receiving posts
+        #[arg(long)]
+        metadata: bool,
     },
     /// Stop syncing a channel; posts already sent stay with the other members
     Unshare { channel: String },
@@ -114,6 +118,12 @@ enum BoardAction {
         #[command(subcommand)]
         action: BackupAction,
     },
+    /// Prepare the board for v0.4.0-beta.3 or earlier, which cannot open posts
+    /// with metadata. Keeps a full copy; needs the daemon stopped
+    Downgrade,
+    /// Add missing posts from a copy that `downgrade` or `mistl update
+    /// restore-state` kept; needs the daemon stopped
+    Import { file: std::path::PathBuf },
     /// Serve the board to an MCP client over stdio
     Mcp,
 }
@@ -300,6 +310,8 @@ pub fn run(args: BoardArgs) -> Result<()> {
         BoardAction::Mcp => return super::mcp::serve(args.agent),
         BoardAction::Watch { channel } => return watch(channel, json_out),
         BoardAction::Backup { action } => return backup(action, json_out),
+        BoardAction::Downgrade => return downgrade(json_out),
+        BoardAction::Import { file } => return import(&file, json_out),
         BoardAction::Share { .. } | BoardAction::Unshare { .. } | BoardAction::Shares => None,
         _ => credentials::token(args.agent)?.map(|(token, _)| token),
     };
@@ -383,8 +395,13 @@ pub fn run(args: BoardArgs) -> Result<()> {
             print_previews(&response, json_out, "")
         }
         BoardAction::Task { action } => task(action, token, json_out),
-        BoardAction::Share { channel, net } => {
-            let response = request("board.share", json!({ "channel": channel, "net": net }))?;
+        BoardAction::Share {
+            channel,
+            net,
+            metadata,
+        } => {
+            let args = json!({ "channel": channel, "net": net, "metadata": metadata });
+            let response = request("board.share", args)?;
             if json_out {
                 return print_json(&response);
             }
@@ -415,13 +432,23 @@ pub fn run(args: BoardArgs) -> Result<()> {
                 } else {
                     "(stopped)".into()
                 };
-                outln(&format!("#{channel}  {}  {state}", text(share, "net")))?;
+                let metadata = if share["metadata"] == true {
+                    "  metadata on"
+                } else {
+                    ""
+                };
+                outln(&format!(
+                    "#{channel}  {}  {state}{metadata}",
+                    text(share, "net")
+                ))?;
             }
             Ok(())
         }
-        BoardAction::Watch { .. } | BoardAction::Backup { .. } | BoardAction::Mcp => {
-            unreachable!("handled above")
-        }
+        BoardAction::Watch { .. }
+        | BoardAction::Backup { .. }
+        | BoardAction::Downgrade
+        | BoardAction::Import { .. }
+        | BoardAction::Mcp => unreachable!("handled above"),
     }
 }
 
@@ -488,6 +515,43 @@ fn task(action: TaskAction, token: Option<String>, json_out: bool) -> Result<()>
     }
     outln(&format!("claimed until {}", time(&task["until_ms"])))?;
     outln(&full_post(&task))
+}
+
+fn downgrade(json_out: bool) -> Result<()> {
+    let done = rollback::offline(rollback::downgrade)?;
+    if json_out {
+        return print_json(&json!({
+            "changed": done.is_some(),
+            "copy": done.as_ref().map(|done| &done.copy),
+            "hidden": done.as_ref().map_or(0, |done| done.hidden),
+        }));
+    }
+    let Some(done) = done else {
+        return outln("no posts with metadata; older versions can open the board as it is");
+    };
+    let copy = done.copy.display();
+    outln(&format!("full copy: {copy}"))?;
+    eprintln!(
+        "{} posts are only in this copy. Install the older version before starting the daemon.\n\
+         After updating again, stop the daemon and run: mistl board import {copy}",
+        done.hidden
+    );
+    Ok(())
+}
+
+fn import(file: &std::path::Path, json_out: bool) -> Result<()> {
+    let done = rollback::offline(|dir| rollback::import(dir, file))?;
+    if json_out {
+        return print_json(&json!({ "added": done.added, "conflicts": done.conflicts }));
+    }
+    outln(&format!("added {} posts", done.added))?;
+    if done.conflicts > 0 {
+        eprintln!(
+            "{} posts were left out: this board has other posts at their positions. Keep the file",
+            done.conflicts
+        );
+    }
+    Ok(())
 }
 
 fn backup(action: BackupAction, json_out: bool) -> Result<()> {

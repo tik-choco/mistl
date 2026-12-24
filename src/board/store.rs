@@ -16,7 +16,7 @@ use super::post::{Entry, Kind, MAX_POST_BYTES, Meta, Post, check_name, fresh_id,
 use super::state::{State, Who};
 use crate::identity::Identity;
 
-pub(super) const POSTS: &str = "board-posts.jsonl";
+pub(crate) const POSTS: &str = "board-posts.jsonl";
 const MIN_ID_PREFIX: usize = 4;
 /// Posts returned by one `since` call; the caller continues from its `seq`.
 pub(super) const SINCE_BATCH: usize = 50;
@@ -236,8 +236,18 @@ impl Board {
         self.state.shares().contains_key(channel)
     }
 
-    pub(crate) fn share(&mut self, channel: &str, net: &str) -> Result<Value> {
-        self.state.share(channel, net)?;
+    pub(crate) fn share(&mut self, channel: &str, net: &str, metadata: bool) -> Result<Value> {
+        let active = self.state.shares().get(channel).is_some_and(|s| s.active);
+        ensure!(
+            metadata
+                || active
+                || self
+                    .in_channel(Some(channel))
+                    .all(|entry| entry.post.meta.is_empty()),
+            "channel {channel:?} has posts with metadata: members with mistl v0.4.0-beta.3 or \
+             earlier would stop receiving posts. Update every member, then add --metadata"
+        );
+        self.state.share(channel, net, metadata)?;
         let has_posts = self.in_channel(Some(channel)).next().is_some();
         Ok(json!({ "channel": channel, "net": net, "has_posts": has_posts }))
     }
@@ -433,6 +443,9 @@ impl Board {
     }
 
     fn prepare_meta(&self, channel: &str, mut meta: Meta) -> Result<Meta> {
+        if !meta.is_empty() {
+            self.state.check_metadata(channel)?;
+        }
         if let Some(value) = meta.get("expires") {
             ensure!(
                 parse_expiry(value).is_some(),
@@ -951,11 +964,21 @@ impl Board {
     /// Posts of `channel` missing from `have`, up to one message, and whether
     /// there are more.
     pub fn missing(&self, channel: &str, have: &Heads) -> (Vec<Post>, bool) {
-        one_message(
-            self.in_channel(Some(channel)).filter(|entry| {
-                entry.post.n > have.get(&entry.post.log_key()).copied().unwrap_or(0)
-            }),
-        )
+        // Versions without metadata take nothing of a log from its first post
+        // with it on. Those posts go last, so that they do not fill every
+        // message and hold back the logs that such a version can still read.
+        let mut held = HashSet::new();
+        let (last, first): (Vec<_>, Vec<_>) = self
+            .in_channel(Some(channel))
+            .filter(|entry| entry.post.n > have.get(&entry.post.log_key()).copied().unwrap_or(0))
+            .partition(|entry| {
+                let log = (entry.post.from.as_str(), entry.post.log.as_str());
+                if !entry.post.meta.is_empty() {
+                    held.insert(log);
+                }
+                held.contains(&log)
+            });
+        one_message(first.into_iter().chain(last))
     }
 
     /// This daemon's own posts in `channel` after `seq`, up to one message.

@@ -102,8 +102,12 @@ To go back by hand, stop the daemon and run `mistl update restore-state`. It
 restores the latest snapshot and reports the versions and file counts. Use
 `--json` for a JSON summary. To put the old executable back too, copy
 `update-backup/mistl` (`mistl.exe` on Windows) over the executable (`exe_path`
-in `mistl update status`). The copy uses as much disk space as the executable
-and is replaced by each update.
+in `mistl update status`). [Board](board.md) posts written since the snapshot are
+not lost: they stay in a copy, whose path is printed, and `mistl board import`
+adds them after updating again. The `restore-state` of v0.4.0-beta.3 and earlier
+does not keep this copy, so run the command of the newer version before you put
+the old executable back. The copy of the executable uses as much disk space as
+the executable and is replaced by each update.
 
 ### Moving from an older release
 

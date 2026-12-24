@@ -41,6 +41,10 @@ pub(super) struct Share {
     /// A stopped share keeps its network: the channel may hold posts of that
     /// network's members, which must not move to another one.
     pub active: bool,
+    /// The operator has confirmed that all members can read metadata. Versions
+    /// before it drop this, so it has to be confirmed again after them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub metadata: bool,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -199,7 +203,22 @@ impl State {
             .is_some_and(|share| share.active && share.net == net)
     }
 
-    pub fn share(&mut self, channel: &str, net: &str) -> Result<()> {
+    /// Refuse to send metadata to members that may not be able to read it.
+    pub fn check_metadata(&self, channel: &str) -> Result<()> {
+        if let Some(share) = self.saved.shares.get(channel) {
+            ensure!(
+                !share.active || share.metadata,
+                "metadata is off in the shared channel {channel:?}: members with mistl \
+                 v0.4.0-beta.3 or earlier would stop receiving posts. Post without it, or update \
+                 every member and then run `mistl board share {channel} --net {} --metadata`",
+                share.net
+            );
+        }
+        Ok(())
+    }
+
+    /// `metadata` turns it on; without it, an active share keeps its setting.
+    pub fn share(&mut self, channel: &str, net: &str, metadata: bool) -> Result<()> {
         check_name("channel", channel)?;
         if let Some(share) = self.saved.shares.get(channel) {
             ensure!(
@@ -212,8 +231,20 @@ impl State {
             let share = Share {
                 net: net.into(),
                 active: true,
+                metadata: metadata || saved.shares.get(channel).is_some_and(|s| s.metadata),
             };
             saved.shares.insert(channel.into(), share);
+        })
+    }
+
+    /// Move read positions after posts were taken out of the file.
+    pub fn renumber_read(&mut self, new: impl Fn(u64) -> u64) -> Result<()> {
+        self.update(|saved| {
+            for agent in saved.agents.values_mut() {
+                for seq in agent.read.values_mut() {
+                    *seq = new(*seq);
+                }
+            }
         })
     }
 
@@ -236,6 +267,7 @@ impl State {
         self.update(|saved| {
             if let Some(share) = saved.shares.get_mut(channel) {
                 share.active = false;
+                share.metadata = false;
             }
         })
     }

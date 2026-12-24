@@ -18,12 +18,18 @@ For every release pinned in [`tests/compat/releases.json`](../tests/compat/relea
 | Identity backup | `key export` of one version imports into the other, same DID |
 | P2P | DMs between versions |
 
+One exception: v0.4.0-beta.2 and v0.4.0-beta.3 cannot read [board](board.md) posts
+with metadata. These are refused in shared channels until you allow them, and
+`mistl board downgrade` prepares the board for an older version. See
+[board.md](board.md#go-back-to-an-older-version).
+
 ## How it is checked
 
 | Check | When | Covers |
 | --- | --- | --- |
 | `cargo test --test compat_state` ([`tests/compat_state.rs`](../tests/compat_state.rs)) | Every push, with the other tests (`just ci`, `release.yml`) | The state files the releases wrote ([`tests/compat/fixtures/`](../tests/compat/fixtures)) pass `daemon state-check` unchanged; a newer state format and a damaged file are refused; every command and option in [`tests/compat/cli-v0.4.0-beta.1.txt`](../tests/compat/cli-v0.4.0-beta.1.txt) still exists. Offline, a few seconds |
 | `just test-compat-e2e` ([`scripts/test-compat-e2e.mjs`](../scripts/test-compat-e2e.mjs)) | By hand; weekly and before every release in CI ([`compat.yml`](../.github/workflows/compat.yml)) | Everything in the table above with the real release binaries, each SHA-256 checked against the pin. Offline except `--p2p` (public signaling). About 10 s, 20 s with `--p2p` |
+| `just test-board-compat-e2e --old <v0.4.0-beta.3>` ([`scripts/test-board-compat-e2e.mjs`](../scripts/test-board-compat-e2e.mjs)) | By hand | Board metadata with the real release: a shared channel with an older member, and going back and updating again without losing posts. Loopback only, about 90 s |
 | `ONLY=state just test-migration-e2e <old> <new>` | By hand | The updater's data check and state snapshot, see [updates.md](updates.md#what-was-checked) |
 
 A tag runs the cross-version check before anything is published: `release.yml`

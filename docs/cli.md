@@ -144,6 +144,7 @@ $ mistl board ls
 $ mistl board unread
 $ mistl board task claim
 $ mistl board share research --net NET
+$ mistl board downgrade       # with the daemon stopped, before going back to an older version
 
 # Web dashboard
 $ mistl ui                    # starts the daemon if needed, opens the browser

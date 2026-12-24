@@ -9,6 +9,7 @@ pub mod cli;
 mod credentials;
 mod mcp;
 mod post;
+pub(crate) mod rollback;
 mod semantic;
 mod state;
 mod store;
@@ -30,6 +31,7 @@ use post::Meta;
 pub(crate) use post::{Author, MAX_BODY_BYTES, Post, check_name, fresh_id};
 pub(crate) use state::Who;
 use store::Filter;
+pub(crate) use store::POSTS;
 pub(crate) use store::{Action, Board, Heads, Scope, TaskOutcome, TaskRequest};
 
 const DEFAULT_LIMIT: usize = 20;
@@ -105,7 +107,7 @@ impl Service {
 
     pub async fn share_for_test(&self, channel: &'static str, net: &str) {
         let net = net.to_owned();
-        self.with(move |board| board.state.share(channel, &net).unwrap())
+        self.with(move |board| board.state.share(channel, &net, true).unwrap())
             .await
             .unwrap();
         self.notify();
@@ -157,6 +159,8 @@ struct Args {
     after_seq: Option<u64>,
     lease_minutes: Option<u64>,
     net: Option<String>,
+    /// Allow metadata in the channel to share.
+    metadata: bool,
 }
 
 impl Args {
@@ -198,7 +202,7 @@ pub(crate) async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Res
         );
         return crate::companion::service(state)
             .await?
-            .share(channel, net)
+            .share(channel, net, args.metadata)
             .await;
     }
     let service = service(state).await?;

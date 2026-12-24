@@ -63,6 +63,9 @@ pub(super) struct Summary {
     pub restored: usize,
     pub unchanged: usize,
     pub added_by_new: usize,
+    /// Copy of the board posts that the snapshot replaced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer_board_posts: Option<PathBuf>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<String>,
 }
@@ -390,6 +393,22 @@ fn restore_file(file: &SavedFile, roots: &Roots, saved: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// Unlike the other files, the board's posts cannot be made again: keep those
+/// written since the snapshot. Runs after the other files are back, and leaves
+/// the posts as they are unless the copy and the new log are saved.
+fn restore_posts(
+    file: &SavedFile,
+    roots: &Roots,
+    saved: &Path,
+    newer: &mut Option<PathBuf>,
+) -> Result<bool> {
+    let source = checked_path(&saved.join(file.root.name()), &file.path)?;
+    checked_path(roots.path(file.root), &file.path)?;
+    let older = read_at_most(&source, file.size + 1)?;
+    *newer = crate::board::rollback::before_restore(&roots.data, &older)?;
+    restore_file(file, roots, saved)
+}
+
 /// Restore the latest snapshot, or the exact generation made by this watcher.
 /// The caller keeps the daemon lock held until the restore is done.
 pub(super) fn restore(config: &Path, data: &Path, expected: Option<&str>) -> Result<Summary> {
@@ -425,10 +444,19 @@ pub(super) fn restore(config: &Path, data: &Path, expected: Option<&str>) -> Res
         restored: 0,
         unchanged: 0,
         added_by_new: 0,
+        newer_board_posts: None,
         errors: Vec::new(),
     };
-    for file in &manifest.files {
-        match restore_file(file, &roots, &saved) {
+    let mut newer_posts = None;
+    let is_posts = |file: &&SavedFile| file.root == Root::Data && file.path == crate::board::POSTS;
+    let others = manifest.files.iter().filter(|file| !is_posts(file));
+    for file in others.chain(manifest.files.iter().filter(is_posts)) {
+        let result = if is_posts(&file) {
+            restore_posts(file, &roots, &saved, &mut newer_posts)
+        } else {
+            restore_file(file, &roots, &saved)
+        };
+        match result {
             Ok(true) => summary.restored += 1,
             Ok(false) => summary.unchanged += 1,
             Err(error) => summary.errors.push(format!(
@@ -438,6 +466,10 @@ pub(super) fn restore(config: &Path, data: &Path, expected: Option<&str>) -> Res
             )),
         }
     }
+    if let Some(copy) = &newer_posts {
+        warn!(copy = %copy.display(), "update: kept the newer board posts; `mistl board import` adds them again");
+    }
+    summary.newer_board_posts = newer_posts;
     if let Err(error) = roots.walk(|root, path, meta, reason| {
         if reason.is_none() && meta.is_file() {
             let relative = relative_name(path);
@@ -626,5 +658,44 @@ mod tests {
         assert_eq!(summary.restored, 0);
         assert_eq!(summary.errors.len(), 1);
         assert!(!outside.join("state").exists());
+    }
+
+    #[test]
+    fn restore_keeps_newer_board_posts_and_starts_a_new_log() {
+        let dirs = Dirs::new();
+        let posts = dirs.data.join(crate::board::POSTS);
+        let log = || {
+            let state = fs::read(dirs.data.join("board-state.json")).unwrap();
+            serde_json::from_slice::<serde_json::Value>(&state).unwrap()["log"].clone()
+        };
+        fs::write(&posts, "old\n").unwrap();
+        snapshot(&dirs.config, &dirs.data, "1", "2").unwrap();
+        let summary = restore(&dirs.config, &dirs.data, None).unwrap();
+        assert_eq!(summary.newer_board_posts, None);
+        fs::write(&posts, "old\nnew\n").unwrap();
+        let summary = restore(&dirs.config, &dirs.data, None).unwrap();
+        assert!(summary.errors.is_empty(), "{:?}", summary.errors);
+        assert_eq!(fs::read(&posts).unwrap(), b"old\n");
+        let copy = summary.newer_board_posts.unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), b"old\nnew\n");
+        let first = log();
+        assert!(first.is_string());
+        // Nothing newer: neither another copy nor another log.
+        let again = restore(&dirs.config, &dirs.data, None).unwrap();
+        assert_eq!(again.newer_board_posts, None);
+        assert_eq!(log(), first);
+    }
+
+    #[test]
+    fn restore_leaves_board_posts_alone_if_no_new_log_can_be_started() {
+        let dirs = Dirs::new();
+        let posts = dirs.data.join(crate::board::POSTS);
+        fs::write(&posts, "old\n").unwrap();
+        snapshot(&dirs.config, &dirs.data, "1", "2").unwrap();
+        fs::write(&posts, "old\nnew\n").unwrap();
+        fs::write(dirs.data.join("board-state.json"), "damaged").unwrap();
+        let summary = restore(&dirs.config, &dirs.data, None).unwrap();
+        assert_eq!(summary.errors.len(), 1, "{:?}", summary.errors);
+        assert_eq!(fs::read(&posts).unwrap(), b"old\nnew\n");
     }
 }

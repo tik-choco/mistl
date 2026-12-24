@@ -68,6 +68,13 @@ pub(crate) fn cmd_restore_state(json: bool) -> Result<()> {
             "Snapshot v{} → v{}. Restored {} files, {} unchanged, {} added since the snapshot.",
             summary.from, summary.to, summary.restored, summary.unchanged, summary.added_by_new
         );
+        if let Some(copy) = &summary.newer_board_posts {
+            println!(
+                "Newer board posts are kept in {0}. To add them after updating again, stop the \
+                 daemon and run: mistl board import {0}",
+                copy.display()
+            );
+        }
     }
     summary.log();
     ensure!(

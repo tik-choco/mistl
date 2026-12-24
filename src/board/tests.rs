@@ -103,7 +103,7 @@ fn posts_without_metadata_keep_the_legacy_bytes() {
     assert_eq!(signed.id().unwrap(), "88f37f819a49ddfae582cb3dbd2e8d39");
     let dir = Scratch::new();
     let mut board = dir.open();
-    board.share("dev", NET).unwrap();
+    board.share("dev", NET, false).unwrap();
     assert_eq!(
         board
             .ingest(NET, "dev", &[serde_json::to_value(signed).unwrap()])
@@ -665,7 +665,7 @@ fn peers_get_exactly_the_missing_posts_of_shared_channels() {
     // Nothing moves before both sides share the channel with that network.
     assert!(l.have(NET, "research").is_none());
     assert_eq!(r.ingest(NET, "research", &posts).unwrap().applied, 0);
-    r.state.share("research", NET).unwrap();
+    r.state.share("research", NET, false).unwrap();
     assert_eq!(r.ingest("other", "research", &posts).unwrap().applied, 0);
     let late = r.ingest(NET, "research", &posts[1..]).unwrap();
     assert!(late.gap && late.applied == 0);
@@ -686,7 +686,7 @@ fn peers_get_exactly_the_missing_posts_of_shared_channels() {
     let other = agent(&mut r, "a");
     assert_eq!(r.unread(&other, None).len(), 2);
     reply(&mut r, &other, &one, "three");
-    l.state.share("research", NET).unwrap();
+    l.state.share("research", NET, false).unwrap();
     let (back, more) = r.missing("research", &l.have(NET, "research").unwrap());
     assert!(back.len() == 1 && !more);
     l.ingest(NET, "research", &values(&back)).unwrap();
@@ -695,14 +695,14 @@ fn peers_get_exactly_the_missing_posts_of_shared_channels() {
     // A third daemon gets everything from either, and it survives a restart.
     let third = Scratch::new();
     let mut t = third.open();
-    t.state.share("research", NET).unwrap();
+    t.state.share("research", NET, false).unwrap();
     let (all, _) = r.missing("research", &Heads::new());
     assert_eq!(t.ingest(NET, "research", &values(&all)).unwrap().applied, 3);
     assert_eq!(third.open().have(NET, "research"), r.have(NET, "research"));
 
     l.state.unshare("research").unwrap();
     assert!(l.have(NET, "research").is_none());
-    assert!(l.state.share("research", "other").is_err());
+    assert!(l.state.share("research", "other", false).is_err());
 }
 
 #[test]
@@ -711,7 +711,7 @@ fn altered_posts_are_dropped() {
     let (mut l, mut r) = (left.open(), right.open());
     let a = agent(&mut l, "a");
     post(&mut l, &a, "research", "one");
-    r.state.share("research", NET).unwrap();
+    r.state.share("research", NET, false).unwrap();
     let original = values(&l.own_since("research", 0)).remove(0);
     for (field, value) in [
         ("body", json!("two")),
@@ -737,9 +737,9 @@ fn supersession_uses_the_signing_daemon_and_channel_regardless_of_arrival() {
     let (left, right) = (Scratch::new(), Scratch::new());
     let (mut l, mut r) = (left.open(), right.open());
     let (a, b) = (agent(&mut l, "a"), agent(&mut r, "b"));
-    l.share("dev", NET).unwrap();
-    r.share("dev", NET).unwrap();
-    r.share("other", NET).unwrap();
+    l.share("dev", NET, true).unwrap();
+    r.share("dev", NET, true).unwrap();
+    r.share("other", NET, true).unwrap();
     let original = id(&l
         .post(&a, Kind::Task, "dev", "needle old", Meta::new())
         .unwrap());
@@ -870,7 +870,7 @@ fn malformed_reserved_values_from_a_peer_do_not_leave_a_log_gap() {
         post.signature.clear();
         *post = post.clone().sign(&left.identity).unwrap();
     }
-    r.share("dev", NET).unwrap();
+    r.share("dev", NET, false).unwrap();
     let result = r.ingest(NET, "dev", &values(&posts)).unwrap();
     assert_eq!((result.applied, result.gap), (3, false));
     let found = r.search("needle", None, &Filter::default()).unwrap();
@@ -893,7 +893,7 @@ fn large_channels_are_split_into_messages() {
     }
     let other = Scratch::new();
     let mut copy = other.open();
-    copy.state.share("research", NET).unwrap();
+    copy.state.share("research", NET, false).unwrap();
     let mut rounds = 0;
     loop {
         let (posts, more) = board.missing("research", &copy.have(NET, "research").unwrap());
@@ -922,8 +922,8 @@ fn the_creating_daemon_decides_claims_of_peers() {
     let claim = request(&task, Action::Claim);
     let peer = r.did().to_string();
     assert!(l.update_task_for_peer(NET, &peer, &b, &claim).is_err());
-    l.state.share("dev", NET).unwrap();
-    r.state.share("dev", NET).unwrap();
+    l.state.share("dev", NET, false).unwrap();
+    r.state.share("dev", NET, false).unwrap();
     l.update_task_for_peer(NET, &peer, &b, &claim).unwrap();
     assert!(l.update_task(&a, None, &claim).is_err());
     // Another daemon cannot borrow the agent's id.
@@ -993,4 +993,170 @@ async fn semantic_search_embeds_each_post_once_per_model() {
         assert_eq!(asked.borrow().len(), 5);
         append(&dir.dir.join(super::semantic::FILE), b"torn");
     }
+}
+
+fn one_meta() -> Meta {
+    [("repo".into(), "mistl".into())].into()
+}
+
+fn post_meta(board: &mut Board, who: &Who, channel: &str, body: &str) -> Result<String> {
+    Ok(id(&board.post(
+        who,
+        Kind::Post,
+        channel,
+        body,
+        one_meta(),
+    )?))
+}
+
+fn all_ids(board: &Board) -> Vec<String> {
+    ids(&board.since(Some(0), None).0)
+}
+
+#[test]
+fn metadata_needs_consent_in_shared_channels() {
+    let dir = Scratch::new();
+    let mut board = dir.open();
+    let a = agent(&mut board, "a");
+    let first = post(&mut board, &a, "dev", "one");
+    board.share("dev", NET, false).unwrap();
+    let before = board.last_seq();
+    let refused = [
+        post_meta(&mut board, &a, "dev", "two").unwrap_err(),
+        board.reply(&a, &first, "two", one_meta()).unwrap_err(),
+        board
+            .post(&a, Kind::Task, "dev", "two", one_meta())
+            .unwrap_err(),
+    ];
+    for error in refused {
+        assert!(error.to_string().contains("--metadata"), "{error}");
+    }
+    assert_eq!(board.last_seq(), before);
+    post(&mut board, &a, "dev", "plain");
+    // Sharing again keeps the setting, and it survives a restart.
+    board.share("dev", NET, true).unwrap();
+    board.share("dev", NET, false).unwrap();
+    let mut board = dir.open();
+    post_meta(&mut board, &a, "dev", "two").unwrap();
+
+    // A channel that already has metadata is not shared without consent either.
+    board.unshare("dev").unwrap();
+    let error = board.share("dev", NET, false).unwrap_err().to_string();
+    assert!(error.contains("--metadata"), "{error}");
+    assert!(!board.state.shares()["dev"].active);
+    board.share("dev", NET, true).unwrap();
+}
+
+#[test]
+fn posts_older_versions_can_read_are_sent_first() {
+    let (left, right, old) = (Scratch::new(), Scratch::new(), Scratch::new());
+    let (mut l, mut r, mut o) = (left.open(), right.open(), old.open());
+    let (a, b) = (agent(&mut l, "a"), agent(&mut r, "b"));
+    for board in [&mut l, &mut r, &mut o] {
+        board.share("dev", NET, true).unwrap();
+    }
+    post(&mut l, &a, "dev", "readable");
+    post_meta(&mut l, &a, "dev", "not readable").unwrap();
+    for _ in 0..4 {
+        post(&mut l, &a, "dev", &"x".repeat(MAX_BODY_BYTES));
+    }
+    let posts = values(&l.own_since("dev", 0));
+    r.ingest(NET, "dev", &posts).unwrap();
+    while r.last_seq() < 6 {
+        let (posts, _) = l.missing("dev", &r.have(NET, "dev").unwrap());
+        assert!(r.ingest(NET, "dev", &values(&posts)).unwrap().applied > 0);
+    }
+    let other = post(&mut r, &b, "dev", "from another author");
+    // What an older version does: drop every post that has metadata.
+    let (posts, more) = r.missing("dev", &Heads::new());
+    let readable: Vec<Value> = values(&posts)
+        .into_iter()
+        .filter(|post| post.get("meta").is_none())
+        .collect();
+    assert!(more);
+    assert_eq!(o.ingest(NET, "dev", &readable).unwrap().applied, 2);
+    assert!(o.find(&other).is_ok());
+}
+
+#[test]
+fn a_downgrade_and_the_next_update_keep_every_post() {
+    let dir = Scratch::new();
+    let path = dir.dir.join(POSTS);
+    assert_eq!(rollback::downgrade(&dir.dir).unwrap(), None);
+    let mut board = dir.open();
+    let a = agent(&mut board, "a");
+    let b = agent(&mut board, "b");
+    let one = post(&mut board, &a, "dev", "one");
+    assert_eq!(rollback::downgrade(&dir.dir).unwrap(), None);
+    let two = post_meta(&mut board, &a, "dev", "two").unwrap();
+    let three = post(&mut board, &a, "dev", "three");
+    let other = post(&mut board, &a, "ops", "other channel");
+    board.read(Some(&b), &other).unwrap();
+    let log = board.own_log();
+    let full = std::fs::read(&path).unwrap();
+
+    let done = rollback::downgrade(&dir.dir).unwrap().unwrap();
+    assert_eq!(done.hidden, 2);
+    assert_eq!(std::fs::read(&done.copy).unwrap(), full);
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("\"meta\""));
+    let mut board = dir.open();
+    assert_eq!(all_ids(&board), [one.clone(), other.clone()]);
+    assert_ne!(board.own_log(), log);
+    // Still read, but a reply after it is not.
+    assert_eq!(ids(&board.unread(&b, None)), std::slice::from_ref(&one));
+    let four = reply(&mut board, &a, &other, "four");
+    assert_eq!(ids(&board.unread(&b, None)), [one.clone(), four.clone()]);
+    let own = board.own_log();
+
+    let added = |added, conflicts| rollback::Imported { added, conflicts };
+    assert_eq!(rollback::import(&dir.dir, &done.copy).unwrap(), added(2, 0));
+    assert_eq!(rollback::import(&dir.dir, &done.copy).unwrap(), added(0, 0));
+    let mut board = dir.open();
+    assert_eq!(all_ids(&board), [one, other, four, two, three]);
+    assert_eq!(board.own_log(), own);
+    post(&mut board, &a, "dev", "five");
+    dir.open();
+}
+
+#[test]
+fn an_import_checks_everything_before_it_writes() {
+    let dir = Scratch::new();
+    let path = dir.dir.join(POSTS);
+    let copy = dir.dir.join("copy.jsonl");
+    let mut board = dir.open();
+    let a = agent(&mut board, "a");
+    post(&mut board, &a, "dev", "one");
+    let before = std::fs::read(&path).unwrap();
+    post_meta(&mut board, &a, "dev", "two").unwrap();
+    post(&mut board, &a, "dev", "three");
+    let full = std::fs::read_to_string(&path).unwrap();
+
+    // The older posts file was put back by hand, so the log has diverged.
+    std::fs::write(&path, &before).unwrap();
+    let mut board = dir.open();
+    let kept = post(&mut board, &a, "dev", "another two");
+    std::fs::write(&copy, &full).unwrap();
+    let diverged = std::fs::read(&path).unwrap();
+    let done = rollback::import(&dir.dir, &copy).unwrap();
+    assert_eq!((done.added, done.conflicts), (0, 2));
+    assert_eq!(std::fs::read(&path).unwrap(), diverged);
+    assert!(dir.open().find(&kept).is_ok());
+
+    std::fs::write(&path, &before).unwrap();
+    let unchanged = |reason: &str| {
+        let error = format!("{:#}", rollback::import(&dir.dir, &copy).unwrap_err());
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    };
+    std::fs::write(&copy, full.replace("three", "altered")).unwrap();
+    unchanged("line 3: invalid post signature");
+    let gap: Vec<_> = full.lines().filter(|line| !line.contains("two")).collect();
+    std::fs::write(&copy, gap.join("\n") + "\n").unwrap();
+    unchanged("line 2 is out of order");
+    // The channel was shared meanwhile, with members that may be older.
+    std::fs::write(&copy, &full).unwrap();
+    dir.open().share("dev", NET, false).unwrap();
+    unchanged("--metadata");
+    dir.open().share("dev", NET, true).unwrap();
+    assert_eq!(rollback::import(&dir.dir, &copy).unwrap().added, 2);
 }

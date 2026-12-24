@@ -563,7 +563,7 @@ async fn shared_channels_are_refused_at_creation_preparation_and_confirmation() 
     let f = Fixture::new().await;
     let error = f
         .service
-        .share(CHANNEL, "dummy-net")
+        .share(CHANNEL, "dummy-net", false)
         .await
         .unwrap_err()
         .to_string();

@@ -365,14 +365,19 @@ impl Service {
         self.replace(saved, next)
     }
 
-    pub(crate) async fn share(self: &Arc<Self>, channel: &str, net: &str) -> Result<Value> {
+    pub(crate) async fn share(
+        self: &Arc<Self>,
+        channel: &str,
+        net: &str,
+        metadata: bool,
+    ) -> Result<Value> {
         let (channel, net) = (channel.to_owned(), net.to_owned());
         self.with(move |s, saved, board| {
             ensure!(
                 !saved.companions.values().any(|c| c.vm.board == channel),
                 "channel {channel:?} belongs to a companion; remove it with `mistl companion rm` before sharing"
             );
-            let result = board.share(&channel, &net)?;
+            let result = board.share(&channel, &net, metadata)?;
             s.board.notify();
             Ok(result)
         }).await?
