@@ -1567,6 +1567,32 @@ mod tests {
                 .additional_disk_estimate_bytes,
             0
         );
+
+        // Offline, `auto` takes a cached model, and none if its fit is unknown.
+        let offline = |hw: &Hardware, cached: &str| -> Vec<_> {
+            MODELS
+                .iter()
+                .map(|m| candidate(m, hw, &cpu(), 8192, m.alias() == cached, Some(0), true))
+                .collect()
+        };
+        for mode in [Mode::Balanced, Mode::Fast, Mode::Best] {
+            for model in MODELS {
+                let alias = model.alias();
+                let chosen = pick(&offline(&enough, &alias), mode).map(|(name, _)| name);
+                assert_eq!(chosen.as_deref(), Some(alias.as_str()));
+                let unknown = offline(&hw(None, Some(10 << 30)), &alias);
+                assert!(pick(&unknown, mode).is_none());
+                assert!(unknown.iter().all(|c| {
+                    c.status
+                        == if c.model == alias {
+                            "ram_unknown"
+                        } else {
+                            "not_cached"
+                        }
+                }));
+            }
+            assert!(pick(&offline(&enough, ""), mode).is_none());
+        }
     }
 
     #[test]

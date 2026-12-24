@@ -111,6 +111,7 @@ try {
   if (!existsSync(path.join(cache, 'models', 'qwen3-0.6b', 'verified.json'))) {
     step('nothing installed');
     fails(['lm', '--offline', 'run', 'qwen3', 'hi'], /Run `mistl lm pull qwen3:0\.6b --device cpu` online/);
+    fails(['lm', '--offline', 'run', 'auto', 'hi'], /cpu engine is not in the cache, and --offline does not download it/);
     ok(['lm', 'doctor']);
     await killedDownload();
   }
@@ -122,6 +123,9 @@ try {
   assert.match(ok(['lm', '--offline', ...ask.slice(1), '--verbose'], { extra: deadProxy }).stdout, /43/);
   assert.match(ok(ask, { extra: deadProxy }).stdout, /43/);
   ok(['lm', '--offline', 'run', 'qwen3'], { input: 'Say hello.' });
+  const auto = ok(['lm', '--offline', 'run', 'auto:fast', ask.at(-1)], { extra: deadProxy });
+  assert.match(auto.stderr, /Selected qwen3:0\.6b /);
+  assert.match(auto.stdout, /43/);
 
   step('catalog and cache commands');
   ok(['lm', 'search', '4b']);

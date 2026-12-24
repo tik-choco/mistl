@@ -1445,22 +1445,77 @@ pub(crate) mod tests {
         }
     }
 
+    struct UnusedHost;
+    impl Host for UnusedHost {
+        fn relaunch(&self) -> Result<Command> {
+            unreachable!()
+        }
+        fn register(&self, _endpoint: &Endpoint) -> Result<()> {
+            unreachable!()
+        }
+        fn unregister(&self) -> Result<()> {
+            unreachable!()
+        }
+    }
+
+    /// Nothing cached, and a model without an engine: `run auto` must stop there.
+    #[test]
+    fn offline_auto_names_the_missing_engine_and_downloads_nothing() {
+        let root = cache::test_dir();
+        let cache = Cache::open(&root.0).unwrap();
+        let model = resolve("qwen3:0.6b").unwrap();
+        let fail = |name: &str| {
+            let args = parse(&[
+                "--offline",
+                "--cache-dir",
+                root.0.to_str().unwrap(),
+                "run",
+                name,
+                "hi",
+            ])
+            .unwrap();
+            let error = run(args, &UnusedHost).unwrap_err().to_string();
+            for part in [
+                "No automatic recommendation.",
+                "cpu engine is not in the cache, and --offline does not download it",
+                "fit: engine unavailable",
+            ] {
+                assert!(error.contains(part), "{name}: {error}");
+            }
+            for dir in [&cache.engines, &cache.downloads] {
+                assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0, "{name}");
+            }
+            error
+        };
+        for name in ["auto", "auto:fast", "auto:quality"] {
+            assert!(!fail(name).contains("Installed"));
+        }
+        assert_eq!(std::fs::read_dir(&cache.models).unwrap().count(), 0);
+
+        // A made-up file of the right size with a matching verification record.
+        cache::make_dir(&model.dir(&cache), false).unwrap();
+        let file = cache::new_file(&model.path(&cache)).unwrap();
+        file.set_len(model.size).unwrap();
+        let modified = file.metadata().unwrap().modified().unwrap();
+        let mtime = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as u64;
+        std::fs::write(
+            model.dir(&cache).join("verified.json"),
+            json!({"sha256": model.sha256, "size": model.size, "mtime": mtime}).to_string(),
+        )
+        .unwrap();
+        assert!(model.state(&cache).unwrap() == State::Verified);
+        for name in ["auto", "auto:fast", "auto:quality"] {
+            assert_eq!(fail(name).matches("Installed").count(), 1);
+        }
+        assert_eq!(std::fs::read_dir(&cache.models).unwrap().count(), 1);
+    }
+
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     #[test]
     fn explicit_metal_never_prepares_cpu_or_downloads_a_model() {
-        struct UnusedHost;
-        impl Host for UnusedHost {
-            fn relaunch(&self) -> Result<Command> {
-                unreachable!()
-            }
-            fn register(&self, _endpoint: &Endpoint) -> Result<()> {
-                unreachable!()
-            }
-            fn unregister(&self) -> Result<()> {
-                unreachable!()
-            }
-        }
-
         let root = cache::test_dir();
         let args = parse(&[
             "--offline",
