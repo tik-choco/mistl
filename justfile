@@ -124,6 +124,12 @@ test-update-e2e *args:
 test-compat-e2e *args:
     node scripts/test-compat-e2e.mjs {{args}}
 
+# Linux files of a release (raw binary and .tar.gz) in stock Ubuntu 24.04 and
+# Debian 13 containers without network: SHA-256, version, daemon start and stop.
+# Needs Docker: DIR --version V [--commit SHA] [--target TRIPLE] [--image IMG]
+test-linux-dist *args:
+    node scripts/test-linux-dist.mjs {{args}}
+
 # First move from a published release without rollback protection, with a real
 # QEMU guest: the unmodified old release updates itself from a local stand-in
 # for GitHub. Needs bwrap, openssl, cc, qemu and a newer stable-channel build,

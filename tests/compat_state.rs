@@ -11,7 +11,8 @@
 //!
 //! - The release workflow must not publish unless the cross-version run
 //!   passed: `release` needs the `compat` job, without a condition that would
-//!   let it run after a failure.
+//!   let it run after a failure. It also needs `dist-smoke`, which starts the
+//!   packaged Linux files in stock containers.
 //!
 //! The live cross-version run (old CLI, HTTP and MCP clients against a new
 //! daemon, P2P between versions, upgrade and downgrade) is
@@ -247,6 +248,21 @@ fn a_release_is_published_only_after_the_cross_version_check_passed() {
     assert!(
         needs.contains("compat") && needs.contains("build"),
         "release needs {needs}"
+    );
+    // The packaged Linux files are started in stock containers first.
+    assert!(needs.contains("dist-smoke"), "release needs {needs}");
+    let smoke = job(&release, "dist-smoke");
+    assert!(
+        smoke
+            .iter()
+            .any(|line| line.contains("scripts/test-linux-dist.mjs dist")),
+        "{smoke:#?}"
+    );
+    assert!(
+        !smoke
+            .iter()
+            .any(|line| line.contains("continue-on-error") || line.contains("|| true")),
+        "a failure in dist-smoke must fail the job"
     );
     // GitHub skips a job whose needed job failed or was skipped, unless its
     // condition uses a status function.

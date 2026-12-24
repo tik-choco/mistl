@@ -71,6 +71,17 @@ $ just publish beta --push            # on develop: v0.1.16 -> v0.2.0-beta.1 -> 
 $ just publish stable --push          # on main: v0.2.0-beta.N -> v0.2.0
 ```
 
+Before anything is published, the `dist-smoke` job starts the packaged Linux
+files (x86_64 and ARM64) in stock Ubuntu 24.04 and Debian 13 containers without
+network: the raw binary and the one unpacked from the `.tar.gz`. It checks their
+SHA-256, version and commit, and starts and stops a daemon. A failure stops the
+release. The same check runs on a published release (needs Docker):
+
+```console
+$ gh release download v0.4.0-beta.3 --dir dist-check -p '*x86_64-unknown-linux-gnu*' -p SHA256SUMS.txt
+$ just test-linux-dist dist-check --version 0.4.0-beta.3
+```
+
 The release notes and the last line of `mistl --help` in a release link to
 `docs/first-run.md` at that release's own tag. Before tagging, make the guides
 match what the tag will contain, and before promoting a beta to stable, let

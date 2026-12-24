@@ -235,9 +235,43 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
     secrets: inherit
 
+  # The packaged Linux files themselves, before they are published: raw binary
+  # and unpacked archive start in stock Ubuntu and Debian containers and match
+  # the version, commit and checksums. The build job only tests cargo's output
+  # on the build host. A failure stops the release.
+  dist-smoke:
+    if: github.ref_type == 'tag'
+    needs: [plan, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: mistl-${{ matrix.target }}
+          path: dist
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt
+      - name: Start the packaged files on Ubuntu 24.04 and Debian 13
+        run: >-
+          node scripts/test-linux-dist.mjs dist
+          --version "${{ needs.plan.outputs.version }}"
+          --commit "$GITHUB_SHA" --target "${{ matrix.target }}"
+
   release:
     if: github.ref_type == 'tag'
-    needs: [plan, build, compat, lm-benchmark]
+    needs: [plan, build, dist-smoke, compat, lm-benchmark]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
