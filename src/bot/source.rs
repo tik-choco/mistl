@@ -63,6 +63,9 @@
 //!   is a per-pipeline choice, "not room chat" is structurally useless to
 //!   *every* pipeline reading this source, so excluding it before buffering
 //!   is correct rather than a per-poll `Candidate { article: None }`).
+//! - A post may instead be a Signed Envelope v2 record;
+//!   [`crate::chat_relay::post::ChatWire`] reads both forms and drops a post
+//!   that names a different room than the one it arrived in.
 //! - The post body lives off-wire at `wire.cid`, a `PostBody`
 //!   (`usePostStream.ts:96-107`) JSON object; only `title`/`text` matter
 //!   here. `hydratePost` (`usePostStream.ts:147-193`) only fetches this for
@@ -100,6 +103,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, OnceCell};
 use tracing::debug;
 
+use crate::chat_relay::post::ChatWire;
 use crate::daemon::AppState;
 use crate::net::RoomUse;
 
@@ -607,32 +611,37 @@ async fn ensure_chat_hub() -> Arc<ChatHub> {
         .clone()
 }
 
-/// Verifies a room chat announcement and prepares it for the receive buffer.
-fn buffered_chat_wire(value: &Value) -> Option<BufferedChatWire> {
-    if value.get("type").and_then(Value::as_str) != Some(WIRE_CHAT_POST)
-        || !matches!(crate::wiresign::verify_wire(value), Ok(true))
-        || value.get("kind").and_then(Value::as_str) != Some("text")
-        || value.get("surface").and_then(Value::as_str) != Some(CHAT_POST_SURFACE)
+/// Verifies a chat announcement (v1 or v2) that arrived in `room` as `raw`
+/// and prepares it for the receive buffer.
+fn buffered_chat_wire(raw: &[u8], room: &str) -> Option<BufferedChatWire> {
+    let value: Value = serde_json::from_slice(raw).ok()?;
+    if value.get("type").and_then(Value::as_str) != Some(WIRE_CHAT_POST) {
+        return None;
+    }
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let wire = ChatWire::read(raw, &value, room, now_ms)?;
+    if wire.str("kind") != Some("text")
+        || wire.str("surface") != Some(CHAT_POST_SURFACE)
+        || !wire.verify()
     {
         return None;
     }
-    let id = value.get("id").and_then(Value::as_str)?;
-    let from_id = value.get("fromId").and_then(Value::as_str)?;
-    let cid = value.get("cid").and_then(Value::as_str)?;
-    let timestamp = value.get("timestamp").and_then(Value::as_i64).unwrap_or(0);
-    let now = chrono::Utc::now();
-    if timestamp_too_far_ahead(timestamp, now.timestamp_millis()) {
+    let id = wire.str("id")?;
+    let from_id = wire.str("fromId")?;
+    let cid = wire.str("cid")?;
+    let timestamp = wire
+        .fields
+        .get("timestamp")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if timestamp_too_far_ahead(timestamp, now_ms) {
         return None;
     }
     Some(BufferedChatWire {
         id: id.to_string(),
         from_id: from_id.to_string(),
-        root: crate::identity::resolve_verified_sender(value, from_id, now).root,
-        from_name: value
-            .get("fromName")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
+        root: wire.sender()?.root,
+        from_name: wire.str("fromName").unwrap_or("").to_string(),
         cid: cid.to_string(),
         timestamp,
     })
@@ -651,10 +660,7 @@ fn register_chat_handler(hub: Arc<ChatHub>) {
         if event_type != crate::net::EVENT_RAW {
             return;
         }
-        let Ok(value) = serde_json::from_slice::<Value>(data) else {
-            return; // not JSON; not ours
-        };
-        let Some(wire) = buffered_chat_wire(&value) else {
+        let Some(wire) = buffered_chat_wire(data, room_id) else {
             return;
         };
         let room = room_id.to_string();
@@ -1042,7 +1048,7 @@ mod tests {
             let wire = buffered_article_wire(wire)?;
             Some((wire.from_id, wire.root))
         } else {
-            let wire = buffered_chat_wire(wire)?;
+            let wire = buffered_chat_wire(wire.to_string().as_bytes(), "room-a")?;
             Some((wire.from_id, wire.root))
         }
     }
@@ -1102,6 +1108,36 @@ mod tests {
             forged["cid"] = json!("bafy-tampered");
             assert!(source_sender(&forged).is_none());
         }
+    }
+
+    #[test]
+    fn chat_posts_are_read_in_both_forms_but_only_in_their_own_room() {
+        let v2 = include_str!("../chat_relay/fixtures/v2-wires.jsonl");
+        let post = v2.lines().next().unwrap();
+        let wire = buffered_chat_wire(post.as_bytes(), "room-a").unwrap();
+        assert_eq!(wire.id, "v2-post");
+        assert_eq!(wire.cid, "bafy-dummy");
+        assert_eq!(wire.from_name, "例 🌱");
+        assert_eq!(wire.timestamp, 1_785_211_800_000);
+        assert_eq!(wire.root, None);
+        assert!(buffered_chat_wire(post.as_bytes(), "room-b").is_none());
+        let tampered = post.replace("bafy-dummy", "bafy-other");
+        assert!(buffered_chat_wire(tampered.as_bytes(), "room-a").is_none());
+        // Reactions, edits and deletes are not posts.
+        for other in v2.lines().skip(1) {
+            assert!(buffered_chat_wire(other.as_bytes(), "room-a").is_none());
+        }
+
+        // v1, as this daemon's own sink writes it.
+        let identity = crate::identity::for_test();
+        let mut v1 = json!({
+            "type": WIRE_CHAT_POST, "surface": "chat", "kind": "text", "id": "v1-post",
+            "roomId": "room-a", "fromId": identity.did(), "timestamp": 1, "cid": "bafy-dummy",
+        });
+        crate::wiresign::sign_wire(&mut v1, &identity).unwrap();
+        let raw = v1.to_string();
+        assert!(buffered_chat_wire(raw.as_bytes(), "room-a").is_some());
+        assert!(buffered_chat_wire(raw.as_bytes(), "room-b").is_none());
     }
 
     #[test]

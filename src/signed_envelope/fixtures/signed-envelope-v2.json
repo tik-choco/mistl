@@ -1,0 +1,1053 @@
+{
+  "spec": "TC Signed Envelope v2",
+  "keys": {
+    "root": {
+      "dummySeedByte": 1,
+      "did": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+    },
+    "leaf": {
+      "dummySeedByte": 2,
+      "did": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH"
+    }
+  },
+  "delegationV1": {
+    "input": {
+      "v": 1,
+      "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+      "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+      "iat": "2026-07-28T04:00:00.000Z",
+      "exp": "2026-07-29T04:00:00.000Z",
+      "sig": "h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw"
+    },
+    "signingString": "{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"v\":1}",
+    "signature": "h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw"
+  },
+  "cases": [
+    {
+      "id": "direct-record",
+      "input": "{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"wBOmBcTpSVXfvZtYLsZI5I5s1NjmAtQQWKYIfIqw0yK3n2gNeMts8kJ4SVN7C9sGQDqmw7wM1X9d26VBQSznDw\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 498,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": false
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+        "signature": "wBOmBcTpSVXfvZtYLsZI5I5s1NjmAtQQWKYIfIqw0yK3n2gNeMts8kJ4SVN7C9sGQDqmw7wM1X9d26VBQSznDw",
+        "digest": "c6ee5ed80da396896c0f58508e4df6562465b15468e1ac9aa4a812bdadb1da3b"
+      }
+    },
+    {
+      "id": "delegated-record",
+      "input": "{\"body\":{\"color\":\"#00aaff\",\"displayName\":\"委譲先\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":2,\"signature\":\"BoD6knbIHGM6iAENbtu_PaGXOEYLUcM0bEaNNX7Pi7gp7LmYVUQBOircW0Slg-yRbUNJHQz0pIaUe-wMZEUsCQ\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 809,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": true
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"color\":\"#00aaff\",\"displayName\":\"委譲先\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":2,\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+        "signature": "BoD6knbIHGM6iAENbtu_PaGXOEYLUcM0bEaNNX7Pi7gp7LmYVUQBOircW0Slg-yRbUNJHQz0pIaUe-wMZEUsCQ",
+        "digest": "14f6ba3c9e2e3773ee3d90b01d07d03327ea345a3982fe93f3a9d739074de5c0"
+      }
+    },
+    {
+      "id": "delegated-record-after-expiry",
+      "input": "{\"body\":{\"color\":\"#00aaff\",\"displayName\":\"委譲先\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":2,\"signature\":\"BoD6knbIHGM6iAENbtu_PaGXOEYLUcM0bEaNNX7Pi7gp7LmYVUQBOircW0Slg-yRbUNJHQz0pIaUe-wMZEUsCQ\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "relay-after-exp",
+        "selfPeerId": "peer-b",
+        "now": 1785384000000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 809,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": true
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"color\":\"#00aaff\",\"displayName\":\"委譲先\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":2,\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+        "signature": "BoD6knbIHGM6iAENbtu_PaGXOEYLUcM0bEaNNX7Pi7gp7LmYVUQBOircW0Slg-yRbUNJHQz0pIaUe-wMZEUsCQ",
+        "digest": "14f6ba3c9e2e3773ee3d90b01d07d03327ea345a3982fe93f3a9d739074de5c0"
+      }
+    },
+    {
+      "id": "valid-peer",
+      "input": "{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"14sMZ899Icikp5ag9Zo3_L0tdr5Z10IdLtSapySAlNM9C74U4cE-ALlaHhPvXS_uIhV5wYi32H5Baa2l6FY3Bw\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 907,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": true
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+        "signature": "14sMZ899Icikp5ag9Zo3_L0tdr5Z10IdLtSapySAlNM9C74U4cE-ALlaHhPvXS_uIhV5wYi32H5Baa2l6FY3Bw",
+        "digest": "54c01d4e4bc19b862a07314c8da67c01fd3dbcad6826f852aefbc4967397f446"
+      }
+    },
+    {
+      "id": "broadcast-peer",
+      "input": "{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"BAQEBAQEBAQEBAQEBAQEBA\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"PSxsTDJinVnD-CAv2ZI3hFdDOIQjDMFZMMcWsyV01bji3TStQrt0x4xPgwP_XJW50F1jRqDsWIIAdtjqUrF7BQ\",\"toPeerId\":null,\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 903,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": true
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"BAQEBAQEBAQEBAQEBAQEBA\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"toPeerId\":null,\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+        "signature": "PSxsTDJinVnD-CAv2ZI3hFdDOIQjDMFZMMcWsyV01bji3TStQrt0x4xPgwP_XJW50F1jRqDsWIIAdtjqUrF7BQ",
+        "digest": "5309cc95f65b9109c437f1d7d4f15d82caf9ef811c8e939be15ff8f0a6c5841c"
+      }
+    },
+    {
+      "id": "legacy-bare-cid-peer",
+      "input": "{\"body\":{\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"CAgICAgICAgICAgICAgICA\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"YamawPRXVupNEDyiAQ-i9QYIWlJ35aYHg0Fe_eJlJzV6t0MFP05LKBqFhGN0YLF8gKG7n-JM0iBd4tLPQloCDQ\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 782,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": true
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"CAgICAgICAgICAgICAgICA\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+        "signature": "YamawPRXVupNEDyiAQ-i9QYIWlJ35aYHg0Fe_eJlJzV6t0MFP05LKBqFhGN0YLF8gKG7n-JM0iBd4tLPQloCDQ",
+        "digest": "bdb9e9a164208005658c1fcbd25eed1c57f7647d36e8725a7deec2b57893245c"
+      }
+    },
+    {
+      "id": "peer-freshness-boundary",
+      "input": "{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"14sMZ899Icikp5ag9Zo3_L0tdr5Z10IdLtSapySAlNM9C74U4cE-ALlaHhPvXS_uIhV5wYi32H5Baa2l6FY3Bw\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211920000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 907,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": true
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+        "signature": "14sMZ899Icikp5ag9Zo3_L0tdr5Z10IdLtSapySAlNM9C74U4cE-ALlaHhPvXS_uIhV5wYi32H5Baa2l6FY3Bw",
+        "digest": "54c01d4e4bc19b862a07314c8da67c01fd3dbcad6826f852aefbc4967397f446"
+      }
+    },
+    {
+      "id": "type-trailing-colon",
+      "input": "{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"sYDtbCPqgY7Yay2qFRQQBPDIB1lRGpcpUYlfdKPid2mMcbwHOI3KdnJvdc--pZfqk0BnF9X56P91aVzN3OU7Bg\",\"ts\":1785211800000,\"type\":\"a:b:\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 492,
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "type-empty-segment",
+      "input": "{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"9AfZIpMWw4cPrAIwsDnScLitupGdSFQUPdAMb73p4QkDvwK_TiOZYoT_qazq62-aHQFR0-Ucn75qsG0zMMhyBg\",\"ts\":1785211800000,\"type\":\"a::b\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 492,
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "type-uppercase",
+      "input": "{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"MbzEJ_RDIY_MhrlIxFgG8LWFrHtg2Vatx9O3kDKkLCfaRnlIa7VdwABUaIyCMJLZmCGjRvuOew4XRTyqF4QLAw\",\"ts\":1785211800000,\"type\":\"Tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 498,
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "type-valid-but-unregistered",
+      "input": "{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"we-6cpJCnP2nxZeIMmyJ2dCw1VNxfE3ei3mXZuIckCHww5zBe5UtubAfJWoknDC-ofQkw1kHp6A2TzmgiisRAQ\",\"ts\":1785211800000,\"type\":\"tc-linkai:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 505,
+      "expected": {
+        "accepted": false,
+        "reason": "type"
+      }
+    },
+    {
+      "id": "wrong-room",
+      "input": "{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"14sMZ899Icikp5ag9Zo3_L0tdr5Z10IdLtSapySAlNM9C74U4cE-ALlaHhPvXS_uIhV5wYi32H5Baa2l6FY3Bw\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "other-room",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 907,
+      "expected": {
+        "accepted": false,
+        "reason": "room"
+      }
+    },
+    {
+      "id": "wrong-peer",
+      "input": "{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"14sMZ899Icikp5ag9Zo3_L0tdr5Z10IdLtSapySAlNM9C74U4cE-ALlaHhPvXS_uIhV5wYi32H5Baa2l6FY3Bw\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "other-peer",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 907,
+      "expected": {
+        "accepted": false,
+        "reason": "sender"
+      }
+    },
+    {
+      "id": "wrong-to-peer",
+      "input": "{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"14sMZ899Icikp5ag9Zo3_L0tdr5Z10IdLtSapySAlNM9C74U4cE-ALlaHhPvXS_uIhV5wYi32H5Baa2l6FY3Bw\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "other-recipient",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 907,
+      "expected": {
+        "accepted": false,
+        "reason": "recipient"
+      }
+    },
+    {
+      "id": "stale-ts",
+      "input": "{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"14sMZ899Icikp5ag9Zo3_L0tdr5Z10IdLtSapySAlNM9C74U4cE-ALlaHhPvXS_uIhV5wYi32H5Baa2l6FY3Bw\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211920001,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 907,
+      "expected": {
+        "accepted": false,
+        "reason": "freshness"
+      }
+    },
+    {
+      "id": "future-peer-ts",
+      "input": "{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"14sMZ899Icikp5ag9Zo3_L0tdr5Z10IdLtSapySAlNM9C74U4cE-ALlaHhPvXS_uIhV5wYi32H5Baa2l6FY3Bw\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211679999,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 907,
+      "expected": {
+        "accepted": false,
+        "reason": "freshness"
+      }
+    },
+    {
+      "id": "repeated-nonce",
+      "input": "{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"14sMZ899Icikp5ag9Zo3_L0tdr5Z10IdLtSapySAlNM9C74U4cE-ALlaHhPvXS_uIhV5wYi32H5Baa2l6FY3Bw\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211800001,
+        "seenNonces": [
+          {
+            "roomId": "room-jp",
+            "peerId": "peer-a",
+            "fromId": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+            "nonce": "AwMDAwMDAwMDAwMDAwMDAw",
+            "ts": 1785211800000,
+            "acceptedAt": 1785211800000
+          }
+        ],
+        "seenDigests": []
+      },
+      "byteLength": 907,
+      "expected": {
+        "accepted": false,
+        "reason": "nonce"
+      }
+    },
+    {
+      "id": "nonce-in-different-room",
+      "input": "{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"14sMZ899Icikp5ag9Zo3_L0tdr5Z10IdLtSapySAlNM9C74U4cE-ALlaHhPvXS_uIhV5wYi32H5Baa2l6FY3Bw\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [
+          {
+            "roomId": "other-room",
+            "peerId": "peer-a",
+            "fromId": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+            "nonce": "AwMDAwMDAwMDAwMDAwMDAw",
+            "ts": 1785211800000,
+            "acceptedAt": 1785211800000
+          }
+        ],
+        "seenDigests": []
+      },
+      "byteLength": 907,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": true
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+        "signature": "14sMZ899Icikp5ag9Zo3_L0tdr5Z10IdLtSapySAlNM9C74U4cE-ALlaHhPvXS_uIhV5wYi32H5Baa2l6FY3Bw",
+        "digest": "54c01d4e4bc19b862a07314c8da67c01fd3dbcad6826f852aefbc4967397f446"
+      }
+    },
+    {
+      "id": "modified-body",
+      "input": "{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"改変\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"wBOmBcTpSVXfvZtYLsZI5I5s1NjmAtQQWKYIfIqw0yK3n2gNeMts8kJ4SVN7C9sGQDqmw7wM1X9d26VBQSznDw\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 496,
+      "expected": {
+        "accepted": false,
+        "reason": "signature"
+      }
+    },
+    {
+      "id": "wrong-signing-domain",
+      "input": "{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"CSz_5bzbkf0bXkK7sVzCKU06KAZJpqIPedx7tlsAyYBlgOvpsOz23PQF1ICNgmWFk4FH8QgUuBC9uBP566oZDw\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 498,
+      "expected": {
+        "accepted": false,
+        "reason": "signature"
+      }
+    },
+    {
+      "id": "modified-delegation",
+      "input": "{\"body\":{\"color\":\"#00aaff\",\"displayName\":\"委譲先\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"delegation\":{\"exp\":\"2026-07-30T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":2,\"signature\":\"BoD6knbIHGM6iAENbtu_PaGXOEYLUcM0bEaNNX7Pi7gp7LmYVUQBOircW0Slg-yRbUNJHQz0pIaUe-wMZEUsCQ\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 809,
+      "expected": {
+        "accepted": false,
+        "reason": "signature"
+      }
+    },
+    {
+      "id": "invalid-root-signature-with-valid-leaf-signature",
+      "input": "{\"body\":{\"color\":\"#00aaff\",\"displayName\":\"委譲先\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"delegation\":{\"exp\":\"2026-07-30T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":2,\"signature\":\"5wH-k8gpx4CbwF2OtajjUmXqTIQSPfqvuJd9QbGfFfJoiBdsb13kfy0WfvFiNKtR89JScG1WfzY3a39j4I7QDA\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 809,
+      "expected": {
+        "accepted": false,
+        "reason": "delegation"
+      }
+    },
+    {
+      "id": "personId-mismatch",
+      "input": "{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"aegTv6-x_5f6GsRKAO2Ig6QanyOADTKj8ad2Huy563uGvXfL1bVTS-u3DBrgAGOKoX23jsgR2FVjMH0BXSrtBQ\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 498,
+      "expected": {
+        "accepted": false,
+        "reason": "person"
+      }
+    },
+    {
+      "id": "delegated-personId-mismatch",
+      "input": "{\"body\":{\"color\":\"#00aaff\",\"displayName\":\"委譲先\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":2,\"signature\":\"iGpMv4hkZ0fUux9cBgPVEqjeoTRRlD9HDacYJA_oSMOC_RJqI6DxGAntk4Q9lhdPIP0t7qKcxaknmH3pVt6jAw\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 809,
+      "expected": {
+        "accepted": false,
+        "reason": "delegation"
+      }
+    },
+    {
+      "id": "delegated-record-outside-issuance-window",
+      "input": "{\"body\":{\"color\":\"#00aaff\",\"displayName\":\"委譲先\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":2,\"signature\":\"PSc9jzyoafVSc5uViUDGcVsGbR6G7XIEJaZRvj9SDXuuszZepF2PURZPImWHC76we3Kzd_2SJdi55eqUdaDJDA\",\"ts\":1785210899999,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 809,
+      "expected": {
+        "accepted": false,
+        "reason": "delegation"
+      }
+    },
+    {
+      "id": "delegated-peer-expired-now",
+      "input": "{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"A8swbhPT_bB1mX4aOV3_slT8ikAuXNu9RaAc7acQw5DQqGVVaE8Tv-eqVonAW2LW-SPpUTzLJnwVlKL1_7fOBQ\",\"toPeerId\":\"peer-b\",\"ts\":1785297900000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785297900001,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 907,
+      "expected": {
+        "accepted": false,
+        "reason": "delegation"
+      }
+    },
+    {
+      "id": "record-future-limit",
+      "input": "{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"c3c8c3dkKRZb6CfuOdg2K5DfWQLIXPaYTiRWZDZDFAA4V0bJr9z-THVsQTICC322h5qeUtQxB6kBGBpGSWCgAQ\",\"ts\":1785212100000,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 498,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": false
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"ts\":1785212100000,\"type\":\"tc:profile\",\"v\":2}",
+        "signature": "c3c8c3dkKRZb6CfuOdg2K5DfWQLIXPaYTiRWZDZDFAA4V0bJr9z-THVsQTICC322h5qeUtQxB6kBGBpGSWCgAQ",
+        "digest": "2771eb014fb714bb1b0e0c1dc3fdeddf1afbfbc10fbbffb2d06576c2f6879905"
+      }
+    },
+    {
+      "id": "record-future-limit-plus-one",
+      "input": "{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"uwVJUL62HLHAhYlPdbpw_lEm46AZiqkp29b70Ja64wX9yW-o9y0tKYG3EyiKLhMGAkf-wiDJuHoUjo9oVy3JCQ\",\"ts\":1785212100001,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 498,
+      "expected": {
+        "accepted": false,
+        "reason": "future-ts"
+      }
+    },
+    {
+      "id": "profile-foreign-record-id",
+      "input": "{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"rev\":1,\"signature\":\"hiUh_2WI3VcvGDAxAbK7QFfjDDD5VRmQ6aHJUFKJ4JcGfEjBsl_oX-zOQKWBwzClDx2-qMlWny9CJ_iN1hDIDQ\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 498,
+      "expected": {
+        "accepted": false,
+        "reason": "profile-authorisation"
+      }
+    },
+    {
+      "id": "profile-total-size",
+      "input": "{\"body\":{\"bio\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\",\"displayName\":\"最大サイズ\",\"links\":[{\"url\":\"https://example.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"url\":\"https://example.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"url\":\"https://example.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"url\":\"https://example.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"url\":\"https://example.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"url\":\"https://example.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"url\":\"https://example.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"url\":\"https://example.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}],\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"YqxDlpBITPZizj8paB_HHzYfuYyUodyUs78N2zpiEP_faOTSZJnLgj_X2Gy1Ks4S127w1nnZcFGQn-30QNouDQ\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 8686,
+      "expected": {
+        "accepted": false,
+        "reason": "profile-size"
+      }
+    },
+    {
+      "id": "avatar-in-relayable-record",
+      "input": "{\"body\":{\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"collection\":\"tc:avatar\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"CuKvrN7ntQxk2oBpVDWDkYCqz5sIzqCPRoBK20pJ08jX14jwrN_d1qA9T89cCYuon-5APMM43ZOPtmt1abVsCg\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 538,
+      "expected": {
+        "accepted": false,
+        "reason": "avatar-authorisation"
+      }
+    },
+    {
+      "id": "avatar-invalid-ref",
+      "input": "{\"body\":{\"vrmRef\":\"bad.key\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"CSCh5qaYkljLPB3kyVWHd8xKfPZ3gnoOBvGi1ENLPMtDBmmlWj3fkQjyziJQd-QPCDPVHAulCaF4etIk1DreBw\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 730,
+      "expected": {
+        "accepted": false,
+        "reason": "ref"
+      }
+    },
+    {
+      "id": "oversize-room-utf8",
+      "input": "{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"あああああああああああああああああああああああああああああああああああああああああああ\",\"signature\":\"goAaMV8m_w8y20eYDeRua580ZdK1Aq5GygZR4rUGlF42VO57yggHrvzLlZgqq8COdPjjfi4Tcd572kxrXkY3CQ\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "あああああああああああああああああああああああああああああああああああああああああああ",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 1029,
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "room-128-utf8",
+      "input": "{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"ああああああああああああああああああああああああああああああああああああああああああab\",\"signature\":\"M3CdDA2kRcdGFKZBIJ7Kk1Q7ryW-PKdjzXa6epdsiCArzI28kxP8MstROq3hDR2AYkG2HKRQfdKSuCmgPaUbDg\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "ああああああああああああああああああああああああああああああああああああああああああab",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 1028,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": true
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"vrmChecksum\":\"9696a1c1c9861682abf1fd71ca34290316007ab88230dd6edc7cdedbdfc16e1f\",\"vrmRef\":\"bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy.__z59vPw7ern5OHe29jV0s_MycbDwL26t7SxrquopaI\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"ああああああああああああああああああああああああああああああああああああああああああab\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:avatar\",\"v\":2}",
+        "signature": "M3CdDA2kRcdGFKZBIJ7Kk1Q7ryW-PKdjzXa6epdsiCArzI28kxP8MstROq3hDR2AYkG2HKRQfdKSuCmgPaUbDg",
+        "digest": "d4aea0b03d9677e3c86145c3c6ca2239704b6bc569570e8d0b190e9e41df3419"
+      }
+    },
+    {
+      "id": "signed-tombstone",
+      "input": "{\"body\":{},\"collection\":\"tc:test\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"delete\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"item\",\"rev\":3,\"signature\":\"vKdpFz5_xglno0wCLxQeZs8kR8BRyIUiA8gAWxx_bS5UQ0P8szZJaQxjzWlp547Jq28xJ-mAJdo8aJXOoLJIBQ\",\"ts\":1785211800000,\"type\":\"tc:test\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 371,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": false
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{},\"collection\":\"tc:test\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"delete\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"item\",\"rev\":3,\"ts\":1785211800000,\"type\":\"tc:test\",\"v\":2}",
+        "signature": "vKdpFz5_xglno0wCLxQeZs8kR8BRyIUiA8gAWxx_bS5UQ0P8szZJaQxjzWlp547Jq28xJ-mAJdo8aJXOoLJIBQ",
+        "digest": "c079be3e274bdb678be79c83f01017d1723ab6eb89348cb0e6e3ebdeb4593372"
+      }
+    },
+    {
+      "id": "put-before-tombstone",
+      "input": "{\"body\":{\"value\":1},\"collection\":\"tc:test\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"item\",\"rev\":2,\"signature\":\"RSSZ_dl0yryRfXJdOapaGWKVNY3zALc9izM3O8yDjfkIHHfIjvINQd8sW9Ae8ANTGf3OLQ8FRyAtJ5sMpnGlCQ\",\"ts\":1785211800001,\"type\":\"tc:test\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 377,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": false
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"value\":1},\"collection\":\"tc:test\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"item\",\"rev\":2,\"ts\":1785211800001,\"type\":\"tc:test\",\"v\":2}",
+        "signature": "RSSZ_dl0yryRfXJdOapaGWKVNY3zALc9izM3O8yDjfkIHHfIjvINQd8sW9Ae8ANTGf3OLQ8FRyAtJ5sMpnGlCQ",
+        "digest": "3e30fb2970c993dc6cd5de31b95a96a8a2f9c8cc9523914961bd0d6e5c2b631e"
+      }
+    },
+    {
+      "id": "higher-rev-older-ts",
+      "input": "{\"body\":{\"color\":\"#00aaff\",\"displayName\":\"委譲先\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":3,\"signature\":\"SijU_Yyqd6MSFWYJPoq4D2Nz5FmKk7UaUd1IeJrzoFVLJ7uk4Ya9WqFO6TBiCIeGH5fXVhSTvu-0W5wYQxRwAQ\",\"ts\":1785211799999,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 809,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": true
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"color\":\"#00aaff\",\"displayName\":\"委譲先\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":3,\"ts\":1785211799999,\"type\":\"tc:profile\",\"v\":2}",
+        "signature": "SijU_Yyqd6MSFWYJPoq4D2Nz5FmKk7UaUd1IeJrzoFVLJ7uk4Ya9WqFO6TBiCIeGH5fXVhSTvu-0W5wYQxRwAQ",
+        "digest": "98c9010c06616dc83f2b54fc0f53b3b6e1fc3d5b4b55dcb7022575a86f7c2349"
+      }
+    },
+    {
+      "id": "same-rev-later-ts",
+      "input": "{\"body\":{\"color\":\"#00aaff\",\"displayName\":\"委譲先\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":3,\"signature\":\"h8Qgq7xFDrTK1c2tFUX5Cmjqiq3JNJL9hy-am1P1_23AqDs9dnYtPIFk7cFuJ-Wkzpq1qPk0aK3F5AAclxUFAA\",\"ts\":1785211800001,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 809,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": true
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"color\":\"#00aaff\",\"displayName\":\"委譲先\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":3,\"ts\":1785211800001,\"type\":\"tc:profile\",\"v\":2}",
+        "signature": "h8Qgq7xFDrTK1c2tFUX5Cmjqiq3JNJL9hy-am1P1_23AqDs9dnYtPIFk7cFuJ-Wkzpq1qPk0aK3F5AAclxUFAA",
+        "digest": "92ab4761599da4eab6063d631e764ebe0272eea144583193beac15cf3c1c1b68"
+      }
+    },
+    {
+      "id": "same-rev-ts-different-body",
+      "input": "{\"body\":{\"displayName\":\"別の更新\",\"updatedAt\":1785211800001},\"collection\":\"tc:profile\",\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":3,\"signature\":\"49sbaDWukiBZ1uRgl7_AaKZsfgqAb2oQN5ebcpXZhvpUMFsLglQ1SvGEON6tq5ntbWMLyWp0a429rmOTovFjBg\",\"ts\":1785211800001,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 794,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": true
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"displayName\":\"別の更新\",\"updatedAt\":1785211800001},\"collection\":\"tc:profile\",\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":3,\"ts\":1785211800001,\"type\":\"tc:profile\",\"v\":2}",
+        "signature": "49sbaDWukiBZ1uRgl7_AaKZsfgqAb2oQN5ebcpXZhvpUMFsLglQ1SvGEON6tq5ntbWMLyWp0a429rmOTovFjBg",
+        "digest": "3e10cd7c65f30f5d2ff3f99c2708f4910bbcae39cdda15951faa89b77390f5e3"
+      }
+    },
+    {
+      "id": "duplicate-record-digest",
+      "input": "{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"wBOmBcTpSVXfvZtYLsZI5I5s1NjmAtQQWKYIfIqw0yK3n2gNeMts8kJ4SVN7C9sGQDqmw7wM1X9d26VBQSznDw\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": [
+          "c6ee5ed80da396896c0f58508e4df6562465b15468e1ac9aa4a812bdadb1da3b"
+        ]
+      },
+      "byteLength": 498,
+      "expected": {
+        "accepted": false,
+        "reason": "duplicate-digest"
+      }
+    },
+    {
+      "id": "peer-7800-bytes",
+      "input": "{\"body\":{\"payload\":\"あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああx\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"TvoxHsDtXKjSOHi1Ad4yx57JBjjJdz7H4IFqpAwFgGv9S0rG_HI27VgE1_SniXMlcZUPFfZiCTBGJA5aQHgyDg\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:test\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 7800,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": true
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"payload\":\"あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああx\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:test\",\"v\":2}",
+        "signature": "TvoxHsDtXKjSOHi1Ad4yx57JBjjJdz7H4IFqpAwFgGv9S0rG_HI27VgE1_SniXMlcZUPFfZiCTBGJA5aQHgyDg",
+        "digest": "7bb3282c3c1a93049ae52708dec0eaff37e214c42e0b980f16f450768d229214"
+      }
+    },
+    {
+      "id": "peer-7801-bytes",
+      "input": "{\"body\":{\"payload\":\"あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああxx\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"BgYGBgYGBgYGBgYGBgYGBg\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"9hxXk6Rnu6eEZ1viwJi09LVkNxURV0TZnt8HR1cs3_eTwkbuYmcxNNqSQoNajZqrO528C7SkdG-drRM81ibWBQ\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:test\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 7801,
+      "expected": {
+        "accepted": false,
+        "reason": "size"
+      }
+    },
+    {
+      "id": "peer-7800-plus-space",
+      "input": "{\"body\":{\"payload\":\"あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああx\"},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"TvoxHsDtXKjSOHi1Ad4yx57JBjjJdz7H4IFqpAwFgGv9S0rG_HI27VgE1_SniXMlcZUPFfZiCTBGJA5aQHgyDg\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:test\",\"v\":2} ",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 7801,
+      "expected": {
+        "accepted": false,
+        "reason": "size"
+      }
+    },
+    {
+      "id": "relayed-record-in-body",
+      "input": "{\"body\":{\"record\":{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"wBOmBcTpSVXfvZtYLsZI5I5s1NjmAtQQWKYIfIqw0yK3n2gNeMts8kJ4SVN7C9sGQDqmw7wM1X9d26VBQSznDw\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"extension\":\"signed too\",\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"BwcHBwcHBwcHBwcHBwcHBw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"signature\":\"bo8MLxusThOP90OOgQ8jQtcjHRbY19AKHMyIlltBH8nIvWQmi-_5dwFBTVT5lge0BWuzm22Ezfj0HSS3FOPbBA\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:test\",\"v\":2}",
+      "context": {
+        "channel": "peer",
+        "roomId": "room-jp",
+        "senderPeerId": "peer-a",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 1242,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": true
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"record\":{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"wBOmBcTpSVXfvZtYLsZI5I5s1NjmAtQQWKYIfIqw0yK3n2gNeMts8kJ4SVN7C9sGQDqmw7wM1X9d26VBQSznDw\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}},\"delegation\":{\"exp\":\"2026-07-29T04:00:00.000Z\",\"iat\":\"2026-07-28T04:00:00.000Z\",\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"sig\":\"h1wMsD5zEme1hUhFYC5OLl1omT5CO20JRZ9VP6a-D3G6OSfL7s7gGCNR7jEfh1pEm5PuUrKKgY3es43dICoYAw\",\"v\":1},\"extension\":\"signed too\",\"fromId\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"peer\",\"nonce\":\"BwcHBwcHBwcHBwcHBwcHBw\",\"peerId\":\"peer-a\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"roomId\":\"room-jp\",\"toPeerId\":\"peer-b\",\"ts\":1785211800000,\"type\":\"tc:test\",\"v\":2}",
+        "signature": "bo8MLxusThOP90OOgQ8jQtcjHRbY19AKHMyIlltBH8nIvWQmi-_5dwFBTVT5lge0BWuzm22Ezfj0HSS3FOPbBA",
+        "digest": "4224870087ec4a7465cf80d83da0cd3f96db8174e4f6ab803f1d7476bb7dbf77"
+      }
+    },
+    {
+      "id": "noncanonical-input-same-signature",
+      "input": "{\n  \"v\": 2,\n  \"kind\": \"record\",\n  \"type\": \"tc:profile\",\n  \"collection\": \"tc:profile\",\n  \"recordId\": \"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\n  \"fromId\": \"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\n  \"personId\": \"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\n  \"rev\": 1,\n  \"op\": \"put\",\n  \"ts\": 1785211800000,\n  \"body\": {\n    \"displayName\": \"例 🌱\",\n    \"bio\": \"Hello\\n世界\",\n    \"updatedAt\": 1785211800000\n  },\n  \"signature\": \"wBOmBcTpSVXfvZtYLsZI5I5s1NjmAtQQWKYIfIqw0yK3n2gNeMts8kJ4SVN7C9sGQDqmw7wM1X9d26VBQSznDw\"\n}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 568,
+      "expected": {
+        "accepted": true,
+        "identity": {
+          "leaf": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "person": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "delegated": false
+        },
+        "signingString": "tc-signed-envelope/v2\n{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+        "signature": "wBOmBcTpSVXfvZtYLsZI5I5s1NjmAtQQWKYIfIqw0yK3n2gNeMts8kJ4SVN7C9sGQDqmw7wM1X9d26VBQSznDw",
+        "digest": "c6ee5ed80da396896c0f58508e4df6562465b15468e1ac9aa4a812bdadb1da3b"
+      }
+    },
+    {
+      "id": "duplicate-envelope-key",
+      "input": "{\"v\":2,\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"wBOmBcTpSVXfvZtYLsZI5I5s1NjmAtQQWKYIfIqw0yK3n2gNeMts8kJ4SVN7C9sGQDqmw7wM1X9d26VBQSznDw\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 504,
+      "expected": {
+        "accepted": false,
+        "reason": "duplicate-key"
+      }
+    },
+    {
+      "id": "numeric-token-exponent",
+      "input": "{\"body\":{\"bio\":\"Hello\\n世界\",\"displayName\":\"例 🌱\",\"updatedAt\":1785211800000},\"collection\":\"tc:profile\",\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"record\",\"op\":\"put\",\"personId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"recordId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"rev\":1,\"signature\":\"wBOmBcTpSVXfvZtYLsZI5I5s1NjmAtQQWKYIfIqw0yK3n2gNeMts8kJ4SVN7C9sGQDqmw7wM1X9d26VBQSznDw\",\"ts\":1785211800000,\"type\":\"tc:profile\",\"v\":2e0}",
+      "context": {
+        "channel": "record",
+        "roomId": "room-jp",
+        "senderPeerId": "arbitrary-relay",
+        "selfPeerId": "peer-b",
+        "now": 1785211800000,
+        "seenNonces": [],
+        "seenDigests": []
+      },
+      "byteLength": 500,
+      "expected": {
+        "accepted": false,
+        "reason": "number"
+      }
+    }
+  ],
+  "mergeCases": [
+    {
+      "id": "rev-before-ts",
+      "inputCaseIds": [
+        "delegated-record",
+        "higher-rev-older-ts"
+      ],
+      "expectedWinner": "higher-rev-older-ts"
+    },
+    {
+      "id": "ts-before-digest",
+      "inputCaseIds": [
+        "same-rev-later-ts",
+        "higher-rev-older-ts"
+      ],
+      "expectedWinner": "same-rev-later-ts"
+    },
+    {
+      "id": "digest-tiebreak",
+      "inputCaseIds": [
+        "same-rev-later-ts",
+        "same-rev-ts-different-body"
+      ],
+      "expectedWinner": "same-rev-later-ts"
+    },
+    {
+      "id": "tombstone-beats-old-put",
+      "inputCaseIds": [
+        "signed-tombstone",
+        "put-before-tombstone"
+      ],
+      "expectedWinner": "signed-tombstone"
+    }
+  ]
+}

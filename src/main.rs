@@ -29,6 +29,7 @@ mod peer_relay;
 pub(crate) mod placement;
 mod runtime;
 mod scheduler;
+mod signed_envelope;
 mod statefile;
 mod storage;
 mod stream;

@@ -13,7 +13,7 @@ mod pairing;
 pub(crate) mod revocation;
 mod store;
 
-pub use delegation::resolve_verified_sender;
+pub use delegation::{ResolvedSender, resolve_verified_sender};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

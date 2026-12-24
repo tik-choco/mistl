@@ -188,7 +188,11 @@ fn new_wire_id() -> String {
 /// the caller-supplied `id`/`timestamp`), so directly unit-testable against
 /// `PostWire`'s field shape without an `AppState`. [`sign_wire`] is applied
 /// by the caller.
+///
+/// `room` is signed as `roomId`, so tc-chat can tell which room the post was
+/// written for and drops it anywhere else.
 fn build_text_post_wire(
+    room: &str,
     id: &str,
     from_id: &str,
     from_name: &str,
@@ -199,6 +203,7 @@ fn build_text_post_wire(
         "type": "tc-chat:post",
         "surface": "chat",
         "id": id,
+        "roomId": room,
         "parentId": Value::Null,
         "fromId": from_id,
         "fromName": from_name,
@@ -212,6 +217,7 @@ fn build_text_post_wire(
 /// Builds the unsigned `kind:"media"` `tc-chat:post` wire. See
 /// [`build_text_post_wire`].
 fn build_media_post_wire(
+    room: &str,
     id: &str,
     from_id: &str,
     from_name: &str,
@@ -223,6 +229,7 @@ fn build_media_post_wire(
         "type": "tc-chat:post",
         "surface": "chat",
         "id": id,
+        "roomId": room,
         "parentId": Value::Null,
         "fromId": from_id,
         "fromName": from_name,
@@ -279,6 +286,7 @@ async fn chat_post(
         .context("bot: storing chat-post text body")?;
 
     let mut text_wire = build_text_post_wire(
+        room,
         &new_wire_id(),
         identity.did(),
         &from_name,
@@ -293,6 +301,7 @@ async fn chat_post(
     if let Some(audio) = &outcome.audio {
         let file_name = format!("{}.{}", article.id, extension_for_mime(&audio.mime));
         let mut media_wire = build_media_post_wire(
+            room,
             &new_wire_id(),
             identity.did(),
             &from_name,
@@ -820,6 +829,7 @@ mod tests {
     fn text_post_wire_has_the_post_wire_shape_and_signs_and_verifies() {
         let identity = crate::identity::for_test();
         let mut wire = build_text_post_wire(
+            "room-a",
             "wire-1",
             identity.did(),
             "mistl",
@@ -834,6 +844,11 @@ mod tests {
             "parentId must be explicit null, not omitted"
         );
         assert_eq!(wire["kind"], json!("text"));
+        assert_eq!(wire["roomId"], json!("room-a"));
+        let mut moved = wire.clone();
+        crate::wiresign::sign_wire(&mut moved, &identity).unwrap();
+        moved["roomId"] = json!("room-b");
+        assert!(!crate::wiresign::verify_wire(&moved).unwrap());
         assert_eq!(wire["fromApp"], json!("mistl"));
 
         crate::wiresign::sign_wire(&mut wire, &identity).expect("a well-formed wire must sign");
@@ -853,6 +868,7 @@ mod tests {
             size: 12345,
         };
         let mut wire = build_media_post_wire(
+            "room-a",
             "wire-2",
             identity.did(),
             "mistl",
@@ -865,6 +881,7 @@ mod tests {
         assert_eq!(wire["mimeType"], json!("audio/mpeg"));
         assert_eq!(wire["fileName"], json!("article-1.mp3"));
         assert_eq!(wire["fileSize"], json!(12345));
+        assert_eq!(wire["roomId"], json!("room-a"));
 
         crate::wiresign::sign_wire(&mut wire, &identity).unwrap();
         assert!(crate::wiresign::verify_wire(&wire).unwrap());

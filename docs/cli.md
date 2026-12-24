@@ -569,6 +569,11 @@ log — so a tab joining later catches up even if nobody else was online.
 Replayed wires keep their original signature, so receivers re-verify them
 exactly like live traffic: the relay is never trusted, only present.
 
+Posts, reactions, edits and deletes are accepted both in the original signed
+form (v1) and as Signed Envelope v2 records. A wire that names a different room
+than the one it arrived in is dropped. v1 wires from before tc-chat signed the
+room id name none and are still accepted.
+
 `mistl chat rooms` shows the configured rooms and whether each is currently
 joined ([`join_state`](#is-a-room-really-joined)); `mistl chat log <room>` prints the tail of that room's stored wires
 (the same view the dashboard's tc-chat Relay panel renders).

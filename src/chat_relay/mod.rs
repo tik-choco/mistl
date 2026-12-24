@@ -22,6 +22,10 @@
 //!   `fromId`, a `did:key:z...` string using the *same* did:key derivation as
 //!   [`crate::identity`], so [`crate::identity::verify`] verifies these wires
 //!   directly.
+//! - The same four types also arrive as Signed Envelope v2 records (`v: 2`,
+//!   see [`post`]). Those have no top-level `id`; `recordId` takes its place.
+//!   A record is stored only when its signed `collection` names the room it
+//!   arrived in, and input claiming v2 is never retried under the v1 rules.
 //! - The room id is the raw, unhashed room string (tc-chat's own room ids
 //!   match `^[A-Za-z0-9_-]{1,64}$`); joining the same room string joins the
 //!   same mistlib swarm, the same convention `crate::stream::relay` uses.
@@ -56,10 +60,11 @@
 //! `crate::net::register_handler`'s raw-event fan-out doesn't tag which of
 //! this process's several joined rooms an event arrived from -- fine for
 //! the daemon's other room protocols (whose wires are self-contained and
-//! room-agnostic), but not fine here: with more than one `chat_relay.rooms` entry configured, a
-//! `tc-chat:post` wire carries no room id of its own (it relies entirely on
+//! room-agnostic), but not fine here: with more than one `chat_relay.rooms` entry configured, an
+//! older v1 `tc-chat:post` wire carries no room id of its own (it relies entirely on
 //! room-scoped transport delivery), so two rooms could not be told apart from
-//! payload alone. This module instead uses
+//! payload alone. Wires that do name a room (`roomId` in v1, `collection` in
+//! v2) are checked against the room they arrived in. This module uses
 //! [`crate::net::register_room_handler`], which mistlib does tag with the
 //! originating room.
 //!
@@ -72,6 +77,8 @@
 //! first broadcast (mirroring tc-chat's own `REQUEST_DELAY_MS`) and retries
 //! on failure a few times with a short backoff -- the same idiom
 //! `crate::stream::relay`'s cascade republish uses.
+
+pub(crate) mod post;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -89,6 +96,7 @@ use tracing::{debug, warn};
 
 use crate::daemon::AppState;
 use crate::net::RoomUse;
+use post::ChatWire;
 
 /// Handle `chat.*` IPC commands:
 /// - `chat.rooms` `{}` -> `{enabled, rooms: [{room, joined, join_state, join_error}]}`
@@ -413,11 +421,10 @@ async fn handle_wire(
     if raw.len() > MAX_WIRE_BYTES {
         return Ok(());
     }
-    let Value::Object(obj) = value else {
-        return Ok(());
-    };
-
     if wire_type == WIRE_HISTORY_REQUEST {
+        let Value::Object(obj) = value else {
+            return Ok(());
+        };
         return handle_history_request(service, room, from_node, &obj).await;
     }
 
@@ -428,7 +435,17 @@ async fn handle_wire(
         return Ok(()); // some other/future tc-chat:* wire type; ignore rather than guess
     }
 
-    let Some(id) = obj.get("id").and_then(Value::as_str) else {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let Some(wire) = ChatWire::read(&raw, &value, room, now_ms) else {
+        debug!(
+            room,
+            from = from_node,
+            wire_type,
+            "chat relay: dropping a malformed wire or one signed for another room"
+        );
+        return Ok(());
+    };
+    let Some(id) = wire.str("id") else {
         return Ok(());
     };
 
@@ -452,7 +469,7 @@ async fn handle_wire(
         return Ok(());
     }
 
-    if !verify_wire(&obj) {
+    if !wire.verify() {
         warn!(
             id,
             room,
@@ -464,10 +481,7 @@ async fn handle_wire(
 
     // The signed `fromId` remains the rate key even for a delegation: each
     // bucket is bound to the leaf key that actually signed the wire.
-    let from_id = obj
-        .get("fromId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let from_id = wire.str("fromId").unwrap_or_default();
     {
         let mut limits = service.limits.lock().expect("chat relay limits poisoned");
         let now = Instant::now();
@@ -483,7 +497,7 @@ async fn handle_wire(
     persist_wire(service, room, id, &raw).await
 }
 
-/// Verifies `obj.signature` against every other field, keyed by
+/// Verifies a v1 wire: `obj.signature` against every other field, keyed by
 /// `obj.fromId`. Mirrors tc-chat's `verifyWire` -- untrusted peer input, so
 /// this must reject anything malformed rather than panic.
 fn verify_wire(obj: &Map<String, Value>) -> bool {
@@ -643,11 +657,8 @@ fn write_wirelog_lines(path: &Path, lines: &[Vec<u8>]) -> Result<()> {
 }
 
 fn line_id(line: &[u8]) -> Option<String> {
-    serde_json::from_slice::<Value>(line)
-        .ok()?
-        .get("id")
-        .and_then(Value::as_str)
-        .map(|s| s.to_string())
+    let value = serde_json::from_slice::<Value>(line).ok()?;
+    post::wire_id(&value).map(str::to_string)
 }
 
 /// Appends `raw` (the exact bytes received off the wire) to `room`'s log,
@@ -789,13 +800,11 @@ async fn chat_log(state: &Arc<AppState>, room: &str, limit: usize) -> Result<Val
 
 /// Builds one `chat.log` display item from a stored wire.
 async fn describe_entry(value: Value, resolve: bool) -> Value {
-    let sender = value
-        .get("fromId")
-        .and_then(Value::as_str)
-        .map(|leaf| crate::identity::resolve_verified_sender(&value, leaf, chrono::Utc::now()));
-    let Value::Object(obj) = value else {
+    let Some(wire) = ChatWire::stored(&value) else {
         return json!({});
     };
+    let sender = wire.sender();
+    let obj = wire.fields;
     let str_field = |key: &str| obj.get(key).and_then(Value::as_str).map(|s| s.to_string());
     let wire_type = str_field("type").unwrap_or_default();
 
@@ -1111,6 +1120,215 @@ mod tests {
             "an invalidly-signed wire must never be persisted"
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// v2 wires (post, reaction, edit, delete) for `room-a`, signed by the
+    /// published `@tik-choco/mistseed` 0.4.1 `signEnvelope` with a dummy seed.
+    fn v2_wires() -> Vec<Vec<u8>> {
+        include_str!("fixtures/v2-wires.jsonl")
+            .lines()
+            .map(|line| line.as_bytes().to_vec())
+            .collect()
+    }
+
+    /// Handles `raw` as if it arrived in `room`.
+    async fn receive(service: &Arc<ChatRelayService>, room: &str, raw: &[u8]) {
+        let value: Value = serde_json::from_slice(raw).unwrap();
+        let wire_type = value["type"].as_str().unwrap().to_string();
+        handle_wire(service, room, "peer", &wire_type, raw.to_vec(), value)
+            .await
+            .unwrap();
+    }
+
+    fn stored(service: &ChatRelayService, room: &str) -> Vec<Vec<u8>> {
+        read_wirelog_lines(&wirelog_path(&service.data_dir, room)).unwrap()
+    }
+
+    fn v2_post(identity: &crate::identity::Identity) -> Value {
+        json!({
+            "v": 2,
+            "kind": "record",
+            "type": WIRE_POST,
+            "fromId": identity.did(),
+            "personId": identity.did(),
+            "ts": chrono::Utc::now().timestamp_millis(),
+            "collection": "tc-chat:room:room-a",
+            "recordId": "v2-1",
+            "rev": 1,
+            "op": "put",
+            "body": {"surface": "chat", "kind": "text", "cid": "bafy-dummy"},
+        })
+    }
+
+    #[tokio::test]
+    async fn v2_wires_are_stored_verbatim_once_and_only_in_their_own_room() {
+        let dir = scratch_dir("v2-room");
+        let rooms = vec!["room-a".into(), "room-b".into()];
+        let service = test_service(dir.clone(), rooms.clone());
+        let wires = v2_wires();
+        for raw in &wires {
+            receive(&service, "room-b", raw).await;
+            receive(&service, "room-a", raw).await;
+            receive(&service, "room-a", raw).await;
+        }
+        assert!(stored(&service, "room-b").is_empty());
+        assert_eq!(stored(&service, "room-a"), wires);
+
+        // Replays skip lines without an id, and a restart rebuilds the index.
+        assert!(wires.iter().all(|line| line_id(line).is_some()));
+        let restarted = test_service(dir.clone(), rooms);
+        receive(&restarted, "room-a", &wires[0]).await;
+        assert_eq!(stored(&restarted, "room-a"), wires);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn v2_wires_appear_in_the_log_view_like_v1() {
+        let mut items = Vec::new();
+        for raw in v2_wires() {
+            items.push(describe_entry(serde_json::from_slice(&raw).unwrap(), false).await);
+        }
+        assert_eq!(items[0]["id"], "v2-post");
+        assert_eq!(items[0]["type"], WIRE_POST);
+        assert_eq!(items[0]["timestamp"], 1_785_211_800_000_i64);
+        assert_eq!(items[0]["fromName"], "例 🌱");
+        assert_eq!(items[0]["cid"], "bafy-dummy");
+        assert_eq!(items[0]["senderId"], items[0]["fromId"]);
+        assert_eq!(items[0]["delegated"], false);
+        assert_eq!(items[1]["op"], "add");
+        assert_eq!(items[1]["emoji"], "👍");
+        assert_eq!(items[2]["targetId"], "v2-post");
+        assert_eq!(items[3]["targetId"], "v2-post");
+    }
+
+    #[tokio::test]
+    async fn tampered_or_malformed_v2_wires_are_dropped() {
+        use crate::signed_envelope::sign_for_test;
+        let dir = scratch_dir("v2-bad");
+        let service = test_service(dir.clone(), vec!["room-a".into()]);
+        let identity = crate::identity::for_test();
+        let base = v2_post(&identity);
+
+        // Changed after signing, including a move to this room.
+        let mut other_room = base.clone();
+        other_room["collection"] = json!("tc-chat:room:room-b");
+        let moved = String::from_utf8(sign_for_test(other_room, &identity))
+            .unwrap()
+            .replace("room-b", "room-a");
+        receive(&service, "room-a", moved.as_bytes()).await;
+        let edited = String::from_utf8(sign_for_test(base.clone(), &identity))
+            .unwrap()
+            .replace("bafy-dummy", "bafy-other");
+        receive(&service, "room-a", edited.as_bytes()).await;
+
+        // Correctly signed, but not a valid tc-chat record.
+        let far_ahead = chrono::Utc::now().timestamp_millis() + 600_000;
+        for (path, value) in [
+            ("/collection", json!("room-a")),
+            ("/collection", json!("tc-chat:room:")),
+            ("/rev", json!(2)),
+            ("/op", json!("delete")),
+            ("/kind", json!("peer")),
+            ("/ts", json!(far_ahead)),
+            ("/personId", json!(crate::identity::for_test().did())),
+        ] {
+            let mut envelope = base.clone();
+            *envelope.pointer_mut(path).unwrap() = value;
+            receive(&service, "room-a", &sign_for_test(envelope, &identity)).await;
+        }
+        for key in ["type", "id", "roomId", "fromId", "timestamp", "signature"] {
+            let mut envelope = base.clone();
+            envelope["body"][key] = json!("room-a");
+            receive(&service, "room-a", &sign_for_test(envelope, &identity)).await;
+        }
+        // A duplicate key that an ordinary JSON parser would hide.
+        let duplicate = String::from_utf8(sign_for_test(base.clone(), &identity))
+            .unwrap()
+            .replacen('{', r#"{"recordId":"other","#, 1);
+        receive(&service, "room-a", duplicate.as_bytes()).await;
+        assert!(stored(&service, "room-a").is_empty());
+
+        receive(&service, "room-a", &sign_for_test(base, &identity)).await;
+        assert_eq!(stored(&service, "room-a").len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_wire_claiming_v2_is_never_accepted_under_the_v1_rules() {
+        let dir = scratch_dir("v2-downgrade");
+        let service = test_service(dir.clone(), vec!["room-a".into()]);
+        let (did, signing_key) = test_did_and_signer();
+        for version in [json!(2), json!(2.0)] {
+            // A valid v1 signature over a wire that also claims v2.
+            let mut fields = sample_post_fields(&did);
+            fields.insert("v".into(), version);
+            fields.insert("recordId".into(), json!("wire-1"));
+            receive(&service, "room-a", &sign_wire(&signing_key, fields)).await;
+        }
+        // A v2 record stripped of its version has no valid v1 signature.
+        let mut stripped: Value = serde_json::from_slice(&v2_wires()[0]).unwrap();
+        stripped.as_object_mut().unwrap().remove("v");
+        stripped["id"] = json!("v2-post");
+        receive(&service, "room-a", stripped.to_string().as_bytes()).await;
+        assert!(stored(&service, "room-a").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn v2_delegations_are_checked_at_the_signed_time() {
+        use crate::signed_envelope::sign_for_test;
+        let dir = scratch_dir("v2-delegation");
+        let service = test_service(dir.clone(), vec!["room-a".into()]);
+        let (root, leaf) = (crate::identity::for_test(), crate::identity::for_test());
+        let issued = chrono::Utc::now() - chrono::Duration::days(30);
+        let delegated = |id: &str, ts: chrono::DateTime<chrono::Utc>| {
+            let mut envelope = v2_post(&leaf);
+            envelope["recordId"] = json!(id);
+            envelope["ts"] = json!(ts.timestamp_millis());
+            envelope["personId"] = json!(root.did());
+            envelope["delegation"] = signed_delegation(&root, leaf.did(), issued);
+            sign_for_test(envelope, &leaf)
+        };
+        // Expired by now, but valid when the post was signed.
+        let good = delegated("good", issued + chrono::Duration::hours(1));
+        receive(&service, "room-a", &good).await;
+        // Unlike v1, a bad delegation drops the wire instead of its root.
+        let late = delegated("late", chrono::Utc::now());
+        receive(&service, "room-a", &late).await;
+        assert_eq!(stored(&service, "room-a"), std::slice::from_ref(&good));
+
+        let item = describe_entry(serde_json::from_slice(&good).unwrap(), false).await;
+        assert_eq!(item["fromId"], leaf.did());
+        assert_eq!(item["senderId"], root.did());
+        assert_eq!(item["root"], root.did());
+        assert_eq!(item["delegated"], true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn v1_wires_naming_another_room_are_dropped() {
+        let dir = scratch_dir("v1-room");
+        let service = test_service(dir.clone(), vec!["room-a".into()]);
+        let (did, signing_key) = test_did_and_signer();
+        for (id, room) in [
+            ("same", Some(json!("room-a"))),
+            ("none", None),
+            ("other", Some(json!("room-b"))),
+            ("null", Some(Value::Null)),
+        ] {
+            let mut fields = sample_post_fields(&did);
+            fields.insert("id".into(), json!(id));
+            if let Some(room) = room {
+                fields.insert("roomId".into(), room);
+            }
+            receive(&service, "room-a", &sign_wire(&signing_key, fields)).await;
+        }
+        let ids: Vec<_> = stored(&service, "room-a")
+            .iter()
+            .filter_map(|line| line_id(line))
+            .collect();
+        assert_eq!(ids, ["same", "none"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
