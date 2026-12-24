@@ -1,6 +1,6 @@
-//! Local authorization, open by default. Transport node ids key P2P accounts;
-//! allows require a verified DID, while node-id denies also cover unverified
-//! peers. Usage accounts are bounded and excess principals share `*`.
+//! Local authorization, open by default. Node ids key P2P accounts; allows
+//! require an authenticated session, while node-id denies also cover unverified
+//! senders. Usage accounts are bounded and excess principals share `*`.
 
 mod capability;
 mod delegation;
@@ -20,6 +20,8 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
+use crate::net::session::Sender;
+
 pub use capability::writer_did as escrow_writer_did;
 #[allow(unused_imports)] // Public types for service and command integrations.
 pub use policy::{
@@ -33,22 +35,30 @@ use usage::UsageBook;
 
 static STORE: LazyLock<Mutex<Store>> = LazyLock::new(|| Mutex::new(Store::default()));
 
+/// Who asks. Outside this module it can only be made from a [`Sender`], so
+/// `did` always comes from an authenticated session.
 #[derive(Clone, Debug, Serialize)]
 pub struct Principal {
-    pub node: String,
-    pub did: Option<String>,
+    node: String,
+    did: Option<String>,
+}
+
+impl From<&Sender> for Principal {
+    fn from(from: &Sender) -> Self {
+        Self {
+            node: from.node().into(),
+            did: from.authenticated().map(|peer| peer.did().into()),
+        }
+    }
 }
 
 impl Principal {
-    pub fn resolve(room: Option<&str>, from: &str) -> Self {
-        Self {
-            node: from.into(),
-            did: crate::tunnel::auth::verified_did_for_peer(room, from),
-        }
-    }
-
+    /// Whoever only claims a node id is metered apart from its owner.
     pub fn account(&self) -> String {
-        format!("node:{}", self.node)
+        match self.did {
+            Some(_) => format!("node:{}", self.node),
+            None => format!("unverified:{}", self.node),
+        }
     }
 }
 
@@ -468,6 +478,16 @@ impl Store {
                         .limits_for(&Principal {
                             node: node.into(),
                             did,
+                        })
+                        .clone()
+                } else if let Some(node) = account.strip_prefix("unverified:") {
+                    row["node"] = json!(node);
+                    row["verified"] = json!(false);
+                    self.policy
+                        .ai
+                        .limits_for(&Principal {
+                            node: node.into(),
+                            did: None,
                         })
                         .clone()
                 } else if let Some(id) = account.strip_prefix("token:") {
@@ -904,8 +924,8 @@ pub fn start(identity: Arc<crate::identity::Identity>, runtime: tokio::runtime::
     delegation::start(identity, runtime);
 }
 
-pub fn access_allowed(service: Service, room: Option<&str>, from: &str) -> bool {
-    let principal = Principal::resolve(room, from);
+pub fn access_allowed(service: Service, from: &Sender) -> bool {
+    let principal = Principal::from(from);
     let store = STORE.lock().expect("authz store lock");
     let now = Utc::now();
     let policy = store.policy.service(service);
@@ -917,22 +937,20 @@ pub fn access_allowed(service: Service, room: Option<&str>, from: &str) -> bool 
 pub fn authorize_p2p(
     service: Service,
     action: Action,
-    room: Option<&str>,
-    from: &str,
+    from: &Sender,
     resource: Option<&str>,
 ) -> std::result::Result<Authorized, Denied> {
-    authorize_p2p_owned(service, action, room, from, resource, None)
+    authorize_p2p_owned(service, action, from, resource, None)
 }
 
 pub fn authorize_p2p_owned(
     service: Service,
     action: Action,
-    room: Option<&str>,
-    from: &str,
+    from: &Sender,
     resource: Option<&str>,
     resource_owner: Option<&str>,
 ) -> std::result::Result<Authorized, Denied> {
-    let principal = Principal::resolve(room, from);
+    let principal = Principal::from(from);
     STORE
         .lock()
         .expect("authz store lock")

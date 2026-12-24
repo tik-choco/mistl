@@ -951,7 +951,10 @@ async fn escrow_put_fetches_only_sender_in_room_with_manifest_and_chunk_caps() {
     let chunks: FileManifest = serde_cbor::from_slice(&manifest).unwrap();
     assert_eq!(
         service.repo.owner_bytes(),
-        HashMap::from([("put-sender".into(), head.size + manifest.len() as u64)])
+        HashMap::from([(
+            "unverified:put-sender".into(),
+            head.size + manifest.len() as u64
+        )])
     );
     assert_eq!(
         *calls.lock().unwrap(),
@@ -1438,7 +1441,12 @@ async fn escrow_slot_wait_flood_keeps_get_hello_and_retry_responsive() {
             json!({"v":1,"type":"escrow_put","id":format!("blocked-{i}"),"head":blocked}),
         );
     }
-    assert!(service.requests.acquire("attacker", Class::Put).is_none());
+    assert!(
+        service
+            .requests
+            .acquire("unverified:attacker", Class::Put)
+            .is_none()
+    );
     // The transport peer limit applies even if the next request uses another room.
     service.enqueue_request(
         &rt,
@@ -1544,7 +1552,12 @@ async fn escrow_slot_wait_flood_keeps_get_hello_and_retry_responsive() {
         }
     }
     assert!(expired.contains("blocked-0") && expired.contains("blocked-1"));
-    assert!(service.requests.acquire("attacker", Class::Put).is_some());
+    assert!(
+        service
+            .requests
+            .acquire("unverified:attacker", Class::Put)
+            .is_some()
+    );
     drop(held);
     drop(slot);
     drop(service);

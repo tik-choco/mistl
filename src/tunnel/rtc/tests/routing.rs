@@ -219,7 +219,7 @@ async fn targeted_tunnel_handlers_receive_only_matching_targets() {
     assert!(tcp_80.lock().unwrap().is_empty());
     assert_eq!(
         *tcp_5432.lock().unwrap(),
-        vec![("peer-1".to_string(), "conn-5432".to_string())]
+        vec![("peer-1".into(), "conn-5432".to_string())]
     );
 }
 
@@ -259,7 +259,7 @@ async fn empty_tunnel_target_routes_to_first_registered_target() {
 
     assert_eq!(
         *first.lock().unwrap(),
-        vec![("peer-1".to_string(), "legacy-conn".to_string())]
+        vec![("peer-1".into(), "legacy-conn".to_string())]
     );
     assert!(second.lock().unwrap().is_empty());
 }
@@ -532,7 +532,7 @@ async fn scoped_message_reaches_base_target_handler_only_when_pinned_to_self() {
     .await;
     assert_eq!(
         *received.lock().unwrap(),
-        vec![("peer-1".to_string(), "conn-self".to_string())]
+        vec![("peer-1".into(), "conn-self".to_string())]
     );
 }
 
@@ -574,7 +574,7 @@ async fn base_target_message_reaches_scoped_handler_only_from_pinned_sender() {
     .await;
     assert_eq!(
         *received.lock().unwrap(),
-        vec![("peer-a".to_string(), "conn-from-a".to_string())]
+        vec![("peer-a".into(), "conn-from-a".to_string())]
     );
 }
 
@@ -645,6 +645,6 @@ async fn empty_tunnel_target_uses_next_handler_after_default_removed() {
     assert!(first.lock().unwrap().is_empty());
     assert_eq!(
         *second.lock().unwrap(),
-        vec![("peer-1".to_string(), "legacy-conn".to_string())]
+        vec![("peer-1".into(), "legacy-conn".to_string())]
     );
 }

@@ -14,36 +14,38 @@ dashboard's **Access** panel.
 
 ## Who is asking
 
-A remote request is attributed to the transport node id it arrived from (16
-hex characters). A node id is `sha256(did)[..16]`, so it maps 1:1 to the
-peer's `did:key`. The DID is known only after the peer's signed DID hello
-has been verified (`net::peer_auth`).
+Access decisions are made on an **authenticated peer session**, not on the
+sender node id that a message states for itself. The tunnel, AI, escrow and
+capability services each open a session with the peer — a Noise XX handshake
+whose transcript both ends sign with their `did:key` — before any of the
+checks below apply (see [peer sessions](peer-session.md)). A message that
+decrypts in that session carries the peer's real DID; anything else is
+*unverified* and keyed as `unverified:<node>`.
 
-- An **allow** rule (DID or node id) matches only a peer whose DID is
-  verified. A node id alone never grants access.
-- A **deny** rule matches a node id even when it is not verified, or a
-  verified DID. Deny always wins.
+- An **allow** rule (DID or node id) matches only a peer whose DID comes from
+  its session. A stated node id alone never grants access.
+- A **deny** rule matches a node id even when it is unverified, or a
+  session DID. Deny always wins.
 - Rules can expire (`--ttl 7d`, `--expires <RFC3339>`).
+- Usage and per-peer limits are metered on the session DID. An unverified
+  sender is metered apart, under `unverified:<node>`, so a claimed node id
+  never spends another peer's quota.
 
-A verification counts only in the room where the peer's hello arrived. It does
-not carry over to other rooms.
+A session is bound to one room, both node ids and one purpose, so it cannot be
+replayed into another room or for another service.
 
-**Known limitation: rules do not stop impersonation inside a room.** The signed
-hello proves that the holder of a DID was recently present in the room. Later
-messages are matched to that DID only by their sender node id, which the sender
-states itself. Another member of the same room can therefore pose as an allowed
-peer. This applies to allow rules, capabilities and per-peer limits for AI and
-escrow, and to `allow_peers`, `auto_accept`, remembered trust, proposal rules
-and stdio in the tunnel. Until these checks are bound to an authenticated
-session:
+**Impersonation inside a room.** A session closes the gap where another member
+of the same room could pose as an allowed peer by stating its node id: the
+services above now act on the DID the session authenticated, and drop a
+plaintext message from a peer that has shown it uses sessions. The signed DID
+hello (`net::peer_auth`) is now only presence, display and addressing.
 
-- Enable them only in rooms where you trust every member.
-- Use a room name that is hard to guess, such as a generated one. Anyone who
-  knows the name can join.
-- Keep authentication on the services you forward (SSH keys, passwords).
-
-The daemon logs a warning when the tunnel starts with `auto_accept`,
-`allow_peers` or `stdio_enabled` set.
+**Browsers (until the browser side ships sessions).** A web peer does not open
+sessions yet. In open mode it still works, metered as `unverified:<node>`. In
+allowlist mode, or against an allow rule, capability or per-peer limit, it is
+refused, because it cannot present an authenticated DID. For rooms that must
+serve such peers, keep the service open, use a room name that is hard to guess,
+and keep authentication on anything you forward (SSH keys, passwords).
 
 ## Stage 1 — access control
 

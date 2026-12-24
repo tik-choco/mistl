@@ -24,6 +24,9 @@ use tokio::time::Instant;
 use serde::Serialize;
 use tokio::sync::Mutex;
 
+use crate::net::session::{AuthenticatedPeer, Sender};
+use crate::tunnel::auth::binding_holds;
+
 /// Caps on unanswered incoming proposals: per peer, in total, and how long one
 /// may sit unanswered before it is swept. Without them any room peer can grow
 /// the pending pane (and daemon memory) without bound.
@@ -52,6 +55,9 @@ pub struct IncomingForward {
     /// Protocol-level request id echoed back in the response.
     pub req_id: String,
     pub peer_id: String,
+    /// The session the proposal arrived in; `None` for an unverified peer.
+    #[serde(skip)]
+    pub auth: Option<AuthenticatedPeer>,
     pub proto: String,
     /// Address the peer wants to reach on this node (ip:port).
     pub remote_addr: String,
@@ -121,11 +127,14 @@ impl ForwardNegotiator {
     pub async fn record_incoming(
         &self,
         req_id: String,
-        peer_id: String,
+        from: impl Into<Sender>,
         proto: String,
         remote_addr: String,
         target: String,
     ) -> Option<u64> {
+        let from = from.into();
+        let peer_id = from.node().to_owned();
+        let auth = from.authenticated().cloned();
         let mut inner = self.inner.lock().await;
         let now = Instant::now();
         let expired: Vec<u64> = inner
@@ -141,7 +150,7 @@ impl ForwardNegotiator {
         if let Some(existing) = inner
             .incoming
             .values()
-            .find(|f| f.peer_id == peer_id && f.req_id == req_id)
+            .find(|f| f.peer_id == peer_id && f.auth == auth && f.req_id == req_id)
         {
             return Some(existing.id);
         }
@@ -165,6 +174,7 @@ impl ForwardNegotiator {
                 id,
                 req_id,
                 peer_id,
+                auth,
                 proto,
                 remote_addr,
                 target,
@@ -225,14 +235,19 @@ impl ForwardNegotiator {
     }
 
     /// Drops the pending incoming proposal `(peer_id, req_id)` because that
-    /// peer withdrew it. Bound to the transport sender: only the peer that
+    /// peer withdrew it. Bound to its session: only the peer that
     /// sent a proposal can cancel it. Returns whether one was removed.
-    pub async fn cancel_incoming(&self, peer_id: &str, req_id: &str) -> bool {
+    pub async fn cancel_incoming(&self, from: impl Into<Sender>, req_id: &str) -> bool {
+        let from = from.into();
         let mut inner = self.inner.lock().await;
         let Some(id) = inner
             .incoming
             .values()
-            .find(|f| f.peer_id == peer_id && f.req_id == req_id)
+            .find(|f| {
+                f.peer_id == from.node()
+                    && f.req_id == req_id
+                    && binding_holds(f.auth.as_ref(), &from)
+            })
             .map(|f| f.id)
         else {
             return false;
@@ -355,7 +370,7 @@ mod tests {
         let id = neg
             .record_incoming(
                 "r1".into(),
-                "peer-1".into(),
+                "peer-1",
                 "tcp".into(),
                 "127.0.0.1:80".into(),
                 "tcp:127.0.0.1:80".into(),
@@ -376,7 +391,7 @@ mod tests {
         let rec = |peer: &str, req: String| {
             neg.record_incoming(
                 req,
-                peer.into(),
+                Sender::from(peer),
                 "tcp".into(),
                 "127.0.0.1:80".into(),
                 "t".into(),
@@ -416,7 +431,7 @@ mod tests {
         let neg = ForwardNegotiator::new();
         neg.record_incoming(
             "r1".into(),
-            "p1".into(),
+            "p1",
             "tcp".into(),
             "127.0.0.1:80".into(),
             "t".into(),
@@ -425,7 +440,7 @@ mod tests {
         tokio::time::advance(INCOMING_TTL + Duration::from_secs(1)).await;
         neg.record_incoming(
             "r2".into(),
-            "p2".into(),
+            "p2",
             "tcp".into(),
             "127.0.0.1:80".into(),
             "t".into(),
@@ -494,7 +509,7 @@ mod tests {
         let neg = ForwardNegotiator::new();
         neg.record_incoming(
             "in-1".into(),
-            "peer-1".into(),
+            "peer-1",
             "tcp".into(),
             "127.0.0.1:80".into(),
             "tcp:127.0.0.1:80".into(),
@@ -502,7 +517,7 @@ mod tests {
         .await;
         neg.record_incoming(
             "in-2".into(),
-            "peer-2".into(),
+            "peer-2",
             "tcp".into(),
             "127.0.0.1:81".into(),
             "tcp:127.0.0.1:81".into(),
@@ -579,7 +594,7 @@ mod tests {
         let neg = ForwardNegotiator::new();
         neg.record_incoming(
             "r1".into(),
-            "p1".into(),
+            "p1",
             "tcp".into(),
             "127.0.0.1:80".into(),
             "t".into(),

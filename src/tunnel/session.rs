@@ -80,11 +80,12 @@ use tracing::{info, warn};
 
 use crate::config::TunnelConfig;
 use crate::daemon::AppState;
+use crate::net::session::Sender;
 use crate::tunnel::auth::{
     AuthAuditLog, AuthDecision, AuthEvent, AuthEventSource, AuthFuture, AuthRequest,
     ConnectionAuthorizer, PendingAuthorization, PendingAuthorizations, PendingAuthorizer,
     PendingEvent, SharedAuthorizer, TrustDecision, TrustEntry, TrustKey, TrustStore,
-    default_trust_store_path, policy_allows, verified_did_for_peer,
+    default_trust_store_path, policy_allows,
 };
 use crate::tunnel::controller::{Direction, ForwardController, ForwardSpec, ForwardStatus, Proto};
 use crate::tunnel::forward_store::ForwardStore;
@@ -295,13 +296,13 @@ impl ConnectionAuthorizer for ConfiguredAuthorizer {
         Box::pin(async move {
             let remembered = self
                 .trust_store
-                .lookup(&req.peer_id, req.verified_did(), &req.forward_key)
+                .lookup(&req.peer_id, req.verified(), &req.forward_key)
                 .await
                 .is_some();
             // A forward a remote peer planted through a graph grant always goes
             // to the human queue: `auto_accept`/`allow_peers` express trust in
             // the *connecting* peer, not in whoever chose the target address.
-            // An unverified peer (no DID hello) never matches policy either:
+            // An unverified peer (no session) never matches policy either:
             // it falls through to the queue, shown as unverified.
             let policy_match = policy_allows(self.auto_accept, &self.allow_peers, req);
             if !remembered && policy_match && !self.graph.is_remote_forward(&req.forward_key).await
@@ -450,10 +451,11 @@ impl SessionContext {
         {
             let neg = negotiator.clone();
             manager
-                .on_forward_response(move |peer_id, ev| {
+                .on_forward_response(move |from, ev| {
                     let neg = neg.clone();
                     tokio::spawn(async move {
-                        neg.record_response(&ev.req_id, &peer_id, ev.accepted).await;
+                        neg.record_response(&ev.req_id, from.node(), ev.accepted)
+                            .await;
                     });
                 })
                 .await;
@@ -487,7 +489,8 @@ impl SessionContext {
             ));
             context
                 .manager
-                .on_forward_request(move |peer_id, ev| {
+                .on_forward_request(move |from, ev| {
+                    let peer_id = from.node().to_owned();
                     if super::forward_args::is_link_local_host(&ev.remote_addr) {
                         warn!(
                             "ignoring forward request from {} targeting link-local address {}",
@@ -513,13 +516,7 @@ impl SessionContext {
                         let _slot = slot;
                         if let Some(id) = ctx
                             .negotiator
-                            .record_incoming(
-                                ev.req_id,
-                                peer_id,
-                                ev.proto,
-                                ev.remote_addr,
-                                ev.target,
-                            )
+                            .record_incoming(ev.req_id, from, ev.proto, ev.remote_addr, ev.target)
                             .await
                         {
                             ctx.apply_proposal_rule(id, &rules).await;
@@ -682,15 +679,13 @@ impl SessionContext {
                 SessionError::Invalid(format!("forward added, but failed to persist: {error}"))
             })?;
         // Approving the forward also trusts subsequent connections for it --
-        // but only for a DID-verified peer, keyed on its DID. An unverified
+        // but only for an authenticated peer, keyed on its DID. An unverified
         // peer's approval stays one-off (the forward exists; later
         // connections from it are prompted individually).
-        let room = self.manager.current_room().await;
-        let did = verified_did_for_peer(Some(&room), &req.peer_id);
         self.trust_store
             .remember_for(
                 &req.peer_id,
-                did.as_deref(),
+                req.auth.as_ref(),
                 &req.target,
                 TrustDecision::Allow,
             )
@@ -745,12 +740,10 @@ impl SessionContext {
         else {
             return false;
         };
-        let room = self.manager.current_room().await;
-        let did = verified_did_for_peer(Some(&room), &req.peer_id);
         let decision = proposal_rules::evaluate(
             &store.list().await,
             &req.peer_id,
-            did.as_deref(),
+            req.auth.as_ref(),
             &req.proto,
             &req.remote_addr,
         );
@@ -1073,7 +1066,7 @@ impl SessionContext {
     /// `allow_peers` edit takes effect on the very next stdio-open, matching
     /// the rest of mistl's "config changes apply live" convention (see
     /// `crate::daemon::AppState::config`'s doc comment).
-    pub async fn authorize_stdio_peer(&self, state: &Arc<AppState>, peer_id: &str) -> bool {
+    pub async fn authorize_stdio_peer(&self, state: &Arc<AppState>, from: &Sender) -> bool {
         let tunnel_config = state.config().tunnel;
         // Running a local command is a bigger grant than a port forward:
         // `auto_accept` never covers it. Only an explicit trust decision or
@@ -1085,13 +1078,12 @@ impl SessionContext {
             self.audit_log.clone(),
             self.manager.graph(),
         );
-        let room = self.manager.current_room().await;
         let req = AuthRequest {
-            peer_id: peer_id.to_string(),
+            peer_id: from.node().to_string(),
             forward_key: STDIO_FORWARD_KEY.to_string(),
             target_addr: tunnel_config.stdio_command.join(" "),
             proto: "stdio".to_string(),
-            did: verified_did_for_peer(Some(&room), peer_id),
+            auth: from.authenticated().cloned(),
         };
         super::graph::authorizer(self.manager.graph(), authorizer)
             .authorize(&req)
@@ -1217,10 +1209,10 @@ pub(super) fn maybe_start_stdio_executor(
     // live settings edit applies to the very next stdio-open.
     let auth_ctx = ctx.clone();
     let auth_state = state.clone();
-    let authorizer: crate::tunnel::proxy::StdioAuthorizer = Arc::new(move |peer_id: String| {
+    let authorizer: crate::tunnel::proxy::StdioAuthorizer = Arc::new(move |from: Sender| {
         let ctx = auth_ctx.clone();
         let state = auth_state.clone();
-        Box::pin(async move { ctx.authorize_stdio_peer(&state, &peer_id).await })
+        Box::pin(async move { ctx.authorize_stdio_peer(&state, &from).await })
     });
     let executor = Arc::new(crate::tunnel::proxy::Executor::with_authorizer(
         ctx.manager.clone(),
@@ -1294,7 +1286,7 @@ async fn purge_after_grace(
     }
 }
 
-/// Handles one tunnel `t`-tagged side message from transport sender `from`
+/// Handles one tunnel `t`-tagged side message from `sender`
 /// (see [`crate::tunnel::notice`]):
 ///
 /// * an approval notice only updates `approvals` when `from` is the peer one
@@ -1303,15 +1295,16 @@ async fn purge_after_grace(
 /// * a proposal withdrawal only drops a pending proposal that `from` itself
 ///   sent.
 async fn handle_aux_message(
-    from: &str,
+    sender: &Sender,
     value: &Value,
     negotiator: &ForwardNegotiator,
     controller: &ForwardController,
     manager: &RTCManager,
     approvals: &ApprovalBook,
 ) {
+    let from = sender.node();
     if let Some(req_id) = notice::parse_cancel_notice(value) {
-        if negotiator.cancel_incoming(from, &req_id).await {
+        if negotiator.cancel_incoming(sender.clone(), &req_id).await {
             info!("peer {} withdrew its forward proposal {}", from, req_id);
         }
         return;
@@ -1446,7 +1439,7 @@ impl Snapshot {
             "peers": self.peers,
             "forwards": self.forwards_json(),
             "pending_auth": self.pending_auth.iter().map(pending_auth_json).collect::<Vec<_>>(),
-            "pending_forwards": self.pending_forwards.iter().map(|item| incoming_forward_json(item, &self.room)).collect::<Vec<_>>(),
+            "pending_forwards": self.pending_forwards.iter().map(|item| incoming_forward_json(item)).collect::<Vec<_>>(),
             "pending_outgoing": self.pending_outgoing.iter().map(outgoing_forward_json).collect::<Vec<_>>(),
             "trust": self.trust.iter().map(trust_entry_json).collect::<Vec<_>>(),
             "events": self.events.iter().map(auth_event_json).collect::<Vec<_>>(),
@@ -1462,14 +1455,14 @@ fn pending_auth_json(item: &PendingAuthorization) -> Value {
         "forward_key": item.request.forward_key,
         "target_addr": item.request.target_addr,
         "proto": item.request.proto,
-        // `verified: false` = no DID hello seen for this node id (older
-        // mistl, or not yet): approving it is one-off and never remembered.
+        // `verified: false` = the request did not come in an authenticated
+        // session (older mistl): approving it is one-off and never remembered.
         "verified": item.request.verified_did().is_some(),
         "did": item.request.verified_did(),
     })
 }
 
-fn incoming_forward_json(item: &IncomingForward, room: &str) -> Value {
+fn incoming_forward_json(item: &IncomingForward) -> Value {
     json!({
         "id": item.id,
         "req_id": item.req_id,
@@ -1477,7 +1470,7 @@ fn incoming_forward_json(item: &IncomingForward, room: &str) -> Value {
         "proto": item.proto,
         "remote_addr": item.remote_addr,
         "target": item.target,
-        "verified": verified_did_for_peer(Some(room), &item.peer_id).is_some(),
+        "verified": item.auth.is_some(),
     })
 }
 
@@ -1550,6 +1543,7 @@ fn notice_json(n: &SessionNotice) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::session::AuthenticatedPeer;
     use crate::tunnel::auth::AuthRequest;
 
     #[test]
@@ -1619,7 +1613,7 @@ mod tests {
             forward_key: "tcp:80".to_string(),
             target_addr: "127.0.0.1:80".to_string(),
             proto: "tcp".to_string(),
-            did: None,
+            auth: None,
         }
     }
 
@@ -1635,7 +1629,10 @@ mod tests {
 
         let identity = crate::identity::for_test();
         let mut req = sample_request(&identity.node_id());
-        req.did = Some(identity.did().to_string());
+        req.auth = Some(crate::net::session::AuthenticatedPeer::for_test(
+            "room",
+            identity.did(),
+        ));
         let json = pending_auth_json(&PendingAuthorization {
             id: 2,
             request: req,
@@ -1667,11 +1664,11 @@ mod tests {
         }
     }
 
-    async fn proposal_for_test(ctx: &SessionContext, peer: &str) -> u64 {
+    async fn proposal_for_test(ctx: &SessionContext, peer: impl Into<Sender>) -> u64 {
         ctx.negotiator
             .record_incoming(
                 "proposal-1".into(),
-                peer.into(),
+                peer,
                 "tcp".into(),
                 "127.0.0.1:22".into(),
                 "tcp:22".into(),
@@ -1680,28 +1677,8 @@ mod tests {
             .unwrap()
     }
 
-    fn verify_proposal_peer() -> crate::identity::Identity {
-        let identity = crate::identity::for_test();
-        let room = "test-room";
-        let now = crate::net::peer_auth::now_ms();
-        let bytes = crate::net::peer_auth::build_proof(
-            crate::net::peer_auth::HELLO_TAG,
-            room,
-            &identity,
-            now,
-            &crate::net::peer_auth::fresh_nonce(),
-            false,
-        );
-        let proof = crate::net::peer_auth::check_proof(
-            &bytes,
-            crate::net::peer_auth::HELLO_TAG,
-            room,
-            &identity.node_id(),
-            now,
-        )
-        .unwrap();
-        crate::net::peer_auth::accept_proof(room, &proof).unwrap();
-        identity
+    fn verify_proposal_peer() -> AuthenticatedPeer {
+        AuthenticatedPeer::for_test("test-room", crate::identity::for_test().did())
     }
 
     #[tokio::test]
@@ -1709,12 +1686,14 @@ mod tests {
         let ctx = test_session_context().await;
         proposal_for_test(&ctx, "unverified-peer").await;
         let identity = verify_proposal_peer();
-        proposal_for_test(&ctx, &identity.node_id()).await;
+        proposal_for_test(&ctx, identity.clone()).await;
+        // The same node id, but only claimed.
+        proposal_for_test(&ctx, identity.node()).await;
         let snapshot = ctx.snapshot().await.to_json();
         let rows = snapshot["pending_forwards"].as_array().unwrap();
         assert_eq!(rows[0]["verified"], false);
         assert_eq!(rows[1]["verified"], true);
-        crate::net::peer_auth::forget_peer("test-room", &identity.node_id());
+        assert_eq!(rows[2]["verified"], false);
     }
 
     #[tokio::test]
@@ -1743,7 +1722,7 @@ mod tests {
     async fn proposal_resolution_failure_leaves_the_original_id_pending() {
         let ctx = test_session_context().await;
         let identity = verify_proposal_peer();
-        let id = proposal_for_test(&ctx, &identity.node_id()).await;
+        let id = proposal_for_test(&ctx, identity.clone()).await;
         // The same forward key already belongs to a different address. A
         // proposal must neither replace it nor disappear on add failure.
         ctx.controller
@@ -1779,7 +1758,6 @@ mod tests {
         assert_eq!(ctx.negotiator.list_incoming().await[0].id, id);
         assert!(ctx.trust_store.list().await.is_empty());
         assert!(ctx.notices.lock().await.is_empty());
-        crate::net::peer_auth::forget_peer("test-room", &identity.node_id());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -1787,7 +1765,7 @@ mod tests {
     async fn proposal_persist_failure_stays_pending_without_remembering_trust() {
         let mut ctx = test_session_context().await;
         let identity = verify_proposal_peer();
-        let id = proposal_for_test(&ctx, &identity.node_id()).await;
+        let id = proposal_for_test(&ctx, identity.clone()).await;
         let root = std::env::temp_dir().join(format!(
             "mistl-proposal-persist-failure-{:016x}",
             rand::random::<u64>()
@@ -1807,7 +1785,6 @@ mod tests {
         assert_eq!(ctx.controller.list_forwards().await.len(), 1);
         assert!(ctx.trust_store.list().await.is_empty());
         assert!(ctx.notices.lock().await.is_empty());
-        crate::net::peer_auth::forget_peer("test-room", &identity.node_id());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -2028,7 +2005,7 @@ mod tests {
         negotiator
             .record_incoming(
                 "req-1".into(),
-                "peer-1".into(),
+                "peer-1",
                 "tcp".into(),
                 "127.0.0.1:80".into(),
                 "tcp:127.0.0.1:80".into(),
@@ -2071,7 +2048,7 @@ mod tests {
         negotiator
             .record_incoming(
                 "req-1".into(),
-                "peer-1".into(),
+                "peer-1",
                 "tcp".into(),
                 "127.0.0.1:80".into(),
                 "tcp:127.0.0.1:80".into(),
@@ -2114,7 +2091,7 @@ mod tests {
 
     async fn deliver(ctx: &SessionContext, from: &str, message: Value) {
         handle_aux_message(
-            from,
+            &from.into(),
             &message,
             &ctx.negotiator,
             &ctx.controller,
@@ -2210,7 +2187,7 @@ mod tests {
         ctx.negotiator
             .record_incoming(
                 "req-1".into(),
-                "proposer".into(),
+                "proposer",
                 "tcp".into(),
                 "127.0.0.1:80".into(),
                 "tcp:127.0.0.1:80@self".into(),

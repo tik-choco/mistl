@@ -93,7 +93,7 @@ impl Bridge {
         let msg_tx = tx.clone();
         self.manager
             .on_stdio_message(move |peer_id, data| {
-                let _ = msg_tx.send(StdioEvent::Message(peer_id, data));
+                let _ = msg_tx.send(StdioEvent::Message(peer_id.node().to_owned(), data));
             })
             .await;
 

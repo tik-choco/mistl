@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::daemon::{self, AppState};
+use crate::net::session::AuthenticatedPeer;
 use crate::tunnel::forward_args::{node_scoped_target, split_node_scope};
 
 use super::store::VmRecord;
@@ -45,18 +46,18 @@ fn ssh_server_id(target: &str) -> Option<&str> {
     base.strip_prefix("vm-")?.strip_suffix("-ssh")
 }
 
-/// Reserves the `vm-*-ssh` namespace for registered, verified DIDs.
-pub fn authorize_vm_target(target: &str, verified_did: Option<&str>) -> Option<bool> {
+/// Reserves the `vm-*-ssh` namespace for registered DIDs in an authenticated session.
+pub fn authorize_vm_target(target: &str, peer: Option<&AuthenticatedPeer>) -> Option<bool> {
     let server_id = ssh_server_id(target)?;
     if !valid_server_id(server_id) {
         return Some(false);
     }
-    Some(verified_did.is_some_and(|did| {
+    Some(peer.is_some_and(|peer| {
         let Ok(acls) = SSH_ACLS.lock() else {
             return false;
         };
         acls.get(server_id)
-            .is_some_and(|dids| dids.iter().any(|entry| entry == did))
+            .is_some_and(|dids| dids.iter().any(|entry| entry == peer.did()))
     }))
 }
 
@@ -232,24 +233,28 @@ mod tests {
         assert_eq!(ssh_room(&status, "other").unwrap(), "primary");
     }
 
+    fn authenticated() -> AuthenticatedPeer {
+        AuthenticatedPeer::for_test("room", crate::identity::for_test().did())
+    }
+
     #[test]
     fn vm_target_requires_a_registered_verified_did() {
         let id = "0123456789abcdef";
         let target = ssh_target(id);
         let scoped = node_scoped_target(&target, "fedcba9876543210");
-        let owner = "did:key:owner";
-        let guest = "did:key:guest";
-        register_acl(id, vec![owner.into(), guest.into()]);
+        let owner = &authenticated();
+        let guest = &authenticated();
+        register_acl(id, vec![owner.did().into(), guest.did().into()]);
 
         assert_eq!(authorize_vm_target(&target, Some(owner)), Some(true));
         assert_eq!(authorize_vm_target(&scoped, Some(guest)), Some(true));
         assert_eq!(authorize_vm_target(&target, None), Some(false));
         assert_eq!(
-            authorize_vm_target(&scoped, Some("did:key:other")),
+            authorize_vm_target(&scoped, Some(&authenticated())),
             Some(false)
         );
 
-        register_acl(id, vec![guest.into()]);
+        register_acl(id, vec![guest.did().into()]);
         assert_eq!(authorize_vm_target(&target, Some(owner)), Some(false));
         unregister_acl(id);
         assert_eq!(authorize_vm_target(&scoped, Some(guest)), Some(false));
@@ -258,7 +263,7 @@ mod tests {
     #[test]
     fn vm_namespace_fails_closed_and_other_targets_fall_through() {
         assert_eq!(
-            authorize_vm_target("vm-invalid-ssh", Some("did:key:owner")),
+            authorize_vm_target("vm-invalid-ssh", Some(&authenticated())),
             Some(false)
         );
         assert_eq!(authorize_vm_target("vm--ssh@node", None), Some(false));

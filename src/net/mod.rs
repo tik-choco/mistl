@@ -35,9 +35,11 @@ use tracing::warn;
 use crate::config::{Config, NostrConfig, valid_signaling_relay};
 use crate::daemon::AppState;
 
+pub mod noise;
 pub mod peer_auth;
 pub mod peer_profile;
 mod rejoin;
+pub mod session;
 
 /// Default rendezvous room used when `[ai] room_id` is unset. Kept at its
 /// historical value for wire compatibility with existing deployments.
@@ -380,6 +382,7 @@ pub async fn leave_room(use_: RoomUse, room: &str) -> Result<()> {
             .remove(room);
         // Verifications and activity are per room; drop both once we've left.
         peer_auth::forget_room(room);
+        session::forget_room(room);
         forget_room_activity(room);
     }
     Ok(())
@@ -638,6 +641,10 @@ unsafe extern "C" fn dispatch_room_event(
     } else if event_type == EVENT_PEER_DISCONNECTED {
         forget_peer_activity(&room, &from);
     }
+    // Session frames go to the features only after decryption.
+    if session::observe(event_type, &room, &from, data) {
+        return;
+    }
     notify_handlers(event_type, &room, &from, data);
 }
 
@@ -847,6 +854,8 @@ async fn start_engine(state: &Arc<AppState>) -> Result<Arc<Engine>> {
     rejoin::start(state);
     mistlib::app::register_event_callback_v2(dispatch_room_event);
 
+    session::start(identity.clone())?;
+
     // DID hello: prove our node id belongs to our DID, and verify peers'
     // (see `peer_auth`'s module doc for why the transport `from` can't be
     // trusted on its own).
@@ -946,15 +955,19 @@ pub async fn peer_connection_state(node_id: &str) -> String {
 /// there's no reasonable cross-room fallback). Records TX activity (see
 /// [`activity_snapshot`]) once the send itself has succeeded.
 pub async fn send_direct(room: &str, to_node: &str, bytes: Vec<u8>) -> Result<()> {
-    let len = bytes.len();
+    queue_direct(room, to_node, &bytes)
+}
+
+/// [`send_direct`] without a runtime: only queues, in call order.
+fn queue_direct(room: &str, to_node: &str, bytes: &[u8]) -> Result<()> {
     mistlib::app::try_send_message_in_room(
         room.to_string(),
         to_node.to_string(),
-        &bytes,
+        bytes,
         mistlib::app::DELIVERY_RELIABLE,
     )
     .map_err(|err| anyhow::anyhow!("net: send in room {room:?} failed: {err}"))?;
-    record_tx(room, to_node, len);
+    record_tx(room, to_node, bytes.len());
     Ok(())
 }
 

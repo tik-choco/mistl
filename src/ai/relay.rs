@@ -2931,7 +2931,7 @@ mod tests {
             service.handle_room_event(
                 crate::net::EVENT_RAW,
                 "test",
-                peer,
+                peer.into(),
                 &protocol::encode(&hello),
                 &rt,
             );
@@ -2953,7 +2953,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["a", "b", "z"]
         );
-        service.handle_room_event(crate::net::EVENT_PEER_DISCONNECTED, "test", "a", &[], &rt);
+        service.handle_room_event(
+            crate::net::EVENT_PEER_DISCONNECTED,
+            "test",
+            "a".into(),
+            &[],
+            &rt,
+        );
         let voices = value(
             room.clone()
                 .relay(request("GET", "/audio/voices", None))
@@ -2970,7 +2976,7 @@ mod tests {
         service.handle_room_event(
             crate::net::EVENT_RAW,
             "test",
-            "b",
+            "b".into(),
             &protocol::encode(&withdrawn),
             &rt,
         );

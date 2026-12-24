@@ -56,6 +56,7 @@ use super::payload::P2pPayload;
 use super::state::{PeerRole, RTCManagerInner, RoutePin};
 use crate::daemon::AppState;
 use crate::net::RoomUse;
+use crate::net::session::{self, Purpose, Sender};
 use crate::tunnel::forward_args::{node_scoped_target, split_node_scope};
 
 // One permanent net callback. Removing a room drops its sender and stops
@@ -67,20 +68,19 @@ struct Route {
 }
 
 static ROUTES: LazyLock<RwLock<HashMap<String, Route>>> = LazyLock::new(|| {
-    crate::net::register_room_handler(route_event);
+    crate::net::register_room_handler(|kind, room, from, data| {
+        route_event(kind, room, from.into(), data);
+    });
+    session::register_handler(Purpose::Tunnel, |peer, data| {
+        route_event(mistlib::EVENT_RAW, peer.room(), peer.clone().into(), data);
+    });
     RwLock::new(HashMap::new())
 });
 
-fn route_event(kind: u32, room: &str, from: &str, data: &[u8]) {
+fn route_event(kind: u32, room: &str, from: Sender, data: &[u8]) {
     let routes = ROUTES.read().expect("tunnel routes poisoned");
     if let Some(route) = routes.get(room) {
-        dispatch_event(
-            &route.manager,
-            &route.tx,
-            kind,
-            from.to_string(),
-            data.to_vec(),
-        );
+        dispatch_event(&route.manager, &route.tx, kind, from, data.to_vec());
     }
 }
 
@@ -452,7 +452,7 @@ impl RTCManagerHandle {
         );
         let data = serde_json::to_vec(message)?;
         let room = self.current_room().await;
-        crate::net::send_direct(&room, peer_id, data).await
+        session::send(&room, peer_id, Purpose::Tunnel, data).await
     }
 
     pub async fn send_tunnel_to(&self, peer_id: &str, data: Vec<u8>) -> Result<()> {
@@ -491,7 +491,8 @@ impl RTCManagerHandle {
 
     /// Sends `payload` (JSON-encoded, as the `P2pPayload` wire envelope) to
     /// `peer_id` scoped to [`current_room`](Self::current_room), or
-    /// broadcasts it room-wide when `peer_id` is empty -- the same
+    /// broadcasts it room-wide when `peer_id` is empty. Messages to one peer go
+    /// through an authenticated session (see [`crate::net::session`]) -- the same
     /// empty-string-means-broadcast convention `crate::net::send_broadcast`
     /// and mistlib-core's underlying send both use. Upstream called
     /// `mistlib::send_message_direct` directly (no room scoping, since
@@ -522,7 +523,7 @@ impl RTCManagerHandle {
         if peer_id.is_empty() {
             crate::net::send_broadcast(&room, data).await
         } else {
-            crate::net::send_direct(&room, peer_id, data).await
+            session::send(&room, peer_id, Purpose::Tunnel, data).await
         }
     }
 
@@ -598,7 +599,7 @@ mod tests {
                 route_event(
                     mistlib::EVENT_RAW,
                     room,
-                    "peer",
+                    "peer".into(),
                     &serde_json::to_vec(&payload).unwrap(),
                 );
             }

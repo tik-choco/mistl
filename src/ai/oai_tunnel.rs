@@ -21,6 +21,7 @@ use super::protocol::{self, ProtocolMessage};
 use super::{SendFn, provider::JobLimiter};
 use crate::authz::{Action, Authorized, Denied, Service};
 use crate::config::ResolvedModel;
+use crate::net::session::{self, Purpose, Sender};
 
 pub(super) const CHUNK_SIZE: usize = 12 * 1024;
 pub(super) const MAX_BASE64_CHARS: usize = 24 * 1024 * 1024;
@@ -270,7 +271,7 @@ async fn send_chat_message(
     msg: ProtocolMessage,
 ) -> Result<()> {
     if let Some(room) = room {
-        crate::net::send_direct_wait(room, peer, protocol::encode(&msg)).await
+        session::send_wait(room, peer, Purpose::Ai, protocol::encode(&msg)).await
     } else {
         send(peer, msg);
         tokio::task::yield_now().await;
@@ -519,9 +520,11 @@ impl TunnelProvider {
     pub async fn handle_message_in_room(
         &self,
         room: Option<&str>,
-        from: &str,
+        from: impl Into<Sender>,
         msg: ProtocolMessage,
     ) -> std::result::Result<(), Denied> {
+        let sender = from.into();
+        let from = sender.node();
         let ProtocolMessage::OaiRequest {
             id,
             seq,
@@ -563,7 +566,7 @@ impl TunnelProvider {
             let authorized = if pending.contains_key(&key) {
                 None
             } else {
-                match crate::authz::authorize_p2p(Service::Ai, Action::Infer, room, from, None) {
+                match crate::authz::authorize_p2p(Service::Ai, Action::Infer, &sender, None) {
                     Ok(authorized) => Some(authorized.with_op("oai")),
                     Err(denied) => {
                         self.error(from, id, &denied.message, Some(denied.code));

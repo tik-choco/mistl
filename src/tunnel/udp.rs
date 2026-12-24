@@ -15,6 +15,7 @@ use anyhow::Result;
 use tokio::net::UdpSocket;
 use tokio::sync::RwLock;
 
+use crate::net::session::{AuthenticatedPeer, Sender};
 use crate::tunnel::auth::{SharedAuthorizer, allow_all};
 use crate::tunnel::forward_runtime::{ForwardPeerRuntime, ForwardRuntime};
 use crate::tunnel::rtc::{RTCManager, TunnelMessage};
@@ -49,13 +50,13 @@ struct UdpConn {
     /// DID this session was approved for (serve side, DID-verified peers
     /// only). Payloads whose sender no longer maps to it are dropped; see
     /// `auth::binding_holds`.
-    did: Option<String>,
+    auth: Option<AuthenticatedPeer>,
 }
 
 /// A serve-side session whose authorization is still in flight.
 struct PendingUdp {
     peer_id: String,
-    did: Option<String>,
+    auth: Option<AuthenticatedPeer>,
     queued: Vec<Vec<u8>>,
 }
 
@@ -134,15 +135,15 @@ impl UdpManager {
             authorizer,
         });
 
-        let (msg_tx, mut msg_rx) = tokio::sync::mpsc::unbounded_channel::<(String, Vec<u8>)>();
+        let (msg_tx, mut msg_rx) = tokio::sync::mpsc::unbounded_channel::<(Sender, Vec<u8>)>();
         let mgr_msg = mgr.clone();
         let msg_runtime = mgr.runtime.clone();
         tokio::spawn(async move {
-            while let Some((peer_id, data)) = msg_rx.recv().await {
+            while let Some((from, data)) = msg_rx.recv().await {
                 if msg_runtime.is_cancelled() {
                     break;
                 }
-                mgr_msg.on_tunnel_message(&peer_id, &data).await;
+                mgr_msg.on_tunnel_message(from, &data).await;
             }
         });
 
@@ -172,13 +173,13 @@ impl UdpManager {
         Ok(())
     }
 
-    async fn on_tunnel_message(self: &Arc<Self>, peer_id: &str, data: &[u8]) {
+    async fn on_tunnel_message(self: &Arc<Self>, from: Sender, data: &[u8]) {
         let tm: TunnelMessage = match serde_json::from_slice(data) {
             Ok(m) => m,
             Err(_) => return,
         };
         if tm.msg_type == "data" {
-            self.handle_data(peer_id, &tm).await;
+            self.handle_data(from, &tm).await;
         }
     }
 

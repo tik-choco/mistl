@@ -40,7 +40,8 @@ use tracing::debug;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::tunnel::auth::{SharedAuthorizer, allow_all};
+use crate::net::session::{AuthenticatedPeer, Sender};
+use crate::tunnel::auth::{SharedAuthorizer, allow_all, binding_holds};
 use crate::tunnel::forward_runtime::{ForwardPeerRuntime, ForwardRuntime};
 use crate::tunnel::rtc::{RTCManager, TunnelMessage};
 
@@ -109,10 +110,10 @@ struct TunnelConn {
     /// for this conn, to detect the gaps/duplicates described on
     /// [`TunnelMessage::seq`]. See [`tunnel::SeqState`].
     recv_seq: tunnel::SeqState,
-    /// DID this (serve-side) conn was approved for; `None` for locally
-    /// initiated conns and for unverified peers. Payloads whose sender no
-    /// longer maps to it are dropped; see `auth::binding_holds`.
-    did: Option<String>,
+    /// The peer this (serve-side) conn was approved for; `None` for locally
+    /// initiated conns and for unverified peers. Payloads that do not come
+    /// from its session are dropped; see `auth::binding_holds`.
+    auth: Option<AuthenticatedPeer>,
 }
 
 /// A conn's lifecycle state, in between being tracked (on receiving a
@@ -238,15 +239,15 @@ impl TcpManager {
             keepalive_running: Arc::new(AtomicBool::new(false)),
         });
 
-        let (msg_tx, mut msg_rx) = tokio::sync::mpsc::unbounded_channel::<(String, Vec<u8>)>();
+        let (msg_tx, mut msg_rx) = tokio::sync::mpsc::unbounded_channel::<(Sender, Vec<u8>)>();
         let mgr_msg = mgr.clone();
         let msg_runtime = mgr.runtime.clone();
         tokio::spawn(async move {
-            while let Some((peer_id, data)) = msg_rx.recv().await {
+            while let Some((from, data)) = msg_rx.recv().await {
                 if msg_runtime.is_cancelled() {
                     break;
                 }
-                mgr_msg.on_tunnel_message(&peer_id, &data).await;
+                mgr_msg.on_tunnel_message(from, &data).await;
             }
         });
 
@@ -335,7 +336,7 @@ impl TcpManager {
             metrics: metrics.clone(),
             notify_remote,
             recv_seq: tunnel::SeqState::new(),
-            did: None,
+            auth: None,
         };
         let old = self
             .conns
@@ -359,7 +360,12 @@ impl TcpManager {
     /// Returns `false` (tracking nothing) if `peer_id` is already at
     /// `MAX_PENDING_CONNS_PER_PEER` pending or `MAX_CONNS_PER_PEER` total conns;
     /// the caller rejects the `connect` via the normal close path.
-    async fn track_pending_conn(&self, conn_id: &str, peer_id: &str, did: Option<String>) -> bool {
+    async fn track_pending_conn(
+        &self,
+        conn_id: &str,
+        peer_id: &str,
+        auth: Option<AuthenticatedPeer>,
+    ) -> bool {
         let metrics = self.runtime.peer(peer_id);
         let tc = TunnelConn {
             state: ConnState::Pending {
@@ -370,7 +376,7 @@ impl TcpManager {
             metrics,
             notify_remote: true,
             recv_seq: tunnel::SeqState::new(),
-            did,
+            auth,
         };
         let mut conns = self.conns.write().await;
         let (mut total, mut pending) = (0usize, 0usize);
@@ -466,11 +472,14 @@ impl TcpManager {
     }
 
     /// Handles a peer-sent `close`: only the conn's owning peer may close it.
-    async fn close_conn_from_peer(&self, conn_id: &str, peer_id: &str) {
+    async fn close_conn_from_peer(&self, conn_id: &str, from: &Sender) {
         let owner_matches = {
             let tc = self.conns.read().await.get(conn_id).cloned();
             match tc {
-                Some(tc) => tc.read().await.peer_id == peer_id,
+                Some(tc) => {
+                    let tc = tc.read().await;
+                    tc.peer_id == from.node() && binding_holds(tc.auth.as_ref(), from)
+                }
                 None => return,
             }
         };
@@ -479,7 +488,8 @@ impl TcpManager {
         } else {
             debug!(
                 "ignoring tunnel close for conn {} from non-owner peer {}",
-                conn_id, peer_id
+                conn_id,
+                from.node()
             );
         }
     }

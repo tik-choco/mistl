@@ -7,7 +7,8 @@ use tokio::net::UdpSocket;
 use tokio::sync::RwLock;
 use tracing::{debug, error};
 
-use crate::tunnel::auth::{AuthRequest, binding_holds, verified_did_for_peer};
+use crate::net::session::{AuthenticatedPeer, Sender};
+use crate::tunnel::auth::{AuthRequest, binding_holds};
 use crate::tunnel::rtc::{RTCManager, TunnelMessage};
 
 use super::{
@@ -16,7 +17,9 @@ use super::{
 };
 
 impl UdpManager {
-    pub async fn handle_data(self: &Arc<Self>, peer_id: &str, tm: &TunnelMessage) {
+    pub async fn handle_data(self: &Arc<Self>, from: impl Into<Sender>, tm: &TunnelMessage) {
+        let from = from.into();
+        let peer_id = from.node();
         let payload = match &tm.payload {
             Some(p) if !p.is_empty() => p,
             _ => return,
@@ -34,7 +37,6 @@ impl UdpManager {
             ),
         }
 
-        let room = self.rtc_manager.current_room().await;
         let existing = {
             let conns = self.conns.read().await;
             if let Some(uc) = conns.get(&tm.conn_id) {
@@ -48,11 +50,10 @@ impl UdpManager {
                     );
                     return;
                 }
-                // Mis-delivery protection: the sender must still map to the
-                // DID this session was approved for.
-                if !binding_holds(uc.did.as_deref(), Some(&room), peer_id) {
+                // Nor may anyone who only claims the approved peer's node id.
+                if !binding_holds(uc.auth.as_ref(), &from) {
                     debug!(
-                        "dropping udp data for conn {}: sender {} no longer maps to the approved DID",
+                        "dropping udp data for conn {}: not from the session of {}",
                         tm.conn_id, peer_id
                     );
                     return;
@@ -101,7 +102,7 @@ impl UdpManager {
         // Serve side: a new session needs authorization first. That can block
         // on a human, so it runs off this message loop; packets for the conn
         // that arrive meanwhile are queued (bounded) on `pending`.
-        let did = verified_did_for_peer(Some(&room), peer_id);
+        let auth = from.authenticated().cloned();
         let sessions = {
             let conns = self.conns.read().await;
             conns.values().filter(|uc| uc.peer_id == peer_id).count()
@@ -109,7 +110,10 @@ impl UdpManager {
         {
             let mut pending = self.pending.lock().await;
             if let Some(entry) = pending.get_mut(&tm.conn_id) {
-                if entry.peer_id == peer_id && entry.queued.len() < MAX_PENDING_UDP_PACKETS {
+                if entry.peer_id == peer_id
+                    && binding_holds(entry.auth.as_ref(), &from)
+                    && entry.queued.len() < MAX_PENDING_UDP_PACKETS
+                {
                     entry.queued.push(payload.clone());
                 }
                 return;
@@ -126,7 +130,7 @@ impl UdpManager {
                 tm.conn_id.clone(),
                 PendingUdp {
                     peer_id: peer_id.to_string(),
-                    did: did.clone(),
+                    auth: auth.clone(),
                     queued: vec![payload.clone()],
                 },
             );
@@ -135,7 +139,7 @@ impl UdpManager {
         let mgr = self.clone();
         let conn_id = tm.conn_id.clone();
         let peer_id = peer_id.to_string();
-        tokio::spawn(async move { mgr.authorize_and_open(conn_id, peer_id, did).await });
+        tokio::spawn(async move { mgr.authorize_and_open(conn_id, peer_id, auth).await });
     }
 
     /// Resolves authorization for a pending serve-side session (spawned by
@@ -145,9 +149,9 @@ impl UdpManager {
         self: Arc<Self>,
         conn_id: String,
         peer_id: String,
-        did: Option<String>,
+        auth: Option<AuthenticatedPeer>,
     ) {
-        let allowed = self.authorize_remote_session(&peer_id, did.clone()).await;
+        let allowed = self.authorize_remote_session(&peer_id, auth).await;
         if !allowed || self.runtime.is_cancelled() {
             self.pending.lock().await.remove(&conn_id);
             debug!(
@@ -194,7 +198,7 @@ impl UdpManager {
                     peer_id: peer_id.clone(),
                     metrics: metrics.clone(),
                     client_addr: None,
-                    did: entry.did.clone(),
+                    auth: entry.auth.clone(),
                 },
             );
             if old.is_none() {
@@ -218,13 +222,17 @@ impl UdpManager {
         });
     }
 
-    async fn authorize_remote_session(&self, peer_id: &str, did: Option<String>) -> bool {
+    async fn authorize_remote_session(
+        &self,
+        peer_id: &str,
+        auth: Option<AuthenticatedPeer>,
+    ) -> bool {
         let req = AuthRequest {
             peer_id: peer_id.to_string(),
             forward_key: self.target.clone(),
             target_addr: self.remote_addr.clone(),
             proto: "udp".to_string(),
-            did,
+            auth,
         };
         self.authorizer.authorize(&req).await.is_allowed()
     }

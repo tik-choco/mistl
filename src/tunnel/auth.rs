@@ -25,6 +25,8 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
+use crate::net::session::{AuthenticatedPeer, Sender};
+
 pub use audit::{AuthAuditLog, AuthEvent, AuthEventSource};
 #[allow(unused_imports)]
 pub use pending::PendingAuthorization;
@@ -44,49 +46,46 @@ pub struct AuthRequest {
     pub forward_key: String,
     pub target_addr: String,
     pub proto: String,
-    /// The `did:key` that `crate::net::peer_auth` verified for `peer_id`, or
-    /// `None` for an unverified peer (older mistl, no hello yet). Use
-    /// [`AuthRequest::verified_did`] rather than reading this directly.
-    pub did: Option<String>,
+    /// The authenticated session the request arrived in, or `None` when it
+    /// came as plain text and `peer_id` is only the sender's claim.
+    #[serde(rename = "did", serialize_with = "did_only")]
+    pub auth: Option<AuthenticatedPeer>,
+}
+
+fn did_only<S: serde::Serializer>(
+    auth: &Option<AuthenticatedPeer>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    auth.as_ref()
+        .map(AuthenticatedPeer::did)
+        .serialize(serializer)
 }
 
 impl AuthRequest {
-    /// The peer's verified DID, only if it really hashes to `peer_id`.
+    /// The authenticated peer, only if it is the one named by `peer_id`.
     /// `None` means "unverified": such a peer is never auto-approved and no
     /// decision about it is ever remembered (see `TrustStore::lookup`).
+    pub fn verified(&self) -> Option<&AuthenticatedPeer> {
+        self.auth
+            .as_ref()
+            .filter(|peer| peer.node() == self.peer_id)
+    }
+
     pub fn verified_did(&self) -> Option<&str> {
-        self.did
-            .as_deref()
-            .filter(|did| crate::identity::node_id_for_did(did) == self.peer_id)
+        self.verified().map(AuthenticatedPeer::did)
     }
 }
 
-/// The DID `peer_auth` verified for transport node `peer_id` in `room`. A
-/// verification from another room never counts, and a caller without a room
-/// gets `None` (unverified). Always re-checked against `node_id_for_did`, so
-/// the DID provably hashes to `peer_id`.
-///
-/// This only says "the holder of this DID key answered a signed hello as this
-/// node id". `peer_id` itself is a claim made by the sender, so this does not
-/// authenticate the message being handled.
-pub fn verified_did_for_peer(room: Option<&str>, peer_id: &str) -> Option<String> {
-    crate::net::peer_auth::verified_did(room?, peer_id)
-        .filter(|did| crate::identity::node_id_for_did(did) == peer_id)
-}
-
-/// Mid-session mis-delivery check: a session approved for `bound_did` only
-/// accepts payloads whose sender still maps to that DID. A session approved
-/// for an unverified peer (`None`) has nothing to check.
-pub fn binding_holds(bound_did: Option<&str>, room: Option<&str>, from: &str) -> bool {
-    match bound_did {
-        None => true,
-        Some(bound) => verified_did_for_peer(room, from).as_deref() == Some(bound),
-    }
+/// Whether `from` may use a connection that was approved for `bound`: only the
+/// same peer, in an authenticated session. A new session after a reconnect is
+/// fine. A connection approved for an unverified peer has nothing to compare.
+pub fn binding_holds(bound: Option<&AuthenticatedPeer>, from: &Sender) -> bool {
+    bound.is_none_or(|bound| from.authenticated() == Some(bound))
 }
 
 /// Whether config policy auto-approves `req`. Never for an unverified peer.
 /// `allow_peers` holds DIDs and/or legacy node ids; a node id only matches
-/// when the peer's DID is verified (and therefore hashes to it).
+/// when the peer is authenticated (its DID then hashes to it).
 pub(crate) fn policy_allows(
     auto_accept: bool,
     allow_peers: &HashSet<String>,
@@ -208,7 +207,7 @@ impl PolicyAuthorizer {
     async fn decide(&self, req: &AuthRequest) -> AuthDecision {
         if let Some(decision) = self
             .store
-            .lookup(&req.peer_id, req.verified_did(), &req.forward_key)
+            .lookup(&req.peer_id, req.verified(), &req.forward_key)
             .await
         {
             let auth_decision = match decision {

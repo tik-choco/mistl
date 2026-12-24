@@ -48,6 +48,7 @@ use tracing::{debug, info, warn};
 
 use crate::daemon::AppState;
 use crate::net::RoomUse;
+use crate::net::session::{self, Purpose, Sender};
 
 use api_server::ApiServer;
 pub(crate) use api_server::percent_decode;
@@ -236,7 +237,23 @@ async fn ensure_started(state: &Arc<AppState>) -> Result<Arc<AiService>> {
                 let Some(service) = weak.upgrade() else {
                     return;
                 };
-                service.handle_room_event(event, room, from, data, &rt);
+                service.handle_room_event(event, room, from.into(), data, &rt);
+            });
+            let weak = Arc::downgrade(&service);
+            let rt = tokio::runtime::Handle::current();
+            session::register_handler(Purpose::Ai, move |peer, data| {
+                if let Some(service) = weak.upgrade() {
+                    let from = peer.clone().into();
+                    service.handle_room_event(crate::net::EVENT_RAW, peer.room(), from, data, &rt);
+                }
+            });
+            let weak = Arc::downgrade(&service);
+            session::register_known_handler(Purpose::Ai, move |room, node| {
+                if let Some(service) = weak.upgrade()
+                    && let Some(session) = service.joined(room)
+                {
+                    session.greet(node);
+                }
             });
             service
         })
@@ -250,8 +267,17 @@ impl AiRoom {
     fn local_provider(&self) -> Option<Arc<Provider>> {
         self.provider.read().expect("ai provider lock").clone()
     }
+    fn greet(&self, node: &str) {
+        (self.send)(node, ProtocolMessage::ConsumerHello);
+        // A peer that needs an allow rule asks again in its session.
+        if let Some(provider) = self.local_provider()
+            && crate::authz::access_allowed(crate::authz::Service::Ai, &node.into())
+        {
+            (self.send)(node, provider.hello());
+        }
+    }
     async fn broadcast(&self, msg: ProtocolMessage) {
-        let _ = crate::net::send_broadcast(&self.room, protocol::encode(&msg)).await;
+        let _ = session::broadcast(&self.room, Purpose::Ai, protocol::encode(&msg)).await;
     }
 
     async fn proxy_chat(
@@ -364,33 +390,36 @@ fn referenced_rooms(config: &crate::config::Config) -> HashSet<String> {
 }
 
 impl AiService {
+    fn joined(&self, room: &str) -> Option<Arc<AiRoom>> {
+        self.rooms.read().expect("ai rooms lock").get(room).cloned()
+    }
+
     fn handle_room_event(
         self: &Arc<Self>,
         event: u32,
         room: &str,
-        from: &str,
+        sender: Sender,
         data: &[u8],
         rt: &tokio::runtime::Handle,
     ) {
         let service = self.clone();
-        let session = service
-            .rooms
-            .read()
-            .expect("ai rooms lock")
-            .get(room)
-            .cloned();
-        let Some(session) = session else {
+        let Some(session) = service.joined(room) else {
             return;
         };
+        let from = sender.node();
         match event {
             crate::net::EVENT_RAW => {
-                if data.len() > 2 * 1024 * 1024 {
+                // The peer's own copy arrives in its session.
+                if data.len() > 2 * 1024 * 1024
+                    || (sender.authenticated().is_none()
+                        && session::plaintext_sender(from, Purpose::Ai).is_none())
+                {
                     return;
                 }
                 let Some(msg) = protocol::decode(data) else {
                     return;
                 };
-                let catalog_changed = session.consumer.handle_message(from, &msg);
+                let catalog_changed = session.consumer.handle_message(sender.clone(), &msg);
                 if catalog_changed {
                     session.record_relay_voices(from, &msg);
                 }
@@ -405,7 +434,6 @@ impl AiService {
                     }
                     return;
                 };
-                let from = from.to_string();
                 rt.spawn(async move {
                     let _permit = permit;
                     if catalog_changed {
@@ -413,19 +441,12 @@ impl AiService {
                     }
                     if let Some(provider) = session.local_provider() {
                         provider
-                            .handle_message_in_room(Some(session.room.clone()), from, msg)
+                            .handle_message_in_room(Some(session.room.clone()), sender, msg)
                             .await;
                     }
                 });
             }
-            crate::net::EVENT_PEER_CONNECTED => {
-                (session.send)(from, ProtocolMessage::ConsumerHello);
-                if let Some(provider) = session.local_provider() {
-                    if crate::authz::access_allowed(crate::authz::Service::Ai, Some(room), from) {
-                        (session.send)(from, provider.hello());
-                    }
-                }
-            }
+            crate::net::EVENT_PEER_CONNECTED => session.greet(from),
             crate::net::EVENT_PEER_DISCONNECTED => {
                 session.consumer.on_peer_disconnected(from);
                 session
@@ -690,7 +711,7 @@ impl AiService {
                     continue;
                 }
                 if let Err(err) =
-                    crate::net::send_direct_wait(&send_room, &to, protocol::encode(&msg)).await
+                    session::send_wait(&send_room, &to, Purpose::Ai, protocol::encode(&msg)).await
                 {
                     debug!(%err, "ai: send failed");
                     failed = Some((to, std::time::Instant::now()));
@@ -719,7 +740,6 @@ impl AiService {
         session
             .consumer
             .set_trusted_providers(self.state.routable_config().ai.trusted_providers);
-        session.consumer.set_room(room.to_string());
         self.rooms
             .write()
             .expect("ai rooms lock")
@@ -4019,7 +4039,7 @@ mod tests {
         service.handle_room_event(
             crate::net::EVENT_PEER_CONNECTED,
             "test",
-            peer,
+            peer.into(),
             &[],
             &tokio::runtime::Handle::current(),
         );
@@ -4036,7 +4056,7 @@ mod tests {
         service.handle_room_event(
             crate::net::EVENT_PEER_CONNECTED,
             "test",
-            peer,
+            peer.into(),
             &[],
             &tokio::runtime::Handle::current(),
         );
@@ -4096,7 +4116,7 @@ mod tests {
                 service.handle_room_event(
                     crate::net::EVENT_RAW,
                     room,
-                    "consumer",
+                    "consumer".into(),
                     &protocol::encode(&ProtocolMessage::ConsumerHello),
                     &rt,
                 );
@@ -4129,7 +4149,7 @@ mod tests {
                 service.handle_room_event(
                     crate::net::EVENT_PEER_CONNECTED,
                     room,
-                    "new-consumer",
+                    "new-consumer".into(),
                     &[],
                     &rt,
                 );
@@ -4157,7 +4177,7 @@ mod tests {
             service.handle_room_event(
                 crate::net::EVENT_RAW,
                 "external-only",
-                "consumer",
+                "consumer".into(),
                 &protocol::encode(&chat),
                 &rt,
             );
@@ -4185,7 +4205,7 @@ mod tests {
             service.handle_room_event(
                 crate::net::EVENT_RAW,
                 "test",
-                "consumer",
+                "consumer".into(),
                 &protocol::encode(&chat),
                 &rt,
             );
@@ -4199,7 +4219,7 @@ mod tests {
             service.handle_room_event(
                 crate::net::EVENT_RAW,
                 "unjoined",
-                "consumer",
+                "consumer".into(),
                 &protocol::encode(&ProtocolMessage::ConsumerHello),
                 &rt,
             );

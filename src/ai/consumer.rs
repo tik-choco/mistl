@@ -49,6 +49,7 @@ use tracing::{debug, warn};
 use super::openai::{ChatOutput, ToolOptions};
 use super::protocol::{self, ChatMessage, ProtocolMessage};
 use super::{SendFn, ToolsUnsupported};
+use crate::net::session::Sender;
 
 /// The provider this consumer has locked onto.
 #[derive(Debug, Clone)]
@@ -75,15 +76,12 @@ pub struct ProviderInfo {
     /// callers inspecting `ProviderInfo` (e.g. a status/dashboard surface)
     /// can see what the locked-in provider advertises, same as `services`.
     pub voices: Option<Vec<String>>,
-    /// DID verified for this provider's node (peer-auth hello), if any.
+    /// DID of the authenticated session the latest hello came in, if any.
     pub did: Option<String>,
     /// Whether the provider matched `ai.trusted_providers`. `false` when the
     /// allowlist is empty (legacy first-provider-wins pinning).
     pub trusted: bool,
 }
-
-/// DID lookup for a transport sender (`net::peer_auth` registry by default).
-type DidLookup = fn(&str) -> Option<String>;
 
 /// Whether the verified `did` matches one `trusted` entry: a full did:key, or
 /// a 16-hex node id that the verified DID hashes to. An unverified peer
@@ -142,8 +140,6 @@ pub struct Consumer {
     catalog_seen: std::sync::atomic::AtomicBool,
     /// `ai.trusted_providers`; empty = legacy first-wins (with a warning).
     trusted: Mutex<Vec<String>>,
-    did_lookup: Mutex<DidLookup>,
-    room: Mutex<Option<String>>,
 }
 
 impl Consumer {
@@ -157,17 +153,11 @@ impl Consumer {
             catalog_changed: tokio::sync::Notify::new(),
             catalog_seen: std::sync::atomic::AtomicBool::new(false),
             trusted: Mutex::new(Vec::new()),
-            did_lookup: Mutex::new(crate::net::peer_auth::verified_did_any_room),
-            room: Mutex::new(None),
         })
     }
 
     pub fn trusted_providers(&self) -> Vec<String> {
         self.trusted.lock().expect("trusted lock").clone()
-    }
-
-    pub fn set_room(&self, room: String) {
-        *self.room.lock().expect("consumer room lock") = Some(room);
     }
 
     /// Installs `ai.trusted_providers`. A currently pinned provider that no
@@ -203,7 +193,9 @@ impl Consumer {
     /// `"chat"` (see [`protocol::advertises_service`]) are not candidates
     /// at all -- see the module doc's "Discovery" section.
     /// Returns true when an accepted hello updates the bounded room catalog.
-    pub fn handle_message(&self, from: &str, msg: &ProtocolMessage) -> bool {
+    pub fn handle_message(&self, from: impl Into<Sender>, msg: &ProtocolMessage) -> bool {
+        let sender = from.into();
+        let from = sender.node();
         match msg {
             ProtocolMessage::ProviderHello {
                 model_info,
@@ -224,12 +216,7 @@ impl Consumer {
                     return false;
                 }
                 let trusted_list = self.trusted.lock().expect("trusted lock").clone();
-                let did =
-                    if let Some(room) = self.room.lock().expect("consumer room lock").as_deref() {
-                        crate::net::peer_auth::verified_did(room, from)
-                    } else {
-                        (*self.did_lookup.lock().expect("did lookup lock"))(from)
-                    };
+                let did = sender.authenticated().map(|peer| peer.did().to_owned());
                 let trusted = provider_matches(&trusted_list, did.as_deref());
                 if !trusted_list.is_empty() && !trusted {
                     debug!(
@@ -2183,12 +2170,10 @@ mod tests {
         }
     }
 
+    use crate::net::session::AuthenticatedPeer;
+
     fn did_a() -> String {
         crate::identity::did_for_seed(1)
-    }
-
-    fn lookup(from: &str) -> Option<String> {
-        (from == crate::identity::node_id_for_did(&did_a())).then(did_a)
     }
 
     #[test]
@@ -2206,7 +2191,6 @@ mod tests {
     fn allowlist_ignores_unverified_provider() {
         let (send, sent) = fake_send();
         let consumer = Consumer::new(send);
-        *consumer.did_lookup.lock().unwrap() = lookup;
         consumer.set_trusted_providers(vec![did_a()]);
         consumer.handle_message("stranger", &hello());
         assert!(consumer.provider().is_none());
@@ -2218,12 +2202,14 @@ mod tests {
         for entry in [did_a(), crate::identity::node_id_for_did(&did_a())] {
             let (send, _sent) = fake_send();
             let consumer = Consumer::new(send);
-            *consumer.did_lookup.lock().unwrap() = lookup;
             consumer.set_trusted_providers(vec![entry]);
             let node = crate::identity::node_id_for_did(&did_a());
             // A stranger first must not take the slot.
             consumer.handle_message("stranger", &hello());
+            // Nor may someone who only claims the trusted node id.
             consumer.handle_message(&node, &hello());
+            assert!(consumer.provider().is_none());
+            consumer.handle_message(AuthenticatedPeer::for_test("room", &did_a()), &hello());
             let info = consumer.provider().unwrap();
             assert_eq!(info.node_id, node);
             assert!(info.trusted);

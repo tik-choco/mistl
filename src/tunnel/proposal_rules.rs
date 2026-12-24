@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio::sync::{Mutex, OnceCell};
 
+use crate::net::session::AuthenticatedPeer;
+
 const MAX_RULES: usize = 256;
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -214,18 +216,20 @@ pub enum Decision {
 }
 
 /// Evaluate only the address the serve side actually connects to, and bind
-/// verified identity to the transport node id even if a caller misuses it.
+/// the authenticated peer to the node id even if a caller misuses it.
 pub fn evaluate(
     rules: &[Rule],
     peer_id: &str,
-    verified_did: Option<&str>,
+    peer: Option<&AuthenticatedPeer>,
     proto: &str,
     remote_addr: &str,
 ) -> Decision {
     let Some((host, port)) = remote_host_port(remote_addr) else {
         return Decision::Ask;
     };
-    let did = verified_did.filter(|did| crate::identity::node_id_for_did(did) == peer_id);
+    let did = peer
+        .filter(|peer| peer.node() == peer_id)
+        .map(AuthenticatedPeer::did);
     let mut allow = None;
     for rule in rules {
         let peer_matches = rule.peer == "*"
@@ -584,10 +588,11 @@ mod tests {
         let identity = crate::identity::for_test();
         let peer = identity.node_id();
         let did = identity.did();
+        let auth = &AuthenticatedPeer::for_test("room", did);
         let mut r = rule(Action::Allow);
         r.hosts = "*".into();
         assert_eq!(
-            evaluate(&[r.clone()], &peer, Some(did), "tcp", "192.168.1.2:22"),
+            evaluate(&[r.clone()], &peer, Some(auth), "tcp", "192.168.1.2:22"),
             Decision::AutoAllow(r.id.clone())
         );
         assert_eq!(
@@ -595,12 +600,12 @@ mod tests {
             Decision::Ask
         );
         assert_eq!(
-            evaluate(&[r.clone()], "spoofed", Some(did), "tcp", "localhost:22"),
+            evaluate(&[r.clone()], "spoofed", Some(auth), "tcp", "localhost:22"),
             Decision::Ask
         );
         r.peer = did.to_string();
         assert!(matches!(
-            evaluate(&[r.clone()], &peer, Some(did), "tcp", "localhost:22"),
+            evaluate(&[r.clone()], &peer, Some(auth), "tcp", "localhost:22"),
             Decision::AutoAllow(_)
         ));
         r.action = Action::Deny;
@@ -630,7 +635,7 @@ mod tests {
                 evaluate(
                     &rules,
                     &identity.node_id(),
-                    Some(identity.did()),
+                    Some(&AuthenticatedPeer::for_test("room", identity.did())),
                     "tcp",
                     "localhost:22"
                 ),

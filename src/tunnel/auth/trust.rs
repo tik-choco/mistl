@@ -17,6 +17,7 @@
 //!
 //! JSON shape of `TrustEntry`: `{"key":{"peer_id":"..","forward_key":".."},"decision":"allow"}`.
 
+use crate::net::session::AuthenticatedPeer;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -102,17 +103,17 @@ impl TrustStore {
     /// Entries are keyed on the peer's DID (`peer_id` field = `did:key:...`).
     /// Old node-id-keyed entries still load, but a node id alone is not an
     /// identity, so they are honored like this:
-    /// - verified `did` (must hash to `peer_id`): the DID entry wins; a
+    /// - authenticated `peer` (must be `peer_id`): the DID entry wins; a
     ///   legacy `(peer_id, key)` entry is migrated to the DID on the spot
     ///   (afterwards both the DID and its node id must match, since lookups
     ///   are by the DID verified for this very `peer_id`);
-    /// - unverified (`did == None`): only a legacy *deny* applies. A legacy
+    /// - unverified (`None`): only a legacy *deny* applies. A legacy
     ///   allow is ignored (the peer is prompted instead): trust is only
     ///   granted to a verified DID.
     pub async fn lookup(
         &self,
         peer_id: &str,
-        did: Option<&str>,
+        peer: Option<&AuthenticatedPeer>,
         forward_key: &str,
     ) -> Option<TrustDecision> {
         let legacy = TrustKey {
@@ -121,8 +122,8 @@ impl TrustStore {
         };
         // `peer_id` is attacker-chosen: never let it alias a DID-keyed row.
         let legacy_ok = !peer_id.starts_with("did:");
-        let did = did.filter(|did| crate::identity::node_id_for_did(did) == peer_id);
-        let Some(did) = did else {
+        let did = peer.filter(|peer| peer.node() == peer_id);
+        let Some(did) = did.map(AuthenticatedPeer::did) else {
             if !legacy_ok {
                 return None;
             }
@@ -156,11 +157,14 @@ impl TrustStore {
     pub async fn remember_for(
         &self,
         peer_id: &str,
-        did: Option<&str>,
+        peer: Option<&AuthenticatedPeer>,
         forward_key: &str,
         decision: TrustDecision,
     ) -> Result<bool> {
-        let Some(did) = did.filter(|did| crate::identity::node_id_for_did(did) == peer_id) else {
+        let Some(did) = peer
+            .filter(|peer| peer.node() == peer_id)
+            .map(AuthenticatedPeer::did)
+        else {
             return Ok(false);
         };
         self.remember(

@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::capability::{self, Capability};
+use crate::net::session::{self, AuthenticatedPeer, Purpose, Sender};
+
 use super::{Action, Limits, Principal, STORE, Service, Store, field, optional_field};
 use crate::identity::Identity;
 
@@ -610,7 +612,8 @@ impl Store {
                 let Some(did) = wire["fromId"].as_str() else {
                     return false;
                 };
-                if crate::identity::node_id_for_did(did) != from || holder != Some(did) {
+                // Broadcast in plain text: the signature below is what counts.
+                if crate::identity::node_id_for_did(did) != from {
                     return false;
                 }
                 let Some(ts) = wire["ts"].as_i64() else {
@@ -677,7 +680,7 @@ async fn deliver(cap: &Value) -> bool {
     let mut sent = false;
     for (room, node, did) in crate::net::peer_auth::verified_peers() {
         if cap["aud"].as_str() == Some(&did) {
-            sent |= crate::net::send_direct(&room, &node, bytes.clone())
+            sent |= session::send(&room, &node, Purpose::Capability, bytes.clone())
                 .await
                 .is_ok();
         }
@@ -720,7 +723,7 @@ async fn present_held() {
                 .map_or(did == &cap.root().issuer, |to| to.contains(did))
             {
                 attempted = true;
-                let _ = crate::net::send_direct(room, node, bytes.clone()).await;
+                let _ = session::send(room, node, Purpose::Capability, bytes.clone()).await;
             }
         }
         if attempted {
@@ -815,9 +818,9 @@ pub(super) fn start(identity: Arc<Identity>, runtime: tokio::runtime::Handle) {
     STORE.lock().expect("authz store lock").local_did = Some(identity.did().into());
     let handler_identity = identity.clone();
     let handler_runtime = runtime.clone();
-    crate::net::register_room_handler(move |event, room, from, data| {
-        if event != crate::net::EVENT_RAW
-            || from.len() != 16
+    let receive = Arc::new(move |sender: Sender, data: &[u8]| {
+        let from = sender.node();
+        if from.len() != 16
             || from == handler_identity.node_id()
             || data.len() > capability::MAX_BYTES + 128
             || !data
@@ -826,11 +829,11 @@ pub(super) fn start(identity: Arc<Identity>, runtime: tokio::runtime::Handle) {
         {
             return;
         }
-        let holder = crate::tunnel::auth::verified_did_for_peer(Some(room), from);
+        let holder = sender.authenticated().map(AuthenticatedPeer::did);
         let Ok(mut store) = STORE.lock() else {
             return;
         };
-        if !store.caps.take_receive(from, Instant::now()) {
+        if !store.caps.take_receive(&sender.account(), Instant::now()) {
             return;
         }
         let Ok(wire) = serde_json::from_slice::<Value>(data) else {
@@ -842,18 +845,21 @@ pub(super) fn start(identity: Arc<Identity>, runtime: tokio::runtime::Handle) {
         {
             return;
         }
-        let received = store.receive_cap(
-            from,
-            holder.as_deref(),
-            &wire,
-            &handler_identity,
-            Utc::now(),
-        );
+        let received = store.receive_cap(from, holder, &wire, &handler_identity, Utc::now());
         store.flush_best_effort(Utc::now());
         drop(store);
         if received {
             schedule_presentation(&handler_runtime);
         }
+    });
+    let plain = receive.clone();
+    crate::net::register_room_handler(move |event, _room, from, data| {
+        if event == crate::net::EVENT_RAW {
+            plain(from.into(), data);
+        }
+    });
+    session::register_handler(Purpose::Capability, move |peer, data| {
+        receive(peer.clone().into(), data);
     });
     runtime.spawn(async move {
         let mut tick = tokio::time::interval(StdDuration::from_secs(60));

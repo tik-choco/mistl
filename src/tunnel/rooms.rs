@@ -113,9 +113,6 @@ impl Sessions {
         let primary = names.first().context("no tunnel room to start")?;
         if !self.running() {
             self.0.clear();
-            for warning in unauthenticated_sender_warnings(&state.config().tunnel) {
-                warn!("tunnel: {warning}");
-            }
         }
         for (index, room) in names.iter().enumerate() {
             if self.0.get(index).is_some_and(|s| s.session.is_ok()) {
@@ -170,29 +167,6 @@ impl Sessions {
         record_use(room).await;
         Ok(json!({"room": room, "already_joined": already, "rooms": names}))
     }
-}
-
-/// Settings that approve a peer by its sender id. The transport does not
-/// authenticate that id per message, so another member of the same room can
-/// claim an approved one. Remove this, and the matching limitation in
-/// `docs/authorization.md`, once tunnel authorization is bound to an
-/// authenticated session instead of `verified_did_for_peer`.
-fn unauthenticated_sender_warnings(cfg: &TunnelConfig) -> Vec<String> {
-    [
-        (cfg.auto_accept, "auto_accept"),
-        (!cfg.allow_peers.is_empty(), "allow_peers"),
-        (cfg.stdio_enabled, "stdio_enabled"),
-    ]
-    .into_iter()
-    .filter(|(enabled, _)| *enabled)
-    .map(|(_, key)| {
-        format!(
-            "[tunnel] {key} is set, but peer approval does not yet protect against \
-             another member of the same room posing as an approved peer; \
-             only use it in rooms where you trust every member"
-        )
-    })
-    .collect()
 }
 
 fn save(state: &AppState, names: &[String]) -> Result<()> {
@@ -414,32 +388,6 @@ pub(crate) async fn set_room_if_unset(state: &Arc<AppState>, room: &str) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn warns_about_each_setting_that_trusts_the_sender_id() {
-        assert!(unauthenticated_sender_warnings(&TunnelConfig::default()).is_empty());
-        let all = TunnelConfig {
-            auto_accept: true,
-            allow_peers: vec!["0123456789abcdef".into()],
-            stdio_enabled: true,
-            ..Default::default()
-        };
-        let warnings = unauthenticated_sender_warnings(&all);
-        assert_eq!(warnings.len(), 3);
-        for (warning, key) in warnings
-            .iter()
-            .zip(["auto_accept", "allow_peers", "stdio_enabled"])
-        {
-            assert!(warning.contains(key), "{warning}");
-            // The peer list itself stays out of the log.
-            assert!(!warning.contains("0123456789abcdef"));
-        }
-        let one = TunnelConfig {
-            stdio_enabled: true,
-            ..Default::default()
-        };
-        assert_eq!(unauthenticated_sender_warnings(&one).len(), 1);
-    }
 
     #[test]
     fn promotion_and_leaving_keep_join_order_and_last_primary() {

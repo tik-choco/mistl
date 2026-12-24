@@ -67,6 +67,7 @@ use super::protocol::{ModelInfo, ProtocolMessage};
 use super::stt::SttOutput;
 use super::tts::TtsAudio;
 use super::{LlmCallFn, LlmCallFuture, SendFn};
+use crate::net::session::Sender;
 
 /// Maximum number of log entries retained; oldest are dropped first.
 const DEFAULT_MAX_LOG_ENTRIES: usize = 50;
@@ -631,9 +632,11 @@ impl Provider {
     pub async fn handle_message_in_room(
         self: Arc<Self>,
         room: Option<String>,
-        from: String,
+        from: impl Into<Sender>,
         msg: ProtocolMessage,
     ) {
+        let sender = from.into();
+        let from = sender.node().to_owned();
         match msg {
             msg @ ProtocolMessage::OaiRequest { .. } => {
                 let tunnel = self.oai.read().expect("ai oai lock").clone();
@@ -643,16 +646,13 @@ impl Provider {
                         _ => unreachable!(),
                     };
                     if let Err(denied) = tunnel
-                        .handle_message_in_room(room.as_deref(), &from, msg)
+                        .handle_message_in_room(room.as_deref(), sender, msg)
                         .await
                     {
                         self.log_denied(&from, &id, None, &denied);
                     }
                 } else if let ProtocolMessage::OaiRequest { id, .. } = msg {
-                    if self
-                        .authorize_request(room.as_deref(), &from, &id, None, "oai")
-                        .is_none()
-                    {
+                    if self.authorize_request(&sender, &id, None, "oai").is_none() {
                         return;
                     }
                     (self.send)(
@@ -666,7 +666,7 @@ impl Provider {
                 }
             }
             ProtocolMessage::ConsumerHello => {
-                if crate::authz::access_allowed(Service::Ai, room.as_deref(), &from)
+                if crate::authz::access_allowed(Service::Ai, &sender)
                     && self.hello_reply_allowed(&from)
                 {
                     (self.send)(&from, self.hello());
@@ -690,8 +690,7 @@ impl Provider {
                             .clone()
                     }),
                 };
-                let Some(authorized) =
-                    self.authorize_request(room.as_deref(), &from, &id, model.clone(), "chat")
+                let Some(authorized) = self.authorize_request(&sender, &id, model.clone(), "chat")
                 else {
                     return;
                 };
@@ -708,8 +707,7 @@ impl Provider {
                 response_format,
                 extra,
             } => {
-                let Some(authorized) =
-                    self.authorize_request(room.as_deref(), &from, &id, model.clone(), "tts")
+                let Some(authorized) = self.authorize_request(&sender, &id, model.clone(), "tts")
                 else {
                     return;
                 };
@@ -739,19 +737,8 @@ impl Provider {
                 file_name,
                 extra,
             } => {
-                self.handle_stt_request(
-                    room.as_deref(),
-                    from,
-                    id,
-                    seq,
-                    data,
-                    last,
-                    mime,
-                    model,
-                    file_name,
-                    extra,
-                )
-                .await;
+                self.handle_stt_request(sender, id, seq, data, last, mime, model, file_name, extra)
+                    .await;
             }
             _ => {}
         }
@@ -771,13 +758,13 @@ impl Provider {
 
     fn authorize_request(
         &self,
-        room: Option<&str>,
-        from: &str,
+        sender: &Sender,
         id: &str,
         model: Option<String>,
         op: &'static str,
     ) -> Option<Authorized> {
-        match crate::authz::authorize_p2p(Service::Ai, Action::Infer, room, from, None) {
+        let from = sender.node();
+        match crate::authz::authorize_p2p(Service::Ai, Action::Infer, sender, None) {
             Ok(authorized) => Some(authorized.with_op(op).with_model(model.as_deref())),
             Err(denied) => {
                 self.log_denied(from, id, model, &denied);
@@ -917,8 +904,7 @@ impl Provider {
     #[allow(clippy::too_many_arguments)]
     async fn handle_stt_request(
         &self,
-        room: Option<&str>,
-        from: String,
+        sender: Sender,
         id: String,
         seq: u64,
         data: String,
@@ -928,6 +914,7 @@ impl Provider {
         file_name: Option<String>,
         extra: Option<Vec<(String, String)>>,
     ) {
+        let from = sender.node().to_owned();
         let outcome = {
             let mut buffers = self.stt_buffers.lock().expect("ai stt buffer lock");
             buffers.sweep(Instant::now());
@@ -950,7 +937,7 @@ impl Provider {
                 .map
                 .get(&(from.clone(), id.clone()))
                 .and_then(|b| b.authorized.clone())
-                .or_else(|| self.authorize_request(room, &from, &id, model.clone(), "stt"));
+                .or_else(|| self.authorize_request(&sender, &id, model.clone(), "stt"));
             let Some(authorized) = authorized else {
                 return;
             };
@@ -1491,6 +1478,7 @@ impl Provider {
 mod tests {
     use super::*;
     use crate::ai::protocol::ChatMessage;
+    use crate::net::session::AuthenticatedPeer;
     use serde_json::json;
 
     struct AuthzReset;
@@ -1520,12 +1508,20 @@ mod tests {
     }
 
     fn ai_usage(node: &str) -> serde_json::Value {
+        usage_of(&format!("node:{node}"))
+    }
+
+    fn unverified_usage(node: &str) -> serde_json::Value {
+        usage_of(&format!("unverified:{node}"))
+    }
+
+    fn usage_of(account: &str) -> serde_json::Value {
         let usage = crate::authz::test_command("authz.usage", json!({"service":"ai"})).unwrap();
         usage["ai"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|row| row["account"] == format!("node:{node}"))
+            .find(|row| row["account"] == account)
             .cloned()
             .unwrap_or(serde_json::Value::Null)
     }
@@ -1597,7 +1593,7 @@ mod tests {
         for request in requests {
             provider
                 .clone()
-                .handle_message_in_room(Some("w3-denied".into()), peer.into(), request)
+                .handle_message_in_room(Some("w3-denied".into()), peer, request)
                 .await;
         }
         assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
@@ -1626,27 +1622,9 @@ mod tests {
     async fn verified_allowlisted_peer_gets_normal_reply_and_usage() {
         let _authz_guard = crate::authz::TEST_LOCK.lock().await;
         let _reset = AuthzReset::new();
-        let room = format!("w3-allow-{}", uuid::Uuid::new_v4());
         let identity = crate::identity::for_test();
+        let session = AuthenticatedPeer::for_test("room", identity.did());
         let peer = identity.node_id();
-        let now = crate::net::peer_auth::now_ms();
-        let proof = crate::net::peer_auth::build_proof(
-            crate::net::peer_auth::HELLO_TAG,
-            &room,
-            &identity,
-            now,
-            &crate::net::peer_auth::fresh_nonce(),
-            false,
-        );
-        let proof = crate::net::peer_auth::check_proof(
-            &proof,
-            crate::net::peer_auth::HELLO_TAG,
-            &room,
-            &peer,
-            now,
-        )
-        .unwrap();
-        crate::net::peer_auth::accept_proof(&room, &proof).unwrap();
         crate::authz::test_command(
             "authz.mode.set",
             json!({"service":"ai", "mode":"allowlist"}),
@@ -1668,13 +1646,22 @@ mod tests {
         );
         provider
             .clone()
-            .handle_message_in_room(Some(room.clone()), peer.clone(), llm_request("allowed"))
+            .handle_message_in_room(Some("room".into()), session, llm_request("allowed"))
             .await;
         assert!(matches!(&sent.lock().unwrap().last().unwrap().1,
             ProtocolMessage::LlmResponseDone { content: Some(content), .. } if content == "Hi世界"));
         assert_eq!(ai_usage(&peer)["requests"], 1);
         assert_eq!(ai_usage(&peer)["output_chars"], 4);
-        crate::net::peer_auth::forget_room(&room);
+        // Somebody else in the room who states the same node id.
+        provider
+            .clone()
+            .handle_message_in_room(Some("room".into()), &peer, llm_request("claimed"))
+            .await;
+        assert!(matches!(&sent.lock().unwrap().last().unwrap().1,
+            ProtocolMessage::LlmError { code: Some(code), .. }
+                if code == super::super::protocol::CODE_FORBIDDEN));
+        assert_eq!(ai_usage(&peer)["requests"], 1);
+        assert!(unverified_usage(&peer).is_null());
     }
 
     #[tokio::test]
@@ -1708,8 +1695,8 @@ mod tests {
         assert!(matches!(&sent.lock().unwrap().last().unwrap().1,
             ProtocolMessage::LlmError { code: Some(code), message, .. }
                 if code == super::super::protocol::CODE_USAGE_LIMIT && message == "Usage limit exceeded"));
-        assert_eq!(ai_usage(peer)["requests"], 1);
-        assert_eq!(ai_usage(peer)["output_chars"], 2);
+        assert_eq!(unverified_usage(peer)["requests"], 1);
+        assert_eq!(unverified_usage(peer)["output_chars"], 2);
         assert_eq!(provider.logs()[0].status, "error");
     }
 
@@ -1730,8 +1717,8 @@ mod tests {
             .clone()
             .handle_message(peer.into(), llm_request("partial"))
             .await;
-        assert_eq!(ai_usage(peer)["requests"], 1);
-        assert_eq!(ai_usage(peer)["output_chars"], 2);
+        assert_eq!(unverified_usage(peer)["requests"], 1);
+        assert_eq!(unverified_usage(peer)["output_chars"], 2);
     }
 
     #[tokio::test]
@@ -1819,8 +1806,8 @@ mod tests {
             matches!(&sent.lock().unwrap()[0].1, ProtocolMessage::SttResponse { text, .. } if text == "ok")
         );
         assert_eq!(captured.lock().unwrap().as_ref().unwrap().0, b"xx");
-        assert_eq!(ai_usage(peer)["requests"], 1);
-        assert_eq!(ai_usage(peer)["output_chars"], 0);
+        assert_eq!(unverified_usage(peer)["requests"], 1);
+        assert_eq!(unverified_usage(peer)["output_chars"], 0);
         let events = crate::authz::test_command("authz.events", json!({})).unwrap();
         let events = events["events"].as_array().unwrap();
         assert_eq!(events.len(), 1);
@@ -1863,8 +1850,8 @@ mod tests {
                 )
                 .await;
         }
-        assert_eq!(ai_usage(peer)["requests"], 2);
-        assert_eq!(ai_usage(peer)["output_chars"], 0);
+        assert_eq!(unverified_usage(peer)["requests"], 2);
+        assert_eq!(unverified_usage(peer)["output_chars"], 0);
     }
 
     #[tokio::test]
@@ -1938,8 +1925,8 @@ mod tests {
             &sent.lock().unwrap()[0].1,
             ProtocolMessage::OaiResponse { last: true, .. }
         ));
-        assert_eq!(ai_usage(peer)["requests"], 1);
-        assert_eq!(ai_usage(peer)["output_chars"], 0);
+        assert_eq!(unverified_usage(peer)["requests"], 1);
+        assert_eq!(unverified_usage(peer)["output_chars"], 0);
     }
 
     #[tokio::test]

@@ -4,7 +4,8 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tracing::{debug, error, warn};
 
-use crate::tunnel::auth::{AuthRequest, binding_holds, verified_did_for_peer};
+use crate::net::session::{AuthenticatedPeer, Sender};
+use crate::tunnel::auth::{AuthRequest, binding_holds};
 use crate::tunnel::forward_runtime::ForwardPeerRuntime;
 use crate::tunnel::origin;
 use crate::tunnel::rtc::TunnelMessage;
@@ -15,7 +16,8 @@ use super::{
 };
 
 impl TcpManager {
-    pub async fn on_tunnel_message(&self, peer_id: &str, data: &[u8]) {
+    pub async fn on_tunnel_message(&self, from: impl Into<Sender>, data: &[u8]) {
+        let from = from.into();
         if data.is_empty() || data[0] != b'{' {
             return;
         }
@@ -24,9 +26,9 @@ impl TcpManager {
             Err(_) => return,
         };
         match tm.msg_type.as_str() {
-            MSG_TYPE_CONNECT => self.handle_remote_connect(peer_id, &tm).await,
-            MSG_TYPE_DATA => self.handle_remote_data(peer_id, &tm).await,
-            MSG_TYPE_CLOSE => self.close_conn_from_peer(&tm.conn_id, peer_id).await,
+            MSG_TYPE_CONNECT => self.handle_remote_connect(&from, &tm).await,
+            MSG_TYPE_DATA => self.handle_remote_data(&from, &tm).await,
+            MSG_TYPE_CLOSE => self.close_conn_from_peer(&tm.conn_id, &from).await,
             // Keepalive: purely to keep the channel/NAT mapping warm, no
             // action needed on receipt.
             MSG_TYPE_PING => {}
@@ -43,7 +45,8 @@ impl TcpManager {
     /// close traffic for this target -- Finding (A)): it tracks a `Pending`
     /// placeholder synchronously and hands authorization off to a spawned
     /// task, so this returns immediately either way.
-    async fn handle_remote_connect(&self, peer_id: &str, tm: &TunnelMessage) {
+    async fn handle_remote_connect(&self, from: &Sender, tm: &TunnelMessage) {
+        let peer_id = from.node();
         // Finding (B): `connect` is sent via `send_to_with_retry` and can be
         // delivered twice (a retry whose original send in fact succeeded).
         // A conn_id already tracked -- whether still `Pending` or already
@@ -58,12 +61,11 @@ impl TcpManager {
             return;
         }
 
-        // Resolve the peer's verified DID once, here: it is what the
-        // authorizer decides on and what later payloads are checked against.
-        let room = self.rtc_manager.current_room().await;
-        let did = verified_did_for_peer(Some(&room), peer_id);
+        // The session this arrived in: what the authorizer decides on and what
+        // later payloads are checked against.
+        let auth = from.authenticated().cloned();
         if !self
-            .track_pending_conn(&tm.conn_id, peer_id, did.clone())
+            .track_pending_conn(&tm.conn_id, peer_id, auth.clone())
             .await
         {
             warn!(
@@ -84,7 +86,7 @@ impl TcpManager {
         let mgr = Arc::new(self.clone_inner());
         let conn_id = tm.conn_id.clone();
         let pid = peer_id.to_string();
-        tokio::spawn(async move { mgr.authorize_and_activate(conn_id, pid, did).await });
+        tokio::spawn(async move { mgr.authorize_and_activate(conn_id, pid, auth).await });
     }
 
     /// Resolves authorization for a `Pending` conn (spawned by
@@ -98,14 +100,14 @@ impl TcpManager {
         self: Arc<Self>,
         conn_id: String,
         peer_id: String,
-        did: Option<String>,
+        auth: Option<AuthenticatedPeer>,
     ) {
         let req = AuthRequest {
             peer_id: peer_id.clone(),
             forward_key: self.target.clone(),
             target_addr: self.remote_addr.clone(),
             proto: "tcp".to_string(),
-            did,
+            auth,
         };
         let decision = self.authorizer.authorize(&req).await;
 
@@ -175,7 +177,8 @@ impl TcpManager {
         }
     }
 
-    async fn handle_remote_data(&self, peer_id: &str, tm: &TunnelMessage) {
+    async fn handle_remote_data(&self, from: &Sender, tm: &TunnelMessage) {
+        let peer_id = from.node();
         // Look the conn up and run every message (even one with an
         // empty/missing payload) through `recv_seq.observe` *before* any
         // early return on payload emptiness below. A zero-byte `data`
@@ -194,7 +197,7 @@ impl TcpManager {
         // Only the peer that owns the conn may feed it: conn ids are chosen by
         // the sender, so without this any room peer could inject into (or, via
         // a gap, tear down) another peer's connection by guessing its id.
-        let bound_did = {
+        {
             let guard = tc.read().await;
             if guard.peer_id != peer_id {
                 debug!(
@@ -203,15 +206,10 @@ impl TcpManager {
                 );
                 return;
             }
-            guard.did.clone()
-        };
-        // Mis-delivery protection: the sender must still map to the DID this
-        // conn was approved for.
-        if bound_did.is_some() {
-            let room = self.rtc_manager.current_room().await;
-            if !binding_holds(bound_did.as_deref(), Some(&room), peer_id) {
+            // Nor may anyone who only claims the approved peer's node id.
+            if !binding_holds(guard.auth.as_ref(), from) {
                 debug!(
-                    "dropping tunnel data for conn {}: sender {} no longer maps to the approved DID",
+                    "dropping tunnel data for conn {}: not from the session of {}",
                     tm.conn_id, peer_id
                 );
                 return;

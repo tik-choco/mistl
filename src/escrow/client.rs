@@ -2,6 +2,7 @@
 use super::protocol::{Delete, Head, MAX_MESSAGE, hex_string};
 use crate::daemon::AppState;
 use crate::net::RoomUse;
+use crate::net::session::{self, Purpose};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
@@ -240,9 +241,16 @@ fn client() -> Arc<Client> {
             let client = Arc::new(Client::default());
             let handler = client.clone();
             crate::net::register_room_handler(move |event, room, peer, raw| {
-                if event == crate::net::EVENT_RAW {
+                // Not from a provider that answers in its session.
+                if event == crate::net::EVENT_RAW
+                    && session::plaintext_sender(peer, Purpose::Escrow).is_some()
+                {
                     handler.receive(room, peer, raw);
                 }
+            });
+            let handler = client.clone();
+            session::register_handler(Purpose::Escrow, move |peer, raw| {
+                handler.receive(peer.room(), peer.node(), raw);
             });
             client
         })
@@ -265,7 +273,7 @@ pub(super) async fn request(args: Value, state: &Arc<AppState>) -> Result<Value>
     let _transport = crate::net::ensure_started(state, RoomUse::Escrow, room.into()).await?;
     client
         .round_trip(room, peer, &args["request"], REQUEST_WAIT, |bytes| {
-            crate::net::send_direct(room, peer, bytes)
+            session::send(room, peer, Purpose::Escrow, bytes)
         })
         .await
 }

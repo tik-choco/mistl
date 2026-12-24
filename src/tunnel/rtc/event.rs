@@ -27,6 +27,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use super::payload::P2pPayload;
 use super::state::{PeerRole, RTCManagerInner};
+use crate::net::session::{self, Purpose, Sender};
 use crate::tunnel::forward_args::split_node_scope;
 use crate::tunnel::wire::TunnelMessage;
 
@@ -35,7 +36,7 @@ use crate::tunnel::wire::TunnelMessage;
 pub(super) enum RawEvent {
     Join { peer_id: String },
     Leave { peer_id: String },
-    Payload { from: String, data: Vec<u8> },
+    Payload { from: Sender, data: Vec<u8> },
 }
 
 /// Payload backlog caps. Payload events are the only peer-controlled
@@ -163,7 +164,7 @@ pub(super) fn dispatch_event(
     weak: &Weak<RTCManagerInner>,
     tx: &RawEventSender,
     message_type: u32,
-    from: String,
+    from: Sender,
     data: Vec<u8>,
 ) {
     // Cheap liveness check so we don't queue work for a manager that was
@@ -175,8 +176,12 @@ pub(super) fn dispatch_event(
     }
 
     let event = match message_type {
-        mistlib::EVENT_PEER_CONNECTED => RawEvent::Join { peer_id: from },
-        mistlib::EVENT_PEER_DISCONNECTED => RawEvent::Leave { peer_id: from },
+        mistlib::EVENT_PEER_CONNECTED => RawEvent::Join {
+            peer_id: from.node().to_owned(),
+        },
+        mistlib::EVENT_PEER_DISCONNECTED => RawEvent::Leave {
+            peer_id: from.node().to_owned(),
+        },
         mistlib::EVENT_RAW | mistlib::EVENT_OVERLAY => RawEvent::Payload { from, data },
         _ => return,
     };
@@ -258,7 +263,13 @@ pub(super) async fn handle_leave(inner: Arc<RTCManagerInner>, peer_id: String) {
     notify_epoch(&inner.peer_leave_handlers, peer_id, epoch).await;
 }
 
-pub(super) async fn handle_payload(inner: Arc<RTCManagerInner>, peer_id: String, data: Vec<u8>) {
+pub(super) async fn handle_payload(
+    inner: Arc<RTCManagerInner>,
+    from: impl Into<Sender>,
+    data: Vec<u8>,
+) {
+    let from = from.into();
+    let peer_id = from.node().to_owned();
     if peer_id == inner.self_id {
         return;
     }
@@ -281,9 +292,19 @@ pub(super) async fn handle_payload(inner: Arc<RTCManagerInner>, peer_id: String,
         // approval notice, a proposal cancel) goes to its subscribers; anything
         // else (tc-chat, ai, consensus, ...) is not ours. Subscribers only see
         // messages whose `t` starts with the tunnel prefix.
-        dispatch_aux(&inner, peer_id, &data).await;
+        dispatch_aux(&inner, from, &data).await;
         return;
     };
+
+    // Role and capabilities are room-wide hints for routing. Everything else is
+    // addressed to us and may lead to access.
+    if !matches!(
+        payload,
+        P2pPayload::Role { .. } | P2pPayload::Capabilities { .. } | P2pPayload::Chat { .. }
+    ) && is_forged(&from)
+    {
+        return;
+    }
 
     match payload {
         P2pPayload::Graph { room, message } => {
@@ -295,7 +316,7 @@ pub(super) async fn handle_payload(inner: Arc<RTCManagerInner>, peer_id: String,
             {
                 return;
             }
-            inner.graph.receive(peer_id, message).await;
+            inner.graph.receive(from, message).await;
         }
         P2pPayload::Role { role } => {
             inner
@@ -341,7 +362,7 @@ pub(super) async fn handle_payload(inner: Arc<RTCManagerInner>, peer_id: String,
                 ) {
                     continue;
                 }
-                (entry.handler)(peer_id.clone(), data.clone());
+                (entry.handler)(from.clone(), data.clone());
             }
         }
         P2pPayload::Stdio { data } => {
@@ -355,7 +376,7 @@ pub(super) async fn handle_payload(inner: Arc<RTCManagerInner>, peer_id: String,
             }
             let handlers = inner.stdio_msg_handlers.read().await;
             for h in handlers.iter() {
-                h(peer_id.clone(), data.clone());
+                h(from.clone(), data.clone());
             }
         }
         P2pPayload::ForwardRequest {
@@ -372,7 +393,7 @@ pub(super) async fn handle_payload(inner: Arc<RTCManagerInner>, peer_id: String,
             };
             let handlers = inner.forward_request_handlers.read().await;
             for h in handlers.iter() {
-                h(peer_id.clone(), ev.clone());
+                h(from.clone(), ev.clone());
             }
         }
         P2pPayload::ForwardResponse {
@@ -387,10 +408,20 @@ pub(super) async fn handle_payload(inner: Arc<RTCManagerInner>, peer_id: String,
             };
             let handlers = inner.forward_response_handlers.read().await;
             for h in handlers.iter() {
-                h(peer_id.clone(), ev.clone());
+                h(from.clone(), ev.clone());
             }
         }
     }
+}
+
+/// Plain text in the name of a node that is known to use sessions.
+fn is_forged(from: &Sender) -> bool {
+    let forged = from.authenticated().is_none()
+        && session::plaintext_sender(from.node(), Purpose::Tunnel).is_none();
+    if forged {
+        tracing::debug!(node = %from.node(), "tunnel: dropping a message sent outside the peer's session");
+    }
+    forged
 }
 
 /// Matches an inbound `msg` (sent by `from`) against a handler registered
@@ -412,7 +443,7 @@ pub(super) async fn handle_payload(inner: Arc<RTCManagerInner>, peer_id: String,
 /// Hands a tunnel `t`-tagged side message to the `on_aux_message`
 /// subscribers. The cheap substring test keeps this off the hot path for
 /// every other module's traffic that shares the wire.
-async fn dispatch_aux(inner: &Arc<RTCManagerInner>, peer_id: String, data: &[u8]) {
+async fn dispatch_aux(inner: &Arc<RTCManagerInner>, from: Sender, data: &[u8]) {
     const PREFIX: &[u8] = b"\"mistl-tunnel-";
     if !data.windows(PREFIX.len()).any(|w| w == PREFIX) {
         return;
@@ -427,9 +458,12 @@ async fn dispatch_aux(inner: &Arc<RTCManagerInner>, peer_id: String, data: &[u8]
     {
         return;
     }
+    if is_forged(&from) {
+        return;
+    }
     let handlers = inner.aux_handlers.read().await;
     for h in handlers.iter() {
-        h(peer_id.clone(), value.clone());
+        h(from.clone(), value.clone());
     }
 }
 

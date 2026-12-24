@@ -163,9 +163,12 @@ impl UsageBook {
             for account in meters.keys() {
                 anyhow::ensure!(
                     account == "*"
-                        || account.strip_prefix("node:").is_some_and(|n| {
-                            super::policy::validate_subject(n).is_ok() && n.len() == 16
-                        })
+                        || account
+                            .strip_prefix("node:")
+                            .or_else(|| account.strip_prefix("unverified:"))
+                            .is_some_and(|n| {
+                                super::policy::validate_subject(n).is_ok() && n.len() == 16
+                            })
                         || ["token:", "cap:"].iter().any(|prefix| account
                             .strip_prefix(prefix)
                             .is_some_and(|id| !id.is_empty()

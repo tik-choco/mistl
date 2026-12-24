@@ -11,7 +11,7 @@ fn request(peer_id: &str, forward_key: &str) -> AuthRequest {
         forward_key: forward_key.to_string(),
         target_addr: "127.0.0.1:80".to_string(),
         proto: "tcp".to_string(),
-        did: None,
+        auth: None,
     }
 }
 
@@ -20,7 +20,7 @@ fn verified_request(forward_key: &str) -> (AuthRequest, String, String) {
     let identity = crate::identity::for_test();
     let (node, did) = (identity.node_id(), identity.did().to_string());
     let mut req = request(&node, forward_key);
-    req.did = Some(did.clone());
+    req.auth = Some(AuthenticatedPeer::for_test("room", &did));
     (req, node, did)
 }
 

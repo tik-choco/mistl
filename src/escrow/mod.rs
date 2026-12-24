@@ -17,6 +17,7 @@ pub(crate) mod vault;
 use crate::config::EscrowConfig;
 use crate::daemon::AppState;
 use crate::net::RoomUse;
+use crate::net::session::{self, Purpose, Sender};
 use admission::{Admission, Class};
 use anyhow::{Context, Result, bail};
 use protocol::{Delete, Error, Head, MAX_MESSAGE, hex_string};
@@ -120,7 +121,9 @@ impl Service {
             requests: Arc::new(Admission::default()),
             block_provider: StdMutex::new(None),
             send_reply: Arc::new(|room, from, bytes| {
-                Box::pin(async move { crate::net::send_direct_wait(&room, &from, bytes).await })
+                Box::pin(
+                    async move { session::send_wait(&room, &from, Purpose::Escrow, bytes).await },
+                )
             }),
             pulling: StdMutex::new(HashSet::new()),
             replication_root,
@@ -162,6 +165,14 @@ impl Service {
             None => return !self.configured_off && self.configured(room),
         };
         access.is_none_or(|allowed| allowed(node))
+    }
+
+    /// Whether [`Self::serves`] depends on the node in `room`.
+    fn limits_nodes(&self, room: &str) -> bool {
+        let opened = self.opened.lock().unwrap();
+        opened
+            .get(room)
+            .is_some_and(|opened| opened.access.is_some())
     }
 
     fn mesh(&self, room: &str) -> Option<Arc<mesh::Mesh>> {
@@ -293,15 +304,23 @@ impl Service {
         Ok(())
     }
 
-    async fn put(&self, room: &str, from: &str, head: Head, id: &str) -> Result<Value, Error> {
+    async fn put(
+        &self,
+        room: &str,
+        from: impl Into<Sender>,
+        head: Head,
+        id: &str,
+    ) -> Result<Value, Error> {
+        let from = from.into();
+        // Storage and pull slots of a claimed node id are not its owner's.
+        let account = from.account();
         head.validate(self.cfg.max_blob_bytes)?;
         let stripe = usize::from(sha2_byte(room, &head.slot));
         let _slot = tokio::time::timeout(SLOT_WAIT, self.slots[stripe].lock())
             .await
             .map_err(|_| Error::new("busy"))?;
-        let limit =
-            crate::authz::escrow_byte_limit(&crate::authz::Principal::resolve(Some(room), from));
-        let Some(_reservation) = self.repo.reserve(room, &head, Some(from), limit)? else {
+        let limit = crate::authz::escrow_byte_limit(&crate::authz::Principal::from(&from));
+        let Some(_reservation) = self.repo.reserve(room, &head, Some(&account), limit)? else {
             if let Some(mesh) = self.mesh(room) {
                 if self
                     .repo
@@ -318,15 +337,15 @@ impl Service {
         // No waiting task queue: at most four PUTs and one per transport peer globally.
         let _pull = {
             let mut pulling = self.pulling.lock().unwrap();
-            if pulling.len() >= 4 || !pulling.insert(from.to_string()) {
+            if pulling.len() >= 4 || !pulling.insert(account.clone()) {
                 return Err(Error::new("busy"));
             }
             PullGuard {
                 service: self,
-                from: from.into(),
+                from: account,
             }
         };
-        let (blob, manifest) = self.transfers.pull(room, from, &head).await?;
+        let (blob, manifest) = self.transfers.pull(room, from.node(), &head).await?;
         self.repo.commit(room, &head, &blob, &manifest)?;
         self.publish(room, &head).await?;
         Ok(head.ack(id))
@@ -360,7 +379,8 @@ impl Service {
         Ok(request.reply(id))
     }
 
-    async fn request(&self, room: &str, from: &str, msg: Value) -> Option<Value> {
+    async fn request(&self, room: &str, from: impl Into<Sender>, msg: Value) -> Option<Value> {
+        let from = from.into();
         if msg["v"] != 1 {
             return None;
         }
@@ -390,8 +410,7 @@ impl Service {
         let authorization = crate::authz::authorize_p2p_owned(
             crate::authz::Service::Escrow,
             action,
-            Some(room),
-            from,
+            &from,
             resource.as_deref(),
             resource_owner.as_deref(),
         );
@@ -408,7 +427,7 @@ impl Service {
             return Some(Error::new("forbidden").reply(id));
         }
         if let Some(cluster) = self.cluster(room) {
-            return cluster.request(from, &msg).await;
+            return cluster.request(from.node(), &msg).await;
         }
         let Some(id) = msg["id"].as_str().filter(|s| s.len() <= 64) else {
             return Some(Error::new("bad_request").reply(""));
@@ -449,9 +468,11 @@ impl Service {
         self: &Arc<Self>,
         rt: &tokio::runtime::Handle,
         room: &str,
-        from: &str,
+        from: impl Into<Sender>,
         msg: Value,
     ) {
+        let from = from.into();
+        let account = from.account();
         if msg["v"] != 1 {
             return;
         }
@@ -460,30 +481,31 @@ impl Service {
         } else {
             Class::Reply
         };
-        let (permit, busy) = match self.requests.acquire(from, class) {
+        let (permit, busy) = match self.requests.acquire(&account, class) {
             Some(permit) => (permit, false),
             None if matches!(class, Class::Put) => {
-                let Some(permit) = self.requests.acquire(from, Class::Busy) else {
+                let Some(permit) = self.requests.acquire(&account, Class::Busy) else {
                     return;
                 };
                 (permit, true)
             }
             None => return,
         };
-        let (service, room, from) = (self.clone(), room.to_string(), from.to_string());
+        let (service, room) = (self.clone(), room.to_string());
+        let node = from.node().to_owned();
         rt.spawn(async move {
             let _permit = permit;
             let reply = if busy {
                 let id = msg["id"].as_str().filter(|s| s.len() <= 64).unwrap_or("");
                 Some(Error::new("busy").reply(id))
             } else {
-                service.request(&room, &from, msg).await
+                service.request(&room, from, msg).await
             };
             if let Some(reply) = reply {
                 let bytes = serde_json::to_vec(&reply).unwrap();
                 if bytes.len() <= MAX_MESSAGE {
                     let _ =
-                        tokio::time::timeout(REPLY_WAIT, (service.send_reply)(room, from, bytes))
+                        tokio::time::timeout(REPLY_WAIT, (service.send_reply)(room, node, bytes))
                             .await;
                 }
             }
@@ -500,7 +522,8 @@ impl Service {
         self.register_block_provider();
         let service = self.clone();
         let rt = tokio::runtime::Handle::current();
-        crate::net::register_room_handler(move |event, room, from, raw| {
+        let handle = Arc::new(move |event: u32, room: &str, sender: Sender, raw: &[u8]| {
+            let from = sender.node();
             if !service.serves(room, from) {
                 return;
             }
@@ -551,7 +574,22 @@ impl Service {
             ) {
                 return;
             }
-            service.enqueue_request(&rt, room, from, msg);
+            // Mesh and Raft messages above carry their own signatures. Client
+            // requests count for whoever has the session.
+            if sender.authenticated().is_none()
+                && (service.limits_nodes(room)
+                    || session::plaintext_sender(from, Purpose::Escrow).is_none())
+            {
+                return;
+            }
+            service.enqueue_request(&rt, room, sender, msg);
+        });
+        let plain = handle.clone();
+        crate::net::register_room_handler(move |event, room, from, raw| {
+            plain(event, room, from.into(), raw);
+        });
+        session::register_handler(Purpose::Escrow, move |peer, raw| {
+            handle(crate::net::EVENT_RAW, peer.room(), peer.clone().into(), raw);
         });
     }
 }

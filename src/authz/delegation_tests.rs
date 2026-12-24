@@ -897,24 +897,11 @@ fn corrupt_capability_files_are_preserved_and_recovered() {
 
 #[tokio::test]
 async fn public_p2p_authorization_uses_verified_presentation_and_records_cap_usage() {
-    use crate::net::peer_auth;
     let _guard = super::super::TEST_LOCK.lock().await;
     super::super::test_reset();
     let root = crate::identity::for_test();
     let holder = crate::identity::for_test();
-    let room = format!("authz-cap-{}", uuid::Uuid::new_v4());
-    let ts = peer_auth::now_ms();
-    let bytes = peer_auth::build_proof(
-        peer_auth::HELLO_TAG,
-        &room,
-        &holder,
-        ts,
-        &peer_auth::fresh_nonce(),
-        false,
-    );
-    let proof =
-        peer_auth::check_proof(&bytes, peer_auth::HELLO_TAG, &room, &holder.node_id(), ts).unwrap();
-    peer_auth::accept_proof(&room, &proof).unwrap();
+    let peer: Sender = AuthenticatedPeer::for_test("room", holder.did()).into();
     let account;
     {
         let mut store = STORE.lock().unwrap();
@@ -929,51 +916,31 @@ async fn public_p2p_authorization_uses_verified_presentation_and_records_cap_usa
             Utc::now(),
         );
     }
-    assert!(super::super::access_allowed(
-        Service::Ai,
-        Some(&room),
-        &holder.node_id()
-    ));
-    let authorized = super::super::authorize_p2p(
-        Service::Ai,
-        Action::Infer,
-        Some(&room),
-        &holder.node_id(),
-        None,
-    )
-    .unwrap();
+    assert!(super::super::access_allowed(Service::Ai, &peer));
+    let authorized = super::super::authorize_p2p(Service::Ai, Action::Infer, &peer, None).unwrap();
     assert_eq!(
         authorized.principal.as_ref().unwrap().did.as_deref(),
         Some(holder.did())
     );
     authorized.record(1, 3);
     assert_eq!(STORE.lock().unwrap().usage.ai[&account].requests, 1);
-    assert!(super::super::access_allowed(
-        Service::Ai,
-        Some(&room),
-        &holder.node_id()
-    ));
+    assert!(super::super::access_allowed(Service::Ai, &peer));
     assert_eq!(
-        super::super::authorize_p2p(
-            Service::Ai,
-            Action::Infer,
-            Some(&room),
-            &holder.node_id(),
-            None
-        )
-        .unwrap_err()
-        .code,
+        super::super::authorize_p2p(Service::Ai, Action::Infer, &peer, None)
+            .unwrap_err()
+            .code,
         "usage_limit_exceeded"
     );
+    // The allowlist and the capability do not extend to a claimed node id.
+    assert!(!super::super::access_allowed(
+        Service::Ai,
+        &holder.node_id().into()
+    ));
     super::super::test_command(
         "authz.deny.add",
         json!({"service":"ai","subject":holder.node_id()}),
     )
     .unwrap();
-    assert!(!super::super::access_allowed(
-        Service::Ai,
-        Some(&room),
-        &holder.node_id()
-    ));
+    assert!(!super::super::access_allowed(Service::Ai, &peer));
     super::super::test_reset();
 }

@@ -313,8 +313,12 @@ impl PendingAuthorizer {
     }
 
     async fn decide(&self, req: &AuthRequest) -> AuthDecision {
-        let did = req.verified_did();
-        if let Some(decision) = self.store.lookup(&req.peer_id, did, &req.forward_key).await {
+        let peer = req.verified();
+        if let Some(decision) = self
+            .store
+            .lookup(&req.peer_id, peer, &req.forward_key)
+            .await
+        {
             let decision = match decision {
                 TrustDecision::Allow => AuthDecision::Allow,
                 TrustDecision::Deny => AuthDecision::Deny,
@@ -357,7 +361,7 @@ impl PendingAuthorizer {
         if let Some(trust) = trust_decision(decision) {
             let remembered = self
                 .store
-                .remember_for(&req.peer_id, did, &req.forward_key, trust)
+                .remember_for(&req.peer_id, peer, &req.forward_key, trust)
                 .await
                 .unwrap_or(false);
             if !remembered {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::net::session::AuthenticatedPeer;
 use chrono::TimeZone;
 
 fn now() -> DateTime<Utc> {
@@ -1139,8 +1140,7 @@ async fn public_record_logs_unmetered_escrow() {
     let proof = authorize_p2p(
         Service::Escrow,
         Action::Write,
-        None,
-        "0123456789abcdef",
+        &"0123456789abcdef".into(),
         None,
     )
     .unwrap();
@@ -1161,12 +1161,11 @@ async fn public_record_logs_unmetered_escrow() {
 }
 
 #[test]
-fn verified_did_does_not_carry_over_to_another_room() {
+fn a_verified_hello_is_not_enough_for_the_allowlist() {
     use crate::net::peer_auth as pa;
     let peer = crate::identity::for_test();
     let node = peer.node_id();
     let room = format!("room-{}", uuid::Uuid::new_v4());
-    let other = format!("room-{}", uuid::Uuid::new_v4());
     let now_ms = pa::now_ms();
     let hello = pa::build_proof(
         pa::HELLO_TAG,
@@ -1181,15 +1180,13 @@ fn verified_did_does_not_carry_over_to_another_room() {
 
     let mut store = Store::default();
     store.policy.ai.mode = AccessMode::Allowlist;
-    store.policy.ai.allow = vec![rule(peer.did())];
-    let here = Principal::resolve(Some(&room), &node);
-    assert!(allow(&mut store, here, now()).is_ok());
-    let elsewhere = Principal::resolve(Some(&other), &node);
-    assert_eq!(elsewhere.did, None);
-    assert!(allow(&mut store, elsewhere, now()).is_err());
-    // A caller that does not know the room gets no verified DID either.
-    let no_room = Principal::resolve(None, &node);
-    assert_eq!(no_room.did, None);
-    assert!(allow(&mut store, no_room, now()).is_err());
+    store.policy.ai.allow = vec![rule(peer.did()), rule(&node)];
+    let session: Sender = AuthenticatedPeer::for_test(&room, peer.did()).into();
+    let session = Principal::from(&session);
+    assert!(allow(&mut store, session, now()).is_ok());
+    // Anyone in the room can state this node id.
+    let claimed = Principal::from(&Sender::from(&node));
+    assert_eq!(claimed.did, None);
+    assert!(allow(&mut store, claimed, now()).is_err());
     pa::forget_room(&room);
 }

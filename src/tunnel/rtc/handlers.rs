@@ -16,11 +16,12 @@ use std::sync::atomic::Ordering;
 
 use super::manager::RTCManagerHandle;
 use super::state::DataHandlerEntry;
+use crate::net::session::Sender;
 
 #[allow(dead_code)]
 impl RTCManagerHandle {
     pub async fn on_forward_request<
-        F: Fn(String, super::manager::ForwardRequestEvent) + Send + Sync + 'static,
+        F: Fn(Sender, super::manager::ForwardRequestEvent) + Send + Sync + 'static,
     >(
         &self,
         f: F,
@@ -33,7 +34,7 @@ impl RTCManagerHandle {
     }
 
     pub async fn on_forward_response<
-        F: Fn(String, super::manager::ForwardResponseEvent) + Send + Sync + 'static,
+        F: Fn(Sender, super::manager::ForwardResponseEvent) + Send + Sync + 'static,
     >(
         &self,
         f: F,
@@ -46,16 +47,16 @@ impl RTCManagerHandle {
     }
 
     /// Subscribes to the tunnel's `t`-tagged side messages (see
-    /// [`crate::tunnel::notice`]). Called with the transport sender and the
+    /// [`crate::tunnel::notice`]). Called with the sender and the
     /// parsed JSON; the handler must check `t` itself.
-    pub async fn on_aux_message<F: Fn(String, serde_json::Value) + Send + Sync + 'static>(
+    pub async fn on_aux_message<F: Fn(Sender, serde_json::Value) + Send + Sync + 'static>(
         &self,
         f: F,
     ) {
         self.inner.aux_handlers.write().await.push(Arc::new(f));
     }
 
-    pub async fn on_tunnel_message<F: Fn(String, Vec<u8>) + Send + Sync + 'static>(
+    pub async fn on_tunnel_message<F: Fn(Sender, Vec<u8>) + Send + Sync + 'static>(
         &self,
         f: F,
     ) -> u64 {
@@ -75,7 +76,7 @@ impl RTCManagerHandle {
         id
     }
 
-    pub async fn on_tunnel_message_for<F: Fn(String, Vec<u8>) + Send + Sync + 'static>(
+    pub async fn on_tunnel_message_for<F: Fn(Sender, Vec<u8>) + Send + Sync + 'static>(
         &self,
         target: String,
         f: F,
@@ -129,7 +130,7 @@ impl RTCManagerHandle {
         *self.inner.default_tunnel_target.write().await = next_default;
     }
 
-    pub async fn on_stdio_message<F: Fn(String, Vec<u8>) + Send + Sync + 'static>(&self, f: F) {
+    pub async fn on_stdio_message<F: Fn(Sender, Vec<u8>) + Send + Sync + 'static>(&self, f: F) {
         self.inner
             .stdio_msg_handlers
             .write()

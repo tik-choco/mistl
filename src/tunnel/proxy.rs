@@ -25,6 +25,7 @@ use tokio::process::Command;
 use tokio::sync::{Mutex, Notify, mpsc, oneshot};
 use tracing::{debug, error};
 
+use crate::net::session::Sender;
 use crate::tunnel::rtc::RTCManager;
 use crate::tunnel::stdio::packet::{StreamType, unwrap_packet, wrap_packet};
 
@@ -41,10 +42,10 @@ const MAX_PENDING_STDIN_BYTES: usize = 64 * 1024;
 /// surrounding them. `Authorized` carries an off-loop authorization result
 /// back into the same ordered timeline.
 enum StdioEvent {
-    Message(String, Vec<u8>),
+    Message(Sender, Vec<u8>),
     Open(String),
     Close(String),
-    Authorized(String, bool),
+    Authorized(Sender, bool),
 }
 
 /// Per-peer "may this peer make me run the configured command?" gate,
@@ -57,7 +58,7 @@ enum StdioEvent {
 /// so this lower-level module needs no dependency on `SessionContext` --
 /// `session::maybe_start_stdio_executor` supplies the closure.
 pub type StdioAuthorizer = Arc<
-    dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>
+    dyn Fn(Sender) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>
         + Send
         + Sync,
 >;
@@ -89,15 +90,16 @@ pub struct Executor {
     /// authorization succeeded in `handle_open`), and cleared when that peer
     /// closes or the child exits -- never assigned from an inbound message,
     /// so an unauthorized room peer cannot hijack an authorized shell.
-    active_peer: Arc<Mutex<Option<String>>>,
+    active_peer: Arc<Mutex<Option<Sender>>>,
     stdin_tx: StdinHolder,
     /// Fires the running child's kill switch (see `start_command`).
     kill_tx: Arc<Mutex<Option<oneshot::Sender<()>>>>,
     /// Bumped per spawned child so a late exit-cleanup from an old child
     /// can't clear a newer session's state.
     generation: Arc<AtomicU64>,
-    /// Opens whose authorization is in flight, keyed by peer.
-    pending_opens: Arc<Mutex<HashMap<String, PendingOpen>>>,
+    /// Opens whose authorization is in flight. Someone who only claims the
+    /// node id of an authenticated peer is a different key.
+    pending_opens: Arc<Mutex<HashMap<Sender, PendingOpen>>>,
     /// Peers whose open was just denied, so their next stdio packets don't
     /// immediately re-raise an approval prompt.
     denied_at: Mutex<HashMap<String, std::time::Instant>>,
@@ -220,15 +222,16 @@ impl Executor {
     /// Only the session peer's stdin is honored. A peer still awaiting
     /// authorization has its (bounded) stdin queued; anything else is
     /// dropped. This never touches `active_peer`.
-    async fn handle_message(&self, peer_id: String, data: Vec<u8>) {
-        let is_session_peer = self.active_peer.lock().await.as_deref() == Some(peer_id.as_str());
+    async fn handle_message(&self, peer_id: impl Into<Sender>, data: Vec<u8>) {
+        let peer_id = peer_id.into();
+        let is_session_peer = self.active_peer.lock().await.as_ref() == Some(&peer_id);
         let (stream_type, payload) = unwrap_packet(&data);
         if !is_session_peer {
             // First explicit stdio packet from a peer with no open in flight
             // is what starts the (authorized) session.
             if self.authorizer.is_some()
                 && !self.pending_opens.lock().await.contains_key(&peer_id)
-                && !self.recently_denied(&peer_id).await
+                && !self.recently_denied(peer_id.node()).await
             {
                 self.handle_open(peer_id.clone()).await;
             }
@@ -241,7 +244,10 @@ impl Executor {
                     entry.queued.push(payload.to_vec());
                 }
             } else {
-                debug!("dropping stdio data from non-session peer: {}", peer_id);
+                debug!(
+                    "dropping stdio data from non-session peer: {}",
+                    peer_id.node()
+                );
             }
             return;
         }
@@ -250,7 +256,8 @@ impl Executor {
         }
     }
 
-    async fn handle_open(&self, peer_id: String) {
+    async fn handle_open(&self, peer_id: impl Into<Sender>) {
+        let peer_id = peer_id.into();
         if self.active_peer.lock().await.is_some() || self.stdin_tx.lock().await.is_some() {
             return;
         }
@@ -266,7 +273,7 @@ impl Executor {
                 return;
             }
             if pending.len() >= MAX_PENDING_OPENS {
-                debug!("too many pending stdio opens; ignoring {}", peer_id);
+                debug!("too many pending stdio opens; ignoring {}", peer_id.node());
                 return;
             }
             pending.insert(peer_id.clone(), PendingOpen::default());
@@ -284,19 +291,19 @@ impl Executor {
         });
     }
 
-    async fn handle_authorized(&self, peer_id: String, allowed: bool) {
+    async fn handle_authorized(&self, peer_id: Sender, allowed: bool) {
         // The open may have been withdrawn (peer closed/left) while the
         // decision was pending; then there is nothing to grant.
         let Some(entry) = self.pending_opens.lock().await.remove(&peer_id) else {
             return;
         };
         if !allowed {
-            debug!("Stdio session denied for peer: {}", peer_id);
+            debug!("Stdio session denied for peer: {}", peer_id.node());
             let mut denied = self.denied_at.lock().await;
             let now = std::time::Instant::now();
             denied.retain(|_, at| now.duration_since(*at) < DENIED_COOLDOWN);
             if denied.len() < 256 {
-                denied.insert(peer_id, now);
+                denied.insert(peer_id.node().to_owned(), now);
             }
             return;
         }
@@ -329,14 +336,14 @@ impl Executor {
 
     /// Claims the session for `peer_id` (already authorized) and spawns the
     /// command. The only place `active_peer` is ever assigned.
-    async fn activate(&self, peer_id: String) {
+    async fn activate(&self, peer_id: Sender) {
         *self.active_peer.lock().await = Some(peer_id.clone());
-        debug!("Starting proxy command for peer: {}", peer_id);
+        debug!("Starting proxy command for peer: {}", peer_id.node());
 
         if let Err(e) = Self::start_command(
             &self.command,
             self.manager.clone(),
-            peer_id,
+            peer_id.node().to_owned(),
             self.active_peer.clone(),
             self.stdin_tx.clone(),
             self.kill_tx.clone(),
@@ -351,10 +358,13 @@ impl Executor {
 
     async fn handle_close(&self, peer_id: String) {
         // A close for a peer awaiting authorization withdraws its open.
-        self.pending_opens.lock().await.remove(&peer_id);
+        self.pending_opens
+            .lock()
+            .await
+            .retain(|from, _| from.node() != peer_id);
 
         let mut ap = self.active_peer.lock().await;
-        if ap.as_deref() == Some(peer_id.as_str()) {
+        if ap.as_ref().is_some_and(|active| active.node() == peer_id) {
             debug!("Stdio closed, stopping proxy command");
             *ap = None;
             drop(ap);
@@ -369,7 +379,7 @@ impl Executor {
         cmd: &[String],
         manager: RTCManager,
         peer_id: String,
-        active_peer: Arc<Mutex<Option<String>>>,
+        active_peer: Arc<Mutex<Option<Sender>>>,
         stdin_holder: StdinHolder,
         kill_holder: Arc<Mutex<Option<oneshot::Sender<()>>>>,
         generation: Arc<AtomicU64>,
@@ -506,12 +516,15 @@ mod tests {
         let executor = test_executor();
 
         executor.handle_open("peer-a".to_string()).await;
-        assert_eq!(executor.active_peer.lock().await.as_deref(), Some("peer-a"));
+        assert_eq!(
+            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            Some("peer-a")
+        );
 
         executor.handle_close("peer-b".to_string()).await;
 
         assert_eq!(
-            executor.active_peer.lock().await.as_deref(),
+            executor.active_peer.lock().await.as_ref().map(Sender::node),
             Some("peer-a"),
             "close for a different peer must not clear peer-a's state"
         );
@@ -530,7 +543,10 @@ mod tests {
                 wrap_packet(StreamType::Stdin, b"id\n"),
             )
             .await;
-        assert_eq!(executor.active_peer.lock().await.as_deref(), Some("peer-a"));
+        assert_eq!(
+            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            Some("peer-a")
+        );
 
         // With no session at all, a message must not create one either.
         let executor = test_executor();
@@ -540,7 +556,10 @@ mod tests {
                 wrap_packet(StreamType::Stdin, b"id\n"),
             )
             .await;
-        assert_eq!(executor.active_peer.lock().await.as_deref(), None);
+        assert_eq!(
+            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            None
+        );
     }
 
     /// T-01: a denied open leaves no session, and the denied peer's later
@@ -554,7 +573,10 @@ mod tests {
         executor
             .handle_message("peer-a".to_string(), wrap_packet(StreamType::Stdin, b"x"))
             .await;
-        assert_eq!(executor.active_peer.lock().await.as_deref(), None);
+        assert_eq!(
+            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            None
+        );
         assert!(executor.pending_opens.lock().await.is_empty());
     }
 
@@ -570,11 +592,23 @@ mod tests {
             })
         }));
         executor.handle_open("peer-a".to_string()).await;
-        assert_eq!(executor.active_peer.lock().await.as_deref(), None);
-        assert!(executor.pending_opens.lock().await.contains_key("peer-a"));
+        assert_eq!(
+            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            None
+        );
+        assert!(
+            executor
+                .pending_opens
+                .lock()
+                .await
+                .contains_key(&"peer-a".into())
+        );
 
         pump_one(&executor).await;
-        assert_eq!(executor.active_peer.lock().await.as_deref(), Some("peer-a"));
+        assert_eq!(
+            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            Some("peer-a")
+        );
     }
 
     #[tokio::test]
@@ -589,9 +623,18 @@ mod tests {
         executor
             .handle_message("peer-a".to_string(), wrap_packet(StreamType::Stdin, b"x"))
             .await;
-        assert!(executor.pending_opens.lock().await.contains_key("peer-a"));
+        assert!(
+            executor
+                .pending_opens
+                .lock()
+                .await
+                .contains_key(&"peer-a".into())
+        );
         pump_one(&executor).await;
-        assert_eq!(executor.active_peer.lock().await.as_deref(), Some("peer-a"));
+        assert_eq!(
+            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            Some("peer-a")
+        );
     }
 
     #[tokio::test]
@@ -627,7 +670,10 @@ mod tests {
         assert!(executor.kill_tx.lock().await.is_some());
 
         executor.handle_close("peer-a".to_string()).await;
-        assert_eq!(executor.active_peer.lock().await.as_deref(), None);
+        assert_eq!(
+            executor.active_peer.lock().await.as_ref().map(Sender::node),
+            None
+        );
         assert!(executor.stdin_tx.lock().await.is_none());
         assert!(
             executor.kill_tx.lock().await.is_none(),

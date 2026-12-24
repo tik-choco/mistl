@@ -75,7 +75,7 @@ async fn burst_of_raw_events_is_processed_in_order() {
             &weak,
             &tx,
             mistlib::EVENT_RAW,
-            "peer-1".to_string(),
+            "peer-1".to_string().into(),
             payload,
         );
     }
@@ -111,14 +111,14 @@ async fn rapid_leave_then_join_always_ends_with_peer_present() {
             &weak,
             &tx,
             mistlib::EVENT_PEER_DISCONNECTED,
-            peer_id.clone(),
+            peer_id.clone().into(),
             Vec::new(),
         );
         dispatch_event(
             &weak,
             &tx,
             mistlib::EVENT_PEER_CONNECTED,
-            peer_id,
+            peer_id.into(),
             Vec::new(),
         );
     }
@@ -140,7 +140,7 @@ async fn rapid_leave_then_join_always_ends_with_peer_present() {
         &weak,
         &tx,
         mistlib::EVENT_RAW,
-        "sentinel".to_string(),
+        "sentinel".to_string().into(),
         sentinel,
     );
     done_rx.await.unwrap();

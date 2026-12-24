@@ -1,4 +1,4 @@
-//! Room-scoped graph control plane. Transport identity is the actor; wire
+//! Room-scoped graph control plane. The authenticated peer is the actor; wire
 //! messages cannot choose an owner or grant themselves permissions.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -14,6 +14,7 @@ use tokio::sync::{Mutex, RwLock, oneshot};
 use super::controller::{Direction, ForwardSpec, Proto};
 use super::forward_store::{ForwardOrigin, PersistedForward};
 use super::session::SessionContext;
+use crate::net::session::Sender;
 
 struct GraphAuthorizer {
     graph: Arc<GraphState>,
@@ -30,14 +31,12 @@ impl super::auth::ConnectionAuthorizer for GraphAuthorizer {
             if !self.graph.allows_traffic(&request.peer_id).await {
                 return super::auth::AuthDecision::Deny;
             }
-            let decision = match crate::vm::authorize_vm_target(
-                &request.forward_key,
-                request.verified_did(),
-            ) {
-                Some(true) => super::auth::AuthDecision::Allow,
-                Some(false) => super::auth::AuthDecision::Deny,
-                None => self.inner.authorize(request).await,
-            };
+            let decision =
+                match crate::vm::authorize_vm_target(&request.forward_key, request.verified()) {
+                    Some(true) => super::auth::AuthDecision::Allow,
+                    Some(false) => super::auth::AuthDecision::Deny,
+                    None => self.inner.authorize(request).await,
+                };
             // A human may approve after a link was removed or the room changed.
             if self.graph.epoch.load(Ordering::Acquire) == epoch
                 && self.graph.allows_traffic(&request.peer_id).await
@@ -175,7 +174,7 @@ pub struct GraphState {
     saved: RwLock<Saved>,
     path: RwLock<Option<PathBuf>>,
     remote: RwLock<BTreeMap<String, NodeView>>,
-    inbox: Mutex<VecDeque<(String, String, Action)>>,
+    inbox: Mutex<VecDeque<(Sender, String, Action)>>,
     waiters: Mutex<BTreeMap<String, ReplyWaiter>>,
     tick: Mutex<u64>,
 }
@@ -187,7 +186,9 @@ impl GraphState {
             && self.saved.read().await.policy.allows_traffic(peer)
     }
 
-    pub async fn receive(&self, peer: String, message: Message) {
+    pub async fn receive(&self, from: impl Into<Sender>, message: Message) {
+        let from = from.into();
+        let peer = from.node().to_owned();
         match message {
             Message::State { node } => {
                 self.remote.write().await.insert(peer, node);
@@ -195,7 +196,7 @@ impl GraphState {
             Message::Command { id, action } => {
                 let mut inbox = self.inbox.lock().await;
                 if inbox.len() < 256 && id.len() <= 128 {
-                    inbox.push_back((peer, id, action));
+                    inbox.push_back((from, id, action));
                 }
             }
             Message::Reply { id, error } => {
@@ -536,15 +537,19 @@ impl SessionContext {
         }
         let commands = std::mem::take(&mut *graph.inbox.lock().await);
         let changed = !commands.is_empty();
-        for (peer, id, action) in commands {
+        for (from, id, action) in commands {
+            let peer = from.node().to_owned();
             if !self.manager.connected_peers().await.contains(&peer) {
                 continue;
             }
-            let error = self
-                .graph_apply(&peer, action)
-                .await
-                .err()
-                .map(|e| e.to_string());
+            // Grants name a node id, which anyone in the room can claim.
+            let applied = match from.authenticated() {
+                Some(_) => self.graph_apply(&peer, action).await,
+                None => Err(anyhow::anyhow!(
+                    "this operation needs an authenticated session; update mistl"
+                )),
+            };
+            let error = applied.err().map(|e| e.to_string());
             let _ = self
                 .manager
                 .send_graph(&peer, Message::Reply { id, error })
@@ -623,6 +628,7 @@ fn advertised_matches(advertised: &str, requested: &str) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::net::session::AuthenticatedPeer;
 
     pub(crate) async fn context() -> (SessionContext, PathBuf) {
         use super::super::{
@@ -813,7 +819,7 @@ pub(crate) mod tests {
             forward_key: key.into(),
             target_addr: "127.0.0.1:1".into(),
             proto: "tcp".into(),
-            did: Some(peer_did.clone()),
+            auth: Some(AuthenticatedPeer::for_test("test-room", &peer_did)),
         };
         assert!(
             authorizer
@@ -918,7 +924,7 @@ pub(crate) mod tests {
                     forward_key: "service".into(),
                     target_addr: "localhost:80".into(),
                     proto: "tcp".into(),
-                    did: None,
+                    auth: None,
                 })
                 .await
         });
@@ -1005,7 +1011,7 @@ pub(crate) mod tests {
             .insert("id".into(), ("expected".into(), tx));
         graph
             .receive(
-                "intruder".into(),
+                "intruder",
                 Message::Reply {
                     id: "id".into(),
                     error: None,
@@ -1018,7 +1024,7 @@ pub(crate) mod tests {
         ));
         graph
             .receive(
-                "expected".into(),
+                "expected",
                 Message::Reply {
                     id: "id".into(),
                     error: None,

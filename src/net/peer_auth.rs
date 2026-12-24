@@ -10,7 +10,7 @@
 //!
 //! ```json
 //! {"t":"mistl-did-hello-v1","room":"...","node":"<16 hex>","fromId":"did:key:z6Mk...",
-//!  "ts":1700000000000,"nonce":"<32 hex>","re":false,"signature":"..."}
+//!  "ts":1700000000000,"nonce":"<32 hex>","re":false,"ses":["tunnel","ai"],"signature":"..."}
 //! ```
 //!
 //! A receiver accepts it only when the signature verifies, `node` equals the
@@ -23,11 +23,11 @@
 //! What a verified hello does and does not prove: it proves the holder of
 //! `fromId`'s private key recently announced itself in this room under the
 //! node id derived from that DID. It says nothing about the authenticity of
-//! later unsigned messages. Control-plane protocols that need per-message
+//! later unsigned messages: access decisions need a [`super::session`], whose
+//! support `ses` announces. Control-plane protocols that need per-message
 //! authenticity (e.g.
 //! `crate::consensus`) must sign each message themselves; the registry is the
-//! membership/identity side of that, and the gate for trust decisions that
-//! only need "is this node id held by that DID and present here".
+//! membership/identity side of that. It is for display and addressing.
 //!
 //! Wire shape: a JSON object tagged by `t` (like the consensus envelopes),
 //! with no `type`, `v` or `kind` key, so the tc-chat / pairing / bot / storage
@@ -137,6 +137,18 @@ pub fn build_proof(
     nonce: &str,
     reply: bool,
 ) -> Vec<u8> {
+    build_proof_with(tag, room, identity, ts_ms, nonce, reply, None)
+}
+
+fn build_proof_with(
+    tag: &str,
+    room: &str,
+    identity: &Identity,
+    ts_ms: u64,
+    nonce: &str,
+    reply: bool,
+    sessions: Option<Vec<&str>>,
+) -> Vec<u8> {
     let mut wire = json!({
         "t": tag,
         "room": room,
@@ -146,6 +158,9 @@ pub fn build_proof(
         "nonce": nonce,
         "re": reply,
     });
+    if let Some(sessions) = sessions {
+        wire["ses"] = json!(sessions);
+    }
     crate::wiresign::sign_wire(&mut wire, identity)
         .expect("fromId is the signing identity's own DID");
     serde_json::to_vec(&wire).expect("proof serialization cannot fail")
@@ -540,7 +555,25 @@ fn reset_reply_throttle(room: &str, node: &str) {
 }
 
 fn hello_bytes(room: &str, identity: &Identity, reply: bool) -> Vec<u8> {
-    build_proof(HELLO_TAG, room, identity, now_ms(), &fresh_nonce(), reply)
+    build_proof_with(
+        HELLO_TAG,
+        room,
+        identity,
+        now_ms(),
+        &fresh_nonce(),
+        reply,
+        Some(super::session::announced()),
+    )
+}
+
+/// Records the session purposes (`ses`) announced in an accepted hello.
+fn note_sessions(room: &str, node: &str, hello: &[u8]) {
+    let Ok(value) = serde_json::from_slice::<Value>(hello) else {
+        return;
+    };
+    if let Some(purposes) = value.get("ses").and_then(Value::as_array) {
+        super::session::note_announced(room, node, purposes.iter().filter_map(Value::as_str));
+    }
 }
 
 /// Starts the DID hello service: a room-aware handler (verify inbound
@@ -564,6 +597,7 @@ pub(super) fn start(identity: Arc<Identity>, runtime: tokio::runtime::Handle) {
             match check_proof(data, HELLO_TAG, room, from, now_ms()) {
                 Ok(proof) => match accept_proof(room, &proof) {
                     Ok(is_new) => {
+                        note_sessions(room, from, data);
                         if is_new {
                             debug!(%room, node = %from, did = %proof.did, "peer auth: node verified");
                             super::peer_profile::send_to(

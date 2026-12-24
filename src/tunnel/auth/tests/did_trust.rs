@@ -5,7 +5,7 @@
 
 use super::{request, temp_store_path, verified_request};
 use crate::config::TunnelConfig;
-use crate::net::peer_auth;
+use crate::net::session::AuthenticatedPeer;
 use crate::tunnel::auth::*;
 use crate::tunnel::graph::GraphState;
 use std::sync::Arc;
@@ -91,10 +91,10 @@ async fn a_did_that_does_not_hash_to_the_sender_counts_as_unverified() {
     let store = TrustStore::load(temp_store_path("mismatch-did"))
         .await
         .unwrap();
-    let (_, _, victim_did) = verified_request("tcp:80");
+    let (victim, _, victim_did) = verified_request("tcp:80");
     let (_, attacker_node, _) = verified_request("tcp:80");
     let mut forged = request(&attacker_node, "tcp:80");
-    forged.did = Some(victim_did.clone());
+    forged.auth = victim.auth;
     assert_eq!(forged.verified_did(), None);
 
     store
@@ -109,7 +109,7 @@ async fn a_did_that_does_not_hash_to_the_sender_counts_as_unverified() {
         .unwrap();
     assert_eq!(
         store
-            .lookup(&attacker_node, forged.did.as_deref(), "tcp:80")
+            .lookup(&attacker_node, forged.auth.as_ref(), "tcp:80")
             .await,
         None
     );
@@ -156,7 +156,7 @@ async fn verified_approval_is_remembered_under_the_did() {
 async fn legacy_node_id_entry_migrates_on_first_verified_connection() {
     let path = temp_store_path("migrate");
     let store = TrustStore::load(&path).await.unwrap();
-    let (_, node, did) = verified_request("tcp:80");
+    let (req, node, did) = verified_request("tcp:80");
     let legacy = TrustKey {
         peer_id: node.clone(),
         forward_key: "tcp:80".into(),
@@ -173,7 +173,7 @@ async fn legacy_node_id_entry_migrates_on_first_verified_connection() {
     assert_eq!(store.get(&legacy).await, Some(TrustDecision::Allow));
     // and a verified one migrates it (DID attached, node-id row gone).
     assert_eq!(
-        store.lookup(&node, Some(&did), "tcp:80").await,
+        store.lookup(&node, req.auth.as_ref(), "tcp:80").await,
         Some(TrustDecision::Allow)
     );
     assert_eq!(store.get(&legacy).await, None);
@@ -189,10 +189,10 @@ async fn legacy_node_id_entry_migrates_on_first_verified_connection() {
     // Persisted, and a different DID claiming the node id gets nothing.
     let reloaded = TrustStore::load(&path).await.unwrap();
     assert_eq!(reloaded.list().await.len(), 1);
-    let (_, other_node, other_did) = verified_request("tcp:80");
+    let (other, other_node, _) = verified_request("tcp:80");
     assert_eq!(
         reloaded
-            .lookup(&other_node, Some(&other_did), "tcp:80")
+            .lookup(&other_node, other.auth.as_ref(), "tcp:80")
             .await,
         None
     );
@@ -263,7 +263,7 @@ async fn allow_peers_accepts_dids_and_verified_node_ids() {
             .is_err()
     );
     let mut wrong_did = request(&node, "tcp:80");
-    wrong_did.did = stranger.did.clone();
+    wrong_did.auth = stranger.auth.clone();
     assert!(
         timeout(Duration::from_millis(100), authorizer.authorize(&wrong_did))
             .await
@@ -274,40 +274,18 @@ async fn allow_peers_accepts_dids_and_verified_node_ids() {
     let _ = tokio::fs::remove_file(path).await;
 }
 
-fn register(room: &str, identity: &crate::identity::Identity) {
-    let now = peer_auth::now_ms();
-    let bytes = peer_auth::build_proof(
-        peer_auth::HELLO_TAG,
-        room,
-        identity,
-        now,
-        &peer_auth::fresh_nonce(),
-        false,
-    );
-    let proof =
-        peer_auth::check_proof(&bytes, peer_auth::HELLO_TAG, room, &identity.node_id(), now)
-            .unwrap();
-    peer_auth::accept_proof(room, &proof).unwrap();
-}
-
 #[test]
-fn session_binding_rejects_a_sender_that_no_longer_maps_to_the_approved_did() {
-    let room = format!("bind-{}", uuid::Uuid::new_v4());
-    let a = crate::identity::for_test();
-    let b = crate::identity::for_test();
-    register(&room, &a);
-    register(&room, &b);
-    let (a_node, b_node) = (a.node_id(), b.node_id());
+fn session_binding_rejects_a_sender_other_than_the_approved_peer() {
+    let peer = |room: &str| AuthenticatedPeer::for_test(room, crate::identity::for_test().did());
+    let (a, b) = (peer("room"), peer("room"));
+    let elsewhere = AuthenticatedPeer::for_test("other-room", a.did());
 
-    // Approved for A: A's traffic passes.
-    assert!(binding_holds(Some(a.did()), Some(&room), &a_node));
-    // Payload now arriving under B's node id (or for a DID that isn't the
-    // verified one) is dropped.
-    assert!(!binding_holds(Some(a.did()), Some(&room), &b_node));
-    assert!(!binding_holds(Some(b.did()), Some(&room), &a_node));
-    // Verification lapsing (peer left) also drops the session's traffic.
-    peer_auth::forget_peer(&room, &a_node);
-    assert!(!binding_holds(Some(a.did()), Some(&room), &a_node));
-    // A session approved one-off for an unverified peer has no binding.
-    assert!(binding_holds(None, Some(&room), &a_node));
+    // Approved for A: A's traffic passes, anyone else's is dropped.
+    assert!(binding_holds(Some(&a), &a.clone().into()));
+    assert!(!binding_holds(Some(&a), &b.clone().into()));
+    assert!(!binding_holds(Some(&a), &elsewhere.into()));
+    // So is a message that only claims A's node id.
+    assert!(!binding_holds(Some(&a), &a.node().into()));
+    // A connection approved one-off for an unverified peer has no binding.
+    assert!(binding_holds(None, &a.node().into()));
 }

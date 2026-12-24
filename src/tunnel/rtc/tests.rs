@@ -17,6 +17,7 @@ use super::event::{handle_leave, handle_payload};
 use super::manager::RTCManagerHandle;
 use super::payload::P2pPayload;
 use super::state::{PeerRole, RTCManagerInner};
+use crate::net::session::{AuthenticatedPeer, Sender};
 
 mod membership;
 mod ordering;
@@ -27,6 +28,10 @@ async fn graph_blocks_data_and_routing_but_keeps_control_plane_available() {
     use crate::tunnel::graph::{Action, Message, Permissions};
     let (ctx, dir) = crate::tunnel::graph::tests::context().await;
     let manager = ctx.manager.clone();
+    let identity = crate::identity::for_test();
+    let node = identity.node_id();
+    let node = node.as_str();
+    let session = AuthenticatedPeer::for_test("test-room", identity.did());
     let received = Arc::new(Mutex::new(Vec::new()));
     let captured = received.clone();
     manager
@@ -37,7 +42,7 @@ async fn graph_blocks_data_and_routing_but_keeps_control_plane_available() {
         .unwrap();
     handle_payload(
         manager.inner.clone(),
-        "peer".into(),
+        node,
         encode(P2pPayload::Role {
             role: "server".into(),
         }),
@@ -45,18 +50,18 @@ async fn graph_blocks_data_and_routing_but_keeps_control_plane_available() {
     .await;
     handle_payload(
         manager.inner.clone(),
-        "peer".into(),
+        node,
         encode(P2pPayload::Tunnel { data: vec![1] }),
     )
     .await;
     assert!(received.lock().unwrap().is_empty());
     assert!(manager.select_server_peer_for("service").await.is_none());
-    assert!(manager.send_tunnel_to("peer", vec![1]).await.is_err());
+    assert!(manager.send_tunnel_to(node, vec![1]).await.is_err());
 
     // Transport sender cannot unlock/change broadcast or grant itself rights.
     handle_payload(
         manager.inner.clone(),
-        "peer".into(),
+        node,
         encode(P2pPayload::Graph {
             room: "test-room".into(),
             message: Message::Command {
@@ -67,11 +72,11 @@ async fn graph_blocks_data_and_routing_but_keeps_control_plane_available() {
     )
     .await;
     ctx.graph_tick().await;
-    assert!(!manager.graph().allows_traffic("peer").await);
+    assert!(!manager.graph().allows_traffic(node).await);
     ctx.graph_command(
         "self",
         Action::Permission {
-            peer_id: "peer".into(),
+            peer_id: node.into(),
             permissions: Permissions {
                 edit_links: true,
                 ..Default::default()
@@ -84,13 +89,13 @@ async fn graph_blocks_data_and_routing_but_keeps_control_plane_available() {
     // A message queued for another room must never become a command here.
     handle_payload(
         manager.inner.clone(),
-        "peer".into(),
+        node,
         encode(P2pPayload::Graph {
             room: "old-room".into(),
             message: Message::Command {
                 id: "old".into(),
                 action: Action::Link {
-                    peer_id: "peer".into(),
+                    peer_id: node.into(),
                     connected: true,
                 },
             },
@@ -98,34 +103,38 @@ async fn graph_blocks_data_and_routing_but_keeps_control_plane_available() {
     )
     .await;
     ctx.graph_tick().await;
-    assert!(!manager.graph().allows_traffic("peer").await);
-    handle_payload(
-        manager.inner.clone(),
-        "peer".into(),
-        encode(P2pPayload::Graph {
-            room: "test-room".into(),
-            message: Message::Command {
-                id: "allowed".into(),
-                action: Action::Link {
-                    peer_id: "peer".into(),
-                    connected: true,
+    assert!(!manager.graph().allows_traffic(node).await);
+    // The permission belongs to the node's key, not to whoever states its id.
+    for (sender, allowed) in [(Sender::from(node), false), (session.into(), true)] {
+        handle_payload(
+            manager.inner.clone(),
+            sender,
+            encode(P2pPayload::Graph {
+                room: "test-room".into(),
+                message: Message::Command {
+                    id: "command".into(),
+                    action: Action::Link {
+                        peer_id: node.into(),
+                        connected: true,
+                    },
                 },
-            },
-        }),
-    )
-    .await;
-    ctx.graph_tick().await;
+            }),
+        )
+        .await;
+        ctx.graph_tick().await;
+        assert_eq!(manager.graph().allows_traffic(node).await, allowed);
+    }
     assert_eq!(
         manager.select_server_peer_for("service").await.as_deref(),
-        Some("peer")
+        Some(node)
     );
     handle_payload(
         manager.inner.clone(),
-        "peer".into(),
+        node,
         encode(P2pPayload::Tunnel { data: vec![1] }),
     )
     .await;
-    assert_eq!(*received.lock().unwrap(), vec!["peer"]);
+    assert_eq!(*received.lock().unwrap(), vec![Sender::from(node)]);
     tokio::fs::remove_dir_all(dir).await.unwrap();
 }
 
@@ -218,12 +227,9 @@ async fn message_payloads_are_dispatched_to_registered_handlers() {
 
     assert_eq!(
         *tunnels.lock().unwrap(),
-        vec![("peer-1".to_string(), vec![1, 2, 3])]
+        vec![("peer-1".into(), vec![1, 2, 3])]
     );
-    assert_eq!(
-        *stdio.lock().unwrap(),
-        vec![("peer-1".to_string(), vec![4, 5])]
-    );
+    assert_eq!(*stdio.lock().unwrap(), vec![("peer-1".into(), vec![4, 5])]);
 }
 
 #[test]
@@ -266,7 +272,7 @@ async fn legacy_byte_array_payloads_are_still_accepted() {
 
     assert_eq!(
         *tunnels.lock().unwrap(),
-        vec![("peer-1".to_string(), vec![1, 2, 3])]
+        vec![("peer-1".into(), vec![1, 2, 3])]
     );
 }
 
@@ -293,7 +299,7 @@ async fn legacy_hex_byte_payloads_are_still_accepted() {
 
     assert_eq!(
         *tunnels.lock().unwrap(),
-        vec![("peer-1".to_string(), vec![1, 2, 3])]
+        vec![("peer-1".into(), vec![1, 2, 3])]
     );
 }
 
@@ -358,10 +364,7 @@ async fn legacy_chat_payload_is_accepted_and_ignored() {
         encode(P2pPayload::Tunnel { data: vec![9] }),
     )
     .await;
-    assert_eq!(
-        *tunnels.lock().unwrap(),
-        vec![("peer-1".to_string(), vec![9])]
-    );
+    assert_eq!(*tunnels.lock().unwrap(), vec![("peer-1".into(), vec![9])]);
 }
 
 #[tokio::test]
@@ -462,6 +465,6 @@ async fn aux_messages_are_dispatched_by_tag_prefix_with_the_transport_sender() {
 
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].0, "peer-1");
+    assert_eq!(seen[0].0, "peer-1".into());
     assert_eq!(seen[0].1["state"], "pending");
 }

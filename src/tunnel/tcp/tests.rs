@@ -513,7 +513,7 @@ async fn loopback_backend_origin_is_registered_until_socket_closes() {
     assert_eq!(byte, [1]);
     assert!(crate::tunnel::origin::is_tunneled(peer_addr));
 
-    mgr.close_conn_from_peer("conn-1", "peer-1").await;
+    mgr.close_conn_from_peer("conn-1", &"peer-1".into()).await;
     let eof = tokio::time::timeout(Duration::from_secs(1), backend.read(&mut byte))
         .await
         .expect("timed out waiting for backend EOF")
