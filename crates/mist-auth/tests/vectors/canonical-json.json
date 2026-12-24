@@ -1,0 +1,221 @@
+{
+  "spec": "TC Signed Envelope v2 / canonical JSON",
+  "cases": [
+    {
+      "id": "utf16-order",
+      "input": "{\"\":5,\"😀\":4,\"a\":2,\"é\":3,\"A\":1,\"10\":10,\"2\":2,\"Z\":6,\"z\":7}",
+      "expected": {
+        "accepted": true,
+        "canonical": "{\"10\":10,\"2\":2,\"A\":1,\"Z\":6,\"a\":2,\"z\":7,\"é\":3,\"😀\":4,\"\":5}"
+      }
+    },
+    {
+      "id": "nested-and-array-order",
+      "input": " { \"z\": [3, { \"b\": false, \"A\": null }, 2], \"a\": { \"y\": true, \"Y\": [] } }\n",
+      "expected": {
+        "accepted": true,
+        "canonical": "{\"a\":{\"Y\":[],\"y\":true},\"z\":[3,{\"A\":null,\"b\":false},2]}"
+      }
+    },
+    {
+      "id": "escaping",
+      "input": "{\"s\":\"\\u0000\\u0001\\u0008\\u0009\\u000A\\u000C\\u000D\\u001F\\\"\\\\\\/\\u65e5\\uD83D\\uDE00\\u2028\\u2029\"}",
+      "expected": {
+        "accepted": true,
+        "canonical": "{\"s\":\"\\u0000\\u0001\\b\\t\\n\\f\\r\\u001f\\\"\\\\/日😀  \"}"
+      }
+    },
+    {
+      "id": "escaped-key-order",
+      "input": "{\"\\u0061\":0,\"\\u0041\":1,\"\\uD83D\\uDE00\":2,\"\\uE000\":3,\"a\\u0000\":4}",
+      "expected": {
+        "accepted": true,
+        "canonical": "{\"A\":1,\"a\":0,\"a\\u0000\":4,\"😀\":2,\"\":3}"
+      }
+    },
+    {
+      "id": "no-normalisation",
+      "input": "{\"é\":\"é\",\"é\":\"é\"}",
+      "expected": {
+        "accepted": true,
+        "canonical": "{\"é\":\"é\",\"é\":\"é\"}"
+      }
+    },
+    {
+      "id": "integer-limits",
+      "input": "[9007199254740991,-9007199254740991,0,-1,true,false,null]",
+      "expected": {
+        "accepted": true,
+        "canonical": "[9007199254740991,-9007199254740991,0,-1,true,false,null]"
+      }
+    },
+    {
+      "id": "prototype-key-is-data",
+      "input": "{\"constructor\":1,\"__proto__\":{\"x\":2}}",
+      "expected": {
+        "accepted": true,
+        "canonical": "{\"__proto__\":{\"x\":2},\"constructor\":1}"
+      }
+    },
+    {
+      "id": "depth-128",
+      "input": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+      "expected": {
+        "accepted": true,
+        "canonical": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
+      }
+    },
+    {
+      "id": "depth-129",
+      "input": "{\"a\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "expected": {
+        "accepted": false,
+        "reason": "depth"
+      }
+    },
+    {
+      "id": "fraction",
+      "input": "{\"n\":0.5}",
+      "expected": {
+        "accepted": false,
+        "reason": "number"
+      }
+    },
+    {
+      "id": "whole-fraction",
+      "input": "{\"n\":1.0}",
+      "expected": {
+        "accepted": false,
+        "reason": "number"
+      }
+    },
+    {
+      "id": "exponent",
+      "input": "{\"n\":1e0}",
+      "expected": {
+        "accepted": false,
+        "reason": "number"
+      }
+    },
+    {
+      "id": "negative-zero",
+      "input": "{\"n\":-0}",
+      "expected": {
+        "accepted": false,
+        "reason": "number"
+      }
+    },
+    {
+      "id": "unsafe-positive",
+      "input": "{\"n\":9007199254740992}",
+      "expected": {
+        "accepted": false,
+        "reason": "number"
+      }
+    },
+    {
+      "id": "unsafe-negative",
+      "input": "{\"n\":-9007199254740992}",
+      "expected": {
+        "accepted": false,
+        "reason": "number"
+      }
+    },
+    {
+      "id": "leading-zero",
+      "input": "{\"n\":01}",
+      "expected": {
+        "accepted": false,
+        "reason": "syntax"
+      }
+    },
+    {
+      "id": "duplicate",
+      "input": "{\"k\":1,\"k\":2}",
+      "expected": {
+        "accepted": false,
+        "reason": "duplicate-key"
+      }
+    },
+    {
+      "id": "escaped-duplicate",
+      "input": "{\"k\":1,\"\\u006b\":2}",
+      "expected": {
+        "accepted": false,
+        "reason": "duplicate-key"
+      }
+    },
+    {
+      "id": "nested-duplicate",
+      "input": "{\"outer\":[{\"k\":1,\"k\":2}]}",
+      "expected": {
+        "accepted": false,
+        "reason": "duplicate-key"
+      }
+    },
+    {
+      "id": "lone-high-surrogate",
+      "input": "{\"s\":\"\\ud800\"}",
+      "expected": {
+        "accepted": false,
+        "reason": "surrogate"
+      }
+    },
+    {
+      "id": "lone-low-surrogate",
+      "input": "{\"s\":\"\\udc00\"}",
+      "expected": {
+        "accepted": false,
+        "reason": "surrogate"
+      }
+    },
+    {
+      "id": "lone-surrogate-key",
+      "input": "{\"\\udfff\":1}",
+      "expected": {
+        "accepted": false,
+        "reason": "surrogate"
+      }
+    },
+    {
+      "id": "raw-control",
+      "input": "{\"s\":\"a\nb\"}",
+      "expected": {
+        "accepted": false,
+        "reason": "syntax"
+      }
+    },
+    {
+      "id": "trailing-comma",
+      "input": "{\"n\":1,}",
+      "expected": {
+        "accepted": false,
+        "reason": "syntax"
+      }
+    },
+    {
+      "id": "invalid-utf8-overlong",
+      "inputHex": "22c0af22",
+      "expected": {
+        "accepted": false,
+        "reason": "utf8"
+      }
+    },
+    {
+      "id": "invalid-utf8-surrogate",
+      "inputHex": "22eda08022",
+      "expected": {
+        "accepted": false,
+        "reason": "utf8"
+      }
+    },
+    {
+      "id": "utf8-bom",
+      "inputHex": "efbbbf7b7d",
+      "expected": {
+        "accepted": false,
+        "reason": "bom"
+      }
+    }
+  ]
+}

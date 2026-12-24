@@ -312,7 +312,7 @@ mod tests {
         import_into(&dir.0, &original, false, false).unwrap();
         let old_key = std::fs::read(dir.0.join("key.pkcs8.b64")).unwrap();
         let old_meta = std::fs::read(dir.0.join("meta.json")).unwrap();
-        for name in ["profile.json", "delegations.json"] {
+        for name in ["profile.json", "delegations.json", "grants.json"] {
             crate::statefile::write_private(&dir.0.join(name), b"keep unchanged").unwrap();
         }
         let error = import_into(&dir.0, &replacement, false, false)

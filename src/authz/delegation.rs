@@ -1,420 +1,366 @@
-//! Capability storage, transport presentation and local commands.
-use std::collections::{HashMap, HashSet};
+//! Grant storage, presentation, and local commands.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration as StdDuration, Instant};
 
-use anyhow::{Context as _, Result, bail, ensure};
-use chrono::{DateTime, Duration, Utc};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use chrono::{DateTime, Utc};
+use futures_util::StreamExt;
+use mist_auth::grant::{self, Context, Grant, IssueParams, Purpose, Relationship, UsageLimit};
+use mist_auth::state::{DeviceKind, StateStore};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::capability::{self, Capability};
-use crate::net::session::{self, AuthenticatedPeer, Purpose, Sender};
-
-use super::{Action, Limits, Principal, STORE, Service, Store, field, optional_field};
+use super::capability::{exact_slot, signed_for, stopped, valid_id};
+use super::{Limits, PersonCheck, Principal, STORE, Service, Store, field, optional_field};
 use crate::identity::Identity;
+use crate::net::session::{self, AuthenticatedPeer};
 
 #[cfg(test)]
 #[path = "delegation_tests.rs"]
 mod tests;
 
 const MAX_HELD: usize = 256;
-/// Held capabilities a single issuer may push via `mistl-cap-deliver-v1`.
 const MAX_DELIVERED_PER_ISSUER: usize = 16;
 const MAX_ISSUED: usize = 1024;
 const MAX_PRESENTED: usize = 1024;
 const MAX_PER_NODE: usize = 8;
-const MAX_REVOKED: usize = 4096;
+const MAX_BLOCKS: usize = 4096;
 const MAX_THROTTLES: usize = 1024;
-const PRESENT: &str = "mistl-cap-present-v1";
-const DELIVER: &str = "mistl-cap-deliver-v1";
-const REVOKE: &str = "mistl-cap-revoke-v1";
+pub(super) const ISSUED: &str = "grants-issued.json";
+pub(super) const HELD: &str = "grants-held.json";
+pub(super) const BLOCKED: &str = "grants-blocked.json";
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
-pub(super) struct Issued {
-    cap: Value,
-    revoked: bool,
-}
+#[derive(Clone, Debug)]
+struct SavedGrant(Grant);
 
-impl Default for Issued {
-    fn default() -> Self {
-        Self {
-            cap: Value::Null,
-            revoked: false,
-        }
+impl Serialize for SavedGrant {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let raw = self.0.to_json().map_err(serde::ser::Error::custom)?;
+        serializer.serialize_str(&raw)
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub(super) struct Revoked {
-    id: String,
-    exp: i64,
-    at: i64,
+impl<'de> Deserialize<'de> for SavedGrant {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        let grant = grant::check_shape(raw.as_bytes()).map_err(serde::de::Error::custom)?;
+        signed_for(&grant, &grant.links()[0].audience).map_err(serde::de::Error::custom)?;
+        Ok(Self(grant))
+    }
 }
 
 #[derive(Clone, Debug)]
 struct Presented {
     node: String,
-    did: String,
-    cap: Capability,
-    at: u64,
-    // Exact-slot owner authority is rechecked against the live head at request time.
-    trusted: bool,
+    grant: Grant,
+    tracked: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LocalBlock {
+    id: String,
+    at: i64,
 }
 
 #[derive(Clone, Default)]
 pub(super) struct Book {
-    issued: Vec<Issued>,
-    held: Vec<Value>,
-    revoked: Vec<Revoked>,
+    issued: Vec<SavedGrant>,
+    held: Vec<SavedGrant>,
+    blocked: Vec<LocalBlock>,
     presented: Vec<Presented>,
-    receive: HashMap<String, Instant>,
-    sequence: u64,
-    pub dirty: bool,
-}
-
-fn validate_caps(caps: &[Value], max: usize) -> Result<()> {
-    ensure!(caps.len() <= max, "too many capabilities");
-    for cap in caps {
-        capability::parse(cap)?;
-    }
-    Ok(())
+    received: HashMap<String, Instant>,
+    dirty: bool,
 }
 
 impl Book {
-    pub fn mark_trusted(&mut self, node: &str, id: &str) {
-        for p in &mut self.presented {
-            if p.node == node && p.cap.id == id {
-                p.trusted = true;
-            }
-        }
-    }
-    pub fn load(dir: &Path, now: DateTime<Utc>, faults: &mut Vec<super::Fault>) -> Self {
+    pub(super) fn load(dir: &Path, now: DateTime<Utc>, faults: &mut Vec<super::Fault>) -> Self {
         Self {
-            issued: super::load_or_recover(dir, "issued.json", now, faults, |v: &Vec<Issued>| {
-                validate_caps(
-                    &v.iter().map(|i| i.cap.clone()).collect::<Vec<_>>(),
-                    MAX_ISSUED,
-                )
+            issued: super::load_or_recover(dir, ISSUED, now, faults, |v: &Vec<SavedGrant>| {
+                ensure!(v.len() <= MAX_ISSUED, "too many issued grants");
+                Ok(())
             }),
-            held: super::load_or_recover(dir, "held.json", now, faults, |v: &Vec<Value>| {
-                validate_caps(v, MAX_HELD)
+            held: super::load_or_recover(dir, HELD, now, faults, |v: &Vec<SavedGrant>| {
+                ensure!(v.len() <= MAX_HELD, "too many held grants");
+                Ok(())
             }),
-            revoked: super::load_or_recover(
-                dir,
-                "revoked.json",
-                now,
-                faults,
-                |v: &Vec<Revoked>| {
-                    ensure!(
-                        v.len() <= MAX_REVOKED
-                            && v.iter()
-                                .all(|r| capability::valid_id(&r.id) && r.exp >= r.at && r.at >= 0),
-                        "invalid revocations"
-                    );
-                    Ok(())
-                },
-            ),
+            blocked: super::load_or_recover(dir, BLOCKED, now, faults, |v: &Vec<LocalBlock>| {
+                ensure!(
+                    v.len() <= MAX_BLOCKS && v.iter().all(|r| valid_id(&r.id) && r.at >= 0),
+                    "invalid local grant blocks"
+                );
+                Ok(())
+            }),
             ..Self::default()
         }
     }
 
-    pub fn limits_for(&self, id: &str) -> Option<Limits> {
+    pub(super) fn limits_for(&self, key: &str) -> Option<Limits> {
+        let (issuer, id) = key.rsplit_once('/')?;
         self.presented
             .iter()
-            .find(|p| p.cap.id == id)
-            .and_then(|p| p.cap.limits.clone())
-            .or_else(|| {
-                self.issued
-                    .iter()
-                    .map(|i| &i.cap)
-                    .chain(self.held.iter())
-                    .filter_map(|v| capability::parse(v).ok())
-                    .find(|c| c.id == id)
-                    .and_then(|c| c.limits)
-            })
+            .map(|p| &p.grant)
+            .chain(self.issued.iter().chain(&self.held).map(|g| &g.0))
+            .flat_map(Grant::limits)
+            .find(|link| link.issuer == issuer && link.id == id)
+            .map(|link| link.limit.into())
     }
 
-    fn is_revoked(&self, id: &str, now: i64) -> bool {
-        self.revoked.iter().any(|r| r.id == id && r.exp > now)
-            || self
-                .issued
-                .iter()
-                .any(|i| i.revoked && i.cap["id"].as_str() == Some(id))
+    fn locally_blocked(&self, grant: &Grant) -> bool {
+        grant.links().iter().any(|link| self.is_blocked(&link.id))
     }
 
-    fn live(&self, cap: &Capability, now: i64) -> bool {
-        cap.chain()
-            .iter()
-            .all(|c| c.exp > now && !self.is_revoked(&c.id, now))
+    fn is_blocked(&self, id: &str) -> bool {
+        self.blocked.iter().any(|row| row.id == id)
     }
 
-    fn prune(&mut self, now: i64) {
-        let before = (self.held.len(), self.revoked.len(), self.issued.len());
-        self.held
-            .retain(|v| capability::parse(v).is_ok_and(|c| c.exp > now));
-        self.issued
-            .retain(|i| i.cap["exp"].as_i64().is_some_and(|exp| exp > now));
-        self.revoked.retain(|r| r.exp > now);
-        let revoked = self
-            .revoked
-            .iter()
-            .map(|r| r.id.as_str())
-            .collect::<Vec<_>>();
-        self.presented.retain(|p| {
-            p.cap
-                .chain()
-                .iter()
-                .all(|c| c.exp > now && !revoked.contains(&c.id.as_str()))
-        });
-        self.dirty |= before != (self.held.len(), self.revoked.len(), self.issued.len());
-    }
-
-    fn revoke(&mut self, id: &str, now: i64) {
-        let exp = self
-            .presented
-            .iter()
-            .map(|p| &p.cap)
-            .flat_map(Capability::chain)
-            .filter(|c| c.id == id)
-            .map(|c| c.exp)
-            .chain(
-                self.issued
-                    .iter()
-                    .map(|i| &i.cap)
-                    .chain(self.held.iter())
-                    .filter_map(|v| capability::parse(v).ok())
-                    .flat_map(|c| {
-                        c.chain()
-                            .into_iter()
-                            .filter(|link| link.id == id)
-                            .map(|link| link.exp)
-                            .collect::<Vec<_>>()
-                    }),
-            )
-            .chain(self.revoked.iter().filter(|r| r.id == id).map(|r| r.exp))
-            .max()
-            .unwrap_or(now.saturating_add(capability::MAX_LIFETIME_MS));
-        if exp <= now {
-            self.presented.retain(|p| !p.cap.contains_id(id));
-            return;
-        }
-        if let Some(old) = self.revoked.iter_mut().find(|r| r.id == id) {
-            old.exp = old.exp.max(exp);
-        } else {
-            if self.revoked.len() >= MAX_REVOKED {
-                let oldest = self
-                    .revoked
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(_, r)| r.at)
-                    .map(|(i, _)| i)
-                    .unwrap_or(0);
-                self.revoked.remove(oldest);
-            }
-            self.revoked.push(Revoked {
-                id: id.into(),
-                exp,
-                at: now,
-            });
-        }
-        self.presented.retain(|p| !p.cap.contains_id(id));
-        self.dirty = true;
-    }
-
-    fn take_receive(&mut self, from: &str, now: Instant) -> bool {
-        self.receive
+    fn take_receive(&mut self, holder: &str, now: Instant) -> bool {
+        self.received
             .retain(|_, t| now.saturating_duration_since(*t) < StdDuration::from_secs(1));
-        if self.receive.contains_key(from) || self.receive.len() >= MAX_THROTTLES {
+        if self.received.contains_key(holder) || self.received.len() >= MAX_THROTTLES {
             return false;
         }
-        self.receive.insert(from.into(), now);
+        self.received.insert(holder.into(), now);
         true
     }
 
-    fn insert_presented(&mut self, node: &str, did: &str, cap: Capability, trusted: bool) {
-        self.presented
-            .retain(|p| !(p.node == node && p.cap.id == cap.id));
-        if self.presented.iter().filter(|p| p.node == node).count() >= MAX_PER_NODE
-            && let Some(oldest) = self
-                .presented
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| p.node == node)
-                .min_by_key(|(_, p)| p.at)
-                .map(|(i, _)| i)
-        {
-            self.presented.remove(oldest);
+    fn insert_presented(&mut self, node: &str, grant: Grant, tracked: bool) {
+        let leaf = &grant.links()[0];
+        // Keep recent signed evidence for deny rules, even after time or State
+        // stops the grant from authorizing anything.
+        let previous = self.presented.iter().position(|p| {
+            let old = &p.grant.links()[0];
+            old.audience == leaf.audience && old.issuer == leaf.issuer && old.id == leaf.id
+        });
+        if let Some(index) = previous {
+            if self.presented[index].grant.as_json() != grant.as_json() {
+                return;
+            }
+            self.presented.remove(index);
         }
-        if self.presented.len() >= MAX_PRESENTED
-            && let Some(oldest) = self
-                .presented
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, p)| p.at)
-                .map(|(i, _)| i)
+        let from_holder = |p: &Presented| p.grant.links()[0].audience == leaf.audience;
+        if self.presented.iter().filter(|p| from_holder(p)).count() >= MAX_PER_NODE
+            && let Some(index) = self.presented.iter().position(from_holder)
         {
-            self.presented.remove(oldest);
+            self.presented.remove(index);
         }
-        self.sequence = self.sequence.saturating_add(1);
+        if self.presented.len() >= MAX_PRESENTED {
+            self.presented.remove(0);
+        }
         self.presented.push(Presented {
             node: node.into(),
-            did: did.into(),
-            cap,
-            at: self.sequence,
-            trusted,
+            grant,
+            tracked,
         });
+    }
+
+    fn presented_by<'a>(&'a self, holder: &'a str) -> impl Iterator<Item = &'a Presented> {
+        self.presented
+            .iter()
+            .filter(move |p| p.grant.links()[0].audience == holder)
+    }
+
+    fn prune(&mut self, now: i64) {
+        // Keep issued IDs for revocation until they expire and held grants for renewal.
+        self.issued.retain(|g| g.0.links()[0].exp > now);
+        self.held.retain(|g| g.0.links()[0].exp > now);
+    }
+
+    fn import(&mut self, grant: Grant, holder: &str, at: i64, delivery: bool) -> Result<()> {
+        let leaf = &grant.links()[0];
+        ensure!(!self.locally_blocked(&grant), "grant is locally blocked");
+        // State may arrive after delivery. Check the session audience, every
+        // signature and attenuation before saving the grant as held.
+        StateStore::default()
+            .track_presented_grant(&grant, holder, &[], at)
+            .map_err(|reason| anyhow!(reason))?;
+        if let Some(old) = self.held.iter().find(|g| {
+            let old = &g.0.links()[0];
+            old.issuer == leaf.issuer && old.id == leaf.id
+        }) {
+            ensure!(
+                old.0.as_json() == grant.as_json(),
+                "held grant id collision"
+            );
+            return Ok(());
+        }
+        if delivery {
+            let same_scope = |g: &SavedGrant| {
+                let old = &g.0.links()[0];
+                old.issuer == leaf.issuer
+                    && old.relationship == leaf.relationship
+                    && old.purpose == leaf.purpose
+                    && old.resource == leaf.resource
+                    && old.verifiers == leaf.verifiers
+            };
+            if self
+                .held
+                .iter()
+                .any(|g| same_scope(g) && g.0.links()[0].exp >= leaf.exp)
+            {
+                return Ok(());
+            }
+            self.held.retain(|g| !same_scope(g));
+            ensure!(
+                self.held
+                    .iter()
+                    .filter(|g| g.0.links()[0].issuer == leaf.issuer)
+                    .count()
+                    < MAX_DELIVERED_PER_ISSUER,
+                "too many delivered grants from this issuer"
+            );
+        }
+        ensure!(self.held.len() < MAX_HELD, "too many held grants");
+        self.held.push(SavedGrant(grant));
+        Ok(())
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Request<'a> {
+    pub(super) purpose: Purpose,
+    pub(super) action: &'a str,
+    pub(super) resource: &'a str,
+    pub(super) owner: Option<&'a str>,
+    pub(super) now: DateTime<Utc>,
+    pub(super) grants_available: bool,
+}
+
+pub(super) struct Candidate<'a> {
+    pub(super) grant: &'a Grant,
+    pub(super) person: String,
+    pub(super) guest: bool,
+}
+
 impl Store {
+    fn verify_grant(
+        &self,
+        grant: &Grant,
+        holder: &str,
+        request: Request<'_>,
+        states: &StateStore,
+    ) -> mist_auth::Result<grant::Identity> {
+        if !request.grants_available || self.caps_blocked() {
+            return Err("unavailable");
+        }
+        if self.caps.locally_blocked(grant) {
+            return Err("revoked");
+        }
+        let verifier = self.local_did.as_deref().ok_or("unavailable")?;
+        let mut trusted_roots = vec![verifier];
+        match request.purpose {
+            Purpose::Ai => trusted_roots.extend(self.policy.ai.issuers.iter().map(String::as_str)),
+            Purpose::Escrow => {
+                trusted_roots.extend(self.policy.escrow.issuers.iter().map(String::as_str));
+                if exact_slot(request.resource) && grant.links()[0].resource == request.resource {
+                    trusted_roots.extend(request.owner);
+                }
+            }
+            _ => {}
+        }
+        let resolved = grant.verify(
+            &Context {
+                at: request.now.timestamp_millis(),
+                time_proven: false,
+                holder,
+                verifier,
+                purpose: request.purpose.as_str(),
+                action: request.action,
+                resource: request.resource,
+                trusted_roots: &trusted_roots,
+            },
+            states,
+        )?;
+        if stopped(states, &resolved.holder, request.purpose)
+            || stopped(states, &resolved.person, request.purpose)
+        {
+            return Err("identity-state");
+        }
+        Ok(resolved)
+    }
+
+    pub(super) fn candidates<'a>(
+        &'a self,
+        holder: &'a str,
+        request: Request<'_>,
+        states: &StateStore,
+    ) -> Vec<Candidate<'a>> {
+        self.caps
+            .presented_by(holder)
+            .filter(|p| p.tracked)
+            .filter_map(|p| {
+                let identity = self.verify_grant(&p.grant, holder, request, states).ok()?;
+                Some(Candidate {
+                    grant: &p.grant,
+                    person: identity.person,
+                    guest: p
+                        .grant
+                        .links()
+                        .iter()
+                        .any(|link| link.relationship == Relationship::Guest),
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn chain_dids(&self, holder: &str) -> Vec<String> {
+        self.caps
+            .presented_by(holder)
+            .flat_map(|p| p.grant.links())
+            .map(|link| link.issuer.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
     pub(super) fn presented_access_allowed(
         &self,
         service: Service,
         principal: &Principal,
         now: DateTime<Utc>,
     ) -> bool {
-        let Some(did) = principal.did.as_deref() else {
+        let Some(holder) = principal.did.as_deref() else {
             return false;
         };
+        let policy = self.policy.service(service);
         self.caps
-            .presented
-            .iter()
-            .filter(|p| p.node == principal.node && p.did == did && p.cap.service == service)
+            .presented_by(holder)
+            .filter(|p| p.tracked)
             .any(|p| {
-                self.verify_cap(
-                    &p.cap.wire,
-                    did,
-                    service,
-                    p.cap.actions[0],
-                    &p.cap.resource,
-                    None,
+                let leaf = &p.grant.links()[0];
+                if leaf.purpose != service.purpose() {
+                    return false;
+                }
+                let resource = if service == Service::Ai {
+                    "*"
+                } else {
+                    &leaf.resource
+                };
+                let request = Request {
+                    purpose: leaf.purpose,
+                    action: &leaf.actions[0],
+                    resource,
+                    owner: None,
                     now,
-                )
-                .is_ok()
+                    grants_available: !crate::auth_state::blocked(),
+                };
+                crate::auth_state::with(|states| {
+                    self.verify_grant(&p.grant, holder, request, states)
+                        .is_ok_and(|verified| {
+                            let mut principal = principal.clone();
+                            principal.person = Some(verified.person);
+                            p.grant
+                                .links()
+                                .iter()
+                                .any(|link| link.relationship == Relationship::Guest)
+                                || policy.explicitly_allowed(&principal, now)
+                        })
+                })
             })
-    }
-
-    pub(super) fn save_caps(&self) -> Result<()> {
-        self.save("issued.json", &self.caps.issued)?;
-        self.save("held.json", &self.caps.held)?;
-        self.save("revoked.json", &self.caps.revoked)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn verify_cap(
-        &self,
-        wire: &Value,
-        holder: &str,
-        service: Service,
-        action: Action,
-        resource: &str,
-        owner: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> std::result::Result<Capability, capability::Error> {
-        if self.caps_blocked() {
-            return Err(capability::Error::Unavailable);
-        }
-        let local = self.local_did.as_deref().unwrap_or("");
-        capability::verify(
-            wire,
-            &capability::Context {
-                now_ms: now.timestamp_millis(),
-                holder,
-                local_did: local,
-                service,
-                action,
-                resource,
-                trusted_root: |did: &str| {
-                    did == local
-                        || self
-                            .policy
-                            .service(service)
-                            .issuers
-                            .iter()
-                            .any(|d| d == did)
-                        || (service == Service::Escrow
-                            && capability::exact_resource(resource).is_some()
-                            && owner == Some(did))
-                },
-                is_revoked: |id: &str| self.caps.is_revoked(id, now.timestamp_millis()),
-            },
-        )
-    }
-
-    pub(super) fn presented_cap(
-        &self,
-        service: Service,
-        action: Action,
-        principal: &Principal,
-        resource: Option<&str>,
-        owner: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Option<Capability> {
-        let did = principal.did.as_deref()?;
-        self.caps
-            .presented
-            .iter()
-            .filter(|p| p.node == principal.node && p.did == did)
-            .find_map(|p| {
-                self.verify_cap(
-                    &p.cap.wire,
-                    did,
-                    service,
-                    action,
-                    resource.unwrap_or("*"),
-                    owner,
-                    now,
-                )
-                .ok()
-            })
-    }
-
-    fn import_cap(
-        &mut self,
-        wire: Value,
-        identity: &Identity,
-        now: DateTime<Utc>,
-    ) -> Result<Value> {
-        let cap = capability::parse(&wire)?;
-        // A holder need not trust the issuer as a provider. It must still check
-        // the complete chain, signatures, audience, validity and attenuation.
-        capability::verify(
-            &wire,
-            &capability::Context {
-                now_ms: now.timestamp_millis(),
-                holder: identity.did(),
-                local_did: cap
-                    .to
-                    .as_ref()
-                    .and_then(|v| v.first())
-                    .map(String::as_str)
-                    .unwrap_or(identity.did()),
-                service: cap.service,
-                action: cap.actions[0],
-                resource: &cap.resource,
-                trusted_root: |_: &str| true,
-                is_revoked: |id: &str| self.caps.is_revoked(id, now.timestamp_millis()),
-            },
-        )?;
-        if let Some(old) = self.caps.held.iter_mut().find(|v| v["id"] == wire["id"]) {
-            ensure!(
-                *old == wire,
-                "capability id collides with a different held capability"
-            );
-        } else {
-            ensure!(
-                self.caps.held.len() < MAX_HELD,
-                "too many held capabilities"
-            );
-            self.caps.held.push(wire.clone());
-        }
-        self.caps.dirty = true;
-        Ok(wire)
     }
 
     fn cap_command(
@@ -425,327 +371,464 @@ impl Store {
         now: DateTime<Utc>,
     ) -> Result<Value> {
         ensure!(args.is_object(), "arguments must be an object");
-        let mut next = self.clone();
-        next.local_did = Some(identity.did().into());
-        next.caps.prune(now.timestamp_millis());
+        self.local_did = Some(identity.did().into());
+        let before = (self.caps.issued.len(), self.caps.held.len());
+        self.caps.prune(now.timestamp_millis());
+        let pruned = before != (self.caps.issued.len(), self.caps.held.len());
+        self.caps.dirty |= pruned;
         let result = match cmd {
-            "authz.cap.issue" => {
+            "authz.cap.import" => {
                 ensure!(
-                    next.caps.issued.len() < MAX_ISSUED,
-                    "too many issued capabilities"
+                    !crate::auth_state::blocked() && !self.caps_blocked(),
+                    "grant state is unavailable"
                 );
-                let aud: String = field(args, "aud")?;
-                let service: Service = field(args, "service")?;
-                let actions: Vec<Action> = field(args, "actions")?;
-                let parent_id: Option<String> = optional_field(args, "parent")?;
-                let parent = parent_id
-                    .as_ref()
-                    .map(|id| {
-                        next.caps
-                            .held
-                            .iter()
-                            .find(|v| v["id"].as_str() == Some(id))
-                            .cloned()
-                            .context("unknown held parent capability")
-                    })
-                    .transpose()?;
-                let parent_cap = parent.as_ref().map(capability::parse).transpose()?;
-                if let Some(parent) = &parent_cap {
-                    ensure!(
-                        parent.aud == identity.did()
-                            && next.caps.live(parent, now.timestamp_millis()),
-                        "parent is not a live held capability"
-                    );
-                }
-                let expiry = super::expiry(args, now)?.unwrap_or_else(|| now + Duration::days(7));
-                let resource: String =
-                    optional_field(args, "resource")?.unwrap_or_else(|| "*".into());
-                let mut cap = json!({"t":"mistl-cap-v1", "id":crate::net::peer_auth::fresh_nonce(),
-                    "fromId":identity.did(), "aud":aud, "svc":service, "act":actions,
-                    "res":resource, "nbf":now.timestamp_millis(), "exp":expiry.timestamp_millis()});
-                if let Some(to) = args.get("to") {
-                    cap["to"] = to.clone();
-                }
-                if let Some(limits) = args.get("limits") {
-                    cap["lim"] = limits.clone();
-                }
-                if let Some(parent) = parent {
-                    cap["prf"] = parent;
-                }
-                let parsed = capability::parse(&cap)?;
-                if let Some(parent) = parsed.parent.as_deref() {
-                    ensure!(
-                        capability::attenuates(&parsed, parent),
-                        "delegation widens parent authority"
-                    );
-                }
-                crate::wiresign::sign_wire(&mut cap, identity)?;
-                // Also validates ancestors after signing and rejects stale/tampered held state.
-                let parsed = capability::parse(&cap)?;
-                capability::verify(
-                    &cap,
-                    &capability::Context {
-                        now_ms: now.timestamp_millis(),
-                        holder: &parsed.aud,
-                        local_did: parsed
-                            .to
-                            .as_ref()
-                            .and_then(|v| v.first())
-                            .map(String::as_str)
-                            .unwrap_or(identity.did()),
-                        service,
-                        action: parsed.actions[0],
-                        resource: &parsed.resource,
-                        trusted_root: |_: &str| true,
-                        is_revoked: |id: &str| next.caps.is_revoked(id, now.timestamp_millis()),
-                    },
-                )?;
-                next.caps.issued.push(Issued {
-                    cap: cap.clone(),
-                    revoked: false,
-                });
-                json!({"cap":cap,"delivered":false})
+                let grant = cap_arg(args).map_err(|reason| anyhow!(reason))?;
+                self.import_grant(grant.clone(), identity.did(), now, false)?;
+                grant.as_json().clone()
             }
-            "authz.cap.import" => next.import_cap(cap_arg(args)?, identity, now)?,
             "authz.cap.remove" => {
                 let id: String = field(args, "id")?;
-                let before = next.caps.held.len();
-                next.caps.held.retain(|v| v["id"].as_str() != Some(&id));
-                json!({"removed": before != next.caps.held.len()})
+                let mut held = self.caps.held.clone();
+                held.retain(|g| g.0.links()[0].id != id);
+                let removed = held.len() != self.caps.held.len();
+                self.save(HELD, &held)?;
+                self.caps.held = held;
+                json!({"removed": removed})
             }
             "authz.cap.revoke" => {
                 let id: String = field(args, "id")?;
-                ensure!(capability::valid_id(&id), "invalid capability id");
-                let local: bool = optional_field(args, "local")?.unwrap_or(false);
-                if !local {
-                    let issued = next.caps.issued.iter_mut().find(|i| i.cap["id"].as_str() == Some(&id) && i.cap["fromId"].as_str() == Some(identity.did())).context("capability was not issued by this node; use local:true for a local revocation")?;
-                    issued.revoked = true;
-                }
-                next.caps.revoke(&id, now.timestamp_millis());
-                json!({"revoked":true,"broadcast":false})
-            }
-            "authz.cap.list" => json!({"issued":next.caps.issued,"held":next.caps.held,
-                "presented":next.caps.presented.iter().map(|p| json!({"node":p.node,"did":p.did,"cap":{"id":p.cap.id,"fromId":p.cap.issuer,"aud":p.cap.aud,"svc":p.cap.service,"act":p.cap.actions,"res":p.cap.resource,"exp":p.cap.exp,"lim":p.cap.limits}})).collect::<Vec<_>>(),
-                "revoked":next.caps.revoked}),
-            "authz.cap.verify" => {
-                let wire = cap_arg(args)?;
-                match capability::parse(&wire) {
-                    Err(error) => {
-                        json!({"ok":false,"reason":error.to_string(),"root":null,"chain":[]})
+                ensure!(valid_id(&id), "invalid grant id");
+                if optional_field(args, "local")?.unwrap_or(false) {
+                    if !self.caps.is_blocked(&id) {
+                        ensure!(
+                            self.caps.blocked.len() < MAX_BLOCKS,
+                            "too many local grant blocks"
+                        );
+                        let mut blocked = self.caps.blocked.clone();
+                        blocked.push(LocalBlock {
+                            id,
+                            at: now.timestamp_millis(),
+                        });
+                        self.save(BLOCKED, &blocked)?;
+                        self.caps.blocked = blocked;
                     }
-                    Ok(cap) => {
-                        let service = optional_field(args, "service")?.unwrap_or(cap.service);
-                        let action = optional_field(args, "action")?.unwrap_or(cap.actions[0]);
-                        let resource: String = optional_field(args, "resource")?
-                            .unwrap_or_else(|| cap.resource.clone());
-                        let verification =
-                            next.verify_cap(&wire, &cap.aud, service, action, &resource, None, now);
-                        let mut result = json!({"ok":verification.is_ok(),"root":cap.root().issuer,"chain":cap.chain().iter().map(|c| &c.id).collect::<Vec<_>>()});
-                        if let Err(error) = verification {
-                            result["reason"] = json!(error.to_string());
-                        }
-                        result
-                    }
+                } else {
+                    ensure!(
+                        self.caps.issued.iter().any(|g| {
+                            let link = &g.0.links()[0];
+                            link.id == id && link.issuer == identity.did()
+                        }),
+                        "grant was not issued by this node; use local:true for a local block"
+                    );
                 }
+                json!({"revoked": true, "broadcast": false})
             }
-            _ => bail!("unknown capability command: {cmd}"),
+            "authz.cap.list" => self.cap_list(),
+            "authz.cap.verify" => self.cap_verify(args, now)?,
+            _ => bail!("unknown grant command: {cmd}"),
         };
-        const FILES: [&str; 3] = ["issued.json", "held.json", "revoked.json"];
-        let writable = FILES.iter().try_for_each(|f| next.ensure_writable(f));
-        if writable.is_err() && matches!(cmd, "authz.cap.list" | "authz.cap.verify") {
-            return Ok(result); // Still viewable while a file awaits repair.
-        }
-        writable?;
-        next.save_caps()?;
-        next.caps.dirty = false;
-        *self = next;
         Ok(result)
     }
 
-    fn receive_cap(
-        &mut self,
-        from: &str,
-        holder: Option<&str>,
-        wire: &Value,
-        identity: &Identity,
-        now: DateTime<Utc>,
-    ) -> bool {
-        match wire["t"].as_str() {
-            Some(PRESENT) => {
-                let Some(holder) = holder else {
-                    return false;
-                };
-                let Ok(cap) = capability::parse(&wire["cap"]) else {
-                    return false;
-                };
-                let result = self.verify_cap(
-                    &cap.wire,
-                    holder,
-                    cap.service,
-                    cap.actions[0],
-                    &cap.resource,
-                    None,
-                    now,
+    fn save_issued(&mut self, grant: Grant, now: DateTime<Utc>) -> Result<()> {
+        ensure!(!self.caps_blocked(), "grant state is unavailable");
+        let mut issued = self.caps.issued.clone();
+        issued.retain(|g| g.0.links()[0].exp > now.timestamp_millis());
+        ensure!(issued.len() < MAX_ISSUED, "too many issued grants");
+        issued.push(SavedGrant(grant));
+        self.save(ISSUED, &issued)?;
+        self.caps.issued = issued;
+        Ok(())
+    }
+
+    fn issue(&self, args: &Value, identity: &Identity, now: DateTime<Utc>) -> Result<Grant> {
+        ensure!(args.is_object(), "arguments must be an object");
+        ensure!(
+            !crate::auth_state::blocked() && !self.caps_blocked(),
+            "grant state is unavailable"
+        );
+        self.ensure_writable(ISSUED)?;
+        let audience: String = field(args, "aud")?;
+        let purpose = requested_purpose(args)?.context("missing grant use")?;
+        let relationship = match optional_field::<String>(args, "rel")?.as_deref() {
+            None | Some("guest") => Relationship::Guest,
+            Some("device") => Relationship::Device,
+            _ => bail!("unknown grant relationship"),
+        };
+        let mut actions: Vec<String> = optional_field(args, "actions")?
+            .unwrap_or_else(|| vec![purpose.actions()[0].to_owned()]);
+        actions.sort();
+        actions.dedup();
+        let actions = actions.iter().map(String::as_str).collect::<Vec<_>>();
+        let resource: Option<String> = optional_field(args, "resource")?;
+        ensure!(
+            purpose != Purpose::Escrow || resource.is_some(),
+            "escrow requires a resource"
+        );
+        let resource = resource.as_deref().unwrap_or("*");
+        let verifiers: Option<Vec<String>> = optional_field(args, "to")?;
+        let verifiers = verifiers.map(|mut to| {
+            to.sort();
+            to.dedup();
+            to
+        });
+        let verifiers = verifiers
+            .as_ref()
+            .map(|to| to.iter().map(String::as_str).collect::<Vec<_>>());
+        let limit = args
+            .get("limits")
+            .filter(|v| !v.is_null())
+            .map(parse_limits)
+            .transpose()?;
+        let parent_id: Option<String> = optional_field(args, "parent")?;
+        let parent = parent_id
+            .as_ref()
+            .map(|id| {
+                let mut matches = self.caps.held.iter().filter(|g| &g.0.links()[0].id == id);
+                let parent = &matches.next().context("unknown held parent grant")?.0;
+                ensure!(matches.next().is_none(), "ambiguous held parent grant id");
+                ensure!(
+                    parent.links()[0].audience == identity.did(),
+                    "wrong parent audience"
                 );
-                let trusted = result.is_ok();
-                // The escrow repository is private to the service. A bounded
-                // exact-slot candidate can be retained after all cryptographic
-                // checks; only authorize_p2p_owned can grant its owner authority.
-                let owner_candidate = matches!(result, Err(capability::Error::UntrustedRoot))
-                    && cap.service == Service::Escrow
-                    && capability::exact_resource(&cap.resource).is_some();
-                if !trusted && !owner_candidate {
-                    return false;
-                }
-                self.caps.insert_presented(from, holder, cap, trusted);
-                false
+                ensure!(
+                    !self.caps.locally_blocked(parent),
+                    "parent is locally blocked"
+                );
+                Ok(parent)
+            })
+            .transpose()?;
+        crate::auth_state::with(|states| {
+            ensure!(
+                !stopped(states, identity.did(), purpose),
+                "issuer state refuses this use"
+            );
+            if let Some(parent) = parent {
+                let leaf = &parent.links()[0];
+                let root = &parent.links().last().expect("nonempty Grant").issuer;
+                parent
+                    .verify(
+                        &Context {
+                            at: now.timestamp_millis(),
+                            time_proven: false,
+                            holder: identity.did(),
+                            verifier: leaf.verifiers.as_ref().map_or(identity.did(), |to| &to[0]),
+                            purpose: leaf.purpose.as_str(),
+                            action: &leaf.actions[0],
+                            resource: &leaf.resource,
+                            trusted_roots: &[root],
+                        },
+                        states,
+                    )
+                    .map_err(|reason| anyhow!("held parent: {reason}"))?;
             }
-            Some(DELIVER) => {
-                // Only the issuer's own node may push a capability, and one
-                // issuer can occupy at most MAX_DELIVERED_PER_ISSUER held
-                // slots, so strangers cannot crowd out real grants.
-                let Some(issuer) = wire["cap"]["fromId"].as_str() else {
-                    return false;
-                };
-                if holder != Some(issuer) {
-                    return false;
-                }
-                let from_issuer = self
-                    .caps
-                    .held
-                    .iter()
-                    .filter(|v| {
-                        v["fromId"].as_str() == Some(issuer) && v["id"] != wire["cap"]["id"]
-                    })
-                    .count();
-                if from_issuer >= MAX_DELIVERED_PER_ISSUER {
-                    return false;
-                }
-                self.import_cap(wire["cap"].clone(), identity, now).is_ok()
+            Ok(())
+        })?;
+        let expires = super::expiry(args, now)?.map_or_else(
+            || {
+                let default = now.timestamp_millis() + purpose.default_lifetime_ms();
+                parent.map_or(default, |parent| default.min(parent.links()[0].exp))
+            },
+            |exp| exp.timestamp_millis(),
+        );
+        let id = crate::net::peer_auth::fresh_nonce();
+        grant::issue(
+            IssueParams {
+                id: &id,
+                issuer: identity.did(),
+                audience: &audience,
+                relationship,
+                purpose,
+                actions: &actions,
+                resource,
+                nbf: now.timestamp_millis(),
+                exp: expires,
+                parent,
+                verifiers: verifiers.as_deref(),
+                limit,
+            },
+            |bytes| identity.sign(bytes),
+        )
+        .map_err(|reason| anyhow!(reason))
+    }
+
+    fn cap_list(&self) -> Value {
+        let issued = crate::auth_state::with(|states| {
+            self.caps
+                .issued
+                .iter()
+                .map(|g| {
+                    let leaf = &g.0.links()[0];
+                    let revoked = self.caps.is_blocked(&leaf.id)
+                        || states
+                            .root(&leaf.issuer)
+                            .is_some_and(|root| root.revoked_grant_at(&leaf.id).is_some());
+                    json!({"cap": g.0.as_json(), "revoked": revoked})
+                })
+                .collect::<Vec<_>>()
+        });
+        json!({
+            "issued": issued,
+            "held": self.caps.held.iter().map(|g| g.0.as_json()).collect::<Vec<_>>(),
+            "presented": self.caps.presented.iter().map(|p| json!({
+                "node": p.node, "did": p.grant.links()[0].audience, "cap": p.grant.as_json(),
+            })).collect::<Vec<_>>(),
+            "revoked": self.caps.blocked,
+            "notice": "Legacy capabilities need to be reissued as Grants."
+        })
+    }
+
+    fn cap_verify(&self, args: &Value, now: DateTime<Utc>) -> Result<Value> {
+        let grant = match cap_arg(args) {
+            Ok(grant) => grant,
+            Err(reason) => {
+                return Ok(json!({"ok": false, "reason": reason, "root": null, "chain": []}));
             }
-            Some(REVOKE) => {
-                let Some(did) = wire["fromId"].as_str() else {
-                    return false;
-                };
-                // Broadcast in plain text: the signature below is what counts.
-                if !crate::identity::did_has_node_id(did, from) {
-                    return false;
-                }
-                let Some(ts) = wire["ts"].as_i64() else {
-                    return false;
-                };
-                if ts.abs_diff(now.timestamp_millis()) > crate::net::peer_auth::MAX_CLOCK_SKEW_MS {
-                    return false;
-                }
-                let Some(ids) = wire["ids"]
-                    .as_array()
-                    .filter(|v| v.len() <= 64 && !v.is_empty())
-                else {
-                    return false;
-                };
-                if ids
-                    .iter()
-                    .any(|id| !id.as_str().is_some_and(capability::valid_id))
-                {
-                    return false;
-                }
-                let trusted = did == identity.did()
-                    || self
-                        .policy
-                        .ai
-                        .issuers
-                        .iter()
-                        .chain(&self.policy.escrow.issuers)
-                        .any(|d| d == did)
-                    || self.caps.presented.iter().any(|p| {
-                        p.trusted
-                            && self.caps.live(&p.cap, now.timestamp_millis())
-                            && p.cap.chain().iter().any(|c| c.issuer == did)
-                    });
-                if !trusted || !crate::wiresign::verify_wire(wire).unwrap_or(false) {
-                    return false;
-                }
-                for id in ids.iter().filter_map(Value::as_str) {
-                    self.caps.revoke(id, now.timestamp_millis());
-                }
-                false
+        };
+        let leaf = &grant.links()[0];
+        let action: Option<String> = optional_field(args, "action")?;
+        let resource: Option<String> = optional_field(args, "resource")?;
+        let request = Request {
+            purpose: requested_purpose(args)?.unwrap_or(leaf.purpose),
+            action: action.as_deref().unwrap_or(&leaf.actions[0]),
+            resource: resource.as_deref().unwrap_or(&leaf.resource),
+            owner: None,
+            now,
+            grants_available: !crate::auth_state::blocked(),
+        };
+        let verification = crate::auth_state::with(|states| {
+            self.verify_grant(&grant, &leaf.audience, request, states)
+        });
+        let mut result = json!({
+            "ok": verification.is_ok(),
+            "root": grant.links().last().map(|link| &link.issuer),
+            "chain": grant.links().iter().map(|link| &link.id).collect::<Vec<_>>(),
+        });
+        match verification {
+            Ok(identity) => result["person"] = json!(identity.person),
+            Err(reason) => result["reason"] = json!(reason),
+        }
+        Ok(result)
+    }
+
+    fn import_grant(
+        &mut self,
+        grant: Grant,
+        holder: &str,
+        now: DateTime<Utc>,
+        delivery: bool,
+    ) -> Result<()> {
+        let mut next = self.caps.clone();
+        next.prune(now.timestamp_millis());
+        next.import(grant, holder, now.timestamp_millis(), delivery)?;
+        self.save(HELD, &next.held)?;
+        self.caps = next;
+        Ok(())
+    }
+
+    pub(super) fn flush_grants(&mut self) {
+        if self.caps.dirty {
+            let saved = self
+                .save(ISSUED, &self.caps.issued)
+                .and(self.save(HELD, &self.caps.held));
+            match saved {
+                Ok(()) => self.caps.dirty = false,
+                Err(error) => tracing::warn!(%error, "failed to save grants"),
             }
-            _ => false,
         }
     }
 }
 
-fn cap_arg(args: &Value) -> Result<Value> {
-    let cap = args.get("cap").context("missing `cap`")?;
-    if let Some(text) = cap.as_str() {
-        ensure!(
-            text.len() <= capability::MAX_BYTES,
-            "capability exceeds 8 KiB"
-        );
-        Ok(serde_json::from_str(text).context("invalid capability JSON")?)
+fn parse_limits(value: &Value) -> Result<UsageLimit> {
+    use mist_auth::grant::Period;
+    ensure!(
+        value.as_object().is_some_and(|v| v.keys().all(|key| {
+            matches!(
+                key.as_str(),
+                "period" | "max_requests" | "max_output_chars" | "max_stored_bytes"
+            )
+        })),
+        "invalid grant limits"
+    );
+    let period = match value["period"].as_str() {
+        None if value.get("period").is_none() => Period::Day,
+        Some("day") => Period::Day,
+        Some("month") => Period::Month,
+        Some("total") => Period::Total,
+        _ => bail!("invalid grant limit period"),
+    };
+    Ok(UsageLimit {
+        period,
+        max_requests: optional_field(value, "max_requests")?,
+        max_output_chars: optional_field(value, "max_output_chars")?,
+        max_stored_bytes: optional_field(value, "max_stored_bytes")?,
+    })
+}
+
+fn requested_purpose(args: &Value) -> Result<Option<Purpose>> {
+    let purpose: Option<String> = optional_field(args, "use")?;
+    let service: Option<String> = optional_field(args, "service")?;
+    ensure!(
+        purpose
+            .as_ref()
+            .zip(service.as_ref())
+            .is_none_or(|(a, b)| a == b),
+        "use and service disagree"
+    );
+    purpose
+        .or(service)
+        .map(|value| value.parse::<Purpose>().map_err(|reason| anyhow!(reason)))
+        .transpose()
+}
+
+fn cap_arg(args: &Value) -> mist_auth::Result<Grant> {
+    let cap = args.get("cap").ok_or("missing-cap")?;
+    if let Some(raw) = cap.as_str() {
+        grant::check_shape(raw.as_bytes())
     } else {
-        Ok(cap.clone())
+        grant::check_shape(&serde_json::to_vec(cap).map_err(|_| "schema")?)
+    }
+}
+
+pub(super) fn resolve_person(
+    store: &Store,
+    peer: &AuthenticatedPeer,
+    request: Request<'_>,
+    states: &StateStore,
+) -> PersonCheck {
+    let holder = peer.did();
+    let denied_dids = store.chain_dids(holder);
+    let stopped = stopped(states, holder, request.purpose);
+    let mut persons = Vec::new();
+    let mut guest = false;
+    if !stopped {
+        for candidate in store.candidates(holder, request, states) {
+            guest |= candidate.guest;
+            if !persons.contains(&candidate.person) {
+                persons.push(candidate.person);
+            }
+        }
+    }
+    PersonCheck {
+        person: persons.first().cloned(),
+        persons,
+        guest,
+        denied_dids,
+        stopped,
+    }
+}
+
+pub fn receive_grants(peer: &AuthenticatedPeer, grants: &[String]) {
+    if grants.is_empty() || grants.len() > MAX_PER_NODE || crate::auth_state::blocked() {
+        return;
+    }
+    let now = Utc::now();
+    let local = {
+        let mut store = STORE.lock().expect("authz store lock");
+        if store.caps_blocked() || !store.caps.take_receive(peer.did(), Instant::now()) {
+            return;
+        }
+        store.local_did.clone()
+    };
+    let Some(local) = local.filter(|local| local != peer.did()) else {
+        return;
+    };
+    let mut imported = false;
+    for raw in grants {
+        let Ok(grant) = grant::check_shape(raw.as_bytes()) else {
+            continue;
+        };
+        let leaf = &grant.links()[0];
+        if leaf.audience == peer.did() {
+            let tracked = match crate::auth_state::track_presented(
+                &grant,
+                peer.did(),
+                peer.room(),
+                peer.node(),
+            ) {
+                Ok(()) if signed_for(&grant, peer.did()).is_ok() => true,
+                Err("time") if signed_for(&grant, peer.did()).is_ok() => false,
+                _ => continue,
+            };
+            let mut store = STORE.lock().expect("authz store lock");
+            if !store.caps_blocked() {
+                store.caps.insert_presented(peer.node(), grant, tracked);
+            }
+        } else if leaf.audience == local && leaf.issuer == peer.did() {
+            let mut store = STORE.lock().expect("authz store lock");
+            if !store.caps_blocked() && store.import_grant(grant, &local, now, true).is_ok() {
+                imported = true;
+            }
+        }
+    }
+    if imported && let Some(runtime) = PRESENT_RUNTIME.get() {
+        schedule_presentation(runtime);
     }
 }
 
 async fn deliver(cap: &Value) -> bool {
-    let Ok(bytes) = serde_json::to_vec(&json!({"t":DELIVER,"cap":cap})) else {
+    let Some(audience) = cap["aud"].as_str() else {
+        return false;
+    };
+    let Ok(raw) = mist_auth::canonical::serialize(cap) else {
         return false;
     };
     let mut sent = false;
-    for (room, node, did) in crate::net::peer_auth::verified_peers() {
-        if cap["aud"].as_str() == Some(&did) {
-            sent |= session::send(&room, &node, Purpose::Capability, bytes.clone())
-                .await
-                .is_ok();
-        }
+    for (room, node) in crate::net::peer_auth::rooms_for_did(audience) {
+        sent |= crate::auth_state::send_grants(&room, &node, std::slice::from_ref(&raw))
+            .await
+            .is_ok();
     }
     sent
 }
 
 async fn present_held() {
-    let peers = crate::net::peer_auth::verified_peers();
-    let mut sent_ids = HashSet::<String>::new();
-    for _ in 0..MAX_HELD {
-        // Re-read between paced sends: prioritize new imports and never keep
-        // sending a removed held cap from an old snapshot. Bound each round.
-        let cap = {
-            let store = STORE.lock().expect("authz store lock");
-            store
-                .caps
-                .held
-                .iter()
-                .rev()
-                .filter(|v| v["id"].as_str().is_some_and(|id| !sent_ids.contains(id)))
-                .filter_map(|v| capability::parse(v).ok())
-                .find(|c| {
-                    Some(c.aud.as_str()) == store.local_did.as_deref()
-                        && store.caps.live(c, Utc::now().timestamp_millis())
-                })
-        };
-        let Some(cap) = cap else {
-            break;
-        };
-        sent_ids.insert(cap.id.clone());
-        let Ok(bytes) = serde_json::to_vec(&json!({"t":PRESENT,"cap":cap.wire})) else {
-            continue;
-        };
-        let mut attempted = false;
-        for (room, node, did) in &peers {
-            if cap
-                .to
-                .as_ref()
-                .map_or(did == &cap.root().issuer, |to| to.contains(did))
-            {
-                attempted = true;
-                let _ = session::send(room, node, Purpose::Capability, bytes.clone()).await;
-            }
-        }
-        if attempted {
-            tokio::time::sleep(StdDuration::from_millis(1100)).await;
-        }
+    if crate::auth_state::blocked() || crate::daemon::external_connections_blocked() {
+        return;
     }
+    let mut sent = HashSet::new();
+    let peers = crate::net::peer_auth::verified_peers()
+        .into_iter()
+        .filter(move |(_, node, _)| sent.insert(node.clone()));
+    futures_util::stream::iter(peers)
+        .for_each_concurrent(8, |(room, node, did)| async move {
+            let now = Utc::now().timestamp_millis();
+            let grants = {
+                let store = STORE.lock().expect("authz store lock");
+                if store.caps_blocked() {
+                    return;
+                }
+                store
+                    .caps
+                    .held
+                    .iter()
+                    .rev()
+                    .map(|g| &g.0)
+                    .filter(|grant| {
+                        let leaf = &grant.links()[0];
+                        let root = &grant.links().last().expect("nonempty Grant").issuer;
+                        Some(leaf.audience.as_str()) == store.local_did.as_deref()
+                            && leaf.exp > now
+                            // Signatures are checked with the file, not here.
+                            && !matches!(leaf.purpose, Purpose::FileSign | Purpose::Agreement)
+                            && !store.caps.locally_blocked(grant)
+                            && leaf.verifiers.as_ref().map_or(
+                                leaf.relationship == Relationship::Device || &did == root,
+                                |to| to.contains(&did),
+                            )
+                    })
+                    .take(MAX_PER_NODE)
+                    .filter_map(|grant| grant.to_json().ok())
+                    .collect::<Vec<_>>()
+            };
+            if !grants.is_empty() {
+                let _ = crate::auth_state::send_grants(&room, &node, &grants).await;
+            }
+        })
+        .await;
 }
+
+static PRESENT_RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 
 static PRESENTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -759,67 +842,55 @@ fn schedule_presentation(runtime: &tokio::runtime::Handle) {
     });
 }
 
-async fn broadcast_revocations(identity: &Identity) -> bool {
-    let ids = {
-        let store = STORE.lock().expect("authz store lock");
-        store
-            .caps
-            .issued
-            .iter()
-            .filter(|i| {
-                i.revoked
-                    && i.cap["fromId"].as_str() == Some(identity.did())
-                    && i.cap["exp"]
-                        .as_i64()
-                        .is_some_and(|exp| exp > Utc::now().timestamp_millis())
-            })
-            .filter_map(|i| i.cap["id"].as_str().map(str::to_owned))
-            .collect::<Vec<_>>()
-    };
-    let rooms = crate::net::joined_rooms().await;
-    let mut sent = false;
-    for (index, chunk) in ids.chunks(64).enumerate() {
-        let mut wire = json!({"t":REVOKE,"fromId":identity.did(),"ids":chunk,"ts":Utc::now().timestamp_millis()});
-        if crate::wiresign::sign_wire(&mut wire, identity).is_err() {
-            continue;
-        }
-        let Ok(bytes) = serde_json::to_vec(&wire) else {
-            continue;
-        };
-        for room in &rooms {
-            sent |= crate::net::send_broadcast(room, bytes.clone())
-                .await
-                .is_ok();
-        }
-        if !rooms.is_empty() && index * 64 + chunk.len() < ids.len() {
-            tokio::time::sleep(StdDuration::from_millis(1100)).await;
-        }
-    }
-    sent
-}
-
 pub(super) async fn handle(
     cmd: &str,
     args: Value,
     state: &Arc<crate::daemon::AppState>,
 ) -> Result<Value> {
     let identity = crate::identity::current(state).await?;
-    let mut result =
+    let now = Utc::now();
+    if cmd == "authz.cap.issue" {
+        let grant = STORE
+            .lock()
+            .expect("authz store lock")
+            .issue(&args, &identity, now)?;
+        let leaf = &grant.links()[0];
+        let notice = if leaf.relationship == Relationship::Device {
+            crate::auth_state::device_added(&identity, &leaf.audience, DeviceKind::Native)?;
+            Some(
+                "Your signed State record shares device DIDs and kinds with peers who receive the record. Published records cannot be withdrawn.",
+            )
+        } else {
+            None
+        };
+        let cap = grant.as_json().clone();
         STORE
             .lock()
             .expect("authz store lock")
-            .cap_command(cmd, &args, &identity, Utc::now())?;
-    if state.network.permitted() {
-        match cmd {
-            "authz.cap.import" => schedule_presentation(&tokio::runtime::Handle::current()),
-            "authz.cap.issue" if args["deliver"] == true => {
-                result["delivered"] = json!(deliver(&result["cap"]).await)
-            }
-            "authz.cap.revoke" if args["local"] != true => {
-                result["broadcast"] = json!(broadcast_revocations(&identity).await)
-            }
-            _ => {}
+            .save_issued(grant, now)?;
+        let delivered = state.network.permitted() && args["deliver"] == true && deliver(&cap).await;
+        let mut result = json!({"cap": cap, "delivered": delivered});
+        if let Some(notice) = notice {
+            result["notice"] = json!(notice);
         }
+        return Ok(result);
+    }
+    let mut result = STORE
+        .lock()
+        .expect("authz store lock")
+        .cap_command(cmd, &args, &identity, now)?;
+    match cmd {
+        "authz.cap.import" if state.network.permitted() => {
+            schedule_presentation(&tokio::runtime::Handle::current());
+        }
+        "authz.cap.revoke" if args["local"] != true => {
+            let id: String = field(&args, "id")?;
+            crate::auth_state::revoke_grants(&identity, &[id])?;
+            result["state"] = json!(true);
+            // Published API field: whether the revocation is on its way to others.
+            result["broadcast"] = json!(state.network.permitted());
+        }
+        _ => {}
     }
     Ok(result)
 }
@@ -827,70 +898,27 @@ pub(super) async fn handle(
 static STARTED: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn start(identity: Arc<Identity>, runtime: tokio::runtime::Handle) {
+    STORE.lock().expect("authz store lock").local_did = Some(identity.did().into());
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
-    STORE.lock().expect("authz store lock").local_did = Some(identity.did().into());
-    let handler_identity = identity.clone();
-    let handler_runtime = runtime.clone();
-    let receive = Arc::new(move |sender: Sender, data: &[u8]| {
-        let from = sender.node();
-        if !crate::identity::is_node_id(from)
-            || from == handler_identity.node_id()
-            || data.len() > capability::MAX_BYTES + 128
-            || !data
-                .windows(b"mistl-cap-".len())
-                .any(|w| w == b"mistl-cap-")
-        {
-            return;
-        }
-        let holder = sender.authenticated().map(AuthenticatedPeer::did);
-        let Ok(mut store) = STORE.lock() else {
-            return;
-        };
-        if !store.caps.take_receive(&sender.account(), Instant::now()) {
-            return;
-        }
-        let Ok(wire) = serde_json::from_slice::<Value>(data) else {
-            return;
-        };
-        if ["type", "v", "kind"]
-            .iter()
-            .any(|key| wire.get(key).is_some())
-        {
-            return;
-        }
-        let received = store.receive_cap(from, holder, &wire, &handler_identity, Utc::now());
-        store.flush_best_effort(Utc::now());
-        drop(store);
-        if received {
-            schedule_presentation(&handler_runtime);
-        }
-    });
-    let plain = receive.clone();
-    crate::net::register_room_handler(move |event, _room, from, data| {
-        if event == crate::net::EVENT_RAW {
-            plain(from.into(), data);
-        }
-    });
-    session::register_handler(Purpose::Capability, move |peer, data| {
-        receive(peer.clone().into(), data);
+    let _ = PRESENT_RUNTIME.set(runtime.clone());
+    let known_runtime = runtime.clone();
+    session::register_known_handler(session::Purpose::Capability, move |_, _| {
+        schedule_presentation(&known_runtime);
     });
     runtime.spawn(async move {
         let mut tick = tokio::time::interval(StdDuration::from_secs(60));
-        let mut rounds = 0_u8;
         loop {
             tick.tick().await;
             {
                 let mut store = STORE.lock().expect("authz store lock");
+                let before = (store.caps.issued.len(), store.caps.held.len());
                 store.caps.prune(Utc::now().timestamp_millis());
+                store.caps.dirty |= before != (store.caps.issued.len(), store.caps.held.len());
                 store.flush_best_effort(Utc::now());
             }
             schedule_presentation(&tokio::runtime::Handle::current());
-            if rounds == 0 {
-                broadcast_revocations(&identity).await;
-            }
-            rounds = (rounds + 1) % 5;
         }
     });
 }

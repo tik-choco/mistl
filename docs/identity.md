@@ -103,45 +103,57 @@ The dashboard's **Profile** panel sets the avatar end-to-end: it downscales the
 chosen image to 256 px client-side, uploads it to the content store
 (`POST /api/store/upload`), and points `avatar_cid` at the returned CID.
 
-## DID delegation (root/leaf)
+## Grants (root/device)
 
 A browser app's `did:key` is scoped to its own origin, so the same person looks
-like a different identity in every browser/tab/dev-port. mistl can hold a
-permanent **root** identity and sign short-lived delegations to an app's
-existing per-origin **leaf** key, so peers that understand the chain treat
-`leaf` messages as belonging to `root`. Chain depth is fixed at 1 (root → leaf,
-no sub-delegation) and P2P messages have no revocation list — delegations are
-short-lived (`exp`, recommended 60 days) and reissued rather than revoked.
-Delegations to a mistsign key are the exception: verifiers of file signatures
-accept mistsign revocation documents (see
-[Revoking a mistsign key](#revoking-a-mistsign-key)). Full spec:
-`protocol/docs/data-contracts/docs/did-delegation.md` (shared byte-for-byte
-with the TypeScript implementation in mistai).
+like a different identity in every browser/tab/dev-port. mistl holds a
+permanent **root** identity and signs short-lived **grants** to a device key.
+A grant names one use; peers accept it only for that use.
+
+| Use | Actions | Default | Maximum |
+| --- | --- | --- | --- |
+| `chat` | post | 7 days | 14 days |
+| `profile` | publish | 7 days | 14 days |
+| `ai` | infer | 7 days | 14 days |
+| `escrow` | read, write | 7 days | 14 days |
+| `tunnel` | connect, stdio | 24 hours | 24 hours |
+| `file-sign` | sign | 7 days | 14 days |
+| `agreement` | accept | 24 hours | 24 hours |
+
+`chat`, `profile`, `ai` and `escrow` are granted by default; the others only
+when named.
+
+**Every device needs a new grant after this update.** The old delegation
+(`DelegationV1`) no longer makes a sender count as the root: a message signed
+by the device stays valid under the device's own DID and is labelled
+`legacy_delegation`. `mistl key delegations` lists old entries as legacy.
 
 Two issuance paths:
 
-- **Pairing** (`mistl key pair`, recommended): joins a short-lived,
-  code-derived mistlib room and prints a `XXXX-XXXX-XXXX-XXXX` code. Enter
-  that code in the browser app's "pair with mistl" flow; once it claims the
-  code (MAC-authenticated so only someone who read/typed the code can), mistl
-  signs and broadcasts a delegation, then leaves the room (one-shot — the code
-  can't be reused). `--ttl` sets the issued delegation's lifetime (default
-  60d), `--timeout` how long to wait for a claim (default 5m).
-- **Manual transfer** (`mistl key delegate --leaf <did:key> [--ttl 60d]`):
-  prints the signed `DelegationV1` JSON directly, to copy/paste (or QR) into
-  an app that supports importing one.
+- **Pairing** (`mistl key pair`): prints a one-time code for a short-lived
+  mistlib room. The browser sends
+  `{v:2,type:"tc-did-pair:request",leaf,nonce,app,use:[...],mac}` and receives
+  `{v:2,type:"tc-did-pair:response",nonce,grants:[...],mac}`, holding one grant
+  per use that was both requested and allowed. Version 1 requests get nothing.
+  `--use chat,tunnel` sets what may be granted, `--ttl` the lifetime,
+  `--timeout` how long to wait (default 5m).
+- **Manual** (`mistl key delegate --leaf <did:key> [--use chat,ai] [--ttl 7d]`):
+  prints `{"grants":[...]}`. A `--ttl` over a use's maximum is an error.
 
-`mistl key delegations` lists every delegation this identity has issued as
-root, including expired ones.
+The daemon reissues a grant once less than half of its lifetime is left, and
+sends it to the device when that device is connected and authenticated. Expired
+or revoked grants are not renewed, and `file-sign` and `agreement` are never
+renewed automatically. Issued grants are kept in `identity/grants.json`.
 
 IPC/dashboard bridge:
 
-- `key.delegate` `{leaf, ttl?}` → `DelegationV1` JSON
-- `key.delegations` `{}` → `[DelegationV1 & {expired: bool, revoked_at?: string}, ...]`
+- `key.delegate` `{leaf, uses?, ttl?}` → `{grants: [GrantV1, ...]}`
+- `key.delegations` `{}` → `[{id, use, aud, exp, expired, revoked_at}, ...]`
+  plus `{legacy: true, aud, exp, expired, revoked_at}` rows
 - `key.revoke` `{leaf, at?, reason?, from?: [document, ...]}` → the signed
   `tc-sign:revocation` document (see [Revoking a mistsign key](#revoking-a-mistsign-key))
-- `key.pair.start` `{ttl?, timeout?}` → `{code, formatted_code, room, expires_at}`
-- `key.pair.status` `{}` → `{status, code?, leaf?, app?, delegation?, expires_at?}`
+- `key.pair.start` `{uses?, ttl?, timeout?}` → `{code, formatted_code, room, expires_at}`
+- `key.pair.status` `{}` → `{status, code?, leaf?, app?, grants?, expires_at?}`
 - `key.pair.cancel` `{}` → `{cancelled: bool}`
 
 ### Signing files (mistsign)
@@ -151,8 +163,9 @@ its repository and Go module keep the old path,
 [tik-choco/tc-sign](https://github.com/tik-choco/tc-sign)). mistl does
 not sign files itself: `mistl sign` and `mistl verify` run `mistsign sign` and
 `mistsign verify` with the same arguments. mistsign keeps its own key, and this
-identity delegates to it with the root → leaf delegation above, so its
-signatures verify as this DID. The format is the detached `.tcsig` v1
+identity gives it a `file-sign` grant (see above), so its signatures verify as
+this DID. This needs a mistsign that understands grants; the old delegation
+form is not used any more. The format is the detached `.tcsig` v1
 (`type: "tc-sign:signature"`), unchanged by the rename: tc-sign, mistsign and the
 [mistsign](https://github.com/tik-choco-lab/mistsign) library for web apps
 verify each other's signatures. The library (TypeScript, npm
@@ -178,17 +191,18 @@ Set up once, then sign and verify:
 
 ```sh
 mistsign key generate                  # mistsign's own key (keychain or password)
-mistl key link-mistsign                # this identity delegates to it (default 60d)
+mistl key link-mistsign                # file-sign grant (default 7d, max 14d)
 mistl sign ./report.pdf                # report.pdf.tcsig; never overwrites
 mistl sign --comment "v2 final" -o out.tcsig ./report.pdf
 mistl verify --expect <did from mistl key did> ./report.pdf   # 0 valid, 2 invalid, 1 error
 mistsign inspect ./report.pdf.tcsig    # show the signature without the file
 ```
 
-`mistl key link-mistsign` reads `mistsign key did`, issues a delegation to that
-key (it appears in `mistl key delegations`) and installs it with `mistsign key
-link -`. `--ttl` sets its lifetime and `--keystore` selects another mistsign key
-store. Re-run it before the delegation expires; signatures made after that
+`mistl key link-mistsign` reads `mistsign key did`, issues a `file-sign` grant
+to that key (it appears in `mistl key delegations`) and installs it with
+`mistsign key link -`. `--agreement` also links a 24-hour `agreement` grant.
+`--ttl` sets the file-sign lifetime and `--keystore` selects another mistsign
+key store. Re-run it before the grant expires; signatures made after that
 point carry the new one. Before signing, `mistl sign` checks the mistsign key:
 it prints a hint when the key has no delegation yet, and a warning when the
 key's delegation comes from another DID than this machine's mistl identity
@@ -205,8 +219,7 @@ signature is intact and reports the signer it names.
 Everything else, such as RFC 3161 timestamps, applying revocation documents,
 allowed-signer lists, and signature requests and agreements
 (`mistsign request` / `accept`), is mistsign's. See `mistsign help` and its
-README. Delegating by hand is the same as
-`mistl key delegate --leaf "$(mistsign key did)" | mistsign key link -`.
+README.
 
 #### Revoking a mistsign key
 

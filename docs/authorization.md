@@ -1,14 +1,14 @@
 # Authorization (`mistl authz`)
 
 mistl decides locally who may use the services this node provides. Each
-node keeps its own policy; nothing is synchronised between nodes.
+node keeps its own policy and usage meters. Peers exchange signed Grants and State records.
 
 With no policy configured, every service behaves exactly as before:
 **access is open by default**, and nothing becomes stricter until you
 configure it.
 
 State lives in `<data_dir>/authz/` (`policy.json`, `tokens.json`,
-`usage.json`, `issued.json`, `held.json`, `revoked.json`) and is written
+`usage.json`, `grants-issued.json`, `grants-held.json`, `grants-blocked.json`) and is written
 with private file permissions. Manage it with `mistl authz ...` or the
 dashboard's **Access** panel.
 
@@ -21,12 +21,12 @@ lists the file in `mistl authz show` and the **Access** panel:
 | File | Until it is repaired |
 | --- | --- |
 | `policy.json` | Every peer is refused for AI and escrow, capabilities included, and the local API requires a token. Policy changes are refused. |
-| `revoked.json` | Every capability is refused, because a revoked one could not be recognised. Capability changes are refused. Allow rules and open mode keep working. |
+| `grants-blocked.json` | Grant-based access is refused until the local blocks can be read. |
 | `tokens.json` | No API token is valid. |
-| `usage.json` | Usage counters start again from zero; the limits themselves still apply. |
-| `issued.json`, `held.json` | The lists are empty. |
+| `usage.json` | Grant-based access that needs usage meters is refused. Other counters follow the existing recovery rules. |
+| `grants-issued.json`, `grants-held.json` | Grants from the damaged file are unavailable. |
 
-`policy.json` and `revoked.json` are never replaced while they are damaged. The
+`policy.json` and `grants-blocked.json` are preserved in place while damaged. The
 others are rewritten by the next change, after a copy of the damaged content has
 been kept as `<file>.corrupt-<time>-<random>` in the same directory; a file that
 could not be read or copied is not rewritten.
@@ -39,18 +39,15 @@ access** and no deny rules. To start over closed, replace it with:
 {"ai":{"mode":"allowlist"},"escrow":{"mode":"allowlist"},"api":{"require_token":true}}
 ```
 
-Replacing `revoked.json` with `[]` accepts capabilities again, including any
-whose revocation was recorded only in that file.
+Restore local blocks from a backup to preserve the Grant IDs that were blocked on this node. The issuing node records signed revocations in its State record.
 
 ## Who is asking
 
-Access decisions are made on an **authenticated peer session**, not on the
-sender node id that a message states for itself. The tunnel, AI, escrow and
-capability services each open a session with the peer — a Noise XX handshake
-whose transcript both ends sign with their `did:key` — before any of the
-checks below apply (see [peer sessions](peer-session.md)). A message that
+An **authenticated peer session** proves the holder DID. The tunnel, AI, escrow and
+capability purposes each use a session with the peer. A Noise XX handshake
+binds both ends to their `did:key` signatures. A message that
 decrypts in that session carries the peer's real DID; anything else is
-*unverified* and keyed as `unverified:<node>`.
+*unverified* and keyed as `unverified:<node>`. See [peer sessions](peer-session.md).
 
 - An **allow** rule (DID or node id) matches only a peer whose DID comes from
   its session. A stated node id alone never grants access.
@@ -67,34 +64,11 @@ decrypts in that session carries the peer's real DID; anything else is
 A session is bound to one room, both node ids and one purpose, so it cannot be
 replayed into another room or for another service.
 
-**Impersonation inside a room.** A session closes the gap where another member
-of the same room could pose as an allowed peer by stating its node id: the
-services above now act on the DID the session authenticated. The signed DID
-hello (`net::peer_auth`) is now only presence, display and addressing.
-
-Two levels of strictness apply to a message that arrives outside a session:
-
-- **Tunnel and stdio require a session, always.** A connect, data, close,
-  forward proposal or stdio open that does not arrive in the peer's session is
-  dropped before any policy, allow rule, trust decision or human approval
-  prompt — in open mode too. A peer too old to run sessions cannot use the
-  tunnel at all; there is no plaintext fallback and no setting to re-enable
-  one. This is the invariant the impersonation fix rests on: a stated node id
-  can no longer reach a forward.
-- **AI, escrow and capability still serve open mode in plaintext.** There a
-  message without a session is accepted but treated as *unverified*
-  (`unverified:<node>`): it never matches an allow rule, capability or
-  per-peer limit, and once a peer has shown it uses sessions for that service,
-  its later plaintext for it is dropped as a downgrade.
-
-**Browsers (until the browser side ships sessions).** A web peer does not open
-sessions yet. For AI, escrow and capability it still works in open mode,
-metered as `unverified:<node>`; in allowlist mode, or against an allow rule,
-capability or per-peer limit, it is refused, because it cannot present an
-authenticated DID. It cannot use the tunnel or stdio at all until it ships
-sessions. For rooms that must serve such peers over AI/escrow, keep the
-service open, use a room name that is hard to guess, and keep authentication
-on anything you forward (SSH keys, passwords).
+The signed DID hello provides presence and addressing information. Tunnel and
+stdio requests and all Grant exchanges require authenticated sessions. AI and
+escrow can still serve plaintext requests in open mode. Those requests are
+metered as unverified, and cannot use Grants or allow rules. A peer that has
+advertised support for the relevant session purpose must use its session.
 
 ## Stage 1 — access control
 
@@ -149,53 +123,92 @@ the overflow meter `*`, which is checked against the default limits.
 
 For billing or membership backends, see the [Service API](service-api.md) for scoped HTTP access, grants, consumer credentials, and usage events.
 
-## Stage 3 — delegation with signed capabilities
+## Signed Grants and device identities
 
-A capability is a signed JSON grant from an issuer DID to a holder DID
-(`aud`):
+Each Grant gives one holder a scope with a single use. A `guest` Grant permits
+another person to act under an approved issuer's authority. A `device` Grant
+issued by a person to their device lets that device match the person's local
+rules for the verified scope. Giving a device a Grant and allowing its person
+are separate actions. Issuing a device Grant adds its DID and kind to the
+signed State record. Peers who receive the record can see those fields.
 
 ```json
-{"t":"mistl-cap-v1","id":"<32 hex>","fromId":"did:key:<issuer>","aud":"did:key:<holder>",
- "svc":"ai","act":["infer"],"res":"*","nbf":1700000000000,"exp":1700604800000,
- "lim":{"period":"day","max_requests":100},"to":["did:key:<provider>"],"signature":"..."}
+{"t":"mist-grant","v":1,"id":"0123456789abcdef0123456789abcdef","iss":"did:key:<issuer>","aud":"did:key:<holder>","rel":"guest","use":"ai","act":["infer"],"res":"*","nbf":1797984000000,"exp":1798588800000,"par":null,"lim":{"period":"day","max_requests":100},"to":["did:key:<provider>"],"sig":"<base64url-signature>"}
 ```
 
+```sh
+mistl authz cap issue 'did:key:<guest>' ai --max-requests 100 --deliver
+mistl authz cap issue 'did:key:<guest>' escrow --action read --resource 'team%2Fvault/0123456789abcdef0123456789abcdef'
+mistl authz cap issue 'did:key:<device>' tunnel --rel device --action connect --resource 'tcp/localhost/443'
+mistl authz cap import grant.json
+mistl authz cap verify grant.json --use tunnel --action connect --resource 'tcp/localhost/443'
+mistl authz cap list
+mistl authz cap revoke 0123456789abcdef0123456789abcdef
+mistl authz cap revoke 0123456789abcdef0123456789abcdef --local
 ```
-# Alice (the AI provider) lets Bob use her AI for 7 days, at most 100 requests a day
-mistl authz cap issue did:key:<bob> ai --ttl 7d --max-requests 100 --deliver
-# Alice lets Bob read one escrow slot she wrote
-mistl authz cap issue did:key:<bob> escrow --action read --resource <room>/<slot> --deliver
-# Bob passes a narrower part of his capability on to Carol
-mistl authz cap issue did:key:<carol> ai --ttl 1d --parent <held id>
-mistl authz cap revoke <id>
-```
 
-- The holder's node presents its capabilities to the providers they name
-  (`to`, or else the root issuer) with `mistl-cap-present-v1`. The
-  provider accepts a capability only if `aud` is the presenting peer's
-  verified DID.
-- Its root issuer must be trusted by the provider. A trusted root is one of:
-  - the provider's own DID;
-  - a DID in the service's issuer list (`mistl authz issuer add ai <did>`);
-  - for an exact escrow slot, the DID that signed the slot's current head.
-- Each link of a delegation chain (at most 3 links) must narrow the one
-  before it: the same service, a subset of its actions and resources, an
-  expiry no later than the parent's, and limits no looser than the parent's.
-- The access order is: deny, then allow rule, then a valid capability, then
-  open mode. A capability's `lim` is metered on its own account in addition
-  to the node's limits.
-- **Revocation**. `mistl authz cap revoke <id>` on the issuing node
-  broadcasts a signed `mistl-cap-revoke-v1` right away and again every 5
-  minutes until the capability expires. Providers accept a revocation only
-  from a trusted issuer or from an issuer in a chain they hold.
-  `--local` revokes a capability on this provider only, effective
-  immediately and independent of the issuer.
-- An issuer may push (`--deliver`) at most 16 capabilities to a holder,
-  and only from its own node.
+- AI requests use `*`. An escrow resource is `<room>/<slot>`, and a Grant
+  can scope all slots with `<room>/*`. Write each room as one segment. Escape a
+  slash as `%2F`, a percent sign as `%25`, and other bytes outside
+  `A-Z a-z 0-9 . _ ~ : -` as uppercase `%XX`.
+- TCP and UDP use `connect` and a resource of `tcp/<host>/<port>` or
+  `udp/<host>/<port>`. The built-in stdio forward uses `stdio` and
+  `stdio/stdio`. Tunnel and agreement Grants last at most 24 hours.
+  AI and escrow Grants default to 7 days and last at most 14 days.
+- For a guest chain, the verifier trusts its own DID or a configured issuer
+  for the service. For escrow there is also an exact-slot rule when the
+  Grant's authority signed the current slot head. Use `--parent <held-id>`
+  to issue a narrower Grant. Chains have at most three links.
+- A deny rule matching the holder or any DID in a signed presented chain
+  takes precedence, including when that chain is expired, revoked, or scoped
+  to another use. A person's allow rule and usage account apply when a
+  Grant verifies for the actual action and resource. Authorization activity
+  reports the holder DID and any resolved person DID.
+- A tunnel device needs a State record that lists it, issued by its root
+  within the last 24 hours. Remembered allows for a person require a fresh
+  Grant check at each connection. A remembered deny for the holder or a
+  chain DID takes precedence. Known root succession stops authorization
+  under the retired identity. A State conflict stops tunnel authorization
+  under the affected identity.
+- Usage is charged to every link with `lim` under its own `(iss, id)`.
+  A request that exceeds any link's budget is denied before charging any
+  link. Escrow Grant byte counters account for PUT bytes against the
+  Grant's period. Ordinary escrow storage limits use the retained bytes
+  of the resolved account.
 
-## Not covered (stage 4)
+### Exchange, renewal, and revocation
 
-Usage meters and policies are per node. Limits are not aggregated across
-several providers, and grants and revocations are not synchronised by
-consensus. Revocation reaches offline providers only through the issuer's
-periodic re-broadcast, or through `--local` on that provider.
+Grants travel as JSON strings in authenticated `capability` sessions. The
+envelope for a batch is
+`{"t":"mist-auth","v":1,"type":"grant","grants":["<Grant JSON>"]}`.
+A holder presents Grants bound to its session DID. It sends them to the
+verifiers in `to` when present, to the authority for unrestricted guest Grants,
+and to capability peers for unrestricted device Grants.
+
+A delivery is accepted when the authenticated sender is the issuer and the
+receiver is the audience. Each issuer can deliver up to 16 held Grants. A newer
+delivery for the same issuer, relationship, use, resource, and verifier set
+replaces the older Grant when its expiry is later.
+
+An issuer's revoke command adds the ID to its signed State record. Peers
+exchange State with their contacts over the capability session. An offline
+peer can apply the revocation when it receives the record. `--local` blocks
+the Grant ID on the current node independently of the issuer.
+
+### Local files and IPC
+
+`grants-issued.json` and `grants-held.json` contain arrays of canonical Grant
+JSON strings. `grants-blocked.json` stores local blocks, for example
+`[{"id":"0123456789abcdef0123456789abcdef","at":1797984000000}]`. The legacy
+`issued.json`, `held.json`, and `revoked.json` files stay in place. Reissue
+legacy capabilities as Grants to use them with this version.
+
+The `authz.cap.*` IPC names stay available. Issue accepts
+`{"aud":"did:key:<holder>","use":"ai","rel":"guest","actions":["infer"],"resource":"*","ttl_secs":604800,"limits":{"period":"day","max_requests":100},"deliver":true}`.
+The service argument is also accepted as an alias of `use`. The issue reply
+wraps the signed object as `{"cap":{...},"delivered":true}`. Import and verify
+accept `{"cap":"<Grant JSON>"}`. Verify may also specify `use`, `action`,
+and `resource`. Usage entries under `usage.json`'s `grants` object are keyed
+by `<issuer DID>/<grant ID>`. Each entry stores its request and output
+counters, period start, last use, Grant purpose, period, and expiry. A
+nonzero PUT byte counter appears as `stored_bytes`.

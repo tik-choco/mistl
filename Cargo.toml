@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/mistlm"]
+members = ["crates/mist-auth", "crates/mistlm"]
 # Vendored checkouts are workspaces of their own. Do not list "." in members:
 # it would override `exclude`.
 exclude = [".mistlib-src", ".mistlib-consensus-src"]
@@ -27,6 +27,9 @@ mistlib-native = { path = ".mistlib-src/mistlib-native" }
 # `NodeId`/`AsyncRuntime` type.
 mistlib-consensus-core = { path = ".mistlib-consensus-src/mistlib-consensus-core" }
 mistlib-consensus-native = { path = ".mistlib-consensus-src/mistlib-consensus-native" }
+
+# Grants and state records: the same rules and vectors as mistseed and mistsign.
+mist-auth = { path = "crates/mist-auth" }
 
 # CLI / runtime / config
 anyhow = "1"

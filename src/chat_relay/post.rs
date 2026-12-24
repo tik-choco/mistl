@@ -63,7 +63,7 @@ impl ChatWire {
         })
     }
 
-    /// Whether the author's signature (and, for v2, any delegation) is valid.
+    /// Whether the author's signature (and, for v2, any grant or delegation) is valid.
     pub fn verify(&self) -> bool {
         match &self.record {
             Some(record) => record.verify().is_ok(),
@@ -75,17 +75,20 @@ impl ChatWire {
         self.fields.get(key).and_then(Value::as_str)
     }
 
-    /// Who sent this already verified wire. A v2 delegation counts if it was
-    /// valid when the record was signed, a v1 one if it is valid now.
+    /// Who sent this already verified wire. Only a v2 grant names a person
+    /// other than the signer, and only while it still verifies (a later
+    /// revocation also covers stored wires).
     pub fn sender(&self) -> Option<ResolvedSender> {
         let leaf = self.str("fromId")?;
         match &self.record {
             Some(record) => {
-                let person = record.str("personId");
+                let root = (record.get("grant").is_some() && record.verify().is_ok())
+                    .then(|| record.person().to_string());
                 Some(ResolvedSender {
-                    id: person.to_string(),
+                    id: root.clone().unwrap_or_else(|| leaf.to_string()),
                     leaf: leaf.to_string(),
-                    root: record.get("delegation").map(|_| person.to_string()),
+                    root,
+                    legacy_delegation: record.get("delegation").is_some(),
                 })
             }
             None => Some(resolve_verified_sender(

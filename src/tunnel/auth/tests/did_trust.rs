@@ -333,3 +333,51 @@ fn allow_peers_matches_either_node_id_of_a_verified_peer() {
         }
     }
 }
+
+#[tokio::test]
+async fn remembered_chain_deny_wins_over_leaf_allow() {
+    let root = crate::identity::for_test();
+    let (req, _, leaf) = verified_request("tcp:80");
+    let store = TrustStore::load(temp_store_path("chain-deny"))
+        .await
+        .unwrap();
+    for (did, decision) in [
+        (root.did(), TrustDecision::Deny),
+        (leaf.as_str(), TrustDecision::Allow),
+    ] {
+        store
+            .remember(
+                TrustKey {
+                    peer_id: did.into(),
+                    forward_key: req.forward_key.clone(),
+                },
+                decision,
+            )
+            .await
+            .unwrap();
+    }
+    let evidence = crate::authz::PersonCheck {
+        denied_dids: vec![root.did().into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        store.lookup_request(&req, &evidence, true).await,
+        Some(TrustDecision::Deny)
+    );
+    assert_eq!(
+        store.lookup_request(&req, &Default::default(), true).await,
+        Some(TrustDecision::Allow)
+    );
+}
+
+#[test]
+fn grant_scope_uses_the_actual_forward_address_and_action() {
+    let mut req = request("peer", "tcp:80");
+    req.target_addr = "[::1]:8044".into();
+    assert_eq!(req.grant_scope(), Some(("connect", "tcp/::1/8044".into())));
+    req.proto = "udp".into();
+    assert_eq!(req.grant_scope(), Some(("connect", "udp/::1/8044".into())));
+    req.proto = "stdio".into();
+    req.forward_key = "stdio".into();
+    assert_eq!(req.grant_scope(), Some(("stdio", "stdio/stdio".into())));
+}

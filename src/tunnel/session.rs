@@ -249,18 +249,14 @@ pub(super) fn build_authorizer(
     let trust_store_for_policy = trust_store.clone();
     let pending =
         PendingAuthorizer::shared_with_audit_log(trust_store, pending_auth, audit_log.clone());
-    if config.auto_accept || !config.allow_peers.is_empty() {
-        Arc::new(ConfiguredAuthorizer {
-            auto_accept: config.auto_accept,
-            allow_peers: config.allow_peers.iter().cloned().collect(),
-            trust_store: trust_store_for_policy,
-            audit_log,
-            graph,
-            inner: pending,
-        })
-    } else {
-        pending
-    }
+    Arc::new(ConfiguredAuthorizer {
+        auto_accept: config.auto_accept,
+        allow_peers: config.allow_peers.iter().cloned().collect(),
+        trust_store: trust_store_for_policy,
+        audit_log,
+        graph,
+        inner: pending,
+    })
 }
 
 /// The config-driven auto-approve layer `build_authorizer` installs in
@@ -296,7 +292,7 @@ impl ConnectionAuthorizer for ConfiguredAuthorizer {
         Box::pin(async move {
             let remembered = self
                 .trust_store
-                .lookup(&req.peer_id, req.verified(), &req.forward_key)
+                .lookup_request(req, &req.person_check(), false)
                 .await
                 .is_some();
             // A forward a remote peer planted through a graph grant always goes
@@ -304,8 +300,9 @@ impl ConnectionAuthorizer for ConfiguredAuthorizer {
             // the *connecting* peer, not in whoever chose the target address.
             // An unverified peer (no session) never matches policy either:
             // it falls through to the queue, shown as unverified.
-            let policy_match = policy_allows(self.auto_accept, &self.allow_peers, req);
-            if !remembered && policy_match && !self.graph.is_remote_forward(&req.forward_key).await
+            if !remembered
+                && !self.graph.is_remote_forward(&req.forward_key).await
+                && policy_allows(self.auto_accept, &self.allow_peers, req)
             {
                 self.audit_log
                     .record(req, AuthDecision::Allow, AuthEventSource::Policy)
@@ -1464,6 +1461,7 @@ fn pending_auth_json(item: &PendingAuthorization) -> Value {
         // session (older mistl): approving it is one-off and never remembered.
         "verified": item.request.verified_did().is_some(),
         "did": item.request.verified_did(),
+        "person": item.person,
     })
 }
 
@@ -1513,6 +1511,8 @@ fn auth_event_json(ev: &AuthEvent) -> Value {
         "sequence": ev.sequence,
         "timestamp_ms": ev.timestamp_ms as u64,
         "peer_id": ev.peer_id,
+        "did": ev.did,
+        "person": ev.person,
         "forward_key": ev.forward_key,
         "target_addr": ev.target_addr,
         "proto": ev.proto,
@@ -1627,6 +1627,7 @@ mod tests {
         let unverified = PendingAuthorization {
             id: 1,
             request: sample_request("peer-1"),
+            person: None,
         };
         let json = pending_auth_json(&unverified);
         assert_eq!(json["verified"], json!(false));
@@ -1641,6 +1642,7 @@ mod tests {
         let json = pending_auth_json(&PendingAuthorization {
             id: 2,
             request: req,
+            person: None,
         });
         assert_eq!(json["verified"], json!(true));
         assert_eq!(json["did"], json!(identity.did()));

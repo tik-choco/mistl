@@ -83,9 +83,14 @@ pub struct ServicePolicy {
 
 impl ServicePolicy {
     pub fn denied(&self, principal: &Principal, now: DateTime<Utc>) -> bool {
-        self.deny
-            .iter()
-            .any(|r| r.active(now) && subject_matches(&r.subject, principal))
+        self.deny.iter().any(|r| {
+            r.active(now)
+                && (subject_matches(&r.subject, principal)
+                    || principal
+                        .chain_dids
+                        .iter()
+                        .any(|did| did_matches(&r.subject, did)))
+        })
     }
 
     pub fn explicitly_allowed(&self, principal: &Principal, now: DateTime<Utc>) -> bool {
@@ -93,7 +98,7 @@ impl ServicePolicy {
             && self
                 .allow
                 .iter()
-                .any(|r| r.active(now) && subject_matches(&r.subject, principal))
+                .any(|r| r.active(now) && self.subject_allows(&r.subject, principal))
     }
 
     pub fn access_allowed(&self, principal: &Principal, now: DateTime<Utc>) -> bool {
@@ -103,10 +108,39 @@ impl ServicePolicy {
     }
 
     pub fn limits_for(&self, principal: &Principal) -> &Limits {
+        self.person_override(principal)
+            .or_else(|| self.leaf_override(principal))
+            .map_or(&self.limits, |r| &r.limits)
+    }
+
+    pub(super) fn person_override(&self, principal: &Principal) -> Option<&LimitOverride> {
+        self.overrides
+            .iter()
+            .find(|r| principal.person.as_ref() == Some(&r.subject))
+    }
+
+    fn leaf_override(&self, principal: &Principal) -> Option<&LimitOverride> {
         self.overrides
             .iter()
             .find(|r| subject_matches(&r.subject, principal))
-            .map_or(&self.limits, |r| &r.limits)
+    }
+
+    pub(super) fn account_for(&self, principal: &Principal) -> String {
+        if let Some(person) = &principal.person
+            && (self.person_override(principal).is_some()
+                || self.leaf_override(principal).is_none())
+        {
+            return format!("node:{}", crate::identity::node_id_for_did(person));
+        }
+        principal.account()
+    }
+
+    fn subject_allows(&self, subject: &str, principal: &Principal) -> bool {
+        subject_matches(subject, principal)
+            || principal
+                .person
+                .as_deref()
+                .is_some_and(|did| did_matches(subject, did))
     }
 
     fn validate(&self) -> Result<()> {
@@ -209,7 +243,11 @@ fn subject_matches(subject: &str, principal: &Principal) -> bool {
         || principal
             .did
             .as_deref()
-            .is_some_and(|did| did == subject || crate::identity::did_has_node_id(did, subject))
+            .is_some_and(|did| did_matches(subject, did))
+}
+
+fn did_matches(subject: &str, did: &str) -> bool {
+    did == subject || crate::identity::did_has_node_id(did, subject)
 }
 
 pub fn validate_subject(subject: &str) -> Result<()> {

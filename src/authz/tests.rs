@@ -11,6 +11,8 @@ fn peer(verified: bool) -> Principal {
     Principal {
         node: identity.node_id(),
         did: verified.then(|| identity.did().to_owned()),
+        person: None,
+        chain_dids: Vec::new(),
     }
 }
 
@@ -270,12 +272,16 @@ fn overflow_account_is_bounded_shared_and_uses_default_limits() {
         let principal = Principal {
             node: format!("{id:016x}"),
             did: None,
+            person: None,
+            chain_dids: Vec::new(),
         };
         allow(&mut store, principal, now()).unwrap();
     }
     let principal = Principal {
         node: "ffffffffffffffff".into(),
         did: None,
+        person: None,
+        chain_dids: Vec::new(),
     };
     store.policy.ai.overrides.push(LimitOverride {
         subject: principal.node.clone(),
@@ -288,6 +294,8 @@ fn overflow_account_is_bounded_shared_and_uses_default_limits() {
         let principal = Principal {
             node: format!("ff{id:014x}"),
             did: None,
+            person: None,
+            chain_dids: Vec::new(),
         };
         assert_eq!(
             allow(&mut store, principal, now()).unwrap_err().code,
@@ -300,7 +308,9 @@ fn overflow_account_is_bounded_shared_and_uses_default_limits() {
             &mut store,
             Principal {
                 node: "0000000000000000".into(),
-                did: None
+                did: None,
+                person: None,
+                chain_dids: Vec::new(),
             },
             now()
         )
@@ -588,6 +598,8 @@ fn a_configured_policy_that_cannot_be_used_refuses_until_repaired() {
     let other = Principal {
         node: "0000000000000001".into(),
         did: None,
+        person: None,
+        chain_dids: Vec::new(),
     };
     assert!(allow(&mut store, other, now()).is_ok());
     std::fs::remove_dir_all(dir).unwrap();
@@ -1327,6 +1339,8 @@ fn rules_hold_under_either_node_id_of_a_peer() {
         Principal {
             node: identity.node_id(),
             did: Some(did.into()),
+            person: None,
+            chain_dids: Vec::new(),
         },
         key_bound(did),
     ];
@@ -1372,6 +1386,8 @@ fn both_node_ids_of_a_peer_share_one_quota_and_usage_stays_loadable() {
     let short = Principal {
         node: identity.node_id(),
         did: Some(identity.did().into()),
+        person: None,
+        chain_dids: Vec::new(),
     };
     let bound = key_bound(identity.did());
     assert_eq!(short.account(), bound.account());

@@ -3,6 +3,7 @@ mod agent;
 mod agent_docs;
 mod agentnet;
 mod ai;
+mod auth_state;
 mod authz;
 mod board;
 mod bot;

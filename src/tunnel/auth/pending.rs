@@ -19,7 +19,7 @@ use tokio::sync::{Mutex, oneshot};
 
 use crate::tunnel::auth::{
     AuthAuditLog, AuthDecision, AuthEventSource, AuthFuture, AuthRequest, ConnectionAuthorizer,
-    SharedAuthorizer, TrustDecision, TrustStore, downgrade_unremembered,
+    SharedAuthorizer, TrustDecision, TrustKey, TrustStore, downgrade_unremembered,
 };
 
 /// Caps on parked approval rows: per peer and in total. Beyond them a request
@@ -36,6 +36,7 @@ pub const MAX_WAITERS_PER_REQUEST: usize = 32;
 pub struct PendingAuthorization {
     pub id: u64,
     pub request: AuthRequest,
+    pub person: Option<String>,
 }
 
 /// What a [`PendingAuthorizations`] notifier is told about a request: it was
@@ -77,6 +78,7 @@ struct Inner {
 #[derive(Debug)]
 struct PendingItem {
     request: AuthRequest,
+    person: Option<String>,
     responders: Vec<oneshot::Sender<AuthDecision>>,
 }
 
@@ -131,6 +133,7 @@ impl PendingAuthorizations {
             .map(|(id, item)| PendingAuthorization {
                 id: *id,
                 request: item.request.clone(),
+                person: item.person.clone(),
             })
             .collect()
     }
@@ -192,6 +195,7 @@ impl PendingAuthorizations {
     async fn enqueue(
         &self,
         request: AuthRequest,
+        person: Option<String>,
     ) -> Option<(u64, oneshot::Receiver<AuthDecision>, bool)> {
         let (sender, receiver) = oneshot::channel();
         let mut inner = self.inner.lock().await;
@@ -201,7 +205,7 @@ impl PendingAuthorizations {
         if let Some((id, item)) = inner
             .pending
             .iter_mut()
-            .find(|(_, item)| item.request == request)
+            .find(|(_, item)| item.request == request && item.person == person)
         {
             item.responders.retain(|r| !r.is_closed());
             if item.responders.len() >= MAX_WAITERS_PER_REQUEST {
@@ -223,6 +227,7 @@ impl PendingAuthorizations {
             id,
             PendingItem {
                 request,
+                person,
                 responders: vec![sender],
             },
         );
@@ -254,7 +259,7 @@ impl PendingAuthorizations {
         &self,
         request: AuthRequest,
     ) -> oneshot::Receiver<AuthDecision> {
-        self.enqueue(request)
+        self.enqueue(request, None)
             .await
             .expect("pending caps not reached in test")
             .1
@@ -314,11 +319,8 @@ impl PendingAuthorizer {
 
     async fn decide(&self, req: &AuthRequest) -> AuthDecision {
         let peer = req.verified();
-        if let Some(decision) = self
-            .store
-            .lookup(&req.peer_id, peer, &req.forward_key)
-            .await
-        {
+        let check = req.person_check();
+        if let Some(decision) = self.store.lookup_request(req, &check, true).await {
             let decision = match decision {
                 TrustDecision::Allow => AuthDecision::Allow,
                 TrustDecision::Deny => AuthDecision::Deny,
@@ -333,7 +335,11 @@ impl PendingAuthorizer {
             return decision;
         }
 
-        let Some((id, receiver, parked)) = self.pending.enqueue(req.clone()).await else {
+        let Some((id, receiver, parked)) = self
+            .pending
+            .enqueue(req.clone(), check.person.clone())
+            .await
+        else {
             // Too many unanswered requests from this peer (or overall): deny
             // without parking another row or remembering anything.
             self.record(req, AuthDecision::Deny, AuthEventSource::Pending)
@@ -355,15 +361,37 @@ impl PendingAuthorizer {
                 AuthDecision::Deny
             }
         };
-        // "Always" is only honored for a DID-verified peer; an unverified
-        // peer gets a one-off decision and nothing is stored.
         let mut decision = decision;
+        let fresh = req.person_check();
+        if decision.is_allowed()
+            && (fresh.stopped
+                || self.store.lookup_request(req, &fresh, false).await == Some(TrustDecision::Deny))
+        {
+            decision = AuthDecision::Deny;
+        }
         if let Some(trust) = trust_decision(decision) {
-            let remembered = self
-                .store
-                .remember_for(&req.peer_id, peer, &req.forward_key, trust)
-                .await
-                .unwrap_or(false);
+            let remembered = if let Some(person) = check.person {
+                if trust == TrustDecision::Allow && !req.use_person(&person) {
+                    self.record(req, AuthDecision::Deny, AuthEventSource::Pending)
+                        .await;
+                    return AuthDecision::Deny;
+                }
+                self.store
+                    .remember(
+                        TrustKey {
+                            peer_id: person,
+                            forward_key: req.forward_key.clone(),
+                        },
+                        trust,
+                    )
+                    .await
+                    .is_ok()
+            } else {
+                self.store
+                    .remember_for(&req.peer_id, peer, &req.forward_key, trust)
+                    .await
+                    .unwrap_or(false)
+            };
             if !remembered {
                 decision = downgrade_unremembered(decision);
             }

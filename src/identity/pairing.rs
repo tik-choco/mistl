@@ -32,7 +32,10 @@ use tracing::warn;
 use crate::daemon::AppState;
 use crate::net::RoomUse;
 
-use super::delegation::{self, DelegationV1};
+use mist_auth::grant::{Grant, Purpose};
+use mist_auth::state::DeviceKind;
+
+use super::grants;
 
 /// Crockford base32 minus the visually-confusable `I`, `L`, `O`, `U` --
 /// the spec's pairing-code alphabet.
@@ -47,9 +50,9 @@ const WIRE_RESPONSE: &str = "tc-did-pair:response";
 pub enum PairingStatus {
     /// Joined the room, waiting for a `tc-did-pair:request`.
     Waiting,
-    /// A delegation was issued and broadcast; the room has been left.
+    /// Grants were issued and broadcast; the room has been left.
     Issued {
-        delegation: DelegationV1,
+        grants: Vec<Value>,
         leaf: String,
         app: String,
     },
@@ -64,9 +67,10 @@ pub enum PairingStatus {
 pub struct PairingSession {
     pub code: String,
     pub room: String,
-    /// Delegation TTL to use *if* a valid request arrives -- not the
-    /// session's own lifetime (see `expires_at` for that).
-    pub ttl: Duration,
+    /// Uses the user allows the paired browser to be granted.
+    pub uses: Vec<Purpose>,
+    /// Grant lifetime; `None` takes each use's default.
+    pub ttl: Option<Duration>,
     pub started_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     pub status: PairingStatus,
@@ -178,7 +182,8 @@ fn verify_mac(msg: &Value, key: &[u8; 32], claimed: &str) -> bool {
 /// registered (idempotent -- see [`HANDLER_REGISTERED`]).
 pub(super) async fn start_pairing(
     state: &Arc<AppState>,
-    ttl: Duration,
+    uses: Vec<Purpose>,
+    ttl: Option<Duration>,
     timeout: Duration,
 ) -> Result<(String, String, DateTime<Utc>)> {
     leave_waiting_session_room().await;
@@ -197,6 +202,7 @@ pub(super) async fn start_pairing(
         *session = Some(PairingSession {
             code: code.clone(),
             room: room.clone(),
+            uses,
             ttl,
             started_at,
             expires_at,
@@ -290,15 +296,11 @@ pub(super) fn status_json() -> Value {
             "started_at": session.started_at.to_rfc3339_opts(SecondsFormat::Millis, true),
             "expires_at": session.expires_at.to_rfc3339_opts(SecondsFormat::Millis, true),
         }),
-        PairingStatus::Issued {
-            delegation,
-            leaf,
-            app,
-        } => json!({
+        PairingStatus::Issued { grants, leaf, app } => json!({
             "status": "issued",
             "leaf": leaf,
             "app": app,
-            "delegation": delegation,
+            "grants": grants,
         }),
         PairingStatus::Expired => json!({ "status": "expired" }),
         PairingStatus::Cancelled => json!({ "status": "cancelled" }),
@@ -347,45 +349,79 @@ fn register_handler(state: Arc<AppState>, runtime: tokio::runtime::Handle) {
     });
 }
 
-/// Handle one `tc-did-pair:request`: MAC-verify, then leaf-validate, then
-/// issue and broadcast a delegation. Every failure mode (bad MAC, missing
-/// fields, malformed leaf, a session that moved on while this was in
-/// flight) is a silent drop -- the spec is explicit that pairing never
-/// sends an error reply for an unauthenticated/invalid request.
+/// A verified request and what it gets.
+struct Answer {
+    leaf: String,
+    app: String,
+    grants: Vec<Grant>,
+    response: Value,
+}
+
+/// Checks a `tc-did-pair:request` (MAC first, so only a holder of the code
+/// learns anything) and grants the requested uses that the user allowed.
+/// `None`: say nothing and keep waiting.
+fn answer(
+    identity: &super::Identity,
+    msg: &Value,
+    key: &[u8; 32],
+    allowed: &[Purpose],
+    ttl: Option<Duration>,
+    now: i64,
+) -> Option<Answer> {
+    let mac = msg.get("mac")?.as_str()?;
+    if !verify_mac(msg, key, mac) || msg.get("v")?.as_u64() != Some(2) {
+        return None;
+    }
+    let leaf = msg.get("leaf")?.as_str()?;
+    let nonce = msg.get("nonce")?.as_str()?;
+    let mut uses: Vec<Purpose> = Vec::new();
+    for name in msg.get("use")?.as_array()? {
+        if let Some(purpose) = name.as_str().and_then(|n| n.parse().ok())
+            && allowed.contains(&purpose)
+            && !uses.contains(&purpose)
+        {
+            uses.push(purpose);
+        }
+    }
+    if uses.is_empty() {
+        return None;
+    }
+    let grants = match grants::issue_all(identity, leaf, &uses, ttl, now) {
+        Ok(grants) => grants,
+        Err(err) => {
+            warn!(%err, leaf, "pairing: refused to issue grants for this request");
+            return None;
+        }
+    };
+    let documents: Vec<&Value> = grants.iter().map(Grant::as_json).collect();
+    let mut response = json!({
+        "v": 2,
+        "type": WIRE_RESPONSE,
+        "nonce": nonce,
+        "grants": documents,
+    });
+    response["mac"] = json!(compute_mac(&response, key));
+    let app = msg.get("app").and_then(Value::as_str).unwrap_or("unknown");
+    Some(Answer {
+        leaf: leaf.to_string(),
+        app: app.to_string(),
+        grants,
+        response,
+    })
+}
+
+/// Handle one `tc-did-pair:request`. Every failure is a silent drop: pairing
+/// never sends an error reply.
 async fn handle_pair_request(state: &Arc<AppState>, room: &str, msg: Value) {
-    let (code, ttl) = {
+    let (code, uses, ttl) = {
         let session = SESSION.lock().expect("pairing session lock poisoned");
         match session.as_ref() {
             Some(s) if s.room == room && matches!(s.status, PairingStatus::Waiting) => {
-                (s.code.clone(), s.ttl)
+                (s.code.clone(), s.uses.clone(), s.ttl)
             }
             _ => return,
         }
     };
-
-    let key = mac_key(&code);
-    let Some(mac) = msg.get("mac").and_then(Value::as_str) else {
-        return;
-    };
-    // MAC first (proves the sender knows the code) -- only then look at
-    // `leaf`, so a non-holder of the code can't even probe leaf validation.
-    if !verify_mac(&msg, &key, mac) {
-        return;
-    }
-    let Some(leaf) = msg.get("leaf").and_then(Value::as_str) else {
-        return;
-    };
-    let Some(nonce) = msg.get("nonce").and_then(Value::as_str) else {
-        return;
-    };
-    if super::pubkey_from_did(leaf).is_err() {
-        return;
-    }
-    let app = msg
-        .get("app")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown")
-        .to_string();
 
     let identity = match super::current(state).await {
         Ok(identity) => identity,
@@ -394,21 +430,21 @@ async fn handle_pair_request(state: &Arc<AppState>, room: &str, msg: Value) {
             return;
         }
     };
-    let delegation = match delegation::issue(&identity, leaf, ttl, Utc::now()) {
-        Ok(d) => d,
-        Err(err) => {
-            warn!(%err, leaf, "pairing: refused to issue a delegation for this request");
-            return;
-        }
+    let now = Utc::now().timestamp_millis();
+    let Some(Answer {
+        leaf,
+        app,
+        grants,
+        response,
+    }) = answer(&identity, &msg, &mac_key(&code), &uses, ttl, now)
+    else {
+        return;
     };
-
-    let mut response = json!({
-        "v": 1,
-        "type": WIRE_RESPONSE,
-        "nonce": nonce,
-        "delegation": delegation,
-    });
-    response["mac"] = json!(compute_mac(&response, &key));
+    // Recorded before sending: a grant that cannot be kept is not handed out.
+    if let Err(err) = grants::commit(&identity, &leaf, &grants, DeviceKind::Browser) {
+        warn!(%err, "pairing: could not record the grants");
+        return;
+    }
 
     let bytes = match serde_json::to_vec(&response) {
         Ok(bytes) => bytes,
@@ -418,19 +454,14 @@ async fn handle_pair_request(state: &Arc<AppState>, room: &str, msg: Value) {
         }
     };
     if let Err(err) = crate::net::send_broadcast(room, bytes).await {
-        warn!(%err, room, "pairing: failed to broadcast the delegation response");
+        warn!(%err, room, "pairing: failed to broadcast the pair response");
         return;
     }
 
-    if let Err(err) = delegation::record_delegation(delegation.clone()) {
-        warn!(%err, "pairing: failed to persist the issued delegation");
-    }
-
     // One-shot: the code is now spent, so leave the room and mark the
-    // session issued -- even if persistence above failed, the delegation
-    // was already broadcast and is the source of truth on the wire.
+    // session issued.
     if let Err(err) = crate::net::leave_room(RoomUse::Pairing, room).await {
-        warn!(%err, room, "pairing: failed to leave room after issuing a delegation");
+        warn!(%err, room, "pairing: failed to leave room after issuing grants");
     }
     {
         let mut session = SESSION.lock().expect("pairing session lock poisoned");
@@ -438,8 +469,8 @@ async fn handle_pair_request(state: &Arc<AppState>, room: &str, msg: Value) {
             && s.room == room
         {
             s.status = PairingStatus::Issued {
-                delegation,
-                leaf: leaf.to_string(),
+                grants: grants.iter().map(|g| g.as_json().clone()).collect(),
+                leaf,
                 app,
             };
         }
@@ -479,6 +510,34 @@ mod tests {
         for input in ["ABCD1234", "ABCD1234EFGH5678ABCD1234", ""] {
             assert_eq!(normalize_code(input), None, "input: {input:?}");
         }
+    }
+
+    #[test]
+    fn grants_only_requested_and_allowed_uses() {
+        let (root, leaf) = (crate::identity::for_test(), crate::identity::for_test());
+        let key = [7u8; 32];
+        let ask = |v: u8, uses: &[&str]| {
+            let mut msg = json!({ "v": v, "type": WIRE_REQUEST, "leaf": leaf.did(),
+                "nonce": "n", "app": "test", "use": uses });
+            msg["mac"] = json!(compute_mac(&msg, &key));
+            answer(
+                &root,
+                &msg,
+                &key,
+                &mist_auth::grant::BROWSER_DEFAULT,
+                None,
+                0,
+            )
+        };
+        let got = ask(2, &["chat", "tunnel", "chat", "nope", "ai"]).unwrap();
+        let uses: Vec<&Value> = got.grants.iter().map(|g| &g.as_json()["use"]).collect();
+        assert_eq!(uses, ["chat", "ai"]);
+        assert_eq!(got.response["v"], 2);
+        assert_eq!(got.response["grants"][0]["iss"], root.did());
+        assert_eq!(got.response["grants"][0]["aud"], leaf.did());
+        assert!(got.response.get("delegation").is_none());
+        assert!(ask(2, &["tunnel"]).is_none());
+        assert!(ask(1, &["chat"]).is_none());
     }
 
     #[test]

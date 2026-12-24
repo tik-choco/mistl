@@ -402,11 +402,11 @@ watch: _ensure-mistlib _ensure-mistlib-consensus
 # dirty, which makes `just fetch-mistlib*` hit a stash conflict and silently
 # keep the old commit -- how mistl once drifted 91 commits behind mistlib.
 fmt:
-    cargo fmt -p mistl -p mistlm
+    cargo fmt -p mistl -p mist-auth -p mistlm
 
 # Verify formatting (used by `dist`/CI). Same `-p mistl` scoping as `fmt`.
 fmt-check:
-    cargo fmt -p mistl -p mistlm -- --check
+    cargo fmt -p mistl -p mist-auth -p mistlm -- --check
 
 # Clippy with warnings promoted to errors
 lint:

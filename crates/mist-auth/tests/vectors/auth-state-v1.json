@@ -1,0 +1,1453 @@
+{
+  "spec": "mist-state v1 (draft)",
+  "status": "draft",
+  "note": "TEST FIXTURE. Every key is a public dummy (one byte repeated 32 times) that belongs to nobody. Signatures, hashes and ciphertexts are derived from those dummies; none is a credential.",
+  "keys": {
+    "alice": {
+      "dummySeedByte": 1,
+      "did": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+    },
+    "alicePhone": {
+      "dummySeedByte": 2,
+      "did": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH"
+    },
+    "bob": {
+      "dummySeedByte": 3,
+      "did": "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+    },
+    "bobLaptop": {
+      "dummySeedByte": 4,
+      "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP"
+    },
+    "carol": {
+      "dummySeedByte": 5,
+      "did": "did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2"
+    },
+    "aliceNext": {
+      "dummySeedByte": 6,
+      "did": "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+    },
+    "stranger": {
+      "dummySeedByte": 7,
+      "did": "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+    }
+  },
+  "signing": {
+    "input": {
+      "t": "mist-state",
+      "v": 1,
+      "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+      "seq": 2,
+      "ts": 1799542800000,
+      "prev": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714",
+      "next": "9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb",
+      "pred": null,
+      "devices": [
+        {
+          "did": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+          "kind": "browser",
+          "added": 1799452800000
+        }
+      ],
+      "revoked": {
+        "devices": [
+          {
+            "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+            "at": 1799539200000
+          }
+        ],
+        "grants": [
+          {
+            "id": "09090909090909090909090909090909",
+            "at": 1799539200000
+          }
+        ]
+      },
+      "sig": "3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA"
+    },
+    "signingString": "mist-state/v1\n{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+    "signature": "3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA",
+    "digest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+  },
+  "cases": [
+    {
+      "id": "first-record",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 1,
+            "latestDigest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714",
+            "conflict": false,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [],
+            "revokedGrants": []
+          }
+        }
+      }
+    },
+    {
+      "id": "ordered-updates",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"revoked\":{\"devices\":[{\"at\":1799539260000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":3,\"sig\":\"TGgUN1g9Z8nCOQsAaxFege3L2SbJD3tJi4y9mbGh3SZjX40F9A_qOEBkHz4EboalsBoSawJOjDBTp0TKK2g3AQ\",\"t\":\"mist-state\",\"ts\":1799546400000,\"v\":1}"
+        ]
+      },
+      "anyOrder": true,
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          },
+          {
+            "outcome": "updated",
+            "digest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          },
+          {
+            "outcome": "updated",
+            "digest": "19570ad0b968f8dd55290c7cc25c37a6914788aff2358d07c76b8f392c617371"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 3,
+            "latestDigest": "19570ad0b968f8dd55290c7cc25c37a6914788aff2358d07c76b8f392c617371",
+            "conflict": false,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [
+              {
+                "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+                "at": 1799539200000
+              }
+            ],
+            "revokedGrants": [
+              {
+                "id": "09090909090909090909090909090909",
+                "at": 1799539200000
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "old-record-does-not-unrevoke",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          },
+          {
+            "outcome": "stale",
+            "digest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 2,
+            "latestDigest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92",
+            "conflict": false,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [
+              {
+                "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+                "at": 1799539200000
+              }
+            ],
+            "revokedGrants": [
+              {
+                "id": "09090909090909090909090909090909",
+                "at": 1799539200000
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "replayed-record",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          },
+          {
+            "outcome": "updated",
+            "digest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          },
+          {
+            "outcome": "duplicate",
+            "digest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          },
+          {
+            "outcome": "duplicate",
+            "digest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 2,
+            "latestDigest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92",
+            "conflict": false,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [
+              {
+                "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+                "at": 1799539200000
+              }
+            ],
+            "revokedGrants": [
+              {
+                "id": "09090909090909090909090909090909",
+                "at": 1799539200000
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "gap-in-numbers",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"revoked\":{\"devices\":[{\"at\":1799539260000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":3,\"sig\":\"TGgUN1g9Z8nCOQsAaxFege3L2SbJD3tJi4y9mbGh3SZjX40F9A_qOEBkHz4EboalsBoSawJOjDBTp0TKK2g3AQ\",\"t\":\"mist-state\",\"ts\":1799546400000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          },
+          {
+            "outcome": "updated",
+            "digest": "19570ad0b968f8dd55290c7cc25c37a6914788aff2358d07c76b8f392c617371"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 3,
+            "latestDigest": "19570ad0b968f8dd55290c7cc25c37a6914788aff2358d07c76b8f392c617371",
+            "conflict": false,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [
+              {
+                "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+                "at": 1799539260000
+              }
+            ],
+            "revokedGrants": []
+          }
+        }
+      }
+    },
+    {
+      "id": "same-number-conflict",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200001,\"did\":\"did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"iWWvsQX9_iY80_0sMtEDCzNaf9KxJtMSfUOHYkdD9uEiKYv4OHohonUAL-aRU50ip3PvDeTw6a4TxaiZz7jrBA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          },
+          {
+            "outcome": "updated",
+            "digest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          },
+          {
+            "outcome": "conflict",
+            "digest": "3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 2,
+            "latestDigest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92",
+            "conflict": true,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [
+              {
+                "did": "did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2",
+                "at": 1799539200001
+              },
+              {
+                "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+                "at": 1799539200000
+              }
+            ],
+            "revokedGrants": [
+              {
+                "id": "09090909090909090909090909090909",
+                "at": 1799539200000
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "same-number-conflict-any-order",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200001,\"did\":\"did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"iWWvsQX9_iY80_0sMtEDCzNaf9KxJtMSfUOHYkdD9uEiKYv4OHohonUAL-aRU50ip3PvDeTw6a4TxaiZz7jrBA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}"
+        ]
+      },
+      "anyOrder": true,
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          },
+          {
+            "outcome": "conflict",
+            "digest": "3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 2,
+            "latestDigest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92",
+            "conflict": true,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [
+              {
+                "did": "did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2",
+                "at": 1799539200001
+              },
+              {
+                "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+                "at": 1799539200000
+              }
+            ],
+            "revokedGrants": [
+              {
+                "id": "09090909090909090909090909090909",
+                "at": 1799539200000
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "conflict-then-later-record",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200001,\"did\":\"did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"iWWvsQX9_iY80_0sMtEDCzNaf9KxJtMSfUOHYkdD9uEiKYv4OHohonUAL-aRU50ip3PvDeTw6a4TxaiZz7jrBA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"revoked\":{\"devices\":[{\"at\":1799539260000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":3,\"sig\":\"TGgUN1g9Z8nCOQsAaxFege3L2SbJD3tJi4y9mbGh3SZjX40F9A_qOEBkHz4EboalsBoSawJOjDBTp0TKK2g3AQ\",\"t\":\"mist-state\",\"ts\":1799546400000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          },
+          {
+            "outcome": "updated",
+            "digest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          },
+          {
+            "outcome": "conflict",
+            "digest": "3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f"
+          },
+          {
+            "outcome": "updated",
+            "digest": "19570ad0b968f8dd55290c7cc25c37a6914788aff2358d07c76b8f392c617371"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 3,
+            "latestDigest": "19570ad0b968f8dd55290c7cc25c37a6914788aff2358d07c76b8f392c617371",
+            "conflict": true,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [
+              {
+                "did": "did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2",
+                "at": 1799539200001
+              },
+              {
+                "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+                "at": 1799539200000
+              }
+            ],
+            "revokedGrants": [
+              {
+                "id": "09090909090909090909090909090909",
+                "at": 1799539200000
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "previous-digest-mismatch",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200001,\"did\":\"did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"iWWvsQX9_iY80_0sMtEDCzNaf9KxJtMSfUOHYkdD9uEiKYv4OHohonUAL-aRU50ip3PvDeTw6a4TxaiZz7jrBA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"revoked\":{\"devices\":[{\"at\":1799539260000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":3,\"sig\":\"TGgUN1g9Z8nCOQsAaxFege3L2SbJD3tJi4y9mbGh3SZjX40F9A_qOEBkHz4EboalsBoSawJOjDBTp0TKK2g3AQ\",\"t\":\"mist-state\",\"ts\":1799546400000,\"v\":1}"
+        ]
+      },
+      "anyOrder": true,
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f"
+          },
+          {
+            "outcome": "conflict",
+            "digest": "19570ad0b968f8dd55290c7cc25c37a6914788aff2358d07c76b8f392c617371"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 2,
+            "latestDigest": "3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f",
+            "conflict": true,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [
+              {
+                "did": "did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2",
+                "at": 1799539200001
+              },
+              {
+                "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+                "at": 1799539260000
+              }
+            ],
+            "revokedGrants": []
+          }
+        }
+      }
+    },
+    {
+      "id": "next-key-replaced",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"f9c3f1afd7f5166ac217fe97df231353b8c3fd91f9f3b985ba033876a692c1b3\",\"pred\":null,\"prev\":\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":3,\"sig\":\"fTu-w7s7WaJR5DDo5E1LFe2Jwnmt7nNlqehgXfht1pmzOxSaJGW7qLwSWNiGmR91Iaaq1CY6SPcmHw_l69QJCQ\",\"t\":\"mist-state\",\"ts\":1799546400000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          },
+          {
+            "outcome": "updated",
+            "digest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          },
+          {
+            "outcome": "conflict",
+            "digest": "1df0dbf9d814410aadbec45d0efca399b5acd7dca5664e91a7e867ff6626551d"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 2,
+            "latestDigest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92",
+            "conflict": true,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [
+              {
+                "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+                "at": 1799539200000
+              }
+            ],
+            "revokedGrants": [
+              {
+                "id": "09090909090909090909090909090909",
+                "at": 1799539200000
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "next-key-added-later",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\",\"seq\":1,\"sig\":\"1scyS-aWYGgCH6VgyqzGfVxzEU6h0Eu3UI3S_qfpVb_5utRIfvdPjrk1ycUdKaFkyVQ6ER1NGzhv-r834ZsXBg\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[],\"next\":\"6f611719d9acbea7f9f737dd7f6ef75fd3fee32f49f450f4e335ce9b7cb559ec\",\"pred\":null,\"prev\":\"370c0d0e87cdde50e7a7a86d0a36a94067804fa2d755b2bf05f12945b4b4dedd\",\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\",\"seq\":2,\"sig\":\"FvQGjgF3uYvyQxWcFkMG3iU7LnAcMJZ3IoewRdYDdTSpE4Ldmlh5qwh5O-YLrHMbUiNZke3trGtP64oLsxw0Dw\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "370c0d0e87cdde50e7a7a86d0a36a94067804fa2d755b2bf05f12945b4b4dedd"
+          },
+          {
+            "outcome": "updated",
+            "digest": "2197099c163e8e0ef409d761386ad78a484693ed91fda86f2d212fef108e1cd1"
+          }
+        ],
+        "stores": {
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2": {
+            "latestSeq": 2,
+            "latestDigest": "2197099c163e8e0ef409d761386ad78a484693ed91fda86f2d212fef108e1cd1",
+            "conflict": false,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [],
+            "revokedGrants": []
+          }
+        }
+      }
+    },
+    {
+      "id": "succession",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"6f611719d9acbea7f9f737dd7f6ef75fd3fee32f49f450f4e335ce9b7cb559ec\",\"pred\":{\"at\":1799546400000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"B_nwKEiXrojhE8qXtGpCNT2e96oTo6HLkvbXKXGdQQ9OL1SJgRBlxtAzk7nP89DhdPj0JdYpl7Y14UlBocaZCA\",\"t\":\"mist-state\",\"ts\":1799550000000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          },
+          {
+            "outcome": "updated",
+            "digest": "0aefd45e1dbcc70c24b3fd2e5eb0371926a38752774deb81f8849f3d87e8ac51"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x": {
+            "latestSeq": 1,
+            "latestDigest": "0aefd45e1dbcc70c24b3fd2e5eb0371926a38752774deb81f8849f3d87e8ac51",
+            "conflict": false,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [],
+            "revokedGrants": []
+          },
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 2,
+            "latestDigest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92",
+            "conflict": false,
+            "successors": [
+              "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+            ],
+            "retiredAt": 1799546400000,
+            "revokedDevices": [
+              {
+                "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+                "at": 1799539200000
+              }
+            ],
+            "revokedGrants": [
+              {
+                "id": "09090909090909090909090909090909",
+                "at": 1799539200000
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "noncanonical-input",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\n  \"t\": \"mist-state\",\n  \"v\": 1,\n  \"root\": \"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\n  \"seq\": 1,\n  \"ts\": 1799539200000,\n  \"prev\": null,\n  \"next\": \"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\n  \"pred\": null,\n  \"devices\": [\n    {\n      \"did\": \"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\n      \"kind\": \"browser\",\n      \"added\": 1799452800000\n    },\n    {\n      \"did\": \"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\n      \"kind\": \"native\",\n      \"added\": 1799452800000\n    }\n  ],\n  \"revoked\": {\n    \"devices\": [],\n    \"grants\": []\n  },\n  \"sig\": \"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\"\n}"
+        ]
+      },
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 1,
+            "latestDigest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714",
+            "conflict": false,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [],
+            "revokedGrants": []
+          }
+        }
+      }
+    },
+    {
+      "id": "timestamp-limit",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"zKq0wcbsbMK4cEfsZ-6gZF0p64lHRGc2htwk1L1Nb0NX_fjOR6pXkFfHv3-pqicjjKomj2PbafFF9HtSJdLkBA\",\"t\":\"mist-state\",\"ts\":1799561100000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "7664600e14723d2f1b0a31eb0ffc8ecf5b0eab5a03ac727fe8d3c8afb14aebee"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 1,
+            "latestDigest": "7664600e14723d2f1b0a31eb0ffc8ecf5b0eab5a03ac727fe8d3c8afb14aebee",
+            "conflict": false,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [],
+            "revokedGrants": []
+          }
+        }
+      }
+    },
+    {
+      "id": "succession-by-uncommitted-key",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[],\"next\":null,\"pred\":{\"at\":1799539200000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"seq\":1,\"sig\":\"3gvGaaSAUGdi5vIWyv5UfXAl1cmH6fBU8oMeGWxU0NvglshEU4wkbdTcOulGUL8h2F3TqsGW1frGrXuB2j3yCQ\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "succession",
+        "index": 1
+      }
+    },
+    {
+      "id": "succession-without-commitment",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\",\"seq\":1,\"sig\":\"1scyS-aWYGgCH6VgyqzGfVxzEU6h0Eu3UI3S_qfpVb_5utRIfvdPjrk1ycUdKaFkyVQ6ER1NGzhv-r834ZsXBg\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[],\"next\":null,\"pred\":{\"at\":1799539200000,\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"e3zDxyaaKCXSSQsuiB5rtxYc6g8GcfkirE7oayRJUHsLKEcTas46UQ9eJCBIqR8wABlTa4rFzBcwoMdMYv6vCQ\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "succession",
+        "index": 1
+      }
+    },
+    {
+      "id": "known-root-claims-succession",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2",
+          "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\",\"seq\":1,\"sig\":\"1scyS-aWYGgCH6VgyqzGfVxzEU6h0Eu3UI3S_qfpVb_5utRIfvdPjrk1ycUdKaFkyVQ6ER1NGzhv-r834ZsXBg\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[],\"next\":null,\"pred\":{\"at\":1799539200000,\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"e3zDxyaaKCXSSQsuiB5rtxYc6g8GcfkirE7oayRJUHsLKEcTas46UQ9eJCBIqR8wABlTa4rFzBcwoMdMYv6vCQ\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "anyOrder": true,
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "370c0d0e87cdde50e7a7a86d0a36a94067804fa2d755b2bf05f12945b4b4dedd"
+          },
+          {
+            "outcome": "updated",
+            "digest": "6a69d851ce273a5a218c343a0a052bd4b3fb4b9c0371e77a6eebb1e66b346d8f"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x": {
+            "latestSeq": 1,
+            "latestDigest": "6a69d851ce273a5a218c343a0a052bd4b3fb4b9c0371e77a6eebb1e66b346d8f",
+            "conflict": false,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [],
+            "revokedGrants": []
+          },
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2": {
+            "latestSeq": 1,
+            "latestDigest": "370c0d0e87cdde50e7a7a86d0a36a94067804fa2d755b2bf05f12945b4b4dedd",
+            "conflict": false,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [],
+            "revokedGrants": []
+          }
+        }
+      }
+    },
+    {
+      "id": "succession-any-order",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"6f611719d9acbea7f9f737dd7f6ef75fd3fee32f49f450f4e335ce9b7cb559ec\",\"pred\":{\"at\":1799546400000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"B_nwKEiXrojhE8qXtGpCNT2e96oTo6HLkvbXKXGdQQ9OL1SJgRBlxtAzk7nP89DhdPj0JdYpl7Y14UlBocaZCA\",\"t\":\"mist-state\",\"ts\":1799550000000,\"v\":1}"
+        ]
+      },
+      "anyOrder": true,
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          },
+          {
+            "outcome": "updated",
+            "digest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          },
+          {
+            "outcome": "updated",
+            "digest": "0aefd45e1dbcc70c24b3fd2e5eb0371926a38752774deb81f8849f3d87e8ac51"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x": {
+            "latestSeq": 1,
+            "latestDigest": "0aefd45e1dbcc70c24b3fd2e5eb0371926a38752774deb81f8849f3d87e8ac51",
+            "conflict": false,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [],
+            "revokedGrants": []
+          },
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 2,
+            "latestDigest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92",
+            "conflict": false,
+            "successors": [
+              "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+            ],
+            "retiredAt": 1799546400000,
+            "revokedDevices": [
+              {
+                "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+                "at": 1799539200000
+              }
+            ],
+            "revokedGrants": [
+              {
+                "id": "09090909090909090909090909090909",
+                "at": 1799539200000
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "succession-earliest-time",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"6f611719d9acbea7f9f737dd7f6ef75fd3fee32f49f450f4e335ce9b7cb559ec\",\"pred\":{\"at\":1799546400000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"B_nwKEiXrojhE8qXtGpCNT2e96oTo6HLkvbXKXGdQQ9OL1SJgRBlxtAzk7nP89DhdPj0JdYpl7Y14UlBocaZCA\",\"t\":\"mist-state\",\"ts\":1799550000000,\"v\":1}",
+          "{\"devices\":[],\"next\":null,\"pred\":{\"at\":1799539200000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"FTeN4h3Z-sALK7UQibP6IO7UDUXMI0YwRSblqb6Y5O7vUZ2eGVJmFmZnnZReMSGanzShEt9__MvGwA6sBFpVCA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "anyOrder": true,
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          },
+          {
+            "outcome": "updated",
+            "digest": "0aefd45e1dbcc70c24b3fd2e5eb0371926a38752774deb81f8849f3d87e8ac51"
+          },
+          {
+            "outcome": "conflict",
+            "digest": "31645e59193732fbf0d0ef68b64226d052f6f12d0b373b90fd87fe67e18f522a"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x": {
+            "latestSeq": 1,
+            "latestDigest": "0aefd45e1dbcc70c24b3fd2e5eb0371926a38752774deb81f8849f3d87e8ac51",
+            "conflict": true,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [],
+            "revokedGrants": []
+          },
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 1,
+            "latestDigest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714",
+            "conflict": false,
+            "successors": [
+              "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+            ],
+            "retiredAt": 1799539200000,
+            "revokedDevices": [],
+            "revokedGrants": []
+          }
+        }
+      }
+    },
+    {
+      "id": "succession-from-both-branches",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x",
+          "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[],\"next\":\"f9c3f1afd7f5166ac217fe97df231353b8c3fd91f9f3b985ba033876a692c1b3\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"HkecKvWHn6hz15OBS6O5JO_ZvPz45B4CMQGwqyWb-B752pPgk3oDJa6k6c9m3Jdvlof2MoJjjs9mMwn9RTTRBA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"6f611719d9acbea7f9f737dd7f6ef75fd3fee32f49f450f4e335ce9b7cb559ec\",\"pred\":{\"at\":1799546400000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"B_nwKEiXrojhE8qXtGpCNT2e96oTo6HLkvbXKXGdQQ9OL1SJgRBlxtAzk7nP89DhdPj0JdYpl7Y14UlBocaZCA\",\"t\":\"mist-state\",\"ts\":1799550000000,\"v\":1}",
+          "{\"devices\":[],\"next\":null,\"pred\":{\"at\":1799539200000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"seq\":1,\"sig\":\"3gvGaaSAUGdi5vIWyv5UfXAl1cmH6fBU8oMeGWxU0NvglshEU4wkbdTcOulGUL8h2F3TqsGW1frGrXuB2j3yCQ\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "anyOrder": true,
+      "expected": {
+        "accepted": true,
+        "outcomes": [
+          {
+            "outcome": "updated",
+            "digest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          },
+          {
+            "outcome": "conflict",
+            "digest": "455bec21627f29287afb2d3d10ebb39c6e1e1b201dfe34bad9b0a9ef4b615cce"
+          },
+          {
+            "outcome": "updated",
+            "digest": "0aefd45e1dbcc70c24b3fd2e5eb0371926a38752774deb81f8849f3d87e8ac51"
+          },
+          {
+            "outcome": "updated",
+            "digest": "d492c5b000f7ad5fe3b39f9249a5bca3b56786c695dae0e01f62106b4d12d07e"
+          }
+        ],
+        "stores": {
+          "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x": {
+            "latestSeq": 1,
+            "latestDigest": "0aefd45e1dbcc70c24b3fd2e5eb0371926a38752774deb81f8849f3d87e8ac51",
+            "conflict": false,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [],
+            "revokedGrants": []
+          },
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+            "latestSeq": 1,
+            "latestDigest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714",
+            "conflict": true,
+            "successors": [
+              "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x",
+              "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+            ],
+            "retiredAt": 1799539200000,
+            "revokedDevices": [],
+            "revokedGrants": []
+          },
+          "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z": {
+            "latestSeq": 1,
+            "latestDigest": "d492c5b000f7ad5fe3b39f9249a5bca3b56786c695dae0e01f62106b4d12d07e",
+            "conflict": false,
+            "successors": [],
+            "retiredAt": null,
+            "revokedDevices": [],
+            "revokedGrants": []
+          }
+        }
+      }
+    },
+    {
+      "id": "unknown-root",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\",\"seq\":1,\"sig\":\"1scyS-aWYGgCH6VgyqzGfVxzEU6h0Eu3UI3S_qfpVb_5utRIfvdPjrk1ycUdKaFkyVQ6ER1NGzhv-r834ZsXBg\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "unknown-root",
+        "index": 0
+      }
+    },
+    {
+      "id": "unknown-predecessor",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"6f611719d9acbea7f9f737dd7f6ef75fd3fee32f49f450f4e335ce9b7cb559ec\",\"pred\":{\"at\":1799546400000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"B_nwKEiXrojhE8qXtGpCNT2e96oTo6HLkvbXKXGdQQ9OL1SJgRBlxtAzk7nP89DhdPj0JdYpl7Y14UlBocaZCA\",\"t\":\"mist-state\",\"ts\":1799550000000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "unknown-root",
+        "index": 0
+      }
+    },
+    {
+      "id": "modified-record",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800001,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "signature",
+        "index": 0
+      }
+    },
+    {
+      "id": "wrong-signing-domain",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"s9HjqD6rUMz25kr_5MM7W80BxLS09GZb4f90cHdAIW5_LjafVGiYMkTx_DEEu0RjY7NvbvwBZE0MDYsOhcd5DQ\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "signature",
+        "index": 0
+      }
+    },
+    {
+      "id": "signed-by-other-key",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"5Gcpdng0jpVVsGXVUpFGrRylXiwq-4_O7vpVLItm99IEbU_bgXRk2jtk8aaY4a62FLmPBvSqo0aMAPUchPnCAg\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "signature",
+        "index": 0
+      }
+    },
+    {
+      "id": "future-timestamp",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"t4AyjntO7WuPzLP9RnuI7CEsrA8iJwjOkRIek6f8WOcGjAnkmzQFpzz-MOw3rI5IqCvWNtB6CZG3fVZsBlAWAQ\",\"t\":\"mist-state\",\"ts\":1799561100001,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "future-ts",
+        "index": 0
+      }
+    },
+    {
+      "id": "unknown-field",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"extra\":1,\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"q6MrgYpsDGK8v75CT7JXqDgEI6CzNpAXsgE9BEXyWTVXpPXAa2r28PCPOBwI7US4B1ZfygX3B4_rl1xBxdlJDQ\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema",
+        "index": 0
+      }
+    },
+    {
+      "id": "unknown-version",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"iMrYXRxKcCuxwWdu-S8jySd-pmhTO2cGRGQzqOunIod9_7-ZPU26p0Mig_E_M8-DnO7O0eA23beKSAwpSj34Bw\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":2}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema",
+        "index": 0
+      }
+    },
+    {
+      "id": "zero-number",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":0,\"sig\":\"ftWt9s5j25mVoqAOXcZ1ZvswtU8qlAfHW4L4P1FODnciVHwJzZmSc9REaQvtvrzxQqzjgYHaqxw0IOxw3pRsBw\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema",
+        "index": 0
+      }
+    },
+    {
+      "id": "first-with-previous",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"RGe02p3q28z_bAX4QnxvnbI1K7O8Og2U5DBYcaXhZvQpfwCI8KRIoEOEBXsoTmbFAYzZAY_i7rvF1ObyDvcXAw\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema",
+        "index": 0
+      }
+    },
+    {
+      "id": "second-without-previous",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"rhFhxgWCzk6-J8DzL6gEaJPZks5lsyuBNrJftkWOaj71YLyPIwKcd5ssg_7spuyLm31BTeCISwEjYk0UBF_qAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema",
+        "index": 0
+      }
+    },
+    {
+      "id": "unsorted-devices",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"DIU3l0eycgVDjW3YXcP4RKU3SgDHXnFpqC_HKc8gz1bt7Bv0AFC6fFx3wpiJg_w3E7vTLNe2oJbtsIh4AGaKBQ\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema",
+        "index": 0
+      }
+    },
+    {
+      "id": "repeated-revocation",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"},{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"ozlKp0H8GNI4fh0FnnD0D18YkepglD6NVuLeYLut6hM3LH5UbSD45f6dU6_pTQYpyudH7Z3wunaNFJgyDE0aAw\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema",
+        "index": 0
+      }
+    },
+    {
+      "id": "listed-and-revoked",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"iHTXsM8oOCtdckOauzrnedyIqS4FJbqYaJ3Av6NCcOs0quIHTzbjo4gbRm6TgA6QheTqbt8KEjGGlG4B1FrcBA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema",
+        "index": 0
+      }
+    },
+    {
+      "id": "root-as-device",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"kind\":\"native\"}],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"6R9kH29_QJwt2wlhD6NWrjNpS41BusE-6iaGIx4xUCdECmnYbksNnDbh4zYZFVXgEjPsTDupPsUD2_mjroAIBg\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema",
+        "index": 0
+      }
+    },
+    {
+      "id": "weak-device-key",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799539200000,\"did\":\"did:key:z6MkeXATEjyXENzBXBxgC5EHk2JE5aqd7qMGGtDpLUH1e2Sj\",\"kind\":\"browser\"}],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"qWSzB2SOZN4bJf-YJ2ZHJhItYdd7pMLT8fafckQ1y6HfjTsk0hyNY0kkZTKAF_VVco4S19JEl24UNY-Df-VoDw\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema",
+        "index": 0
+      }
+    },
+    {
+      "id": "revocation-in-future",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[{\"at\":1799539500001,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"px2POpsre75Fwsuw37_VUc2l_nkvrenGSEmE-nDnZbKmxm4tDcf6ZDOwke44H3mUQXgtyMBvQrqXsGQfj0CHBQ\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema",
+        "index": 0
+      }
+    },
+    {
+      "id": "too-many-grant-revocations",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[{\"at\":1799539200000,\"id\":\"00000000000000000000000000000000\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000001\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000002\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000003\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000004\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000005\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000006\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000007\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000008\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000009\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000000a\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000000b\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000000c\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000000d\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000000e\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000000f\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000010\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000011\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000012\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000013\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000014\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000015\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000016\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000017\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000018\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000019\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000001a\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000001b\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000001c\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000001d\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000001e\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000001f\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000020\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000021\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000022\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000023\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000024\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000025\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000026\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000027\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000028\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000029\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000002a\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000002b\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000002c\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000002d\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000002e\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000002f\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000030\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000031\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000032\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000033\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000034\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000035\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000036\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000037\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000038\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000039\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000003a\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000003b\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000003c\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000003d\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000003e\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000003f\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000040\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000041\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000042\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000043\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000044\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000045\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000046\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000047\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000048\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000049\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000004a\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000004b\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000004c\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000004d\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000004e\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000004f\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000050\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000051\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000052\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000053\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000054\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000055\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000056\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000057\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000058\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000059\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000005a\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000005b\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000005c\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000005d\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000005e\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000005f\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000060\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000061\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000062\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000063\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000064\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000065\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000066\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000067\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000068\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000069\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000006a\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000006b\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000006c\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000006d\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000006e\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000006f\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000070\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000071\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000072\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000073\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000074\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000075\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000076\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000077\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000078\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000079\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000007a\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000007b\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000007c\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000007d\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000007e\"},{\"at\":1799539200000,\"id\":\"0000000000000000000000000000007f\"},{\"at\":1799539200000,\"id\":\"00000000000000000000000000000080\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"8FtnBJEAhg6OFGnJjicADCL2lLIFgn6eVBb0rRfs7opEEnngpiXd5Qz5l5T2D1jBQdZvU8PL65f38SGvkRUyCg\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema",
+        "index": 0
+      }
+    },
+    {
+      "id": "duplicate-key",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"v\":1,\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "duplicate-key",
+        "index": 0
+      }
+    },
+    {
+      "id": "oversize",
+      "kind": "merge",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       "
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "size",
+        "index": 0
+      }
+    },
+    {
+      "id": "revocation-document",
+      "kind": "mistsign-revocation",
+      "input": {
+        "record": "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+        "dummySeedByte": 1
+      },
+      "expected": {
+        "accepted": true,
+        "signingString": "{\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"issuedAt\":\"2027-01-10T01:00:00.000Z\",\"revoked\":[{\"leaf\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"revokedAt\":\"2027-01-10T00:00:00.000Z\"}],\"type\":\"tc-sign:revocation\",\"v\":1}",
+        "document": {
+          "type": "tc-sign:revocation",
+          "v": 1,
+          "fromId": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "issuedAt": "2027-01-10T01:00:00.000Z",
+          "revoked": [
+            {
+              "leaf": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+              "revokedAt": "2027-01-10T00:00:00.000Z"
+            }
+          ],
+          "signature": "LA0APbHUBwhrns2CkOQOBOVLK0l31MgVlN6lySsbwTdotFAOjTXs8cH0WzDxMgkype96VNZZxjXukAKSTTZ_Ag"
+        }
+      }
+    },
+    {
+      "id": "revocation-document-two-devices",
+      "kind": "mistsign-revocation",
+      "input": {
+        "record": "{\"devices\":[],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"revoked\":{\"devices\":[{\"at\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\"},{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":3,\"sig\":\"7-zD1mbPnwxEebMFaSQ5KyAvs2BYtfb85EXRKaCAXZFe0HM7wNqf6-CbLLW0YX_0krZisrPC4d61xjCzc4TiDw\",\"t\":\"mist-state\",\"ts\":1799546400000,\"v\":1}",
+        "dummySeedByte": 1
+      },
+      "expected": {
+        "accepted": true,
+        "signingString": "{\"fromId\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"issuedAt\":\"2027-01-10T02:00:00.000Z\",\"revoked\":[{\"leaf\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"revokedAt\":\"2027-01-09T00:00:00.000Z\"},{\"leaf\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"revokedAt\":\"2027-01-10T00:00:00.000Z\"}],\"type\":\"tc-sign:revocation\",\"v\":1}",
+        "document": {
+          "type": "tc-sign:revocation",
+          "v": 1,
+          "fromId": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "issuedAt": "2027-01-10T02:00:00.000Z",
+          "revoked": [
+            {
+              "leaf": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH",
+              "revokedAt": "2027-01-09T00:00:00.000Z"
+            },
+            {
+              "leaf": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+              "revokedAt": "2027-01-10T00:00:00.000Z"
+            }
+          ],
+          "signature": "uTDUxXpw5vXV3cAerrwBbgINq4lYCnKGic7CoFwbAsttfTJm_MxLEBCbWImClpuEMEDZLYgJiyRFPn6yAY5VBA"
+        }
+      }
+    },
+    {
+      "id": "revocation-document-nothing-revoked",
+      "kind": "mistsign-revocation",
+      "input": {
+        "record": "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+        "dummySeedByte": 1
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "empty"
+      }
+    }
+  ]
+}

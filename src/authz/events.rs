@@ -37,6 +37,8 @@ struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     did: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    person: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     token: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     caps: Vec<String>,
@@ -114,6 +116,7 @@ impl EventLog {
                 op: authorized.op.map(str::to_owned),
                 node: authorized.principal.as_ref().map(|p| p.node.clone()),
                 did: authorized.principal.as_ref().and_then(|p| p.did.clone()),
+                person: authorized.principal.as_ref().and_then(|p| p.person.clone()),
                 token: authorized.token.clone(),
                 caps: authorized.cap_ids.clone(),
                 model: authorized.model.clone(),

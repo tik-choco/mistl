@@ -20,9 +20,12 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use crate::net::session::Sender;
+use crate::net::session::{AuthenticatedPeer, Sender};
+use mist_auth::grant::Purpose;
+use mist_auth::state::StateStore;
 
-pub use capability::writer_did as escrow_writer_did;
+pub use capability::{room_segment, writer_did as escrow_writer_did};
+pub use delegation::receive_grants;
 #[allow(unused_imports)] // Public types for service and command integrations.
 pub use policy::{
     AccessMode, Action, ApiPolicy, LimitOverride, Limits, Period, Policy, Rule, Service,
@@ -41,6 +44,18 @@ static STORE: LazyLock<Mutex<Store>> = LazyLock::new(|| Mutex::new(Store::defaul
 pub struct Principal {
     node: String,
     did: Option<String>,
+    pub person: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    chain_dids: Vec<String>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PersonCheck {
+    pub person: Option<String>,
+    pub persons: Vec<String>,
+    pub guest: bool,
+    pub denied_dids: Vec<String>,
+    pub stopped: bool,
 }
 
 impl From<&Sender> for Principal {
@@ -48,6 +63,8 @@ impl From<&Sender> for Principal {
         Self {
             node: from.node().into(),
             did: from.authenticated().map(|peer| peer.did().into()),
+            person: None,
+            chain_dids: Vec::new(),
         }
     }
 }
@@ -124,7 +141,8 @@ pub struct Authorized {
     accounts: Vec<String>,
     service: Service,
     limits: Limits,
-    cap_accounts: Vec<(String, Limits)>,
+    cap_accounts: Vec<usage::GrantCharge>,
+    person_metered: bool,
     cap_ids: Vec<String>,
 }
 
@@ -140,6 +158,7 @@ impl Authorized {
             service: Service::Ai,
             limits: Limits::default(),
             cap_accounts: Vec::new(),
+            person_metered: false,
             cap_ids: Vec::new(),
         }
     }
@@ -237,9 +256,9 @@ impl Store {
                 "policy.json",
                 "tokens.json",
                 "usage.json",
-                "issued.json",
-                "held.json",
-                "revoked.json",
+                delegation::ISSUED,
+                delegation::HELD,
+                delegation::BLOCKED,
             ]
             .map(|file| Fault {
                 file,
@@ -255,6 +274,10 @@ impl Store {
     /// Without the deny rules or the revocations, no capability can be trusted.
     fn caps_blocked(&self) -> bool {
         self.faults.iter().any(|f| f.restricted)
+    }
+
+    fn meters_available(&self) -> bool {
+        !self.faults.iter().any(|fault| fault.file == "usage.json")
     }
 
     fn ensure_writable(&self, file: &str) -> Result<()> {
@@ -276,12 +299,7 @@ impl Store {
     }
 
     fn flush_best_effort(&mut self, now: DateTime<Utc>) {
-        if self.caps.dirty {
-            match self.save_caps() {
-                Ok(()) => self.caps.dirty = false,
-                Err(error) => tracing::warn!(%error, "failed to save capabilities"),
-            }
-        }
+        self.flush_grants();
         if self.usage_dirty {
             match self.save("usage.json", &self.usage) {
                 Ok(()) => self.usage_dirty = false,
@@ -306,79 +324,121 @@ impl Store {
         resource: Option<&str>,
         now: DateTime<Utc>,
     ) -> std::result::Result<Authorized, Denied> {
-        self.authorize_peer_owned(service, action, principal, resource, None, now)
+        let request = delegation::Request {
+            purpose: service.purpose(),
+            action: action.grant_action(),
+            resource: resource.unwrap_or("*"),
+            owner: None,
+            now,
+            grants_available: true,
+        };
+        self.authorize_peer_owned(
+            service,
+            action,
+            principal,
+            request,
+            &StateStore::default(),
+            0,
+        )
     }
 
     fn authorize_peer_owned(
         &mut self,
         service: Service,
         action: Action,
-        principal: Principal,
-        resource: Option<&str>,
-        resource_owner: Option<&str>,
-        now: DateTime<Utc>,
+        mut principal: Principal,
+        request: delegation::Request<'_>,
+        states: &StateStore,
+        stored_bytes: u64,
     ) -> std::result::Result<Authorized, Denied> {
         let policy = self.policy.service(service);
-        if policy.denied(&principal, now) {
+        let holder = principal.did.clone();
+        if let Some(holder) = &holder {
+            if capability::stopped(states, holder, request.purpose) {
+                return Err(Denied::forbidden());
+            }
+            principal.chain_dids = self.chain_dids(holder);
+        }
+        if policy.denied(&principal, request.now) {
             return Err(Denied::forbidden());
         }
-        let cap = if policy.explicitly_allowed(&principal, now) {
-            None
-        } else {
-            self.presented_cap(service, action, &principal, resource, resource_owner, now)
-        };
-        let policy = self.policy.service(service);
-        if !policy.explicitly_allowed(&principal, now)
-            && cap.is_none()
-            && policy.mode != AccessMode::Open
-        {
-            return Err(Denied::forbidden());
+        let direct = policy.access_allowed(&principal, request.now);
+        let candidates = holder
+            .as_deref()
+            .map(|holder| self.candidates(holder, request, states))
+            .unwrap_or_default();
+        let mut options = Vec::new();
+        for candidate in candidates {
+            let mut resolved = principal.clone();
+            resolved.person = Some(candidate.person);
+            if direct || candidate.guest || policy.explicitly_allowed(&resolved, request.now) {
+                let meters = usage::grant_charges(candidate.grant);
+                let ids = candidate
+                    .grant
+                    .links()
+                    .iter()
+                    .map(|link| link.id.clone())
+                    .collect();
+                options.push((resolved, meters, ids));
+            }
         }
-        if let Some(cap) = &cap {
-            self.caps.mark_trusted(&principal.node, &cap.id);
+        if options.is_empty() {
+            if !direct {
+                return Err(Denied::forbidden());
+            }
+            options.push((principal, Vec::new(), Vec::new()));
         }
-        let cap_ids = cap.iter().map(|c| c.id.clone()).collect();
-        let policy = self.policy.service(service);
-        if service == Service::Escrow && cap.as_ref().is_none_or(|c| c.limits.is_none()) {
+        // A person override takes precedence over the leaf's default account.
+        options.sort_by_key(|(principal, _, _)| policy.person_override(principal).is_none());
+        for (principal, cap_accounts, cap_ids) in options {
+            let account = self.usage.account(service, &policy.account_for(&principal));
+            if policy.person_override(&principal).is_some()
+                && (account == "*" || !self.meters_available())
+            {
+                continue;
+            }
+            let limits = if account == "*" {
+                &policy.limits
+            } else {
+                policy.limits_for(&principal)
+            };
+            let limits = limits.clone();
+            let person_metered = service == Service::Ai && principal.person.is_some();
+            if service == Service::Ai
+                && !self.usage.can_use(service, &account, &limits, request.now)
+            {
+                continue;
+            }
+            if (!cap_accounts.is_empty() && !self.meters_available())
+                || self
+                    .usage
+                    .reserve_grants(&cap_accounts, stored_bytes, request.now)
+                    .is_err()
+            {
+                continue;
+            }
+            let accounts = if service == Service::Ai {
+                let requests = u64::from(person_metered);
+                self.usage
+                    .record(service, &account, &limits, requests, 0, request.now);
+                vec![account]
+            } else {
+                Vec::new()
+            };
+            self.usage_dirty |= !accounts.is_empty() || !cap_accounts.is_empty();
             return Ok(Authorized {
                 principal: Some(principal),
+                accounts,
                 service,
+                limits,
+                cap_accounts,
                 action,
                 cap_ids,
+                person_metered,
                 ..Authorized::anonymous()
             });
         }
-        let mut cap_accounts = Vec::new();
-        let account = self.usage.account(service, &principal.account());
-        let limits = if account == "*" {
-            &policy.limits
-        } else {
-            policy.limits_for(&principal)
-        }
-        .clone();
-        self.usage_dirty = true;
-        if service == Service::Ai {
-            self.usage.check(service, &account, &limits, now)?;
-        }
-        if let Some(cap) = cap
-            && let Some(limits) = cap.limits
-        {
-            let account = self.usage.account(service, &format!("cap:{}", cap.id));
-            self.usage.check(service, &account, &limits, now)?;
-            cap_accounts.push((account, limits));
-        }
-        Ok(Authorized {
-            principal: Some(principal),
-            token: None,
-            accounts: vec![account],
-            service,
-            limits,
-            cap_accounts,
-            action,
-            cap_ids,
-            op: None,
-            model: None,
-        })
+        Err(Denied::usage_limit())
     }
 
     fn authorize_api(
@@ -481,21 +541,13 @@ impl Store {
                 authorized.service,
                 account,
                 &authorized.limits,
-                requests,
+                requests.saturating_sub(u64::from(authorized.person_metered)),
                 output_chars,
                 now,
             );
         }
-        for (account, limits) in &authorized.cap_accounts {
-            self.usage.record(
-                authorized.service,
-                account,
-                limits,
-                requests,
-                output_chars,
-                now,
-            );
-        }
+        self.usage
+            .record_grant_output(&authorized.cap_accounts, output_chars, now);
         self.usage_dirty |= !authorized.accounts.is_empty() || !authorized.cap_accounts.is_empty();
         if (authorized.principal.is_some() || authorized.token.is_some())
             && self
@@ -513,6 +565,24 @@ impl Store {
         let peers = crate::net::peer_auth::verified_peers();
         let mut ai = Vec::new();
         if service != Some(Service::Escrow) {
+            for (key, meter) in &self.usage.grants {
+                if meter.grant_use.as_deref() != Some("ai") {
+                    continue;
+                }
+                let limits = self.caps.limits_for(key).unwrap_or_else(|| Limits {
+                    period: meter.grant_period.unwrap_or_default(),
+                    ..Limits::default()
+                });
+                let meter = self.usage.grant_snapshot(key, &limits, now);
+                if let Some((issuer, id)) = key.rsplit_once('/') {
+                    ai.push(json!({
+                        "account": format!("grant:{key}"), "cap": id, "issuer": issuer,
+                        "use": meter.grant_use, "period": limits.period, "period_start": meter.period_start,
+                        "requests": meter.requests, "output_chars": meter.output_chars,
+                        "stored_bytes": meter.stored_bytes, "limits": limits,
+                    }));
+                }
+            }
             for account in self.usage.ai.keys() {
                 let mut row = json!({"account": account});
                 let limits = if let Some(node) = account.strip_prefix("node:") {
@@ -529,6 +599,8 @@ impl Store {
                         .limits_for(&Principal {
                             node: node.into(),
                             did,
+                            person: None,
+                            chain_dids: Vec::new(),
                         })
                         .clone()
                 } else if let Some(node) = account.strip_prefix("unverified:") {
@@ -539,6 +611,8 @@ impl Store {
                         .limits_for(&Principal {
                             node: node.into(),
                             did: None,
+                            person: None,
+                            chain_dids: Vec::new(),
                         })
                         .clone()
                 } else if let Some(id) = account.strip_prefix("token:") {
@@ -577,6 +651,8 @@ impl Store {
                 let principal = Principal {
                     node: node.clone(),
                     did: did.clone(),
+                    person: None,
+                    chain_dids: Vec::new(),
                 };
                 escrow.push(json!({
                     "node": node,
@@ -763,13 +839,21 @@ impl Store {
                 let service = field(args, "service")?;
                 let account: Option<String> = optional_field(args, "account")?;
                 let meters = next.usage.meters_mut(service);
-                let count = if let Some(account) = account {
-                    usize::from(meters.remove(&account).is_some())
+                let count = if let Some(account) = &account {
+                    usize::from(meters.remove(account).is_some())
                 } else {
                     let count = meters.len();
                     meters.clear();
                     count
                 };
+                let before = next.usage.grants.len();
+                next.usage.grants.retain(|key, meter| {
+                    meter.grant_use.as_deref() != Some(service.purpose().as_str())
+                        || account
+                            .as_ref()
+                            .is_some_and(|account| account.strip_prefix("grant:") != Some(key))
+                });
+                let count = count + before - next.usage.grants.len();
                 (Some(json!({"reset": count})), "usage.json")
             }
             "authz.token.create" => {
@@ -928,7 +1012,7 @@ struct Fault {
 }
 
 /// Files whose loss would widen access. They are never reset automatically.
-const RESTRICTING: [&str; 2] = ["policy.json", "revoked.json"];
+const RESTRICTING: [&str; 2] = ["policy.json", delegation::BLOCKED];
 
 fn load_or_recover<T: DeserializeOwned + Default>(
     dir: &Path,
@@ -1044,10 +1128,105 @@ pub fn start(identity: Arc<crate::identity::Identity>, runtime: tokio::runtime::
     delegation::start(identity, runtime);
 }
 
+/// DIDs whose state records matter here: rule subjects and trusted issuers.
+pub fn known_roots() -> Vec<String> {
+    let store = STORE.lock().expect("authz store lock");
+    let mut roots = store
+        .local_did
+        .iter()
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>();
+    for policy in [&store.policy.ai, &store.policy.escrow] {
+        roots.extend(policy.issuers.iter().cloned());
+        roots.extend(
+            policy
+                .allow
+                .iter()
+                .chain(&policy.deny)
+                .map(|rule| &rule.subject)
+                .chain(policy.overrides.iter().map(|rule| &rule.subject))
+                .filter(|subject| subject.starts_with("did:key:"))
+                .cloned(),
+        );
+    }
+    drop(store);
+    if let Some(state) = crate::daemon::running_state() {
+        roots.extend(
+            state
+                .config()
+                .tunnel
+                .allow_peers
+                .into_iter()
+                .filter(|did| mist_auth::did::verifying_key(did).is_ok()),
+        );
+    }
+    roots.into_iter().collect()
+}
+
+pub fn resolve_person(
+    peer: &AuthenticatedPeer,
+    purpose: Purpose,
+    action: &str,
+    resource: &str,
+) -> PersonCheck {
+    let store = STORE.lock().expect("authz store lock");
+    let request = delegation::Request {
+        purpose,
+        action,
+        resource,
+        owner: None,
+        now: Utc::now(),
+        grants_available: !crate::auth_state::blocked(),
+    };
+    crate::auth_state::with(|states| delegation::resolve_person(&store, peer, request, states))
+}
+
+/// Charges the Grant used for a person's tunnel allow rule after checking it again.
+pub fn authorize_tunnel_grant(
+    peer: &AuthenticatedPeer,
+    person: Option<&str>,
+    action: &str,
+    resource: &str,
+) -> bool {
+    let mut store = STORE.lock().expect("authz store lock");
+    let request = delegation::Request {
+        purpose: Purpose::Tunnel,
+        action,
+        resource,
+        owner: None,
+        now: Utc::now(),
+        grants_available: !crate::auth_state::blocked(),
+    };
+    let choices = crate::auth_state::with(|states| {
+        store
+            .candidates(peer.did(), request, states)
+            .into_iter()
+            .filter(|c| person.map_or(c.guest, |person| c.person == person))
+            .map(|c| usage::grant_charges(c.grant))
+            .collect::<Vec<_>>()
+    });
+    for meters in choices {
+        if (meters.is_empty() || store.meters_available())
+            && store.usage.reserve_grants(&meters, 0, request.now).is_ok()
+        {
+            store.usage_dirty |= !meters.is_empty();
+            return true;
+        }
+    }
+    false
+}
+
 pub fn access_allowed(service: Service, from: &Sender) -> bool {
-    let principal = Principal::from(from);
+    let mut principal = Principal::from(from);
     let store = STORE.lock().expect("authz store lock");
     let now = Utc::now();
+    if let Some(holder) = &principal.did {
+        if crate::auth_state::with(|states| capability::stopped(states, holder, service.purpose()))
+        {
+            return false;
+        }
+        principal.chain_dids = store.chain_dids(holder);
+    }
     let policy = store.policy.service(service);
     !policy.denied(&principal, now)
         && (policy.access_allowed(&principal, now)
@@ -1060,7 +1239,7 @@ pub fn authorize_p2p(
     from: &Sender,
     resource: Option<&str>,
 ) -> std::result::Result<Authorized, Denied> {
-    authorize_p2p_owned(service, action, from, resource, None)
+    authorize_p2p_owned(service, action, from, resource, None, 0)
 }
 
 pub fn authorize_p2p_owned(
@@ -1069,21 +1248,28 @@ pub fn authorize_p2p_owned(
     from: &Sender,
     resource: Option<&str>,
     resource_owner: Option<&str>,
+    stored_bytes: u64,
 ) -> std::result::Result<Authorized, Denied> {
     let principal = Principal::from(from);
-    STORE
-        .lock()
-        .expect("authz store lock")
-        .authorize_peer_owned(
-            service,
-            action,
-            principal,
-            resource,
-            resource_owner,
-            Utc::now(),
-        )
+    let mut store = STORE.lock().expect("authz store lock");
+    let request = delegation::Request {
+        purpose: service.purpose(),
+        action: action.grant_action(),
+        resource: resource.unwrap_or("*"),
+        owner: resource_owner,
+        now: Utc::now(),
+        grants_available: !crate::auth_state::blocked(),
+    };
+    let result = crate::auth_state::with(|states| {
+        store.authorize_peer_owned(service, action, principal, request, states, stored_bytes)
+    });
+    if let Ok(authorized) = &result {
+        tracing::debug!(?authorized.principal, ?service, ?action, "authorized peer");
+    }
+    result
 }
 
+#[cfg(test)]
 pub fn escrow_byte_limit(principal: &Principal) -> Option<u64> {
     STORE
         .lock()
@@ -1092,6 +1278,18 @@ pub fn escrow_byte_limit(principal: &Principal) -> Option<u64> {
         .escrow
         .limits_for(principal)
         .max_stored_bytes
+}
+
+impl Authorized {
+    pub fn escrow_storage(&self, fallback: &str) -> (String, Option<u64>) {
+        let owner = self
+            .principal
+            .as_ref()
+            .and_then(|p| p.person.as_deref())
+            .map(crate::identity::node_id_for_did)
+            .unwrap_or_else(|| fallback.to_owned());
+        (owner, self.limits.max_stored_bytes)
+    }
 }
 
 pub fn authorize_api(

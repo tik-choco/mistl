@@ -41,10 +41,15 @@ $ mistl mcp pair-status       # pending/recent approval requests, not live state
 $ mistl key did               # generates a key on first call
 $ mistl key list
 
-# DID delegation (root/leaf chain): let a browser app's per-origin identity
-# be recognized as the same person as this mistl-held root identity
-$ mistl key delegate --leaf did:key:z6Mk...   # manual transfer: prints a DelegationV1 JSON to paste into the app
-$ mistl key delegations                       # list delegations issued so far
+# Device grants: let a browser app's per-origin key act as this identity, for
+# named uses and a limited time (identity.md)
+$ mistl key delegate --leaf did:key:z6Mk...   # manual transfer: prints the grants as JSON to paste into the app
+$ mistl key delegate --leaf did:key:z6Mk... --use tunnel  # tunnel, file-sign and agreement only when named
+$ mistl key delegations                       # list grants, and old delegations that need a new grant
+$ mistl key devices                           # devices in the signed state record (state-records.md)
+$ mistl key revoke-device did:key:z6Mk...     # stop trusting a device, for good
+$ mistl key state                             # own and known state records, conflicts, warnings
+$ mistl key next set did:key:z6Mk...          # commit to a next root key that you keep elsewhere
 
 # File signatures: run by mistsign, a separate CLI (see identity.md#signing-files-mistsign)
 $ go install github.com/tik-choco/tc-sign/cmd/mistsign@latest

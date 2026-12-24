@@ -254,28 +254,31 @@ A capability is a signed grant bound to the holder's DID, service, action
 and resource. See [Authorization](authorization.md#stage-3--delegation-with-signed-capabilities)
 for trust, presentation, and delegation rules.
 
-**POST `/caps`** — issue a capability from this node. Required keys: `aud`
-(holder DID), `service`, `actions` (array: `infer` for AI, `read`/`write`
-for escrow). Optional keys: `resource` (default `*`; exact escrow resource
-is `<room>/<slot>`), `ttl_secs` or `expires_at` (default expiry seven days),
-`limits`, `to` (array of provider DIDs; defaults to the root issuer), and
-`deliver` (boolean, attempt P2P delivery). The Service API issues root
-capabilities; parent delegation is a local command.
+**POST `/caps`** — issue a Grant from this node. Required keys: `aud`
+(holder DID) and `use` (`ai`, `escrow` or `tunnel`; `service` is accepted as
+the older name). Optional keys: `actions` (array; default: the first action of
+the use), `resource` (default `*`; escrow uses `<room>/<slot>` with the room as
+one segment, so write `/` in a room name as `%2F`), `ttl_secs` or `expires_at`
+(default 7 days, at most 14; for `tunnel` 24 hours, which is also the maximum),
+`limits`, `to` (array of provider DIDs), and `deliver` (boolean, attempt P2P
+delivery). The Service API issues root Grants; delegating a held Grant is a
+local command. Capabilities of earlier versions (`mistl-cap-v1`) are no longer
+accepted and have to be issued again.
 
 Request: `POST /service/v1/caps`
 
 ```json
-{"aud":"did:key:<customer>","service":"ai","actions":["infer"],"ttl_secs":86400,"limits":{"period":"day","max_requests":100},"deliver":true}
+{"aud":"did:key:<customer>","use":"ai","actions":["infer"],"ttl_secs":86400,"limits":{"period":"day","max_requests":100},"deliver":true}
 ```
 
 Response (201):
 
 ```json
 {
-  "cap":{"t":"mistl-cap-v1","id":"0123456789abcdef0123456789abcdef",
-    "fromId":"did:key:<provider>","aud":"did:key:<customer>","svc":"ai",
-    "act":["infer"],"res":"*","nbf":1795780800000,"exp":1795867200000,
-    "lim":{"period":"day","max_requests":100},"signature":"<signature>"},
+  "cap":{"t":"mist-grant","v":1,"id":"0123456789abcdef0123456789abcdef",
+    "iss":"did:key:<provider>","aud":"did:key:<customer>","rel":"guest",
+    "use":"ai","act":["infer"],"res":"*","nbf":1795780800000,"exp":1795867200000,
+    "par":null,"lim":{"period":"day","max_requests":100},"sig":"<signature>"},
   "delivered":false
 }
 ```
@@ -284,9 +287,9 @@ Response (201):
 If it was not sent, pass the unchanged signed `cap` object to the holder to
 import locally. The holder must present it to the named provider(s).
 
-**GET `/caps`** — lists issued, held, presented and revoked capabilities.
-For managing customers, use `issued`, whose entries contain `cap` (the
-signed object from POST) and `revoked` (boolean).
+**GET `/caps`** — lists issued, held and presented Grants, and the ones blocked
+on this node only (`revoked`). For managing customers, use `issued`, whose
+entries contain `cap` (the signed object from POST) and `revoked` (boolean).
 
 Request: `GET /service/v1/caps`
 
@@ -294,19 +297,19 @@ Request: `GET /service/v1/caps`
 {"issued":[],"held":[],"presented":[],"revoked":[]}
 ```
 
-**DELETE `/caps/{id}`** — revoke an issued capability on the issuing node
-and attempt to broadcast the revocation. This is not local-only revocation;
-online recipients can learn it through the broadcast, and disconnected
-providers through periodic re-broadcast until expiry.
+**DELETE `/caps/{id}`** — revoke a Grant issued by this node, for good. The
+revocation goes into this node's signed [state record](state-records.md), which
+other nodes pass on; a provider that has not received it accepts the Grant until
+it expires.
 
 Request: `DELETE /service/v1/caps/0123456789abcdef0123456789abcdef`
 
 ```json
-{"revoked":true,"broadcast":true}
+{"revoked":true,"broadcast":true,"state":true}
 ```
 
-`broadcast: false` means no immediate broadcast was sent, not that the local
-revocation failed.
+`broadcast: false` means that external connections are off, so the state record
+goes out later. The local revocation took effect either way.
 
 ## Usage event schema and cursor
 

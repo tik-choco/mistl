@@ -1782,6 +1782,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mist-auth"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bs58",
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "mistl"
 version = "0.1.0"
 dependencies = [
@@ -1811,6 +1824,7 @@ dependencies = [
  "k256",
  "libc",
  "minisign-verify",
+ "mist-auth",
  "mistlib-consensus-core",
  "mistlib-consensus-native",
  "mistlib-core",

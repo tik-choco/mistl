@@ -13,6 +13,7 @@ mod json;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::DateTime;
+use mist_auth::grant::{Context, Relationship};
 use serde_json::{Map, Value};
 
 use crate::identity::delegation::{self, DelegationV1};
@@ -24,6 +25,7 @@ const MAX_RECORD_BYTES: usize = 56 * 1024;
 const MAX_ID_BYTES: usize = 128;
 const MAX_DELEGATION_BYTES: usize = 1024;
 const MAX_FUTURE_MS: i64 = 300_000;
+const MAX_GRANT_BYTES: usize = 2048;
 
 /// Why an envelope was rejected, using the reason codes of the shared vectors.
 pub(crate) type Reject = &'static str;
@@ -57,10 +59,75 @@ impl Record {
         Ok(record)
     }
 
-    /// Verifies the signature by `fromId`, then the delegation (at the signed
-    /// `ts`) or that the signer is the person. An invalid delegation rejects
-    /// the whole record.
+    /// The person callers may attribute a verified record to: `personId` when
+    /// the signer is the person or holds a grant; an old delegation leaves it
+    /// at the signer.
+    pub(crate) fn person(&self) -> &str {
+        if self.0.contains_key("delegation") {
+            self.str("fromId")
+        } else {
+            self.str("personId")
+        }
+    }
+
+    /// Checks the record's `grant` at the signed `ts`, against the revocations
+    /// and successions known now. `room` is where a type that does not name
+    /// its room was received.
+    fn verify_grant(&self, grant: &Value, room: Option<&str>) -> Option<()> {
+        let chat_room = || {
+            self.str("collection")
+                .strip_prefix("tc-chat:room:")
+                .map(escape_segment)
+        };
+        let (purpose, action, resource) = match self.str("type") {
+            "tc-chat:post" | "tc-chat:reaction" | "tc-chat:post-edit" | "tc-chat:post-delete" => {
+                ("chat", "post", chat_room()?)
+            }
+            "tc:profile" | "mistseed:achievements" => ("profile", "publish", "*".to_string()),
+            "tc:avatar" => ("profile", "publish", escape_segment(room?)),
+            _ => return None,
+        };
+        let grant = mist_auth::grant::check_shape(json::canonical(grant).as_bytes()).ok()?;
+        let [link] = grant.links() else {
+            return None;
+        };
+        if link.relationship != Relationship::Device
+            || link.issuer != self.str("personId")
+            || link.audience != self.str("fromId")
+            || crate::auth_state::blocked()
+        {
+            return None;
+        }
+        // Only consulted for a grant restricted to named verifiers.
+        let verifier = link
+            .verifiers
+            .as_ref()
+            .and_then(|_| crate::identity::stored_did())
+            .unwrap_or_default();
+        let ctx = Context {
+            at: self.ts(),
+            time_proven: false,
+            holder: self.str("fromId"),
+            verifier: &verifier,
+            purpose,
+            action,
+            resource: &resource,
+            trusted_roots: &[],
+        };
+        crate::auth_state::with(|states| grant.verify(&ctx, states))
+            .ok()
+            .map(|_| ())
+    }
+
+    /// Verifies the signature by `fromId`, then the grant or delegation (at
+    /// the signed `ts`) or that the signer is the person. An invalid one
+    /// rejects the whole record.
     pub(crate) fn verify(&self) -> Result<(), Reject> {
+        self.verify_in(None)
+    }
+
+    /// [`Record::verify`] for a record received in `room`.
+    pub(crate) fn verify_in(&self, room: Option<&str>) -> Result<(), Reject> {
         let mut unsigned = self.0.clone();
         unsigned.remove("signature");
         let payload = format!("{DOMAIN}{}", json::canonical(&Value::Object(unsigned)));
@@ -72,6 +139,9 @@ impl Record {
             });
         if !signed {
             return Err("signature");
+        }
+        if let Some(grant) = self.0.get("grant") {
+            return self.verify_grant(grant, room).ok_or("grant");
         }
         let Some(delegation) = self.0.get("delegation") else {
             return if self.str("personId") == self.str("fromId") {
@@ -135,6 +205,11 @@ fn valid_schema(e: &Map<String, Value>) -> bool {
             .is_some_and(|sig| sig.len() == 64)
         && e.get("delegation")
             .is_none_or(|d| d.is_object() && json::canonical(d).len() <= MAX_DELEGATION_BYTES)
+        && e.get("grant").is_none_or(|g| {
+            g.is_object()
+                && json::canonical(g).len() <= MAX_GRANT_BYTES
+                && !e.contains_key("delegation")
+        })
         && ["roomId", "peerId", "toPeerId", "nonce"]
             .iter()
             .all(|key| !e.contains_key(*key))
@@ -142,6 +217,19 @@ fn valid_schema(e: &Map<String, Value>) -> bool {
         && id("recordId")
         && at_least("rev", 1)
         && matches!(e.get("op").and_then(Value::as_str), Some("put" | "delete"))
+}
+
+/// `text` as one resource segment: bytes outside `A-Za-z0-9._~:-` as `%XX`.
+fn escape_segment(text: &str) -> String {
+    text.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"._~:-".contains(&b) {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
 
 /// Lowercase segments joined by single colons, at least two of them.
@@ -198,6 +286,45 @@ mod tests {
             checked += 1;
         }
         assert_eq!(checked, 28);
+    }
+
+    #[test]
+    fn a_grant_names_the_person_or_rejects_the_record() {
+        crate::auth_state::init_for_test();
+        use crate::identity::grants;
+        use mist_auth::grant::Purpose;
+
+        let (root, leaf) = (crate::identity::for_test(), crate::identity::for_test());
+        let now = 1_800_000_000_000_i64;
+        let grant = |purpose| {
+            grants::issue(&root, leaf.did(), purpose, 86_400_000, now)
+                .unwrap()
+                .as_json()
+                .clone()
+        };
+        let check = |kind: &str, grant: Value, ts: i64| -> Result<(), Reject> {
+            let envelope = serde_json::json!({
+                "v": 2, "kind": "record", "type": kind, "ts": ts, "body": {},
+                "fromId": leaf.did(), "personId": root.did(), "grant": grant,
+                "collection": "tc-chat:room:a b", "recordId": "r", "rev": 1, "op": "put",
+            });
+            let record = Record::parse(&sign_for_test(envelope, &leaf), ts)?;
+            record.verify()?;
+            assert_eq!(record.person(), root.did());
+            Ok(())
+        };
+
+        assert_eq!(check("tc-chat:post", grant(Purpose::Chat), now), Ok(()));
+        assert_eq!(check("tc:profile", grant(Purpose::Profile), now), Ok(()));
+        for (kind, purpose, ts) in [
+            ("tc-chat:post", Purpose::Profile, now),
+            ("tc-chat:post", Purpose::Chat, now + 86_400_000),
+            ("tc:unknown", Purpose::Chat, now),
+            ("tc:avatar", Purpose::Profile, now),
+        ] {
+            assert_eq!(check(kind, grant(purpose), ts), Err("grant"), "{kind}");
+        }
+        assert_eq!(escape_segment("a b/c"), "a%20b%2Fc");
     }
 
     #[test]

@@ -102,8 +102,11 @@ fn link_hint(bin: &Path) -> Option<String> {
 /// another machine). Only mistl knows its own DID; expiry and other checks
 /// of the delegation are mistsign's.
 fn hint_for(shown: &Value, own_did: Option<&str>) -> Option<String> {
+    // Display only: a Grant-aware mistsign shows a grant, older ones the
+    // delegation.
     let root = shown
-        .pointer("/delegation/root")
+        .pointer("/grant/iss")
+        .or_else(|| shown.pointer("/delegation/root"))
         .and_then(Value::as_str)
         .filter(|root| !root.is_empty());
     let Some(root) = root else {
@@ -121,9 +124,9 @@ fn hint_for(shown: &Value, own_did: Option<&str>) -> Option<String> {
     ))
 }
 
-/// `mistl key link-mistsign`: delegate this identity to the local mistsign
-/// key and install the delegation there with `mistsign key link -`.
-pub fn link(ttl: &str, keystore: Option<&Path>) -> Result<()> {
+/// `mistl key link-mistsign`: grant file-sign (and optionally agreement) to
+/// the local mistsign key and install each grant with `mistsign key link -`.
+pub fn link(ttl: Option<&str>, agreement: bool, keystore: Option<&Path>) -> Result<()> {
     let bin = require()?;
     let store_args = |cmd: &mut Command| {
         if let Some(dir) = keystore {
@@ -149,11 +152,38 @@ pub fn link(ttl: &str, keystore: Option<&Path>) -> Result<()> {
         bail!("unexpected output from mistsign key did: {leaf}");
     }
 
-    let delegation = crate::cli::request("key.delegate", json!({ "leaf": leaf, "ttl": ttl }))?;
+    let mut uses = vec![("file-sign", ttl)];
+    if agreement {
+        uses.push(("agreement", None));
+    }
+    for (purpose, ttl) in uses {
+        let response = crate::cli::request(
+            "key.delegate",
+            json!({ "leaf": leaf, "uses": [purpose], "ttl": ttl, "kind": "native" }),
+        )?;
+        let grant = response
+            .pointer("/grants/0")
+            .context("the daemon returned no grant")?;
+        install(&bin, keystore, grant)?;
+        let root = grant["iss"].as_str().unwrap_or("?");
+        let exp = grant["exp"]
+            .as_i64()
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map_or_else(|| "?".to_string(), |at| at.to_rfc3339());
+        println!(
+            "linked mistsign key {leaf} ({purpose})\n  signs as {root} until {exp}\n  \
+             verify with: mistl verify --expect {root} <file>"
+        );
+    }
+    Ok(())
+}
 
-    let mut link_cmd = Command::new(&bin);
+fn install(bin: &Path, keystore: Option<&Path>, grant: &Value) -> Result<()> {
+    let mut link_cmd = Command::new(bin);
     link_cmd.args(["key", "link"]);
-    store_args(&mut link_cmd);
+    if let Some(dir) = keystore {
+        link_cmd.arg("--keystore").arg(dir);
+    }
     let mut child = link_cmd
         .arg("-")
         .stdin(Stdio::piped())
@@ -163,18 +193,14 @@ pub fn link(ttl: &str, keystore: Option<&Path>) -> Result<()> {
         .stdin
         .take()
         .context("mistsign stdin")?
-        .write_all(serde_json::to_string(&delegation)?.as_bytes())?;
+        .write_all(serde_json::to_string(grant)?.as_bytes())?;
     let status = child.wait()?;
     if !status.success() {
-        bail!("mistsign key link failed ({status})");
+        bail!(
+            "mistsign key link failed ({status}). Linking needs a newer mistsign that \
+             understands grants"
+        );
     }
-    let field = |k: &str| delegation.get(k).and_then(Value::as_str).unwrap_or("?");
-    println!(
-        "linked mistsign key {leaf}\n  signs as {} until {}\n  verify with: mistl verify --expect {} <file>",
-        field("root"),
-        field("exp"),
-        field("root"),
-    );
     Ok(())
 }
 
@@ -189,6 +215,8 @@ mod tests {
         assert_eq!(hint_for(&shown("did:key:zMe"), Some("did:key:zMe")), None);
         // No local identity to compare with: nothing to warn about.
         assert_eq!(hint_for(&shown("did:key:zOther"), None), None);
+        let granted = json!({"did":"did:key:zLeaf","grant":{"iss":"did:key:zMe"}});
+        assert_eq!(hint_for(&granted, Some("did:key:zMe")), None);
         let other = hint_for(&shown("did:key:zOther"), Some("did:key:zMe")).unwrap();
         assert!(other.contains("did:key:zOther") && other.contains("did:key:zMe"));
     }

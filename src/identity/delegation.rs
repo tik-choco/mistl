@@ -18,27 +18,27 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, anyhow, bail};
+#[cfg(test)]
+use anyhow::Context;
+use anyhow::{Result, anyhow, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
+#[cfg(test)]
+use chrono::SecondsFormat;
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg(test)]
 use super::Identity;
 
 /// Sanity cap on delegation lifetime (spec verification rule 5): prevents an
-/// effectively-permanent delegation. Recommended TTL is 60 days, range
-/// 1-365 days (enforced by [`parse_ttl`]) -- this 400-day cap is a wider,
-/// hard invariant checked on both issue and verify.
+/// effectively-permanent delegation. Only the structural check of v2 envelopes
+/// and the legacy label still use delegations.
 pub const MAX_TTL_DAYS: i64 = 400;
 
 /// Clock skew tolerance for verification (spec rule 6).
 const CLOCK_SKEW: Duration = Duration::minutes(5);
-
-/// Cap on how many issued delegations [`record_delegation`] keeps on disk;
-/// oldest entries are dropped first once exceeded.
-const MAX_RECORDED: usize = 200;
 
 /// A signed authorization from a permanent `root` identity to a per-origin
 /// `leaf` key. See the module doc for the canonical spec this mirrors field
@@ -72,6 +72,7 @@ impl DelegationV1 {
 /// `root`). `now` is threaded through explicitly (rather than calling
 /// `Utc::now()` internally) so tests can exercise expiry/skew behavior
 /// deterministically.
+#[cfg(test)]
 pub fn issue(
     identity: &Identity,
     leaf: &str,
@@ -182,12 +183,15 @@ pub fn verify(d: &DelegationV1, now: DateTime<Utc>, expect_leaf: Option<&str>) -
 /// TypeScript `ResolvedSender`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedSender {
-    /// Identity for same-person comparisons: `root` when delegated, else `leaf`.
+    /// Identity for same-person comparisons: `root` when granted, else `leaf`.
     pub id: String,
     /// Always the wire's `fromId` -- the key that actually signed it.
     pub leaf: String,
-    /// Present only when the attached delegation verified for `leaf`.
+    /// Present only when a valid grant names the person.
     pub root: Option<String>,
+    /// An old delegation is attached; it does not verify the sender as its
+    /// root.
+    pub legacy_delegation: bool,
 }
 
 impl ResolvedSender {
@@ -219,23 +223,21 @@ pub fn resolve_wire_sender(wire: &Value, now: DateTime<Utc>) -> Option<ResolvedS
 /// caller has already verified with `leaf` as its `fromId` (lets hot paths
 /// that already called `verify_wire` skip a second signature check).
 pub fn resolve_verified_sender(wire: &Value, leaf: &str, now: DateTime<Utc>) -> ResolvedSender {
-    let root = wire
+    let legacy_delegation = wire
         .get("delegation")
         .and_then(|d| serde_json::from_value::<DelegationV1>(d.clone()).ok())
-        .filter(|d| verify(d, now, Some(leaf)))
-        .map(|d| d.root);
+        .is_some_and(|d| verify(&d, now, Some(leaf)));
     ResolvedSender {
-        id: root.clone().unwrap_or_else(|| leaf.to_string()),
+        id: leaf.to_string(),
         leaf: leaf.to_string(),
-        root,
+        root: None,
+        legacy_delegation,
     }
 }
 
 /// Parse a ttl/duration string like `"60d"`, `"90m"`, `"12h"`, `"30s"`
 /// (suffix-less defaults to days, e.g. `"14"` == `"14d"`). No range
-/// validation -- see [`parse_ttl`] for the delegation-specific 1-365 day
-/// range, and pairing's own `--timeout` (a much shorter window) for the
-/// other caller of this shared parser.
+/// validation; grant lifetimes are capped per use.
 fn parse_duration(s: &str) -> Result<Duration> {
     let s = s.trim();
     if s.is_empty() {
@@ -262,19 +264,7 @@ fn parse_duration(s: &str) -> Result<Duration> {
     }
 }
 
-/// Parse a delegation TTL string (`mistl key delegate --ttl`), validating
-/// the spec's recommended range of 1-365 days.
-pub fn parse_ttl(s: &str) -> Result<Duration> {
-    let duration = parse_duration(s)?;
-    if duration < Duration::days(1) || duration > Duration::days(365) {
-        bail!("ttl must be between 1 and 365 days, got {s:?}");
-    }
-    Ok(duration)
-}
-
-/// Same shared parser as [`parse_ttl`], but for pairing's `--timeout`
-/// (session lifetime, minutes-scale by default) which has no reason to
-/// share the delegation TTL's 1-365 day range.
+/// The shared parser for grant ttls and pairing's `--timeout`.
 pub(super) fn parse_short_duration(s: &str) -> Result<Duration> {
     parse_duration(s)
 }
@@ -285,37 +275,10 @@ fn delegations_path() -> Result<PathBuf> {
         .join("delegations.json"))
 }
 
-/// Every delegation this daemon has ever issued (as root), most recent
-/// last. Empty if none have been issued yet.
+/// Delegations issued by earlier versions, kept only so they can be listed.
 pub fn load_delegations() -> Result<Vec<DelegationV1>> {
     let path = delegations_path()?;
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let text =
-        std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
-}
-
-/// Persist a newly-issued delegation, replacing any earlier entry for the
-/// same `leaf` (a leaf only ever needs its latest delegation) and trimming
-/// the oldest entries once [`MAX_RECORDED`] is exceeded.
-pub fn record_delegation(delegation: DelegationV1) -> Result<()> {
-    let mut delegations = load_delegations()?;
-    delegations.retain(|d| d.leaf != delegation.leaf);
-    delegations.push(delegation);
-    if delegations.len() > MAX_RECORDED {
-        let excess = delegations.len() - MAX_RECORDED;
-        delegations.drain(0..excess);
-    }
-
-    let path = delegations_path()?;
-    crate::statefile::write_private(
-        &path,
-        serde_json::to_string_pretty(&delegations)?.as_bytes(),
-    )
-    .with_context(|| format!("writing {}", path.display()))?;
-    Ok(())
+    Ok(crate::statefile::read_optional_json(&path)?.unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -567,31 +530,10 @@ mod tests {
         assert!(!verify(&tampered, within_window, None));
     }
 
-    // ---- parse_ttl ----
-
-    #[test]
-    fn parse_ttl_accepts_suffixed_and_bare_values() {
-        assert_eq!(parse_ttl("60d").unwrap(), Duration::days(60));
-        assert_eq!(parse_ttl("60").unwrap(), Duration::days(60));
-        assert_eq!(parse_ttl("365d").unwrap(), Duration::days(365));
-        assert_eq!(parse_ttl("1d").unwrap(), Duration::days(1));
-        assert_eq!(parse_ttl("1440m").unwrap(), Duration::minutes(1440)); // == 1 day
-    }
-
-    #[test]
-    fn parse_ttl_rejects_out_of_range_or_malformed() {
-        assert!(parse_ttl("0d").is_err());
-        assert!(parse_ttl("366d").is_err());
-        assert!(parse_ttl("400d").is_err());
-        assert!(parse_ttl("30m").is_err()); // under 1 day
-        assert!(parse_ttl("abc").is_err());
-        assert!(parse_ttl("").is_err());
-        assert!(parse_ttl("-5d").is_err());
-        assert!(parse_ttl("5x").is_err());
-    }
-
     #[test]
     fn parse_short_duration_allows_sub_day_windows() {
+        assert!(parse_short_duration("5x").is_err());
+        assert_eq!(parse_short_duration("60").unwrap(), Duration::days(60));
         assert_eq!(parse_short_duration("5m").unwrap(), Duration::minutes(5));
         assert_eq!(parse_short_duration("30s").unwrap(), Duration::seconds(30));
         assert_eq!(parse_short_duration("2h").unwrap(), Duration::hours(2));
@@ -612,16 +554,16 @@ mod tests {
     }
 
     #[test]
-    fn resolve_wire_sender_attributes_a_valid_delegation_to_root() {
+    fn a_valid_old_delegation_no_longer_names_the_root() {
         let root = crate::identity::for_test();
         let leaf = crate::identity::for_test();
         let d = issue(&root, leaf.did(), Duration::days(60), fixed_now()).unwrap();
         let wire = signed_wire(&leaf, Some(&d));
         let sender = resolve_wire_sender(&wire, fixed_now()).unwrap();
-        assert_eq!(sender.id, root.did());
-        assert_eq!(sender.leaf, leaf.did());
-        assert_eq!(sender.root.as_deref(), Some(root.did()));
-        assert!(sender.delegated());
+        assert_eq!(sender.id, leaf.did());
+        assert_eq!(sender.root, None);
+        assert!(sender.legacy_delegation);
+        assert!(!sender.delegated());
     }
 
     #[test]

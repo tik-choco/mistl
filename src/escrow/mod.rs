@@ -304,6 +304,7 @@ impl Service {
         Ok(())
     }
 
+    #[cfg(test)]
     async fn put(
         &self,
         room: &str,
@@ -312,15 +313,30 @@ impl Service {
         id: &str,
     ) -> Result<Value, Error> {
         let from = from.into();
-        // Storage and pull slots of a claimed node id are not its owner's.
+        let account = from.account();
+        let limit = crate::authz::escrow_byte_limit(&crate::authz::Principal::from(&from));
+        self.put_authorized(room, from, head, id, (account, limit))
+            .await
+    }
+
+    async fn put_authorized(
+        &self,
+        room: &str,
+        from: Sender,
+        head: Head,
+        id: &str,
+        storage: (String, Option<u64>),
+    ) -> Result<Value, Error> {
         let account = from.account();
         head.validate(self.cfg.max_blob_bytes)?;
         let stripe = usize::from(sha2_byte(room, &head.slot));
         let _slot = tokio::time::timeout(SLOT_WAIT, self.slots[stripe].lock())
             .await
             .map_err(|_| Error::new("busy"))?;
-        let limit = crate::authz::escrow_byte_limit(&crate::authz::Principal::from(&from));
-        let Some(_reservation) = self.repo.reserve(room, &head, Some(&account), limit)? else {
+        let Some(_reservation) = self
+            .repo
+            .reserve(room, &head, Some(&storage.0), storage.1)?
+        else {
             if let Some(mesh) = self.mesh(room) {
                 if self
                     .repo
@@ -398,34 +414,44 @@ impl Service {
         } else {
             crate::authz::Action::Write
         };
-        let slot = msg["slot"]
-            .as_str()
-            .or_else(|| msg["head"]["slot"].as_str())
-            .filter(|s| hex_string(s, 32));
-        let resource = slot.map(|slot| format!("{room}/{slot}"));
+        let slot = if kind == "escrow_put" {
+            msg["head"]["slot"].as_str()
+        } else {
+            msg["slot"].as_str()
+        }
+        .filter(|s| hex_string(s, 32));
+        let resource = slot.map(|slot| format!("{}/{slot}", crate::authz::room_segment(room)));
         let current_head = slot.and_then(|slot| self.repo.head(room, slot));
         let resource_owner = current_head
             .as_ref()
             .and_then(|head| crate::authz::escrow_writer_did(&head.writer));
-        let authorization = crate::authz::authorize_p2p_owned(
+        let put_head = if kind == "escrow_put" && msg["head"].get("parent").is_some() {
+            serde_json::from_value::<Head>(msg["head"].clone()).ok()
+        } else {
+            None
+        };
+        let stored_bytes = put_head
+            .as_ref()
+            .filter(|head| current_head.as_ref() != Some(*head))
+            .map_or(0, |head| head.size);
+        let Ok(authorized) = crate::authz::authorize_p2p_owned(
             crate::authz::Service::Escrow,
             action,
             &from,
             resource.as_deref(),
             resource_owner.as_deref(),
-        );
-        if let Ok(authorized) = authorization {
-            let op = match kind {
-                "escrow_get" => "get",
-                "escrow_put" => "put",
-                _ => "delete",
-            };
-            // PUT sizes are unverified here, before any blob transfer or commit.
-            authorized.with_op(op).record(1, 0);
-        } else {
+            stored_bytes,
+        ) else {
             let id = msg["id"].as_str().filter(|s| s.len() <= 64).unwrap_or("");
             return Some(Error::new("forbidden").reply(id));
-        }
+        };
+        let op = match kind {
+            "escrow_get" => "get",
+            "escrow_put" => "put",
+            _ => "delete",
+        };
+        let storage = authorized.escrow_storage(&from.account());
+        authorized.with_op(op).record(1, 0);
         if let Some(cluster) = self.cluster(room) {
             return cluster.request(from.node(), &msg).await;
         }
@@ -450,10 +476,8 @@ impl Service {
                 }
             }
             _ => {
-                if msg["head"].get("parent").is_none() {
-                    Err(Error::new("bad_request"))
-                } else if let Ok(head) = serde_json::from_value::<Head>(msg["head"].clone()) {
-                    self.put(room, from, head, id).await
+                if let Some(head) = put_head {
+                    self.put_authorized(room, from, head, id, storage).await
                 } else {
                     Err(Error::new("bad_request"))
                 }

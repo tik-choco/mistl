@@ -552,7 +552,7 @@ fn check_transforms_resolve(config: &Config, transforms: &[TransformConfig]) -> 
 /// stops anything -- it's purely diagnostic, matching the brief's warning
 /// examples (`preset "worker" not found in ai.presets`, an unset sink
 /// target, ...), each paired with the config path and a fix command.
-/// A `trusted_authors` entry must be a leaf or delegation root `did:key:` DID,
+/// A `trusted_authors` entry must be a leaf or granting root `did:key:` DID,
 /// or a corresponding node id (16 hex, or `k1` and 32 lowercase hex).
 fn is_valid_trusted_author(entry: &str) -> bool {
     let entry = entry.trim();

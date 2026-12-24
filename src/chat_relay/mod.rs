@@ -53,7 +53,7 @@
 //!   see [`resolve_body_text`].
 //! - tc-chat peers' mistlib node ids are random per-session UUIDs unrelated
 //!   to their DID. Signed `fromId` identifies the leaf key; `chat.log`
-//!   reports a verified delegation's root as `senderId` when available.
+//!   reports a verified grant's root as `senderId` when available.
 //!
 //! ## Room disambiguation
 //!
@@ -103,7 +103,8 @@ use post::ChatWire;
 ///   (relay status; see `net::add_join_state`)
 /// - `chat.log` `{room, limit?}` -> `[{id, type, fromId, senderId, delegated, ...}]`
 ///   (relayed tc-chat wires for `room`, oldest first; `root` is present only
-///   for a valid delegation; see [`chat_log`])
+///   for a valid grant, `legacy_delegation` for an old delegation; see
+///   [`chat_log`])
 pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Value> {
     match cmd {
         "chat.rooms" => rooms_status(state).await,
@@ -820,6 +821,13 @@ async fn describe_entry(value: Value, resolve: bool) -> Value {
         // `handle_wire`), so anything read back from the log is verified.
         "verified": true,
     });
+    if sender
+        .as_ref()
+        .is_some_and(|sender| sender.legacy_delegation)
+    {
+        // Old delegation: shown as the signing key, not verified as its root.
+        item["legacy_delegation"] = json!(true);
+    }
     if let Some(root) = sender.and_then(|sender| sender.root) {
         item["root"] = json!(root);
     }
@@ -1085,14 +1093,10 @@ mod tests {
         for (index, line) in lines.iter().enumerate() {
             let item = describe_entry(serde_json::from_slice(line).unwrap(), false).await;
             assert_eq!(item["fromId"], leaf);
-            assert_eq!(item["delegated"], index == 0);
-            if index == 0 {
-                assert_eq!(item["senderId"], root.did());
-                assert_eq!(item["root"], root.did());
-            } else {
-                assert_eq!(item["senderId"], leaf);
-                assert!(item.get("root").is_none());
-            }
+            assert_eq!(item["delegated"], false);
+            assert_eq!(item["legacy_delegation"] == true, index == 0);
+            assert_eq!(item["senderId"], leaf);
+            assert!(item.get("root").is_none());
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1300,9 +1304,10 @@ mod tests {
 
         let item = describe_entry(serde_json::from_slice(&good).unwrap(), false).await;
         assert_eq!(item["fromId"], leaf.did());
-        assert_eq!(item["senderId"], root.did());
-        assert_eq!(item["root"], root.did());
-        assert_eq!(item["delegated"], true);
+        assert_eq!(item["senderId"], leaf.did());
+        assert!(item.get("root").is_none());
+        assert_eq!(item["delegated"], false);
+        assert_eq!(item["legacy_delegation"], true);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

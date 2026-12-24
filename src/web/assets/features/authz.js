@@ -25,7 +25,7 @@
       who: 'Who should this rule apply to?', manual: 'Enter DID / node id', subject: 'DID / node id',
       subjectHelp: 'Use a did:key identity or a node ID (16 lowercase hexadecimal characters, or k1 and 32 of them).',
       invalidSubject: 'Enter a valid did:key identity or a node ID (16 lowercase hexadecimal characters, or k1 and 32 of them).',
-      duration: 'How long should this last?', forever: 'Forever', day1: '1 day', day7: '7 days', day30: '30 days',
+      duration: 'How long should this last?', forever: 'Forever', day1: '1 day', day7: '7 days', day14: '14 days', day30: '30 days',
       scope: 'Whose limits do you want to change?', defaults: 'Default for every peer', individual: 'One peer',
       period: 'When should counters reset?', day: 'Daily (UTC)', month: 'Monthly (UTC)', total: 'Never (total)',
       maxRequests: 'How many requests are allowed?', maxChars: 'How many output characters are allowed?',
@@ -43,17 +43,18 @@
       removeHelp: 'Remove this entry?', apiChange: 'Change the token requirement?', limitSummary: '{requests} requests · {chars} characters · {period}',
       changed: 'Saved', loading: 'Loading…', defaultLimits: 'Default limits', token: 'Token', modelsError: 'Could not load configured models. Go back and try again.',
       shared: 'Shared access', sharedHelp: 'Give someone signed access they can keep and use until it expires or is revoked.', give: 'Give access',
+      legacyGrants: 'Reissue legacy capabilities as Grants.', guest: 'Guest', device: 'My device', relationship: 'Who will use this Grant?', deviceStateNotice: 'Peers who receive your State record can see your device DIDs and kinds. Published records cannot be withdrawn.', tunnel: 'Tunnel',
       given: 'Given by me', held: 'Given to me', presented: 'In use here', emptyCaps: 'No shared access yet.', from: 'From',
       capWho: 'Who should receive access?', manualDid: 'Enter DID', did: 'DID', didHelp: 'Use the recipient’s did:key identity.', invalidDid: 'Enter a valid Ed25519 did:key identity.',
       capWhat: 'What can they use?', infer: 'Use my AI', aiAccess: 'Use AI', read: 'Read stored files', readWrite: 'Read and write stored files', capAction: 'What can they do?',
       capResource: 'Which room or slot?', resource: 'Room or room/slot', resourceHelp: 'Enter a room for all its slots, or room/slot with a 32-character lowercase hexadecimal slot ID.', invalidResource: 'Enter a valid room (up to 96 ASCII characters) or room/slot with a 32-character lowercase hexadecimal slot ID.',
-      custom: 'Custom', days: 'Number of days', dayCount: '{days} days', invalidDays: 'Enter a whole number from 1 to 366 days.',
+      custom: 'Custom', days: 'Number of days', dayCount: '{days} days', invalidDays: 'Enter a whole number from 1 to 14 days.',
       capLimits: 'Should daily AI usage be limited?', noLimit: 'No limit', setLimit: 'Set daily limits',
       capResult: 'Access issued', delivered: 'Sent to the connected peer.', notDelivered: 'Could not send directly. Copy the access JSON and send it to the recipient.',
       capJson: 'Access JSON', capCopyError: 'Could not copy. Select the JSON and copy it manually.',
       capRevokeHelp: 'Revoke this access? Connected providers will be notified; offline providers may learn about it later.',
       localRevoke: 'Revoke locally', localRevokeHelp: 'Revoke this access on this node immediately?', capRemoveHelp: 'Remove this access from this node?',
-      import: 'Import', importTitle: 'Paste shared access JSON', invalidJson: 'Enter a valid capability JSON object (up to 8 KiB).',
+      import: 'Import', importTitle: 'Paste shared access JSON', invalidJson: 'Enter a valid Grant v1 JSON object (up to 8 KiB).',
       issuers: 'Trusted issuers', issuersHelp: 'These identities may grant access to this service on your behalf.', addIssuer: 'Add trusted issuer', emptyIssuers: 'No additional trusted issuers.',
       issuerWho: 'Who may issue access?', issuerHelp: 'Trust this DID to grant access to this service?', issuerRemoveHelp: 'Stop trusting this issuer? Access issued by this identity will be checked again.'
     },
@@ -80,7 +81,7 @@
       who: 'どの相手に適用しますか？', manual: 'DID / ノード ID を入力', subject: 'DID / ノード ID',
       subjectHelp: 'did:key 形式の ID、またはノード ID（小文字の16進数16文字、または k1 と小文字の16進数32文字）を入力してください。',
       invalidSubject: '有効な did:key 形式の ID、またはノード ID（小文字の16進数16文字、または k1 と小文字の16進数32文字）を入力してください。',
-      duration: '有効期間は？', forever: '無期限', day1: '1 日', day7: '7 日', day30: '30 日',
+      duration: '有効期間は？', forever: '無期限', day1: '1 日', day7: '7 日', day14: '14 日', day30: '30 日',
       scope: '誰の利用上限を変更しますか？', defaults: 'すべてのピアの既定値', individual: '特定のピア',
       period: '利用量の集計期間は？', day: '毎日（UTC）', month: '毎月（UTC）', total: 'リセットなし（累計）',
       maxRequests: 'リクエスト数の上限は？', maxChars: '出力文字数の上限は？', maxStored: 'ノードごとの保存量の上限は？',
@@ -97,17 +98,18 @@
       removeHelp: 'この項目を削除しますか？', apiChange: 'トークンの必須設定を変更しますか？', limitSummary: '{requests} リクエスト · {chars} 文字 · {period}',
       changed: '保存しました', loading: '読み込み中…', defaultLimits: '既定の上限', token: 'トークン', modelsError: '設定済みモデルを取得できませんでした。戻って再試行してください。',
       shared: '権限の共有', sharedHelp: '署名付きの利用権限を渡します。有効期限または失効まで利用できます。', give: '権限を渡す',
+      legacyGrants: '以前の共有権限は Grant として再発行してください。', guest: 'ゲスト', device: '自分の端末', relationship: 'この Grant を使うのは誰ですか？', deviceStateNotice: '状態記録を受け取ったピアには端末の DID と種類が表示されます。公開済みの記録は取り消せません。', tunnel: 'トンネル',
       given: '渡した権限', held: '受け取った権限', presented: 'このノードで利用中', emptyCaps: '共有された権限はありません。', from: '発行者',
       capWho: '誰に権限を渡しますか？', manualDid: 'DID を入力', did: 'DID', didHelp: '相手の did:key 形式の ID を入力してください。', invalidDid: '有効な Ed25519 の did:key 形式の ID を入力してください。',
       capWhat: '何を利用できますか？', infer: '自分の AI を利用', aiAccess: 'AI を利用', read: '保存ファイルの読み取り', readWrite: '保存ファイルの読み書き', capAction: 'どの操作を許可しますか？',
       capResource: 'どのルーム・スロットを共有しますか？', resource: 'ルーム、または room/slot', resourceHelp: '全スロットならルーム名、1つだけなら room/slot を入力してください。スロット ID は小文字の16進数32文字です。', invalidResource: '有効なルーム名（半角96文字以内）、または room/slot（小文字の16進数32文字のスロット ID）を入力してください。',
-      custom: '指定する', days: '日数', dayCount: '{days} 日', invalidDays: '1〜366 日の整数で入力してください。',
+      custom: '指定する', days: '日数', dayCount: '{days} 日', invalidDays: '1〜14 日の整数で入力してください。',
       capLimits: 'AI の1日の利用量を制限しますか？', noLimit: '制限なし', setLimit: '1日の上限を設定',
       capResult: '権限を発行しました', delivered: '接続中の相手に送信しました。', notDelivered: '直接送信できませんでした。権限の JSON をコピーして相手に渡してください。',
       capJson: '権限の JSON', capCopyError: 'コピーできませんでした。JSON を選択して手動でコピーしてください。',
       capRevokeHelp: 'この権限を失効させますか？接続中の提供者に通知します。オフラインの提供者への反映は遅れる場合があります。',
       localRevoke: 'このノードで失効', localRevokeHelp: 'この権限をこのノードで直ちに失効させますか？', capRemoveHelp: '受け取った権限をこのノードから削除しますか？',
-      import: 'インポート', importTitle: '共有された権限の JSON を貼り付け', invalidJson: '有効な権限の JSON オブジェクトを入力してください（8 KiB 以下）。',
+      import: 'インポート', importTitle: '共有された権限の JSON を貼り付け', invalidJson: '有効な Grant v1 の JSON オブジェクトを入力してください（8 KiB 以下）。',
       issuers: '信頼する発行者', issuersHelp: 'これらの ID は、あなたに代わってこのサービスの利用権限を発行できます。', addIssuer: '発行者を追加', emptyIssuers: '追加の発行者はありません。',
       issuerWho: '誰に権限の発行を任せますか？', issuerHelp: 'この DID に、このサービスの利用権限の発行を許可しますか？', issuerRemoveHelp: 'この発行者の信頼を解除しますか？発行済みの権限も再判定されます。'
     }
@@ -144,8 +146,10 @@
       return new Intl.RelativeTimeFormat(lang() || 'en', { numeric: 'always' }).format(Math.ceil(remaining / scale), unit);
     }
     function capWhat(cap) {
-      const action = cap.svc === 'ai' ? 'aiAccess' : (cap.act || []).includes('write') ? 'readWrite' : 'read';
-      return t(cap.svc) + ' · ' + t(action) + (cap.svc === 'escrow' ? ' · ' + cap.res : '');
+      const action = cap.use === 'ai' ? t('aiAccess') : cap.use === 'escrow'
+        ? t((cap.act || []).includes('write') ? 'readWrite' : 'read')
+        : (cap.act || []).join(', ');
+      return [t(cap.use), t(cap.rel), action, cap.use === 'ai' ? '' : cap.res].filter(Boolean).join(' · ');
     }
     function amount(value) { return value == null ? t('unlimitedShort') : Number(value).toLocaleString(lang() || 'en'); }
     function bytes(value) {
@@ -246,20 +250,21 @@
     }
     function renderCaps(expanded) {
       const card = section('shared'); card.firstChild.append(btn('give', capWizard, 'primary', 'give-access')); muted(card, t('sharedHelp'));
+      if (caps.notice) muted(card, t('legacyGrants'));
       ['issued', 'held', 'presented'].forEach(function (kind) {
         card.append(el('h4', null, t(kind === 'issued' ? 'given' : kind)));
         const items = caps[kind] || [];
         if (!items.length) muted(card, t('emptyCaps'));
         items.forEach(function (item) {
           const cap = item.cap || item, row = el('div', 'authz-row'), body = el('div', 'authz-row-body');
-          body.append(identity(kind === 'issued' ? cap.aud : kind === 'held' ? cap.fromId : item.did || item.node));
+          body.append(identity(kind === 'issued' ? cap.aud : kind === 'held' ? cap.iss : item.did || item.node));
           if (kind === 'held') body.prepend(el('span', 'authz-muted', t('from')));
           const revokedIds = new Set((caps.revoked || []).map(function (v) { return v.id; }));
           let link = cap, revoked = !!item.revoked;
-          while (link && !revoked) { revoked = revokedIds.has(link.id); link = link.prf; }
+          while (link && !revoked) { revoked = revokedIds.has(link.id); link = link.par; }
           if (revoked) body.append(el('span', 'authz-badge authz-revoked', t('revoked')));
           muted(body, capWhat(cap));
-          if (cap.lim && cap.svc === 'ai') muted(body, limitsText(cap.lim, 'ai'));
+          if (cap.lim && cap.use === 'ai') muted(body, limitsText(cap.lim, 'ai'));
           const expiry = el('p', 'authz-muted', t('expires') + ': ' + capExpiry(cap.exp)); expiry.title = new Date(cap.exp).toLocaleString(lang() || 'en'); body.append(expiry);
           const actions = el('div', 'authz-actions');
           if (kind === 'held') actions.append(btn('remove', function () { confirmAction('capRemoveHelp', capWhat(cap), 'authz.cap.remove', { id: cap.id }); }, '', 'cap-remove-' + cap.id));
@@ -432,7 +437,7 @@
         });
       } };
     }
-    function duration(v) { return t(v.ttl === 86400 ? 'day1' : v.ttl === 604800 ? 'day7' : v.ttl === 2592000 ? 'day30' : 'forever'); }
+    function duration(v) { return t(v.ttl === 86400 ? 'day1' : v.ttl === 604800 ? 'day7' : v.ttl === 1209600 ? 'day14' : v.ttl === 2592000 ? 'day30' : 'forever'); }
     function ruleWizard(service, kind) {
       open([subjectStep(), durationStep(), review(function (w, p) {
         detail(p, 'service', t(service)); detail(p, 'action', t(kind)); detail(p, 'subject', w.values.subject); detail(p, 'expires', duration(w.values)); muted(p, t('denyHelp'));
@@ -537,10 +542,13 @@
       });
     }
     function capWizard() {
+      const relationship = { title: 'relationship', render: function (w, parent) {
+        ['guest', 'device'].forEach(function (rel) { choice(parent, t(rel), rel, w.values.rel, function (v) { w.values.rel = v; }); });
+      } };
       const what = { title: 'capWhat', render: function (w, parent) {
         [['ai', 'infer'], ['escrow', 'escrow']].forEach(function (item) { choice(parent, t(item[1]), item[0], w.values.service, function (v) { w.values.service = v; }); });
       }, validate: function (w) {
-        w.steps = [subjectStep(true), what].concat(w.values.service === 'escrow' ? [action, resource] : [], [expiry], w.values.service === 'ai' ? [limits] : [], [summary]); return true;
+        w.steps = [relationship, subjectStep(true), what].concat(w.values.service === 'escrow' ? [action, resource] : [], [expiry], w.values.service === 'ai' ? [limits] : [], [summary]); return true;
       } };
       const action = { title: 'capAction', render: function (w, parent) {
         ['read', 'readWrite'].forEach(function (key) { choice(parent, t(key), key, w.values.action, function (v) { w.values.action = v; }); });
@@ -548,42 +556,52 @@
       const resource = { title: 'capResource', render: function (w, parent) {
         const input = field(parent, 'resource', w.values.resource, function (v) { w.values.resource = v; }); input.maxLength = 513; muted(parent, t('resourceHelp'));
       }, validate: function (w) {
-        const value = w.values.resource.trim(), normalized = capResource({ resource: value });
-        if (!/^[A-Za-z0-9_./:-]{1,96}\/(?:[0-9a-f]{32}|\*)$/.test(normalized)) { showError(w, 'invalidResource'); return false; }
+        const value = w.values.resource.trim();
+        const room = value.replace(/\/(?:[0-9a-f]{32}|\*)$/, '');
+        if (!/^[A-Za-z0-9_./:-]{1,96}$/.test(room)) { showError(w, 'invalidResource'); return false; }
         w.values.resource = value; return true;
       } };
       const expiry = { title: 'duration', render: function (w, parent) {
-        [['day1', 86400], ['day7', 604800], ['day30', 2592000], ['custom', 'custom']].forEach(function (item) {
+        [['day1', 86400], ['day7', 604800], ['day14', 1209600], ['custom', 'custom']].forEach(function (item) {
           choice(parent, t(item[0]), item[1], w.values.ttl, function (v) { w.values.ttl = v; });
         });
         const input = field(parent, 'days', w.values.days, function (v) { w.values.days = v; w.values.ttl = 'custom'; parent.querySelector('input[value="custom"]').checked = true; }, 'number');
-        input.min = '1'; input.max = '366'; input.step = '1';
+        input.min = '1'; input.max = '14'; input.step = '1';
       }, validate: function (w) {
-        if (w.values.ttl === 'custom' && (!Number.isInteger(Number(w.values.days)) || Number(w.values.days) < 1 || Number(w.values.days) > 366)) { showError(w, 'invalidDays'); return false; }
+        if (w.values.ttl === 'custom' && (!Number.isInteger(Number(w.values.days)) || Number(w.values.days) < 1 || Number(w.values.days) > 14)) { showError(w, 'invalidDays'); return false; }
         return true;
       } };
       const requestLimit = numberStep('maxRequests', 'max_requests'), charLimit = numberStep('maxChars', 'max_output_chars');
       const limits = { title: 'capLimits', render: function (w, parent) {
         [['noLimit', false], ['setLimit', true]].forEach(function (item) { choice(parent, t(item[0]), item[1], w.values.limited, function (v) { w.values.limited = v; }); });
       }, validate: function (w) {
-        w.steps = [subjectStep(true), what, expiry, limits].concat(w.values.limited ? [requestLimit, charLimit] : [], [summary]); return true;
+        w.steps = [relationship, subjectStep(true), what, expiry, limits].concat(w.values.limited ? [requestLimit, charLimit] : [], [summary]); return true;
       } };
       const summary = review(function (w, parent) {
         const v = w.values;
         detail(parent, 'did', v.subject); detail(parent, 'service', t(v.service));
+        detail(parent, 'relationship', t(v.rel));
         detail(parent, 'action', t(v.service === 'ai' ? 'infer' : v.action));
         if (v.service === 'escrow') detail(parent, 'resource', capResource(v));
         detail(parent, 'expires', v.ttl === 'custom' ? t('dayCount', { days: v.days }) : duration(v));
         if (v.service === 'ai') detail(parent, 'limits', v.limited ? limitsText(v.limits, 'ai') : t('noLimit'));
       });
-      open([subjectStep(true), what, expiry, limits, summary], { peer: 'manual', manual: '', service: 'ai', action: 'read', resource: '', ttl: 604800, days: '', limited: false, limits: { period: 'day' } }, function (v) {
-        const args = { aud: v.subject, service: v.service, actions: v.service === 'ai' ? ['infer'] : v.action === 'read' ? ['read'] : ['read', 'write'],
+      open([relationship, subjectStep(true), what, expiry, limits, summary], { peer: 'manual', manual: '', service: 'ai', rel: 'guest', action: 'read', resource: '', ttl: 604800, days: '', limited: false, limits: { period: 'day' } }, function (v) {
+        const args = { aud: v.subject, use: v.service, rel: v.rel, actions: v.service === 'ai' ? ['infer'] : v.action === 'read' ? ['read'] : ['read', 'write'],
           resource: v.service === 'ai' ? '*' : capResource(v), ttl_secs: v.ttl === 'custom' ? Number(v.days) * 86400 : v.ttl, deliver: true };
-        if (v.service === 'ai' && v.limited) args.limits = v.limits;
+        if (v.service === 'ai' && v.limited && (v.limits.max_requests != null || v.limits.max_output_chars != null)) args.limits = v.limits;
         return call('authz.cap.issue', args);
       });
     }
-    function capResource(values) { return /\/(?:[0-9a-f]{32}|\*)$/.test(values.resource) ? values.resource : values.resource + '/*'; }
+    function capResource(values) {
+      const match = /^(.*)\/([0-9a-f]{32}|\*)$/.exec(values.resource);
+      const room = match ? match[1] : values.resource;
+      const segment = Array.from(new TextEncoder().encode(room), function (byte) {
+        const ch = String.fromCharCode(byte);
+        return /^[A-Za-z0-9._~:-]$/.test(ch) ? ch : '%' + byte.toString(16).toUpperCase().padStart(2, '0');
+      }).join('');
+      return segment + '/' + (match ? match[2] : '*');
+    }
     function importCap() {
       open([{ title: 'importTitle', render: function (w, parent) {
         const label = el('label', 'authz-field'), input = el('textarea', 'authz-json'); input.rows = 9; input.value = w.values.json; input.spellcheck = false;
@@ -591,13 +609,14 @@
       }, validate: function (w) {
         try {
           const cap = JSON.parse(w.values.json);
-          if (!cap || Array.isArray(cap) || cap.t !== 'mistl-cap-v1' || new TextEncoder().encode(w.values.json).length > 8192) throw new Error();
-          w.values.cap = cap; return true;
+          if (!cap || Array.isArray(cap) || (cap.t !== 'mist-grant' || cap.v !== 1) || new TextEncoder().encode(w.values.json).length > 8192) throw new Error();
+          return true;
         } catch (_) { showError(w, 'invalidJson'); return false; }
-      } }], { json: '' }, function (v) { return call('authz.cap.import', { cap: v.cap }); });
+      } }], { json: '' }, function (v) { return call('authz.cap.import', { cap: v.json }); });
     }
     function revealCap(w) {
       w.heading.textContent = t('capResult'); muted(w.body, t(w.capResult.delivered ? 'delivered' : 'notDelivered'));
+      if (w.capResult.notice) muted(w.body, t('deviceStateNotice'));
       const json = el('textarea', 'authz-secret authz-json'); json.readOnly = true; json.rows = 10; json.value = JSON.stringify(w.capResult.cap, null, 2); json.setAttribute('aria-label', t('capJson')); json.spellcheck = false; w.body.append(json);
       const actions = el('div', 'authz-actions'), copy = btn('copy', async function () {
         try { await global.navigator.clipboard.writeText(json.value); if (!w.closed) copy.textContent = t('copied'); }

@@ -17,7 +17,10 @@
 //!
 //! JSON shape of `TrustEntry`: `{"key":{"peer_id":"..","forward_key":".."},"decision":"allow"}`.
 
+use crate::authz::PersonCheck;
 use crate::net::session::AuthenticatedPeer;
+
+use super::AuthRequest;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -58,33 +61,21 @@ impl TrustStore {
     pub async fn load(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
         let entries = match tokio::fs::read_to_string(&path).await {
-            Ok(text) => match serde_json::from_str::<Vec<TrustEntry>>(&text) {
-                Ok(entries) => entries
-                    .into_iter()
-                    .map(|entry| (entry.key, entry.decision))
-                    .collect(),
-                Err(err) => {
-                    // Keep the unreadable file for inspection rather than
-                    // failing the whole tunnel start (or silently overwriting
-                    // it on the next persist), and start with no remembered
-                    // decisions.
-                    let ts = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| d.as_millis());
-                    let mut name = path.file_name().unwrap_or_default().to_os_string();
-                    name.push(format!(".corrupt-{ts}"));
-                    let backup = path.with_file_name(name);
-                    tracing::warn!(
-                        "trust store {} is unreadable ({}); moving it to {} and starting empty",
-                        path.display(),
-                        err,
-                        backup.display()
-                    );
-                    tokio::fs::rename(&path, &backup).await?;
-                    HashMap::new()
-                }
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Ok(text) => serde_json::from_str::<Vec<TrustEntry>>(&text)
+                .map_err(|error| {
+                    anyhow::anyhow!("cannot read tunnel trust store {}: {error}", path.display())
+                })?
+                .into_iter()
+                .map(|entry| (entry.key, entry.decision))
+                .collect(),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && tokio::fs::symlink_metadata(&path)
+                        .await
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                HashMap::new()
+            }
             Err(e) => return Err(e.into()),
         };
         Ok(Self {
@@ -166,6 +157,60 @@ impl TrustStore {
             }
         }
         Some(decision)
+    }
+
+    /// Chain DIDs are deny evidence. Only a currently verified person can match
+    /// a remembered allow, which is charged by the authorizer using that allow.
+    pub(crate) async fn lookup_request(
+        &self,
+        req: &AuthRequest,
+        check: &PersonCheck,
+        charge: bool,
+    ) -> Option<TrustDecision> {
+        if check.stopped {
+            return Some(TrustDecision::Deny);
+        }
+        let leaf = self
+            .lookup(&req.peer_id, req.verified(), &req.forward_key)
+            .await;
+        let entries = self.entries.read().await;
+        let lookup = |did: &str| {
+            entries
+                .get(&TrustKey {
+                    peer_id: did.into(),
+                    forward_key: req.forward_key.clone(),
+                })
+                .copied()
+        };
+        if leaf == Some(TrustDecision::Deny)
+            || check.denied_dids.iter().any(|did| {
+                lookup(did) == Some(TrustDecision::Deny)
+                    || entries.iter().any(|(key, decision)| {
+                        *decision == TrustDecision::Deny
+                            && key.forward_key == req.forward_key
+                            && crate::identity::is_node_id(&key.peer_id)
+                            && crate::identity::did_has_node_id(did, &key.peer_id)
+                    })
+            })
+        {
+            return Some(TrustDecision::Deny);
+        }
+        if leaf == Some(TrustDecision::Allow) {
+            return leaf;
+        }
+        let matching = check
+            .persons
+            .iter()
+            .filter(|did| lookup(did) == Some(TrustDecision::Allow))
+            .collect::<Vec<_>>();
+        drop(entries);
+        if matching.is_empty() {
+            None
+        } else if !charge || matching.into_iter().any(|did| req.use_person(did)) {
+            Some(TrustDecision::Allow)
+        } else {
+            Some(TrustDecision::Deny)
+        }
     }
 
     /// Remembers `decision` for a *verified* peer, keyed on its DID. Returns

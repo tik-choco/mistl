@@ -298,6 +298,8 @@ async fn daemon_main(host_override: Option<String>) -> Result<()> {
     state.config().network.apply();
 
     let _ = RUNNING_STATE.set(state.clone());
+    crate::auth_state::init(config::data_dir());
+    crate::auth_state::start(state.clone()).await;
     let server = ipc::serve(state.clone()).await?;
     info!(port = server.port(), "mistl daemon ready");
 
@@ -725,6 +727,13 @@ fn remote_config_denied(path: &str) -> bool {
 /// External apply is IPC-only. Other restrictions below apply to remote HTTP
 /// callers; their errors name the CLI / a local browser as the way out.
 fn authorize(caller: Caller, cmd: &str, args: &Value) -> Result<()> {
+    if matches!(
+        cmd,
+        "key.state" | "key.devices" | "key.revoke-device" | "key.next.set"
+    ) && caller != Caller::Ipc
+    {
+        bail!("`{cmd}` is available only through the local mistl CLI");
+    }
     if cmd == "agentnet.overview" {
         return match caller {
             Caller::Ipc | Caller::Http { remote: false } => Ok(()),
@@ -927,6 +936,7 @@ async fn dispatch_routed(
         // Stored locally; the parts that need peers or a model check again.
         && !cmd.starts_with("board.")
         && !cmd.starts_with("companion.")
+        && !matches!(cmd, "key.state" | "key.devices" | "key.revoke-device" | "key.next.set")
         // Local VMs run offline; creating one may download its base image.
         && !(cmd.starts_with("vm.") && (cmd != "vm.create" || args["template"].is_object()))
         && !matches!(
@@ -1124,6 +1134,19 @@ async fn dispatch_routed(
                 crate::ai::reload_provider_if_running(state).await?;
             }
             Ok(json!({ "saved": true, "applies": config::applies_when(path) }))
+        }
+        "key.state" | "key.devices" | "key.revoke-device" | "key.next.set" => {
+            crate::auth_state::handle(cmd, args, state).await
+        }
+        "key.delegate" | "key.pair.start" | "key.pair.status" => {
+            let mut result = crate::identity::handle(cmd, args, state).await?;
+            if (cmd == "key.pair.start" || result.get("grants").is_some_and(Value::is_array))
+                && let (Some(fields), Some(notice)) =
+                    (result.as_object_mut(), crate::auth_state::notice())
+            {
+                fields.insert("notice".into(), json!(notice));
+            }
+            Ok(result)
         }
         _ => match cmd.split_once('.').map(|(ns, _)| ns) {
             Some("profile") | Some("key") => crate::identity::handle(cmd, args, state).await,

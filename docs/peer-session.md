@@ -6,10 +6,11 @@ session** replaces that claim with a key the peer proved it holds, so the
 tunnel, AI, escrow and capability services can decide access on a real
 `did:key` instead of a stated node id.
 
-> Status: provisional. The wire here is defined in mistl; it is to be
-> reconciled with the cross-implementation specification and test vectors
-> (T22) and with the browser side (T09). Treat the byte layout as subject to
-> change until those land.
+The byte layout is final. It is specified in the protocol repository
+(`docs/plans/auth/session.md`), and the shared vectors
+(`src/net/session/fixtures/auth-session-v1.json`, a copy of its
+`auth-session-v1.json`) run in this repository's tests. Update the copy together
+with the protocol repository.
 
 ## What a session proves
 
@@ -29,7 +30,12 @@ Purposes are independent sessions:
 | `tunnel` | tunnel connect/data/close, proposals, approval notices, stdio |
 | `ai` | inference requests, their replies, per-peer announcements |
 | `escrow` | escrow client requests and replies |
-| `capability` | capabilities delivered to a holder or presented to a provider |
+| `capability` | [Grants](authorization.md) and [state records](state-records.md) |
+| `chat`, `profile` | app data of the same name; mistl answers handshakes for apps but sends nothing itself |
+
+An INIT for an unknown purpose is ignored. Older mistl versions therefore do not
+answer `chat` and `profile`: a caller must treat the timeout as an
+unauthenticated peer, not as permission to go on without a session.
 
 The implementation lives in `src/net/session/` (state machine and framing) over
 the shared Noise parts in `src/net/noise.rs`, which the MCP gateway
@@ -166,7 +172,10 @@ flooder keeps sending.
 ## Falling back, and not downgrading
 
 A node advertises the purposes it runs sessions for in its signed DID hello
-(`"ses":[...]`, part of the signed payload; older nodes ignore it). Once a peer
+(`"ses":[...]`, part of the signed payload; older nodes ignore it). mistl does
+not advertise `chat` and `profile`: peers drop the plaintext of an advertised
+purpose, and the chat relay broadcasts posts, which carry their own signature,
+in plaintext. Once a peer
 has either advertised a purpose or completed a session for it, it is **known**
 for that purpose: its later plaintext for that purpose is dropped, and this
 node will not answer it in plaintext either. That removes the downgrade where

@@ -17,7 +17,11 @@ pub(super) fn spawn(state: Arc<AppState>) {
         let authz_state = state.clone();
         tokio::spawn(async move {
             match crate::identity::current(&authz_state).await {
-                Ok(identity) => crate::authz::start(identity, tokio::runtime::Handle::current()),
+                Ok(identity) => {
+                    let runtime = tokio::runtime::Handle::current();
+                    crate::identity::grants::start(identity.clone(), runtime.clone());
+                    crate::authz::start(identity, runtime);
+                }
                 Err(error) => {
                     tracing::warn!(%error, "failed to start authorization background task")
                 }

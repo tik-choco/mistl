@@ -137,6 +137,7 @@ These guides describe the development version. For v0.3.0, read
 | [Local AI](docs/lm.md) (dev) | `mistl lm`: models, verification, platforms |
 | [Identity](docs/identity.md) | Profile document, DID delegation, and [file signatures with mistsign](docs/identity.md#signing-files-mistsign) (install, sign, verify) |
 | [Authorization](docs/authorization.md) | Allow/deny peers, API tokens, usage limits, capabilities |
+| [State records](docs/state-records.md) | Devices, revocations and root key succession |
 | [Service API](docs/service-api.md) | HTTP integration for membership, billing, grants, and usage events |
 | [Architecture](docs/architecture.md) | Modules, interop, bot delivery, known limitations |
 | [Runtime](docs/runtime.md) | Dev and stable instances, connection controls |

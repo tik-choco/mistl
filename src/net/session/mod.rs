@@ -10,6 +10,8 @@ mod links;
 mod peer;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vectors;
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, RwLock};
@@ -35,10 +37,21 @@ pub enum Purpose {
     Escrow,
     /// Capabilities handed to a holder or presented to a provider.
     Capability,
+    /// Chat messages between apps.
+    Chat,
+    /// Profile data between apps.
+    Profile,
 }
 
 impl Purpose {
-    pub const ALL: [Self; 4] = [Self::Tunnel, Self::Ai, Self::Escrow, Self::Capability];
+    pub const ALL: [Self; 6] = [
+        Self::Tunnel,
+        Self::Ai,
+        Self::Escrow,
+        Self::Capability,
+        Self::Chat,
+        Self::Profile,
+    ];
 
     /// The name on the wire.
     pub fn id(self) -> &'static str {
@@ -47,6 +60,8 @@ impl Purpose {
             Self::Ai => "ai",
             Self::Escrow => "escrow",
             Self::Capability => "capability",
+            Self::Chat => "chat",
+            Self::Profile => "profile",
         }
     }
     /// Whether nothing is sent or accepted outside a session. The others also
@@ -54,6 +69,12 @@ impl Purpose {
     /// announce sessions before they try a handshake.
     fn required(self) -> bool {
         self == Self::Tunnel
+    }
+    /// Whether mistl itself talks only in sessions with peers that have them.
+    /// A peer drops the plain text of a purpose we announce, and the chat relay
+    /// broadcasts signed posts in plain text.
+    fn announced(self) -> bool {
+        !matches!(self, Self::Chat | Self::Profile)
     }
     fn from_id(id: &[u8]) -> Option<Self> {
         Self::ALL.into_iter().find(|p| p.id().as_bytes() == id)
@@ -71,6 +92,7 @@ const MAX_UNANSWERED: usize = 1024;
 
 type KnownHandler = Box<dyn Fn(&str, &str) + Send + Sync>;
 type Handler = Box<dyn Fn(&AuthenticatedPeer, &[u8]) + Send + Sync>;
+type EstablishedHandler = Box<dyn Fn(&AuthenticatedPeer) + Send + Sync>;
 
 struct Service {
     links: Mutex<Links>,
@@ -80,6 +102,8 @@ struct Service {
 
 static SERVICE: OnceLock<Service> = OnceLock::new();
 static HANDLERS: LazyLock<RwLock<Vec<(Purpose, Handler)>>> = LazyLock::new(Default::default);
+static ESTABLISHED_HANDLERS: LazyLock<RwLock<Vec<(Purpose, EstablishedHandler)>>> =
+    LazyLock::new(Default::default);
 
 static KNOWN_HANDLERS: LazyLock<RwLock<Vec<(Purpose, KnownHandler)>>> =
     LazyLock::new(Default::default);
@@ -109,6 +133,17 @@ pub fn register_handler(
     handler: impl Fn(&AuthenticatedPeer, &[u8]) + Send + Sync + 'static,
 ) {
     HANDLERS
+        .write()
+        .expect("peer session handlers poisoned")
+        .push((purpose, Box::new(handler)));
+}
+
+/// Notifies listeners after the handshake has authenticated the remote DID.
+pub fn register_established_handler(
+    purpose: Purpose,
+    handler: impl Fn(&AuthenticatedPeer) + Send + Sync + 'static,
+) {
+    ESTABLISHED_HANDLERS
         .write()
         .expect("peer session handlers poisoned")
         .push((purpose, Box::new(handler)));
@@ -153,6 +188,17 @@ pub(super) fn observe(event: u32, room: &str, from: &str, data: &[u8]) -> bool {
     if received.changed {
         service.changed.notify_waiters();
     }
+    if let Some((purpose, peer)) = received.established {
+        for (wanted, handler) in ESTABLISHED_HANDLERS
+            .read()
+            .expect("peer session handlers poisoned")
+            .iter()
+        {
+            if *wanted == purpose {
+                handler(&peer);
+            }
+        }
+    }
     if let Some((purpose, peer, data)) = received.message {
         for (wanted, handler) in HANDLERS
             .read()
@@ -175,7 +221,11 @@ pub(super) fn forget_room(room: &str) {
 
 /// The purposes a signed DID hello announces.
 pub(super) fn announced() -> Vec<&'static str> {
-    Purpose::ALL.into_iter().map(Purpose::id).collect()
+    Purpose::ALL
+        .into_iter()
+        .filter(|purpose| purpose.announced())
+        .map(Purpose::id)
+        .collect()
 }
 
 /// `node` announced `purposes` in a hello signed with its DID key.
@@ -213,6 +263,67 @@ pub fn plaintext_sender(node: &str, purpose: Purpose) -> Option<Sender> {
         .get()
         .is_some_and(|service| service.links().is_known(node, purpose));
     (!known && !purpose.required()).then(|| node.into())
+}
+
+fn link_key(room: &str, node: &str, purpose: Purpose) -> LinkKey {
+    LinkKey {
+        room: room.to_owned(),
+        peer: node.to_owned(),
+        purpose,
+    }
+}
+
+/// Returns the authenticated recipient of the preferred sending session.
+pub fn authenticated_peer(room: &str, node: &str, purpose: Purpose) -> Option<AuthenticatedPeer> {
+    SERVICE
+        .get()?
+        .links()
+        .sending_peer(&link_key(room, node, purpose), Instant::now())
+}
+
+/// Establishes a session without sending application data or falling back to plaintext.
+pub async fn authenticate(room: &str, node: &str, purpose: Purpose) -> Result<AuthenticatedPeer> {
+    let service = SERVICE
+        .get()
+        .ok_or_else(|| anyhow::anyhow!("peer sessions are not running"))?;
+    let key = link_key(room, node, purpose);
+    if let Some(peer) = service.links().sending_peer(&key, Instant::now()) {
+        return Ok(peer);
+    }
+    anyhow::ensure!(
+        establish(service, &key).await?,
+        "no authenticated session with {node}"
+    );
+    service
+        .links()
+        .sending_peer(&key, Instant::now())
+        .ok_or_else(|| anyhow::anyhow!("no authenticated session with {node}"))
+}
+
+/// Queues data only while the current sending session binds the recipient DID.
+pub fn send_authenticated(peer: &AuthenticatedPeer, purpose: Purpose, data: &[u8]) -> Result<()> {
+    let service = SERVICE
+        .get()
+        .ok_or_else(|| anyhow::anyhow!("peer sessions are not running"))?;
+    let key = link_key(peer.room(), peer.node(), purpose);
+    let now = Instant::now();
+    let mut links = service.links();
+    anyhow::ensure!(
+        links.sending_peer(&key, now).as_ref() == Some(peer),
+        "authenticated route changed"
+    );
+    let Outbound::Frames(frames) = links.seal(&key, data, now)? else {
+        anyhow::bail!("no authenticated session");
+    };
+    for frame in &frames {
+        super::queue_direct(peer.room(), peer.node(), frame)?;
+    }
+    if links.needs_rekey(&key, now)
+        && let Ok(Some(init)) = links.initiate(&key, now)
+    {
+        let _ = super::queue_direct(peer.room(), peer.node(), &init);
+    }
+    Ok(())
 }
 
 /// Sends `data` to `node` in a session, setting one up if needed. Without a

@@ -11,7 +11,7 @@
       codeTitle: 'Enter this code in the app', codeHelp: 'Enter this code in the app’s “Pair with mistl” screen.',
       countdown: 'Code expires in {time}', paired: 'App linked', app: 'App', leaf: 'Browser DID',
       expired: 'Expired', cancelled: 'Pairing cancelled', expiredHelp: 'This code has expired.', again: 'Try again',
-      issued: 'Issued', expires: 'Expires', leafTitle: 'Which browser DID do you want to link?',
+      legacy: 'Old delegation: no longer accepted, link again', revoked: 'Revoked', expires: 'Expires', leafTitle: 'Which browser DID do you want to link?',
       invalidLeaf: 'Enter a did:key browser identity.', result: 'Delegation ready',
       backupWarning: 'This file and its passphrase are your identity. Keep both safe and store them separately.',
       passTitle: 'Choose a backup passphrase', passHint: 'Use at least 8 characters.',
@@ -38,7 +38,7 @@
       codeTitle: 'アプリにこのコードを入力', codeHelp: 'アプリの「mistl と連携」画面にこのコードを入力してください。',
       countdown: 'コードの有効期限まで {time}', paired: 'アプリを連携しました', app: 'アプリ', leaf: 'ブラウザーの DID',
       expired: '期限切れ', cancelled: '連携をキャンセルしました', expiredHelp: 'このコードは期限切れです。', again: 'やり直す',
-      issued: '発行日時', expires: '有効期限', leafTitle: '連携するブラウザーの DID は？',
+      legacy: '旧形式の委任：受け付けられません。もう一度連携してください', revoked: '失効', expires: '有効期限', leafTitle: '連携するブラウザーの DID は？',
       invalidLeaf: 'did:key 形式のブラウザー ID を入力してください。', result: '委任を発行しました',
       backupWarning: 'このファイルとパスフレーズは、あなたの ID そのものです。別々の安全な場所に保管してください。',
       passTitle: 'バックアップ用のパスフレーズは？', passHint: '8 文字以上で入力してください。',
@@ -116,10 +116,12 @@
       list.replaceChildren();
       if (!delegations.length) { paragraph(list, 'empty', 'identity-muted'); return; }
       delegations.forEach(function (item) {
-        const row = el('div', 'identity-delegation'), leaf = String(item.leaf || '');
+        const row = el('div', 'identity-delegation'), leaf = String(item.aud || '');
         const name = el('code', 'identity-leaf', shortDid(leaf)); name.title = leaf; name.tabIndex = 0; row.append(name);
-        if (item.expired || Date.parse(item.exp) <= Date.now()) row.append(label(el('span', 'identity-expired'), 'expired'));
-        row.append(el('small', 'identity-muted', t('issued') + ': ' + date(item.iat) + ' · ' + t('expires') + ': ' + date(item.exp)));
+        if (item.legacy) row.append(label(el('span', 'identity-expired'), 'legacy'));
+        else if (item.revoked_at) row.append(label(el('span', 'identity-expired'), 'revoked'));
+        else if (item.expired || item.exp <= Date.now()) row.append(label(el('span', 'identity-expired'), 'expired'));
+        row.append(el('small', 'identity-muted', (item.use ? item.use + ' · ' : '') + t('expires') + ': ' + date(item.exp)));
         list.append(row);
       });
     }
@@ -158,7 +160,7 @@
       header.append(title, dismiss);
       const body = el('div', 'identity-body'), error = el('p', 'identity-error'); error.hidden = true; error.setAttribute('role', 'alert');
       dialog.append(header, body, error); doc.body.append(dialog);
-      wizard = { kind: kind, dialog: dialog, title: title, body: body, error: error, ttl: '60d', leaf: '',
+      wizard = { kind: kind, dialog: dialog, title: title, body: body, error: error, ttl: '7d', leaf: '',
         passphrase: '', data: null, waiting: false, closed: false, busy: false, opener: doc.activeElement };
       dialog.addEventListener('cancel', function (event) { event.preventDefault(); close(); });
       dialog.addEventListener('click', function (event) {
@@ -215,7 +217,7 @@
           w.body.append(copyResult, button('done', close)); refresh(); focus(w);
         }
       }, w.kind === 'manual' ? function () { leafStep(w); } : null);
-      [30, 60, 90, 365].forEach(function (days) {
+      [1, 7, 14].forEach(function (days) {
         const choice = el('label', 'identity-choice'), radio = el('input'); radio.type = 'radio';
         radio.name = 'identity-ttl'; radio.value = days + 'd'; radio.checked = radio.value === w.ttl;
         choice.append(radio, label(el('span'), 'days', { n: days })); fields.append(choice);

@@ -25,7 +25,9 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
+use crate::authz::{self, PersonCheck};
 use crate::net::session::AuthenticatedPeer;
+use mist_auth::grant::Purpose;
 
 pub use audit::{AuthAuditLog, AuthEvent, AuthEventSource};
 #[allow(unused_imports)]
@@ -74,6 +76,54 @@ impl AuthRequest {
     pub fn verified_did(&self) -> Option<&str> {
         self.verified().map(AuthenticatedPeer::did)
     }
+
+    fn grant_scope(&self) -> Option<(&'static str, String)> {
+        match self.proto.as_str() {
+            "tcp" | "udp" => {
+                let (host, port) = self.target_addr.rsplit_once(':')?;
+                let host = host
+                    .strip_prefix('[')
+                    .and_then(|h| h.strip_suffix(']'))
+                    .unwrap_or(host);
+                let port: u16 = port.parse().ok()?;
+                (!host.is_empty()).then(|| {
+                    (
+                        "connect",
+                        format!("{}/{}/{port}", self.proto, authz::room_segment(host)),
+                    )
+                })
+            }
+            "stdio" => Some((
+                "stdio",
+                format!("stdio/{}", authz::room_segment(&self.forward_key)),
+            )),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn person_check(&self) -> PersonCheck {
+        let Some(peer) = self.verified() else {
+            return PersonCheck::default();
+        };
+        let (action, resource) = self.grant_scope().unwrap_or_default();
+        authz::resolve_person(peer, Purpose::Tunnel, action, &resource)
+    }
+
+    fn use_person(&self, person: &str) -> bool {
+        self.verified()
+            .zip(self.grant_scope())
+            .is_some_and(|(peer, (action, resource))| {
+                authz::authorize_tunnel_grant(peer, Some(person), action, &resource)
+            })
+    }
+
+    fn use_guest_grant(&self) -> bool {
+        self.verified()
+            .zip(self.grant_scope())
+            .is_some_and(|(peer, (action, resource))| {
+                authz::authorize_tunnel_grant(peer, None, action, &resource)
+            })
+    }
 }
 
 /// Whether `from` may use a connection that was approved for `bound`: only the
@@ -95,12 +145,21 @@ pub(crate) fn policy_allows(
     let Some(did) = req.verified_did() else {
         return false;
     };
+    let check = req.person_check();
+    if check.stopped {
+        return false;
+    }
     auto_accept
         || allow_peers.contains(did)
         || allow_peers.contains(&req.peer_id)
         || allow_peers
             .iter()
             .any(|entry| crate::identity::did_has_node_id(did, entry))
+        || check
+            .persons
+            .iter()
+            .any(|person| allow_peers.contains(person) && req.use_person(person))
+        || (check.guest && req.use_guest_grant())
 }
 
 /// Turns a remember-request into a one-off decision when it cannot be
@@ -211,11 +270,13 @@ impl PolicyAuthorizer {
     }
 
     async fn decide(&self, req: &AuthRequest) -> AuthDecision {
-        if let Some(decision) = self
-            .store
-            .lookup(&req.peer_id, req.verified(), &req.forward_key)
-            .await
-        {
+        let check = req.person_check();
+        if check.stopped {
+            self.record(req, AuthDecision::Deny, AuthEventSource::Policy)
+                .await;
+            return AuthDecision::Deny;
+        }
+        if let Some(decision) = self.store.lookup_request(req, &check, true).await {
             let auth_decision = match decision {
                 TrustDecision::Allow => AuthDecision::Allow,
                 TrustDecision::Deny => AuthDecision::Deny,
@@ -231,6 +292,9 @@ impl PolicyAuthorizer {
                 AuthDecision::Allow
             }
             AuthPolicy::AllowPeers(peers) if policy_allows(false, peers, req) => {
+                AuthDecision::Allow
+            }
+            AuthPolicy::DenyUnknown if policy_allows(false, &HashSet::new(), req) => {
                 AuthDecision::Allow
             }
             _ => AuthDecision::Deny,

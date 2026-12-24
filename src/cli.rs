@@ -541,6 +541,27 @@ pub enum KeyAction {
     List,
     /// Show the primary DID
     Did,
+    /// Show this identity's state record and known peers' state
+    State {
+        /// Print the daemon's JSON response
+        #[arg(long)]
+        json: bool,
+        /// Conflict resolution is reserved for a future release
+        #[arg(long)]
+        resolve: Option<String>,
+    },
+    /// List devices and their revocation times
+    Devices,
+    /// Revoke a device of this identity
+    RevokeDevice {
+        /// The device's DID
+        did: String,
+    },
+    /// Set the commitment to an offline successor DID
+    Next {
+        #[command(subcommand)]
+        action: KeyNextAction,
+    },
     /// Export the identity as an encrypted tc-storage envelope
     Export {
         /// Output file (stdout if omitted)
@@ -564,33 +585,37 @@ pub enum KeyAction {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Sign a root -> leaf DID delegation (this identity becomes `root`),
-    /// printed as JSON -- the manual-transfer path ("経路B") from
-    /// did-delegation.md: paste the output into a browser app that
-    /// supports importing a delegation. For the no-copy-paste path, see
+    /// Grant a device key the right to act as this identity, one grant per
+    /// use, printed as JSON. For browser apps without copy and paste, see
     /// `mistl key pair`.
     Delegate {
-        /// The leaf DID to delegate to (a `did:key:z...`, typically a
-        /// browser app's existing per-origin identity)
+        /// The device DID (a `did:key:z...`)
         #[arg(long)]
         leaf: String,
-        /// Delegation lifetime: a number of days, or suffixed s/m/h/d
-        /// (e.g. `90d`, `12h`). Range 1-365 days.
-        #[arg(long, default_value = "60d")]
-        ttl: String,
+        /// Uses to grant (comma separated). Default: chat,profile,ai,escrow;
+        /// tunnel, file-sign and agreement only when named here
+        #[arg(long = "use", value_delimiter = ',')]
+        uses: Vec<String>,
+        /// Lifetime: a number of days, or suffixed s/m/h/d. Default 7 days
+        /// (24 hours for tunnel and agreement); at most 14 days (24 hours)
+        #[arg(long)]
+        ttl: Option<String>,
     },
-    /// List delegations this identity has issued as root (most recent
-    /// last), including expired ones
+    /// List the grants this identity has issued, and delegations of earlier
+    /// versions (no longer accepted)
     Delegations,
     /// Let mistsign sign files as this identity (`mistl sign`)
     ///
-    /// Reads `mistsign key did`, issues a delegation to that key (as `key
-    /// delegate`) and installs it with `mistsign key link`. Signatures made
-    /// afterwards verify as this DID. Re-run before the delegation expires.
+    /// Reads `mistsign key did`, issues a file-sign grant to that key and
+    /// installs it with `mistsign key link`. Signatures made afterwards
+    /// verify as this DID. Re-run before the grant expires.
     LinkMistsign {
-        /// Delegation lifetime (same format as `key delegate --ttl`)
-        #[arg(long, default_value = "60d")]
-        ttl: String,
+        /// File-sign grant lifetime (default 7 days, at most 14)
+        #[arg(long)]
+        ttl: Option<String>,
+        /// Also link an agreement grant (24 hours)
+        #[arg(long)]
+        agreement: bool,
         /// mistsign key store directory (passed to mistsign as --keystore)
         #[arg(long)]
         keystore: Option<std::path::PathBuf>,
@@ -626,17 +651,29 @@ pub enum KeyAction {
     },
     /// Pair with a browser app over a short-lived mistlib room ("経路A"
     /// from did-delegation.md): prints a one-time code to read aloud/type
-    /// into the browser, then waits for it to be claimed and a delegation
-    /// issued
+    /// into the browser, then waits for it to be claimed and grants issued
     Pair {
-        /// Delegation lifetime once a pairing request is accepted (same
-        /// format as `key delegate --ttl`)
-        #[arg(long, default_value = "60d")]
-        ttl: String,
+        /// Uses the browser may be granted (comma separated). Default:
+        /// chat,profile,ai,escrow; tunnel, file-sign and agreement only when
+        /// named here
+        #[arg(long = "use", value_delimiter = ',')]
+        uses: Vec<String>,
+        /// Grant lifetime (same format as `key delegate --ttl`)
+        #[arg(long)]
+        ttl: Option<String>,
         /// How long to wait for the code to be claimed before giving up
         /// (suffixed s/m/h/d, default 5 minutes)
         #[arg(long, default_value = "5m")]
         timeout: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum KeyNextAction {
+    /// Commit to a successor DID created and stored elsewhere
+    Set {
+        /// The successor's public DID
+        did: String,
     },
 }
 
@@ -996,10 +1033,57 @@ pub enum AuthzSwitch {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum AuthzGrantUse {
+    Ai,
+    Escrow,
+    Tunnel,
+    Chat,
+    Profile,
+    FileSign,
+    Agreement,
+}
+
+impl AuthzGrantUse {
+    fn purpose(self) -> mist_auth::grant::Purpose {
+        use mist_auth::grant::Purpose;
+        match self {
+            Self::Ai => Purpose::Ai,
+            Self::Escrow => Purpose::Escrow,
+            Self::Tunnel => Purpose::Tunnel,
+            Self::Chat => Purpose::Chat,
+            Self::Profile => Purpose::Profile,
+            Self::FileSign => Purpose::FileSign,
+            Self::Agreement => Purpose::Agreement,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+pub enum AuthzGrantRelationship {
+    Guest,
+    Device,
+}
+
+impl AuthzGrantRelationship {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Guest => "guest",
+            Self::Device => "device",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum AuthzCapabilityAction {
     Infer,
     Read,
     Write,
+    Connect,
+    Stdio,
+    Post,
+    Publish,
+    Sign,
+    Accept,
 }
 
 impl AuthzCapabilityAction {
@@ -1008,6 +1092,12 @@ impl AuthzCapabilityAction {
             Self::Infer => "infer",
             Self::Read => "read",
             Self::Write => "write",
+            Self::Connect => "connect",
+            Self::Stdio => "stdio",
+            Self::Post => "post",
+            Self::Publish => "publish",
+            Self::Sign => "sign",
+            Self::Accept => "accept",
         }
     }
 }
@@ -1175,17 +1265,20 @@ pub enum AuthzTokenAction {
 
 #[derive(Subcommand)]
 pub enum AuthzCapAction {
-    /// Issue a capability; its JSON is printed on stdout
+    /// Issue a Grant; its JSON is printed on stdout
     Issue {
         aud_did: String,
-        service: AuthzService,
-        /// Permitted action; may be repeated (default: infer for AI, read for escrow)
+        purpose: AuthzGrantUse,
+        /// Whether this Grant is for another person or your own device
+        #[arg(long, value_enum, default_value = "guest")]
+        rel: AuthzGrantRelationship,
+        /// Permitted action, repeatable (defaults to the first action for the use)
         #[arg(long = "action")]
         actions: Vec<AuthzCapabilityAction>,
-        /// Resource: *, ROOM/*, or ROOM/SLOT (required for escrow)
-        #[arg(long, required_if_eq("service", "escrow"))]
+        /// Grant resource. Escape a literal slash in a room name as %2F.
+        #[arg(long, required_if_eq("purpose", "escrow"))]
         resource: Option<String>,
-        /// Lifetime, e.g. 10m, 12h, or 7d (default: 7d)
+        /// Lifetime, e.g. 10m, 12h, or 7d. Defaults to 24h for tunnel and agreement, 7d otherwise.
         #[arg(long, value_parser = parse_authz_ttl, conflicts_with = "expires")]
         ttl: Option<u64>,
         /// Expiry as an RFC3339 timestamp
@@ -1196,30 +1289,30 @@ pub enum AuthzCapAction {
         to: Vec<String>,
         #[command(flatten)]
         limits: AuthzLimitArgs,
-        /// Held capability to delegate
+        /// Held Grant to delegate
         #[arg(long)]
         parent: Option<String>,
-        /// Try to deliver the capability to its holder
+        /// Try to deliver the Grant to its holder
         #[arg(long)]
         deliver: bool,
     },
-    /// Import a capability from a file, stdin (-), or JSON
+    /// Import a Grant from a file, stdin (-), or JSON
     Import { source: String },
-    /// List issued, held, presented, and revoked capabilities
+    /// List issued, held, presented, and revoked Grants
     List,
-    /// Revoke an issued capability, or revoke any capability locally
+    /// Revoke an issued Grant, or revoke any Grant locally
     Revoke {
         id: String,
         #[arg(long)]
         local: bool,
     },
-    /// Remove a held capability
+    /// Remove a held Grant
     Remove { id: String },
-    /// Verify a capability from a file, stdin (-), or JSON
+    /// Verify a Grant from a file, stdin (-), or JSON
     Verify {
         source: String,
-        #[arg(long)]
-        service: Option<AuthzService>,
+        #[arg(long = "service", visible_alias = "use")]
+        purpose: Option<AuthzGrantUse>,
         #[arg(long)]
         action: Option<AuthzCapabilityAction>,
         #[arg(long)]
@@ -2054,6 +2147,37 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             KeyAction::Generate => client_call("key.generate", json!({})),
             KeyAction::List => client_call("key.list", json!({})),
             KeyAction::Did => client_call("key.did", json!({})),
+            KeyAction::State { json, resolve } => {
+                anyhow::ensure!(
+                    resolve.is_none(),
+                    "State conflict resolution is not supported by this command"
+                );
+                let response = request("key.state", json!({}))?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&response)?);
+                } else {
+                    print_key_state(&response);
+                }
+                Ok(())
+            }
+            KeyAction::Devices => {
+                let response = request("key.devices", json!({}))?;
+                print_key_devices(&response);
+                Ok(())
+            }
+            KeyAction::RevokeDevice { did } => {
+                let response = request("key.revoke-device", json!({ "did": did }))?;
+                println!("Revoked device {did}");
+                print_key_state(&response);
+                Ok(())
+            }
+            KeyAction::Next {
+                action: KeyNextAction::Set { did },
+            } => {
+                let response = request("key.next.set", json!({ "did": did }))?;
+                print_key_state(&response);
+                Ok(())
+            }
             KeyAction::Export { out, passphrase } => key_export(out, passphrase),
             KeyAction::Import {
                 file,
@@ -2061,16 +2185,30 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 force,
                 dry_run,
             } => key_import(file, passphrase, force, dry_run),
-            KeyAction::Delegate { leaf, ttl } => {
-                client_call("key.delegate", json!({ "leaf": leaf, "ttl": ttl }))
+            KeyAction::Delegate { leaf, uses, ttl } => {
+                if let Some(notice) = crate::auth_state::notice() {
+                    eprintln!("{notice}");
+                }
+                let uses = (!uses.is_empty()).then_some(uses);
+                client_call(
+                    "key.delegate",
+                    json!({ "leaf": leaf, "uses": uses, "ttl": ttl }),
+                )
             }
             KeyAction::Delegations => {
                 let response = request("key.delegations", json!({}))?;
                 println!("{}", render_delegations(&response));
                 Ok(())
             }
-            KeyAction::LinkMistsign { ttl, keystore } => {
-                crate::mistsign::link(&ttl, keystore.as_deref())
+            KeyAction::LinkMistsign {
+                ttl,
+                agreement,
+                keystore,
+            } => {
+                if let Some(notice) = crate::auth_state::notice() {
+                    eprintln!("{notice}");
+                }
+                crate::mistsign::link(ttl.as_deref(), agreement, keystore.as_deref())
             }
             KeyAction::Revoke {
                 leaf,
@@ -2079,7 +2217,7 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 from,
                 output,
             } => key_revoke(leaf, at, reason, from, output),
-            KeyAction::Pair { ttl, timeout } => key_pair(ttl, timeout),
+            KeyAction::Pair { uses, ttl, timeout } => key_pair(uses, ttl, timeout),
         },
         Command::Store { json, action } => match action {
             StoreAction::Put { path } => {
@@ -3623,6 +3761,98 @@ mod status_cli_tests {
 
 // -- `mistl key delegate`/`delegations`/`pair` --------------------------
 
+fn print_key_state(response: &Value) {
+    if response["blocked"] == true {
+        print_key_state_warnings(response);
+        return;
+    }
+    let own = &response["own"];
+    if let Some(seq) = own["seq"].as_i64() {
+        println!(
+            "Own state record {seq}, signed {}",
+            key_state_time(&own["ts"])
+        );
+        if let Some(digest) = own["digest"].as_str() {
+            println!("Digest {digest}");
+        }
+    } else {
+        println!("No own state record");
+    }
+    if let Some(next) = own["next"].as_str() {
+        println!("Next root commitment {next}");
+    }
+    if own["queued"] == true {
+        println!("Changes queued for the next state record");
+    }
+    for digest in own["conflict"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        println!("Conflicting record {digest}");
+    }
+    for other in response["others"].as_array().into_iter().flatten() {
+        let root = other["root"].as_str().unwrap_or_default();
+        let seq = other["seq"].as_i64().unwrap_or_default();
+        println!("{root}  record {seq}  {}", key_state_time(&other["ts"]));
+        for digest in other["conflict"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            println!("  Conflicting record {digest}");
+        }
+        for successor in other["successors"].as_array().into_iter().flatten() {
+            if let Some(did) = successor["did"].as_str() {
+                println!("  Successor seen {did}, check by another channel");
+            }
+        }
+    }
+    print_key_state_warnings(response);
+}
+
+fn print_key_devices(response: &Value) {
+    if response["blocked"] == true {
+        print_key_state_warnings(response);
+        return;
+    }
+    let rows = response["devices"].as_array();
+    if rows.is_none_or(Vec::is_empty) {
+        println!("No devices listed");
+    }
+    for device in rows.into_iter().flatten() {
+        let did = device["did"].as_str().unwrap_or_default();
+        let kind = device["kind"].as_str().unwrap_or_default();
+        let added = key_state_time(&device["added"]);
+        print!("{did}  {kind}  added {added}");
+        if device["revoked"].is_number() {
+            print!("  revoked {}", key_state_time(&device["revoked"]));
+        }
+        println!();
+    }
+    print_key_state_warnings(response);
+}
+
+fn key_state_time(value: &Value) -> String {
+    value
+        .as_i64()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map_or_else(|| value.to_string(), |time| time.to_rfc3339())
+}
+
+fn print_key_state_warnings(response: &Value) {
+    for warning in response["warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        eprintln!("Warning: {warning}");
+    }
+}
+
 fn key_export(out: Option<std::path::PathBuf>, passphrase: Option<String>) -> Result<()> {
     let passphrase = passphrase
         .or_else(|| std::env::var("MISTL_KEY_PASSPHRASE").ok())
@@ -3833,22 +4063,46 @@ fn key_revoke(
 fn render_delegations(response: &Value) -> String {
     let entries = response.as_array().cloned().unwrap_or_default();
     if entries.is_empty() {
-        return "no delegations issued".to_string();
+        return "no grants issued".to_string();
     }
-    let mut lines = vec!["LEAF\tISSUED\tEXPIRES\tSTATUS".to_string()];
+    let time = |value: &Value| {
+        value
+            .as_i64()
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    };
+    let mut lines = vec!["ID\tUSE\tDEVICE\tEXPIRES\tSTATUS".to_string()];
+    let mut legacy = false;
     lines.extend(entries.iter().map(|d| {
-        let leaf = d.get("leaf").and_then(Value::as_str).unwrap_or_default();
-        let iat = d.get("iat").and_then(Value::as_str).unwrap_or_default();
-        let exp = d.get("exp").and_then(Value::as_str).unwrap_or_default();
-        let status = if let Some(at) = d.get("revoked_at").and_then(Value::as_str) {
+        let old = d["legacy"] == true;
+        legacy |= old;
+        let id = d["id"].as_str().unwrap_or("-");
+        let purpose = d["use"].as_str().unwrap_or("-");
+        let aud = d["aud"].as_str().unwrap_or_default();
+        let exp = time(&d["exp"]).unwrap_or_default();
+        // Legacy rows carry the revocation time as text.
+        let revoked = d["revoked_at"]
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| time(&d["revoked_at"]));
+        let status = if old {
+            "legacy, no longer accepted".to_string()
+        } else if let Some(at) = revoked {
             format!("revoked from {at}")
-        } else if d.get("expired").and_then(Value::as_bool).unwrap_or(false) {
+        } else if d["expired"] == true {
             "expired".to_string()
         } else {
             "active".to_string()
         };
-        format!("{leaf}\t{iat}\t{exp}\t{status}")
+        format!("{id}\t{purpose}\t{aud}\t{exp}\t{status}")
     }));
+    if legacy {
+        lines.push(
+            "Legacy delegations are no longer accepted. Reissue with `mistl key delegate \
+             --leaf <DEVICE>`, `mistl key pair` or `mistl key link-mistsign`."
+                .to_string(),
+        );
+    }
     lines.join("\n")
 }
 
@@ -3856,8 +4110,12 @@ fn render_delegations(response: &Value) -> String {
 /// `key.pair.status` every 2 seconds (matching did-delegation.md's
 /// suggested polling cadence for this side) until the browser claims the
 /// code (or it expires/is cancelled).
-fn key_pair(ttl: String, timeout: String) -> Result<()> {
-    let start = request("key.pair.start", json!({ "ttl": ttl, "timeout": timeout }))?;
+fn key_pair(uses: Vec<String>, ttl: Option<String>, timeout: String) -> Result<()> {
+    let uses = (!uses.is_empty()).then_some(uses);
+    let start = request(
+        "key.pair.start",
+        json!({ "uses": uses, "ttl": ttl, "timeout": timeout }),
+    )?;
     let formatted = start
         .get("formatted_code")
         .and_then(Value::as_str)
@@ -3871,6 +4129,9 @@ fn key_pair(ttl: String, timeout: String) -> Result<()> {
         .and_then(Value::as_str)
         .unwrap_or_default();
 
+    if let Some(notice) = start.get("notice").and_then(Value::as_str) {
+        eprintln!("{notice}");
+    }
     println!("pairing code: {formatted}");
     println!();
     println!("  Enter this code in the browser app's \"pair with mistl\" flow.");
@@ -3895,7 +4156,13 @@ fn key_pair(ttl: String, timeout: String) -> Result<()> {
                     .get("app")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                println!("paired: delegated to {leaf} (app: {app})");
+                let uses: Vec<&str> = status["grants"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|grant| grant["use"].as_str())
+                    .collect();
+                println!("paired: granted {} to {leaf} (app: {app})", uses.join(","));
                 return Ok(());
             }
             "expired" => bail!("pairing code expired before it was claimed"),
@@ -5127,15 +5394,20 @@ enum AuthzOutput {
     CapVerified,
 }
 
-fn read_authz_cap(source: &str, stdin: &mut impl std::io::Read) -> Result<Value> {
+fn read_authz_cap(source: &str, stdin: &mut impl std::io::Read) -> Result<String> {
+    use std::io::Read;
+    let max = mist_auth::grant::MAX_BYTES;
+    let read = |reader: &mut dyn Read| std::io::read_to_string(reader.take(max as u64 + 1));
     let text = if source == "-" {
-        std::io::read_to_string(stdin).context("reading capability from stdin")?
+        read(stdin).context("reading Grant from stdin")?
     } else if source.trim_start().starts_with('{') {
         source.to_owned()
     } else {
-        std::fs::read_to_string(source).with_context(|| format!("reading {source}"))?
+        let mut file = std::fs::File::open(source).with_context(|| format!("opening {source}"))?;
+        read(&mut file).with_context(|| format!("reading {source}"))?
     };
-    serde_json::from_str(&text).context("invalid capability JSON")
+    anyhow::ensure!(text.len() <= max, "Grant exceeds 8 KiB");
+    Ok(text)
 }
 
 fn authz_rule_request(allow: bool, action: AuthzRuleAction) -> (&'static str, Value, AuthzOutput) {
@@ -5332,8 +5604,9 @@ fn authz_request_with_input(
         AuthzAction::Cap { action } => match action {
             AuthzCapAction::Issue {
                 aud_did,
-                service,
-                mut actions,
+                purpose,
+                rel,
+                actions,
                 resource,
                 ttl,
                 expires,
@@ -5342,21 +5615,24 @@ fn authz_request_with_input(
                 parent,
                 deliver,
             } => {
-                if actions.is_empty() {
-                    actions.push(match service {
-                        AuthzService::Ai => AuthzCapabilityAction::Infer,
-                        AuthzService::Escrow => AuthzCapabilityAction::Read,
-                    });
-                }
-                let resource = match (service, resource) {
-                    (_, Some(resource)) => resource,
-                    (AuthzService::Ai, None) => "*".into(),
-                    (AuthzService::Escrow, None) => bail!("escrow requires --resource"),
+                let purpose = purpose.purpose();
+                let resource = match resource {
+                    Some(resource) => resource,
+                    None if purpose == mist_auth::grant::Purpose::Escrow => {
+                        bail!("escrow requires --resource")
+                    }
+                    None => "*".into(),
+                };
+                let actions = if actions.is_empty() {
+                    vec![purpose.actions()[0]]
+                } else {
+                    actions.iter().map(|action| action.as_str()).collect()
                 };
                 let mut args = json!({
                     "aud": aud_did,
-                    "service": service.as_str(),
-                    "actions": actions.iter().map(|action| action.as_str()).collect::<Vec<_>>(),
+                    "use": purpose.as_str(),
+                    "rel": rel.as_str(),
+                    "actions": actions,
                     "resource": resource,
                     "deliver": deliver,
                 });
@@ -5397,13 +5673,13 @@ fn authz_request_with_input(
             ),
             AuthzCapAction::Verify {
                 source,
-                service,
+                purpose,
                 action,
                 resource,
             } => (
                 "authz.cap.verify",
                 json!({"cap": read_authz_cap(&source, &mut stdin)?,
-                       "service": service.map(AuthzService::as_str),
+                       "use": purpose.map(|use_| use_.purpose().as_str()),
                        "action": action.map(AuthzCapabilityAction::as_str),
                        "resource": resource}),
                 AuthzOutput::CapVerified,
@@ -5440,11 +5716,14 @@ fn authz_call(action: AuthzAction, json_output: bool) -> Result<()> {
         let cap = response
             .get("cap")
             .filter(|cap| cap.is_object())
-            .context("capability missing from daemon response")?;
+            .context("Grant missing from daemon response")?;
         let delivered = response["delivered"]
             .as_bool()
             .context("delivery status missing from daemon response")?;
         eprintln!("Issued: {}", authz_cap_summary(cap));
+        if let Some(notice) = response["notice"].as_str() {
+            eprintln!("{notice}");
+        }
         eprintln!("delivered: {}", if delivered { "yes" } else { "no" });
         println!("{}", serde_json::to_string(cap)?);
     } else if json_output {
@@ -5464,11 +5743,7 @@ fn authz_call(action: AuthzAction, json_output: bool) -> Result<()> {
             AuthzOutput::Peers => render_authz_peers(&response),
             AuthzOutput::CapImported => format!("Imported: {}", authz_cap_summary(&response)),
             AuthzOutput::Caps => render_authz_caps(&response),
-            AuthzOutput::CapRevoked => format!(
-                "Revoked: {}\nBroadcast: {}",
-                authz_yes_no(&response["revoked"]),
-                authz_yes_no(&response["broadcast"])
-            ),
+            AuthzOutput::CapRevoked => format!("Revoked: {}", authz_yes_no(&response["revoked"])),
             AuthzOutput::CapRemoved => {
                 format!("Removed: {}", authz_yes_no(&response["removed"]))
             }
@@ -5813,10 +6088,11 @@ fn authz_cap_actions(cap: &Value) -> String {
 
 fn authz_cap_summary(cap: &Value) -> String {
     format!(
-        "id={} audience={} service={} action={} resource={} expires={}",
+        "id={} audience={} use={} relationship={} action={} resource={} expires={}",
         authz_text(cap, "id"),
         authz_text(cap, "aud"),
-        authz_text(cap, "svc"),
+        authz_text(cap, "use"),
+        authz_text(cap, "rel"),
         authz_cap_actions(cap),
         authz_text(cap, "res"),
         authz_cap_time(cap, "exp")
@@ -5836,7 +6112,7 @@ fn render_authz_caps(response: &Value) -> String {
         lines.push(title.into());
         lines.push(format!(
             "{:<32}  {:<6}  {:<10}  {:<16}  {:<23}  {:<23}  {:<20}  {}",
-            "ID", "SERVICE", "ACTIONS", "RESOURCE", "HOLDER", "ISSUER", "EXPIRES", "STATUS/NODE"
+            "ID", "USE", "ACTIONS", "RESOURCE", "HOLDER", "ISSUER", "EXPIRES", "STATUS/NODE"
         ));
         let rows = response[key].as_array();
         if rows.is_none_or(|rows| rows.is_empty()) {
@@ -5853,30 +6129,33 @@ fn render_authz_caps(response: &Value) -> String {
             lines.push(format!(
                 "{:<32}  {:<6}  {:<10}  {:<16}  {:<23}  {:<23}  {:<20}  {}",
                 authz_text(cap, "id"),
-                authz_text(cap, "svc"),
+                authz_text(cap, "use"),
                 authz_cap_actions(cap),
                 authz_text(cap, "res"),
                 authz_subject(&authz_text(cap, "aud")),
-                authz_subject(&authz_text(cap, "fromId")),
+                authz_subject(&authz_text(cap, "iss")),
                 authz_cap_time(cap, "exp"),
                 status
             ));
         }
     }
     lines.push(String::new());
-    lines.push("Revoked".into());
-    lines.push(format!("{:<32}  {:<20}  {}", "ID", "REVOKED AT", "EXPIRES"));
+    lines.push("Revoked locally".into());
+    lines.push(format!("{:<32}  {}", "ID", "BLOCKED AT"));
     let revoked = response["revoked"].as_array();
     if revoked.is_none_or(|rows| rows.is_empty()) {
         lines.push("(none)".into());
     }
     for row in revoked.into_iter().flatten() {
         lines.push(format!(
-            "{:<32}  {:<20}  {}",
+            "{:<32}  {}",
             authz_text(row, "id"),
-            authz_cap_time(row, "at"),
-            authz_cap_time(row, "exp")
+            authz_cap_time(row, "at")
         ));
+    }
+    if let Some(notice) = response["notice"].as_str() {
+        lines.push(String::new());
+        lines.push(notice.to_owned());
     }
     lines.join("\n")
 }
@@ -5887,6 +6166,9 @@ fn render_authz_cap_verification(response: &Value) -> String {
         lines.push(format!("Reason: {}", authz_text(response, "reason")));
     }
     lines.push(format!("Root: {}", authz_text(response, "root")));
+    if response["person"].is_string() {
+        lines.push(format!("Person: {}", authz_text(response, "person")));
+    }
     let chain = response["chain"]
         .as_array()
         .map(|chain| {
@@ -5966,7 +6248,7 @@ mod authz_cli_tests {
         assert!(matches!(output, AuthzOutput::CapIssued));
         assert_eq!(
             args,
-            json!({"aud":"did:key:holder", "service":"escrow", "actions":["read","write"],
+            json!({"aud":"did:key:holder", "use":"escrow", "rel":"guest", "actions":["read","write"],
                 "resource":"room/*", "ttl_secs":604800, "to":["did:key:first","did:key:second"],
                 "limits":{"period":"month","max_requests":100,"max_output_chars":20000},
                 "parent":"parent-id", "deliver":true})
@@ -5975,7 +6257,7 @@ mod authz_cli_tests {
         let (_, action) = parse(&["cap", "issue", "did:key:holder", "ai"]);
         assert_eq!(
             request_without_read(action).1,
-            json!({"aud":"did:key:holder", "service":"ai", "actions":["infer"],
+            json!({"aud":"did:key:holder", "use":"ai", "rel":"guest", "actions":["infer"],
                 "resource":"*", "deliver":false})
         );
         let (_, action) = parse(&[
@@ -6019,7 +6301,7 @@ mod authz_cli_tests {
         .unwrap();
         assert_eq!(cmd, "authz.cap.import");
         assert!(matches!(output, AuthzOutput::CapImported));
-        assert_eq!(args, json!({"cap":{"id":"from-stdin"}}));
+        assert_eq!(args, json!({"cap":r#"{"id":"from-stdin"}"#}));
 
         let (_, action) = parse(&[
             "cap",
@@ -6037,7 +6319,7 @@ mod authz_cli_tests {
         assert!(matches!(output, AuthzOutput::CapVerified));
         assert_eq!(
             args,
-            json!({"cap":{"id":"inline"}, "service":"escrow", "action":"read", "resource":"room/slot"})
+            json!({"cap":r#" {"id":"inline"}"#, "use":"escrow", "action":"read", "resource":"room/slot"})
         );
     }
 
@@ -6076,7 +6358,7 @@ mod authz_cli_tests {
     #[test]
     fn renders_capability_lists_and_verification() {
         let cap = json!({"id":"0123456789abcdef0123456789abcdef", "aud":"did:key:holder",
-            "fromId":"did:key:issuer", "svc":"ai", "act":["infer"], "res":"*", "exp":1893456000000_i64});
+            "iss":"did:key:issuer", "use":"ai", "rel":"guest", "act":["infer"], "res":"*", "exp":1893456000000_i64});
         let output = render_authz_caps(&json!({"issued":[{"cap":cap, "revoked":true}],
             "held":[cap], "presented":[{"node":"1234567890abcdef", "cap":cap}],
             "revoked":[{"id":cap["id"], "at":1893450000000_i64, "exp":1893456000000_i64}]}));
@@ -7810,12 +8092,12 @@ fn render_tunnel_pending(response: &Value) -> String {
         return "no connection requests are waiting".to_string();
     }
     let mut lines = vec![format!(
-        "{}ID\tPEER\tSERVICE\tVERIFIED",
+        "{}ID\tPEER\tSERVICE\tVERIFIED\tHOLDER DID\tPERSON DID",
         tunnel_room_column(response, None)
     )];
     for item in &pending {
         lines.push(format!(
-            "{}{}\t{}\t{}\t{}",
+            "{}{}\t{}\t{}\t{}\t{}\t{}",
             tunnel_room_column(response, Some(item)),
             item["id"],
             item["peer_id"].as_str().unwrap_or("-"),
@@ -7825,6 +8107,8 @@ fn render_tunnel_pending(response: &Value) -> String {
             } else {
                 "yes"
             },
+            item["did"].as_str().unwrap_or("-"),
+            item["person"].as_str().unwrap_or("-"),
         ));
     }
     lines.push(

@@ -133,10 +133,10 @@ fn timestamp_too_far_ahead(timestamp_ms: i64, now_ms: i64) -> bool {
     timestamp_ms > now_ms.saturating_add(MAX_FUTURE_SKEW_MS)
 }
 
-/// True when the signature-verified leaf or its verified delegation root is
+/// True when the signature-verified leaf or the root that granted it is
 /// allowed by `trusted`. An empty list allows everyone; otherwise an entry
 /// must equal either DID or one of its node ids (the 64-bit one is
-/// case-insensitive). The root must come from a verified delegation.
+/// case-insensitive). The root must come from a verified grant.
 fn author_trusted(trusted: &[String], from_id: &str, root: Option<&str>) -> bool {
     if trusted.is_empty() {
         return true;
@@ -1052,7 +1052,7 @@ mod tests {
     }
 
     #[test]
-    fn source_wires_trust_valid_root_and_degrade_invalid_delegations_to_leaf() {
+    fn source_wires_never_trust_the_root_of_an_old_delegation() {
         let root = crate::identity::for_test();
         let leaf = crate::identity::for_test();
         let other = crate::identity::for_test();
@@ -1071,12 +1071,9 @@ mod tests {
             let wire = signed_source_wire(wire_type, &leaf, &valid);
             let (from_id, resolved_root) = source_sender(&wire).expect("valid wire is buffered");
             assert_eq!(from_id, leaf.did());
-            assert_eq!(resolved_root.as_deref(), Some(root.did()));
-            for trusted in [&root_did, &root_node, &leaf_did, &leaf_node] {
-                assert!(author_trusted(trusted, &from_id, resolved_root.as_deref()));
-            }
+            assert!(resolved_root.is_none());
 
-            for delegation in [&expired, &foreign, &invalid] {
+            for delegation in [&valid, &expired, &foreign, &invalid] {
                 let wire = signed_source_wire(wire_type, &leaf, delegation);
                 let (from_id, resolved_root) = source_sender(&wire).expect("wire stays valid");
                 assert!(resolved_root.is_none());

@@ -9,6 +9,7 @@
 
 mod backup;
 pub(crate) mod delegation;
+pub(crate) mod grants;
 mod pairing;
 pub(crate) mod revocation;
 mod store;
@@ -419,6 +420,13 @@ fn profile_with_did(profile: &Profile, did: &str) -> Result<Value> {
     Ok(value)
 }
 
+fn parse_grant_ttl(args: &Value) -> Result<Option<chrono::Duration>> {
+    args.get("ttl")
+        .and_then(Value::as_str)
+        .map(delegation::parse_short_duration)
+        .transpose()
+}
+
 /// Handle `profile.*` and `key.*` IPC commands:
 /// - `profile.show` `{}` -> profile JSON (`{did, display_name?, bio?,
 ///   avatar_cid?, avatar_thumb?, updated_at?, ...}`) -- the interop document read by peers
@@ -433,18 +441,15 @@ fn profile_with_did(profile: &Profile, did: &str) -> Result<Value> {
 /// - `key.import` `{data, passphrase?, force?, dry_run?}` ->
 ///   `{did, previous_did, changed, restart_required, backup_dir?}`; replacing
 ///   an existing identity requires `force` and backs up its key and metadata.
-/// - `key.delegate` `{leaf, ttl?}` -> `DelegationV1` JSON (root -> leaf
-///   delegation, signed by this identity as root; see
-///   `protocol/docs/data-contracts/docs/did-delegation.md`'s "経路B" --
-///   manual transfer). `ttl` is a duration string like `"60d"` (default),
-///   range 1-365 days.
-/// - `key.delegations` `{}` -> `[DelegationV1 & {expired: bool}, ...]`,
-///   every delegation issued by this identity so far.
-/// - `key.pair.start` `{ttl?, timeout?}` -> `{code, formatted_code, room,
-///   expires_at}` -- begin "経路A" pairing: joins a code-derived room and
-///   waits for a browser to claim the code and receive a delegation.
+/// - `key.delegate` `{leaf, uses?, ttl?, kind?}` -> `{grants: [GrantV1]}`,
+///   one `device` grant per use (default: the browser uses).
+/// - `key.delegations` `{}` -> `[{id, use, aud, exp, expired, revoked_at}]`
+///   plus `{legacy: true, aud, exp, expired, revoked_at}` rows for
+///   delegations of earlier versions, which are no longer accepted.
+/// - `key.pair.start` `{uses?, ttl?, timeout?}` -> `{code, formatted_code,
+///   room, expires_at}`; `uses` is what the browser may be granted.
 ///   `timeout` defaults to `"5m"`.
-/// - `key.pair.status` `{}` -> `{status, code?, leaf?, app?, delegation?,
+/// - `key.pair.status` `{}` -> `{status, code?, leaf?, app?, grants?,
 ///   expires_at?}`, `status` one of `none`/`waiting`/`issued`/`expired`/
 ///   `cancelled`.
 /// - `key.pair.cancel` `{}` -> `{cancelled: bool}`
@@ -521,13 +526,19 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
                 .get("leaf")
                 .and_then(Value::as_str)
                 .context("missing `leaf`")?;
-            let ttl_str = args.get("ttl").and_then(Value::as_str).unwrap_or("60d");
-            let ttl = delegation::parse_ttl(ttl_str)?;
+            let uses = grants::parse_uses(args.get("uses"))?;
+            let ttl = parse_grant_ttl(&args)?;
+            let kind = match args.get("kind").and_then(Value::as_str) {
+                Some("native") => mist_auth::state::DeviceKind::Native,
+                _ => mist_auth::state::DeviceKind::Browser,
+            };
 
             let identity = current(state).await?;
-            let issued = delegation::issue(&identity, leaf, ttl, Utc::now())?;
-            delegation::record_delegation(issued.clone())?;
-            Ok(serde_json::to_value(&issued)?)
+            let now = Utc::now().timestamp_millis();
+            let issued = grants::issue_all(&identity, leaf, &uses, ttl, now)?;
+            grants::commit(&identity, leaf, &issued, kind)?;
+            let issued: Vec<&Value> = issued.iter().map(|g| g.as_json()).collect();
+            Ok(json!({ "grants": issued }))
         }
         "key.revoke" => {
             let leaf = args
@@ -556,43 +567,46 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             }
             let doc = revocation::issue(&identity, leaf, at, reason, &previous, now)?;
             revocation::save_latest(&doc)?;
+            crate::auth_state::revoke_device(&identity, leaf, at.timestamp_millis())?;
+            grants::mark_revoked(leaf, at.timestamp_millis())?;
             Ok(doc)
         }
         "key.delegations" => {
-            let now = Utc::now();
-            let issued = delegation::load_delegations()?;
+            let now = Utc::now().timestamp_millis();
+            let mut out = grants::rows(&grants::load()?, now);
             let revoked = stored_did()
                 .and_then(|did| revocation::load_latest(&did))
                 .map(|doc| doc.entries)
                 .unwrap_or_default();
-            let out: Vec<Value> = issued
-                .into_iter()
-                .map(|d| {
-                    let expired = chrono::DateTime::parse_from_rfc3339(&d.exp)
-                        .map(|exp| exp.with_timezone(&Utc) <= now)
-                        .unwrap_or(true);
-                    let mut value = serde_json::to_value(&d).unwrap_or(Value::Null);
-                    if let Value::Object(map) = &mut value {
-                        map.insert("expired".to_string(), json!(expired));
-                        if let Some(entry) = revoked.iter().find(|e| e.leaf == d.leaf) {
-                            map.insert(
-                                "revoked_at".to_string(),
-                                json!(revocation::format_time(entry.revoked_at)),
-                            );
-                        }
-                    }
-                    value
-                })
-                .collect();
+            // Delegations of earlier versions: listed so the user can see
+            // which devices need a new grant.
+            for d in delegation::load_delegations()? {
+                let exp = chrono::DateTime::parse_from_rfc3339(&d.exp)
+                    .map(|exp| exp.timestamp_millis())
+                    .unwrap_or(0);
+                let revoked_at = revoked
+                    .iter()
+                    .find(|e| e.leaf == d.leaf)
+                    .map(|e| revocation::format_time(e.revoked_at));
+                out.push(json!({
+                    "legacy": true, "aud": d.leaf, "exp": exp,
+                    "expired": exp <= now, "revoked_at": revoked_at,
+                }));
+            }
             Ok(json!(out))
         }
         "key.pair.start" => {
-            let ttl_str = args.get("ttl").and_then(Value::as_str).unwrap_or("60d");
-            let ttl = delegation::parse_ttl(ttl_str)?;
+            let ttl = parse_grant_ttl(&args)?;
+            let uses = grants::parse_uses(args.get("uses"))?;
+            // Refuse a ttl over an allowed use's cap before showing a code.
+            for &purpose in &uses {
+                grants::lifetime_ms(purpose, ttl)?;
+            }
             let timeout_str = args.get("timeout").and_then(Value::as_str).unwrap_or("5m");
             let timeout = delegation::parse_short_duration(timeout_str)?;
 
-            let (code, room, expires_at) = pairing::start_pairing(state, ttl, timeout).await?;
+            let (code, room, expires_at) =
+                pairing::start_pairing(state, uses, ttl, timeout).await?;
             Ok(json!({
                 "code": code,
                 "formatted_code": pairing::format_code(&code),

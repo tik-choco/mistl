@@ -75,6 +75,21 @@ impl<D: Domain> Handshake<D> {
             .local_private_key(private);
         Self::build(role, b)
     }
+    /// [`Self::mutual`] with a known ephemeral key, to compare whole frames
+    /// with test vectors.
+    #[cfg(test)]
+    pub fn mutual_with_ephemeral(
+        role: Role,
+        prologue: &[u8],
+        private: &[u8; 32],
+        ephemeral: &[u8; 32],
+    ) -> Result<Self> {
+        let b = Builder::new(XX.parse()?)
+            .prologue(prologue)
+            .local_private_key(private)
+            .fixed_ephemeral_key_for_testing_only(ephemeral);
+        Self::build(role, b)
+    }
     pub fn pair(role: Role, prologue: &[u8], private: &[u8; 32], psk: &[u8; 32]) -> Result<Self> {
         let b = Builder::new(PAIR.parse()?)
             .prologue(prologue)
@@ -124,7 +139,9 @@ impl<D: Domain> Handshake<D> {
         let mut state = self.state.take().context("handshake closed")?;
         ensure!(message.len() <= HANDSHAKE_LIMIT, "handshake message limit");
         let mut payload = [0; HANDSHAKE_LIMIT];
-        let n = state.read_message(message, &mut payload)?;
+        let n = state
+            .read_message(message, &mut payload)
+            .context("handshake message refused")?;
         ensure!(n <= 512, "handshake payload limit");
         self.state = Some(state);
         Ok(())
@@ -214,7 +231,9 @@ fn seal_at(state: &StatelessTransportState, nonce: u64, plaintext: &[u8]) -> Res
 fn open_at(state: &StatelessTransportState, nonce: u64, ciphertext: &[u8]) -> Result<Vec<u8>> {
     ensure!(nonce < MAX_NONCE, "nonces exhausted");
     let mut out = vec![0; ciphertext.len()];
-    let n = state.read_message(nonce, ciphertext, &mut out)?;
+    let n = state
+        .read_message(nonce, ciphertext, &mut out)
+        .context("message does not decrypt")?;
     out.truncate(n);
     Ok(out)
 }
@@ -328,24 +347,19 @@ impl<D: Domain> Binding<D> {
     }
     pub fn accept(&mut self, sealed: &[u8], expected: Option<&str>) -> Result<()> {
         let result = (|| {
-            ensure!(
-                self.peer_did.is_none() && sealed.len() <= 1024 + TAG,
-                "invalid binding"
-            );
-            let proof: Proof = serde_json::from_slice(&self.cipher.open(sealed)?)?;
-            ensure!(proof.v == 1, "invalid binding");
+            ensure!(self.peer_did.is_none(), "binding already accepted");
+            ensure!(sealed.len() <= 1024 + TAG, "binding limit");
+            let plain = self.cipher.open(sealed)?;
+            let proof: Proof = serde_json::from_slice(&plain).context("invalid binding shape")?;
+            // The engine rejects padding and non-canonical trailing bits.
+            let sig = B64.decode(&proof.sig).context("invalid binding shape")?;
+            ensure!(proof.v == 1 && sig.len() == 64, "invalid binding shape");
             let did = proof.did.as_str();
             ensure!(expected.is_none_or(|e| e == did), "unexpected DID");
-            // The engine rejects padding and non-canonical trailing bits.
-            let sig = B64.decode(&proof.sig)?;
+            let signed = binding_bytes::<D>(&self.hash, self.role.peer());
             ensure!(
-                sig.len() == 64
-                    && crate::identity::verify(
-                        did,
-                        &binding_bytes::<D>(&self.hash, self.role.peer()),
-                        &sig
-                    )?,
-                "invalid binding"
+                crate::identity::verify(did, &signed, &sig).context("invalid binding DID")?,
+                "invalid binding signature"
             );
             self.peer_did = Some(did.to_owned());
             Ok(())
@@ -354,6 +368,10 @@ impl<D: Domain> Binding<D> {
             self.cipher.close();
         }
         result
+    }
+    #[cfg(test)]
+    pub fn hash(&self) -> [u8; 32] {
+        self.hash
     }
     pub fn finish(self) -> Result<(Cipher, String, [u8; 32])> {
         ensure!(self.sent && !self.cipher.is_closed(), "binding incomplete");
