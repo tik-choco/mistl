@@ -283,6 +283,30 @@ only the offset and JSON reports a null `name`. Each upcoming timestamp
 carries the offset in effect at that run, which can change across a DST
 transition.
 
+#### Missed and overlapping runs
+
+A schedule does not guarantee that every run happens, or that only one runs at
+a time. If a job matters, such as a backup, check its results with
+`mistl sched logs`.
+
+- **Daemon stopped or restarted:** next run times are kept only in memory and
+  are recalculated from the current time when the daemon starts. Runs missed
+  while it was stopped are not made up. Cron jobs and shortcuts wait for their
+  next matching time. `@every` jobs count their interval again from the start:
+  `@every 6h` next runs 6 hours after it, so restarting more often than that
+  keeps the job from ever running. `@every 1d 09:00` next runs at 09:00 the
+  day after the start, even if the daemon started before 09:00. To run at
+  09:00 each day regardless of restarts, use cron: `0 9 * * *`.
+- **External connections OFF:** no job runs, even local ones. Turning them ON
+  restarts the daemon, so the rules above apply. See
+  [Scheduled jobs while OFF](runtime.md#scheduled-jobs-while-off).
+- **Paused without a restart:** if `scheduler.enabled` is set to `false` and
+  back to `true`, or the computer wakes from sleep, a job whose next run time
+  has passed runs once right away, however many runs it missed.
+- **Overlaps:** a job starts on schedule even if its previous run is still
+  going. If two copies must not run together, add a lock to the command or
+  script, for example with `flock` on Linux.
+
 ### Terminal AI agent
 
 `mistl agent` opens a terminal UI: ask in natural language to check status,
