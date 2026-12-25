@@ -3,9 +3,9 @@ pub(super) mod decision;
 mod proxy;
 mod service;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 pub(super) mod wire;
-pub(super) use service::Mesh;
+pub(super) use service::{MAX_MET, Mesh};
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()

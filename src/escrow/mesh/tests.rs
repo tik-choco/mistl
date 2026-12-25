@@ -21,7 +21,7 @@ use std::{
 };
 
 const ROOM: &str = "mesh-test";
-fn scratch() -> PathBuf {
+pub(in crate::escrow) fn scratch() -> PathBuf {
     let dir =
         std::env::temp_dir().join(format!("mistl-escrow-mesh-{:016x}", rand::random::<u64>()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -199,8 +199,8 @@ fn unheld_restart_capacity_and_scrub_recovery() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-type Queue = Arc<Mutex<VecDeque<(String, String, Vec<u8>)>>>;
-type Sources = Arc<Mutex<HashMap<String, std::sync::Weak<Service>>>>;
+pub(in crate::escrow) type Queue = Arc<Mutex<VecDeque<(String, String, Vec<u8>)>>>;
+pub(in crate::escrow) type Sources = Arc<Mutex<HashMap<String, std::sync::Weak<Service>>>>;
 fn node(queue: &Queue, cfg: EscrowConfig, sources: &Sources) -> (PathBuf, Arc<Service>, Arc<Mesh>) {
     node_with_age(queue, cfg, sources, true)
 }
@@ -210,7 +210,15 @@ fn node_with_age(
     sources: &Sources,
     settled: bool,
 ) -> (PathBuf, Arc<Service>, Arc<Mesh>) {
-    let dir = scratch();
+    node_in(scratch(), queue, cfg, sources, settled)
+}
+pub(in crate::escrow) fn node_in(
+    dir: PathBuf,
+    queue: &Queue,
+    cfg: EscrowConfig,
+    sources: &Sources,
+    settled: bool,
+) -> (PathBuf, Arc<Service>, Arc<Mesh>) {
     let me = Arc::new(crate::identity::for_test());
     let mut s = Service::open(dir.clone(), cfg).unwrap();
     let fetch_sources = sources.clone();
@@ -251,19 +259,33 @@ fn node_with_age(
     (dir, service, mesh)
 }
 async fn deliver(queue: &Queue, nodes: &[&Arc<Mesh>]) {
+    deliver_in(ROOM, queue, nodes, &[]).await;
+}
+/// Returns the messages of the kinds in `hold` instead of delivering them.
+pub(in crate::escrow) async fn deliver_in(
+    room: &str,
+    queue: &Queue,
+    nodes: &[&Arc<Mesh>],
+    hold: &[&str],
+) -> VecDeque<(String, String, Vec<u8>)> {
+    let mut held = VecDeque::new();
     for _ in 0..1000 {
         let message = queue.lock().unwrap().pop_front();
         let Some((from, to, bytes)) = message else {
-            return;
+            return held;
         };
         let Some(mesh) = nodes.iter().find(|m| m.me.node_id() == to) else {
             continue;
         };
         // Fresh guard is intentional here: envelope validation is unit-tested separately.
         let message = wire::Guard::default()
-            .open(&bytes, ROOM, &from, now_ms())
+            .open(&bytes, room, &from, now_ms())
             .unwrap();
-        mesh.handle(ROOM, &from, message).await;
+        if hold.contains(&message.kind.as_str()) {
+            held.push_back((from, to, bytes));
+            continue;
+        }
+        mesh.handle(room, &from, message).await;
     }
     panic!("non-converging control traffic");
 }

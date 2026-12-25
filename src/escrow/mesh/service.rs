@@ -26,6 +26,8 @@ type Incoming = (String, String, wire::Inbound);
 
 const MAX_PROVIDERS: usize = 16;
 const ONLINE_MS: u64 = 45_000;
+/// More providers than this in one room are not told apart any more.
+pub(in crate::escrow) const MAX_MET: usize = 64;
 
 pub(super) struct Peer {
     pub did: String,
@@ -33,6 +35,8 @@ pub(super) struct Peer {
     pub free: u64,
     pub entries: BTreeMap<String, Entry>,
     digest: String,
+    /// Digest in its latest hello. `digest` is the one its list was asked for.
+    said: String,
     held_digest: String,
     syncing: bool,
     after: Option<String>,
@@ -45,6 +49,9 @@ pub(super) struct Room {
     /// When it was opened, unless with the daemon.
     since: u64,
     pub peers: BTreeMap<String, Peer>,
+    /// DIDs of all providers since then, even those there was no space for.
+    /// One more than [`MAX_MET`] means that some are missing.
+    met: BTreeSet<String>,
     conflicts: HashSet<String>,
     release: HashMap<String, u64>,
     fetching: HashSet<String>,
@@ -66,13 +73,23 @@ pub(in crate::escrow) struct Mesh {
     receiver: Mutex<Option<mpsc::Receiver<Incoming>>>,
 }
 
+fn digest_line(e: &Entry) -> String {
+    format!("{}:{}:{}:{}\n", e.slot, e.seq, e.kind, e.hash)
+}
+
+/// The metadata digest of a list, as its provider computes it.
+fn list_digest(entries: &BTreeMap<String, Entry>) -> String {
+    let lines: String = entries.values().map(digest_line).collect();
+    crate::escrow::protocol::digest(lines.as_bytes())
+}
+
 pub(super) fn digests(records: &[MeshRecord]) -> (String, String) {
     use sha2::{Digest, Sha256};
     let mut metadata = Sha256::new();
     let mut holdings = Sha256::new();
     for r in records {
         let e = r.entry();
-        let line = format!("{}:{}:{}:{}\n", e.slot, e.seq, e.kind, e.hash);
+        let line = digest_line(&e);
         metadata.update(line.as_bytes());
         if e.held {
             holdings.update(line.as_bytes());
@@ -143,6 +160,67 @@ impl Mesh {
             && online.iter().all(|p| !p.syncing && !p.digest.is_empty()))
         .then_some(online.len())
     }
+    /// Providers met in `room` since it was opened. More than [`MAX_MET`]
+    /// means that some are missing.
+    pub fn met(&self, room: &str) -> BTreeSet<String> {
+        let rooms = self.rooms.lock().unwrap();
+        rooms.get(room).map(|r| r.met.clone()).unwrap_or_default()
+    }
+    /// Why a head newer than the ones here may exist in `room`, or in one
+    /// `slot` of it. `None` once every provider is online, was heard after
+    /// `after`, and listed nothing that is unknown here. `known` are providers
+    /// met earlier; the homes of the slots count as well.
+    pub fn unconfirmed(
+        &self,
+        room: &str,
+        known: &BTreeSet<String>,
+        slot: Option<&str>,
+        after: u64,
+    ) -> Option<&'static str> {
+        let Some(service) = self.service.upgrade() else {
+            return Some("the vault is closing");
+        };
+        let records = service.repo.mesh_records(room);
+        let local: BTreeMap<_, _> = records
+            .iter()
+            .map(|r| (r.head.slot.as_str(), r.entry()))
+            .collect();
+        let now = now_ms();
+        let rooms = self.rooms.lock().unwrap();
+        let Some(state) = rooms.get(room) else {
+            return Some("the room is not open");
+        };
+        if !decision::informed(self.since.max(state.since), now, 0, 0) {
+            return Some("looking for other providers");
+        }
+        // Unlike elsewhere, a time in the future does not count as online: the
+        // clock may have been set back.
+        let online = |p: &Peer| now.abs_diff(p.seen) <= ONLINE_MS && p.seen > after;
+        let homes = records.iter().filter_map(|r| r.home.as_ref());
+        let heard = |did: &String| {
+            did == self.me.did() || state.peers.values().any(|p| p.did == *did && online(p))
+        };
+        if !state.peers.values().all(online)
+            || !known.iter().chain(&state.met).chain(homes).all(heard)
+        {
+            return Some("a provider is not connected");
+        }
+        if state
+            .peers
+            .values()
+            .any(|p| p.said.is_empty() || list_digest(&p.entries) != p.said)
+        {
+            return Some("the list of a provider is incomplete");
+        }
+        let wanted = |other: &str| slot.is_none_or(|slot| slot == other);
+        if state.conflicts.iter().any(|other| wanted(other)) {
+            return Some("providers have conflicting versions");
+        }
+        let mut listed = state.peers.values().flat_map(|p| p.entries.values());
+        listed
+            .any(|e| wanted(&e.slot) && decision::needs_head(local.get(e.slot.as_str()), e))
+            .then_some("a provider has a version that is not known here")
+    }
     /// An online provider reported a newer generation than this one knows.
     pub fn behind(&self, room: &str, slot: &str) -> bool {
         let Some(service) = self.service.upgrade() else {
@@ -175,6 +253,20 @@ impl Mesh {
     pub fn settle_for_test(&mut self) {
         self.since = 0;
     }
+    /// Opens `room` as if there had been time to find other providers.
+    #[cfg(test)]
+    pub fn open_for_test(&self, room: &str) {
+        self.open(room);
+        self.rooms.lock().unwrap().get_mut(room).unwrap().since = 0;
+    }
+    /// Moves the last sign of life of every provider in `room` into the past.
+    #[cfg(test)]
+    pub fn silence_for_test(&self, room: &str) {
+        let mut rooms = self.rooms.lock().unwrap();
+        for peer in rooms.get_mut(room).unwrap().peers.values_mut() {
+            peer.seen -= ONLINE_MS + 1;
+        }
+    }
     /// Make `room` look settled, with one other provider that holds nothing.
     #[cfg(test)]
     pub fn join_for_test(&self, room: &str) {
@@ -184,6 +276,7 @@ impl Mesh {
             free: 0,
             entries: BTreeMap::new(),
             digest: "none".into(),
+            said: String::new(),
             held_digest: String::new(),
             syncing: false,
             after: None,
@@ -318,6 +411,9 @@ impl Mesh {
                 let Some(state) = rooms.get_mut(room) else {
                     return;
                 };
+                if state.met.len() <= MAX_MET {
+                    state.met.insert(message.from_did.clone());
+                }
                 if !state.peers.contains_key(from) && state.peers.len() >= MAX_PROVIDERS - 1 {
                     let dead = state
                         .peers
@@ -340,6 +436,7 @@ impl Mesh {
                     free: 0,
                     entries: BTreeMap::new(),
                     digest: String::new(),
+                    said: String::new(),
                     held_digest: String::new(),
                     syncing: false,
                     after: None,
@@ -349,6 +446,7 @@ impl Mesh {
                 peer.seen = now;
                 peer.free = body["free"].as_u64().unwrap_or(0);
                 let digest = body["digest"].as_str().unwrap_or("");
+                peer.said = digest.into();
                 let held = body["held_digest"].as_str().unwrap_or("");
                 let local_digest = digests(&service.repo.mesh_records(room)).0;
                 let request = !peer.syncing

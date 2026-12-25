@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::set::{self, CodeSet};
 use super::wire::{Body, SlotHead};
 use crate::escrow::Service;
+use crate::escrow::mesh::MAX_MET;
 use crate::escrow::vault::{auto_room, generate_code};
 
 /// How long a vault stays after every device has moved out of it.
@@ -59,6 +60,10 @@ pub(super) struct File {
     revoked: String,
     /// Rooms of single items, with the devices that asked for them.
     hosted: BTreeMap<String, BTreeSet<String>>,
+    /// Other providers ever met in each room above. A room without an entry,
+    /// as in files of earlier versions, may have had any.
+    #[serde(default)]
+    providers: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl File {
@@ -84,6 +89,8 @@ pub(super) struct Core {
     file: File,
     save: Save,
     service: Arc<Service>,
+    /// Since when each earlier vault only waits for its providers.
+    waiting: BTreeMap<String, i64>,
     pub warning: Option<&'static str>,
 }
 
@@ -103,6 +110,7 @@ impl Core {
             file,
             save,
             service,
+            waiting: BTreeMap::new(),
             warning: None,
         }
     }
@@ -127,10 +135,44 @@ impl Core {
     }
 
     fn store(&mut self, mut next: File) -> Result<()> {
+        let codes = &next.codes;
+        next.providers.retain(|room, _| {
+            next.hosted.contains_key(room) || codes.values().any(|info| info.room == *room)
+        });
         next.rev = self.file.rev + 1;
         (self.save)(&next).context("saving the vault codes")?;
         self.file = next;
         Ok(())
+    }
+
+    /// Remembers who else provides the rooms, so that a provider which is away
+    /// after a restart is still waited for.
+    fn remember_providers(&mut self) -> Result<()> {
+        let Some(mesh) = self.service.mesh.lock().unwrap().clone() else {
+            return Ok(());
+        };
+        let mut next = self.file.clone();
+        for (room, known) in &mut next.providers {
+            known.extend(mesh.met(room));
+        }
+        next.providers.retain(|_, known| known.len() <= MAX_MET);
+        if next.providers != self.file.providers {
+            self.store(next)?;
+        }
+        Ok(())
+    }
+
+    /// Why a newer head than the ones here may exist in `room`, or in one
+    /// `slot` of it. `None` if every provider was heard after `after`.
+    fn unconfirmed(&self, room: &str, slot: Option<&str>, after: i64) -> Option<&'static str> {
+        let Some(known) = self.file.providers.get(room) else {
+            return Some("the providers of this room are not known");
+        };
+        let mesh = self.service.mesh.lock().unwrap().clone();
+        let Some(mesh) = mesh else {
+            return Some("the room is not open");
+        };
+        mesh.unconfirmed(room, known, slot, after.max(0) as u64)
     }
 
     /// Replaces the set. Vaults it seals are read-only before it is saved.
@@ -153,13 +195,19 @@ impl Core {
         }
         self.service.repo.freeze(&sealing)?;
         for code in set.codes() {
-            next.codes.entry(code.to_owned()).or_insert_with(|| Info {
-                room: auto_room(code),
+            if next.codes.contains_key(code) {
+                continue;
+            }
+            let room = auto_room(code);
+            next.providers.entry(room.clone()).or_default();
+            let info = Info {
+                room,
                 served: false,
                 told: set.at,
                 moved: BTreeSet::new(),
                 unused_since: None,
-            });
+            };
+            next.codes.insert(code.to_owned(), info);
         }
         next.codes
             .retain(|known, _| set.codes().any(|code| code == known));
@@ -247,14 +295,22 @@ impl Core {
                         Some(heads) => heads.get(slot).cloned(),
                         None => self.service.repo.head(&room, slot).map(|head| head.hash()),
                     };
-                    let heads = slots
+                    // No head means that there is none anywhere. A slot for
+                    // which that is not certain is left out of the answer.
+                    let heads: Vec<_> = slots
                         .into_iter()
                         .map(|slot| SlotHead {
                             head: head(&slot),
                             slot,
                         })
+                        .filter(|known| {
+                            known.head.is_some()
+                                || self.unconfirmed(&room, Some(&known.slot), 0).is_none()
+                        })
                         .collect();
-                    todo.replies.push(Body::Heads { room, heads });
+                    if !heads.is_empty() {
+                        todo.replies.push(Body::Heads { room, heads });
+                    }
                 }
             }
             Body::Moved { room, slots } => {
@@ -280,6 +336,9 @@ impl Core {
                     let accepted =
                         own || configured || next.hosted.contains_key(&room) || count < MAX_ROOMS;
                     if accepted && !own && !configured {
+                        if !next.hosted.contains_key(&room) {
+                            next.providers.entry(room.clone()).or_default();
+                        }
                         let devices = next.hosted.entry(room.clone()).or_default();
                         devices.retain(|did| standing.devices.contains(did));
                         new |= devices.insert(device.to_owned());
@@ -311,15 +370,11 @@ impl Core {
     }
 
     /// Seals codes that devices brought in, and drops vaults nobody needs.
-    /// `settled` tells whether the other providers of a room were heard.
-    /// Returns whether the set changed.
-    pub fn tick(
-        &mut self,
-        standing: &Standing,
-        now: i64,
-        settled: impl Fn(&str) -> bool,
-    ) -> Result<bool> {
+    /// Both wait until every provider confirmed that the heads known here are
+    /// the newest. Returns whether the set changed.
+    pub fn tick(&mut self, standing: &Standing, now: i64) -> Result<bool> {
         let mut changed = self.after_removals(standing, now)?;
+        self.remember_providers()?;
         let Some(set) = self.file.set.clone() else {
             return Ok(changed);
         };
@@ -337,27 +392,44 @@ impl Core {
             let Some(current) = self.file.set.clone() else {
                 break;
             };
+            let room = info.room.clone();
+            let heads = self.service.repo.frozen_heads(&room);
+            let unused = told
+                && heads.is_some_and(|heads| heads.keys().all(|slot| info.moved.contains(slot)));
+            let ready = if previous.sealed {
+                unused
+            } else {
+                told && !standing.devices.is_empty()
+            };
+            // What a provider said before the devices stopped writing here may
+            // be outdated, so it has to say it again.
+            let confirmed = if ready {
+                let after = self.waiting.entry(room.clone()).or_insert(now);
+                *after = now.min(*after);
+                let after = *after;
+                self.unconfirmed(&room, None, after).is_none()
+            } else {
+                self.waiting.remove(&room);
+                false
+            };
             if !previous.sealed {
-                if told && !standing.devices.is_empty() && settled(&info.room) {
+                if confirmed {
                     self.change(current.sealing(now, &previous.code), None)?;
                     changed = true;
                 }
                 continue;
             }
-            let room = info.room.clone();
-            let heads = self.service.repo.frozen_heads(&room);
-            let unused = told
-                && heads.is_some_and(|heads| heads.keys().all(|slot| info.moved.contains(slot)));
             // A clock that was set back starts the time again.
             let since = info.unused_since.filter(|since| unused && *since <= now);
-            if since.is_some_and(|since| now - since >= KEEP_MS) {
+            if confirmed && since.is_some_and(|since| now - since >= KEEP_MS) {
                 self.change(current.without(now, &previous.code), None)?;
                 self.service.repo.empty_frozen(&room)?;
+                self.waiting.remove(&room);
                 tracing::info!(room, "removed an earlier vault that all devices have left");
                 changed = true;
                 continue;
             }
-            let since = since.or(unused.then_some(now));
+            let since = since.or(confirmed.then_some(now));
             if since != info.unused_since {
                 let mut next = self.file.clone();
                 if let Some(info) = next.codes.get_mut(&previous.code) {
@@ -393,6 +465,7 @@ impl Core {
                 Some(json!({
                     "room": info.room, "sealed": p.sealed, "slots": slots,
                     "moved": info.moved.len(), "unused_since": info.unused_since,
+                    "unconfirmed": self.unconfirmed(&info.room, None, 0),
                 }))
             })
             .collect();

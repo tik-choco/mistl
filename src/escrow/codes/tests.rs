@@ -6,6 +6,7 @@ use super::set::{self, CodeSet, Previous};
 use super::wire::parse;
 use super::*;
 use crate::config::EscrowConfig;
+use crate::escrow::mesh::Mesh;
 use crate::escrow::vault::{Keys, Master, auto_room, generate_code};
 
 const DAY: i64 = 86_400_000;
@@ -140,6 +141,11 @@ impl Lab {
 
     fn load(dir: &std::path::Path, saved: &Arc<Mutex<File>>, broken: &Arc<AtomicBool>) -> Core {
         let service = Service::open(dir.join("escrow"), EscrowConfig::default()).unwrap();
+        let service = Arc::new(service);
+        let me = Arc::new(crate::identity::for_test());
+        let mut mesh = Mesh::new(&service, me);
+        Arc::get_mut(&mut mesh).unwrap().settle_for_test();
+        *service.mesh.lock().unwrap() = Some(mesh);
         let (file, target, broken) = (lock(saved).clone(), saved.clone(), broken.clone());
         let save = move |file: &File| {
             anyhow::ensure!(!broken.load(Ordering::SeqCst), "disk full");
@@ -147,11 +153,18 @@ impl Lab {
             *lock(&target) = File::parse(&to_bytes(file)?)?;
             Ok(())
         };
-        Core::new(file, Arc::new(service), Box::new(save))
+        Core::new(file, service, Box::new(save))
     }
 
     fn restart(&mut self) {
         self.core = Self::load(&self.dir, &self.saved, &self.broken);
+    }
+
+    /// The room is open, and there was time to find other providers.
+    fn open(&mut self, room: &str) {
+        self.core.opened(room).unwrap();
+        let mesh = self.core.service().mesh.lock().unwrap().clone();
+        mesh.unwrap().open_for_test(room);
     }
 
     fn receive(&mut self, did: &str, body: Body, now: i64) -> Result<Todo> {
@@ -181,20 +194,11 @@ impl Lab {
     }
 
     fn tick(&mut self, now: i64) -> bool {
-        self.core.tick(&self.standing, now, |_| true).unwrap()
+        self.core.tick(&self.standing, now).unwrap()
     }
 
     fn write(&self, code: &str, app: &str) -> Result<Keys> {
-        let keys = Master::derive(app, code).main();
-        let room = auto_room(code);
-        let repo = &self.core.service().repo;
-        let old = repo.head(&room, &keys.slot);
-        let (head, blob, manifest) = keys.seal(old.as_ref(), "test/1", b"data")?;
-        let failed = |e: crate::escrow::protocol::Error| anyhow::anyhow!(e.code);
-        let _reserved = repo.reserve(&room, &head, None, None).map_err(failed)?;
-        repo.commit(&room, &head, &blob, &manifest)
-            .map_err(failed)?;
-        Ok(keys)
+        write(self.core.service(), code, app)
     }
 
     fn check(&mut self, room: &str, slot: &str) -> Option<Option<String>> {
@@ -207,6 +211,20 @@ impl Lab {
             _ => panic!("unexpected answer"),
         }
     }
+}
+
+/// The next generation of the main slot of `app`.
+pub(super) fn write(service: &Service, code: &str, app: &str) -> Result<Keys> {
+    let keys = Master::derive(app, code).main();
+    let room = auto_room(code);
+    let repo = &service.repo;
+    let old = repo.head(&room, &keys.slot);
+    let (head, blob, manifest) = keys.seal(old.as_ref(), "test/1", b"data")?;
+    let failed = |e: crate::escrow::protocol::Error| anyhow::anyhow!(e.code);
+    let _reserved = repo.reserve(&room, &head, None, None).map_err(failed)?;
+    repo.commit(&room, &head, &blob, &manifest)
+        .map_err(failed)?;
+    Ok(keys)
 }
 
 fn sealed(set: &CodeSet) -> Vec<bool> {
@@ -249,7 +267,14 @@ fn removing_a_device_replaces_the_code_and_seals_the_old_vault() {
 
     let head = lab.core.service().repo.head(&room, &keys.slot).unwrap();
     assert_eq!(lab.check(&room, &keys.slot), Some(Some(head.hash())));
-    assert_eq!(lab.check(&room, &"0".repeat(32)), Some(None));
+    let absent = "0".repeat(32);
+    assert_eq!(
+        lab.check(&room, &absent),
+        None,
+        "not open since the restart"
+    );
+    lab.open(&room);
+    assert_eq!(lab.check(&room, &absent), Some(None));
     assert_eq!(
         lab.check(&format!("tce-{}", "0".repeat(24)), &keys.slot),
         None
@@ -265,7 +290,7 @@ fn a_vault_goes_30_days_after_every_device_left_it() {
     lab.hello("phone", None, None, T);
     let first = lab.set();
     let room = auto_room(&first.code);
-    lab.core.opened(&room).unwrap();
+    lab.open(&room);
     let slot = lab.write(&first.code, "tc-note").unwrap().slot;
     lab.revoke("laptop");
     assert!(lab.tick(T + 1));
@@ -286,6 +311,7 @@ fn a_vault_goes_30_days_after_every_device_left_it() {
     lab.confirm("late", T + 80 * DAY);
     assert!(!lab.tick(T + 80 * DAY), "the 30 days start here");
     lab.restart();
+    lab.open(&room);
     assert!(!lab.tick(T + 110 * DAY - 1));
     assert_eq!(lab.core.service().repo.status(&room).0, 1);
     assert!(lab.tick(T + 110 * DAY));
@@ -311,8 +337,8 @@ fn a_code_of_a_device_is_sealed_once_everybody_knows_it() {
     assert!(!lab.tick(T + 3), "its room was not open here yet");
     lab.core.opened(&auto_room(&other)).unwrap();
     lab.write(&other, "tc-note").unwrap();
-    let unheard = |_: &str| false;
-    assert!(!lab.core.tick(&lab.standing, T + 3, unheard).unwrap());
+    assert!(!lab.tick(T + 3), "no time to find other providers yet");
+    lab.open(&auto_room(&other));
     assert!(lab.tick(T + 3));
     assert_eq!(sealed(&lab.set()), [true]);
     assert!(lab.write(&other, "tc-note").is_err());

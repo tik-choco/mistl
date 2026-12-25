@@ -5,6 +5,8 @@
 //! One worker handles messages, removals and rooms in turn. A code only goes
 //! to a device that may have it at the moment of sending ([`eligible`]).
 
+#[cfg(test)]
+mod confirm_tests;
 mod core;
 mod set;
 #[cfg(test)]
@@ -283,13 +285,9 @@ impl Worker {
 
     async fn tick(&mut self) -> Result<()> {
         let own = self.own.clone();
-        let mesh = self.service.mesh.lock().unwrap().clone();
         let changed = with_core(move |core| {
             let standing = crate::auth_state::vault_standing(&own)?;
-            core.tick(&standing, now(), |room| {
-                mesh.as_ref()
-                    .is_some_and(|mesh| mesh.settled(room).is_some())
-            })
+            core.tick(&standing, now())
         })
         .await?;
         self.sync_rooms().await?;

@@ -81,9 +81,19 @@ root's half: apps have to support it too before anything syncs this way.**
   removed device keeps what it already has, and can still use rooms of single
   items that it knows. If mistl stops halfway, it finishes after the next start and
   sends no code before that.
+- A code that a device brought in becomes read-only by itself once every listed
+  device knows the set, but only while all providers ever met in its room are
+  online and list nothing that is newer than, or in conflict with, what this mistl
+  has. Removing a device does not wait for that.
 - An earlier vault is deleted 30 days after every listed device has the new code
   and has moved every slot. A device that never comes back therefore keeps it;
-  remove that device.
+  remove that device. The 30 days start, and the deletion happens, only while all
+  providers confirm the vault in the same way. One that never comes back, or that
+  has a version which arrived too late, keeps the vault. `unconfirmed` in
+  `mistl escrow vault` tells why.
+- A device that checks a slot which is missing here is told so only if all
+  providers confirm that. Otherwise the slot is left out of the answer, or there is
+  no answer.
 - A device can also ask for rooms of single items, such as a shared folder. With
   `escrow.rooms` they count towards the limit of 64, and nothing is closed to make
   space. The storage limits of `[escrow]` apply.

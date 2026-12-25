@@ -145,8 +145,12 @@ try {
   assert.equal((await put(laptop, vault)).code, 'forbidden');
   await sleep(3000);
   assert.deepEqual(await heard(laptop), [], 'the removed device was answered');
-  await say(phone, { type: 'check', room: vault, slots: ['0'.repeat(32)] });
-  const heads = await answer(phone, 'the heads of the old vault', m => m.type === 'heads');
+  // No answer until the root had a minute since its restart to find other providers.
+  const heads = await need('the heads of the old vault', async () => {
+    await say(phone, { type: 'check', room: vault, slots: ['0'.repeat(32)] });
+    await sleep(2000);
+    return (await heard(phone)).find(m => m.type === 'heads');
+  }, 120000);
   assert.deepEqual(heads, { t: 'mist-vault', v: 1, type: 'heads', room: vault, heads: [{ slot: '0'.repeat(32), head: null }] });
   await hello(phone, next);
   await need('the confirmation', async () => (await shown()).received.some(d => d.did === phone.did && d.current));
