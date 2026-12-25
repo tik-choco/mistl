@@ -1,0 +1,1278 @@
+{
+  "spec": "mist-auth v1 (draft)",
+  "status": "draft",
+  "note": "TEST FIXTURE. Every key is a public dummy (one byte repeated 32 times) that belongs to nobody. Signatures, hashes and ciphertexts are derived from those dummies; none is a credential.",
+  "keys": {
+    "alice": {
+      "dummySeedByte": 1,
+      "did": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+    },
+    "alicePhone": {
+      "dummySeedByte": 2,
+      "did": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH"
+    },
+    "bob": {
+      "dummySeedByte": 3,
+      "did": "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+    },
+    "bobLaptop": {
+      "dummySeedByte": 4,
+      "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP"
+    },
+    "carol": {
+      "dummySeedByte": 5,
+      "did": "did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2"
+    },
+    "aliceNext": {
+      "dummySeedByte": 6,
+      "did": "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+    },
+    "stranger": {
+      "dummySeedByte": 7,
+      "did": "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+    }
+  },
+  "cases": [
+    {
+      "id": "have",
+      "kind": "parse",
+      "input": {
+        "message": "{\"states\":[{\"conflict\":[],\"digest\":\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2},{\"conflict\":[],\"digest\":\"370c0d0e87cdde50e7a7a86d0a36a94067804fa2d755b2bf05f12945b4b4dedd\",\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\",\"seq\":1}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "have",
+        "count": 2
+      }
+    },
+    {
+      "id": "have-nothing",
+      "kind": "parse",
+      "input": {
+        "message": "{\"states\":[],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "have",
+        "count": 0
+      }
+    },
+    {
+      "id": "have-conflict",
+      "kind": "parse",
+      "input": {
+        "message": "{\"states\":[{\"conflict\":[\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f\"],\"digest\":\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "have",
+        "count": 1
+      }
+    },
+    {
+      "id": "want",
+      "kind": "parse",
+      "input": {
+        "message": "{\"roots\":[\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "want",
+        "count": 1
+      }
+    },
+    {
+      "id": "state",
+      "kind": "parse",
+      "input": {
+        "message": "{\"records\":[\"{\\\"devices\\\":[{\\\"added\\\":1799452800000,\\\"did\\\":\\\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\\\",\\\"kind\\\":\\\"browser\\\"},{\\\"added\\\":1799452800000,\\\"did\\\":\\\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\\\",\\\"kind\\\":\\\"native\\\"}],\\\"next\\\":\\\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\\\",\\\"pred\\\":null,\\\"prev\\\":null,\\\"revoked\\\":{\\\"devices\\\":[],\\\"grants\\\":[]},\\\"root\\\":\\\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\\\",\\\"seq\\\":1,\\\"sig\\\":\\\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\\\",\\\"t\\\":\\\"mist-state\\\",\\\"ts\\\":1799539200000,\\\"v\\\":1}\"],\"t\":\"mist-auth\",\"type\":\"state\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "state",
+        "count": 1
+      }
+    },
+    {
+      "id": "grant",
+      "kind": "parse",
+      "input": {
+        "message": "{\"grants\":[\"{\\\"act\\\":[\\\"post\\\"],\\\"aud\\\":\\\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\\\",\\\"exp\\\":1800144000000,\\\"id\\\":\\\"10101010101010101010101010101010\\\",\\\"iss\\\":\\\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\\\",\\\"nbf\\\":1799539200000,\\\"par\\\":null,\\\"rel\\\":\\\"device\\\",\\\"res\\\":\\\"*\\\",\\\"sig\\\":\\\"D3s7ArCpsR5neelh7RQnG1vdVq3hPi5n-W-Dzi1MLCh9nu2hb4oeE-7khxGZe3pS31PR8cOREc6vqrQiYx9hDQ\\\",\\\"t\\\":\\\"mist-grant\\\",\\\"use\\\":\\\"chat\\\",\\\"v\\\":1}\"],\"t\":\"mist-auth\",\"type\":\"grant\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "grant",
+        "count": 1
+      }
+    },
+    {
+      "id": "unreadable-item-does-not-refuse-the-message",
+      "kind": "parse",
+      "input": {
+        "message": "{\"grants\":[\"{\",\"{\\\"act\\\":[\\\"post\\\"],\\\"aud\\\":\\\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\\\",\\\"exp\\\":1800144000000,\\\"id\\\":\\\"10101010101010101010101010101010\\\",\\\"iss\\\":\\\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\\\",\\\"nbf\\\":1799539200000,\\\"par\\\":null,\\\"rel\\\":\\\"device\\\",\\\"res\\\":\\\"*\\\",\\\"sig\\\":\\\"D3s7ArCpsR5neelh7RQnG1vdVq3hPi5n-W-Dzi1MLCh9nu2hb4oeE-7khxGZe3pS31PR8cOREc6vqrQiYx9hDQ\\\",\\\"t\\\":\\\"mist-grant\\\",\\\"use\\\":\\\"chat\\\",\\\"v\\\":1}\"],\"t\":\"mist-auth\",\"type\":\"grant\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "grant",
+        "count": 2
+      }
+    },
+    {
+      "id": "noncanonical-message",
+      "kind": "parse",
+      "input": {
+        "message": "{\n  \"roots\": [\n    \"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"\n  ],\n  \"t\": \"mist-auth\",\n  \"type\": \"want\",\n  \"v\": 1\n}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "want",
+        "count": 1
+      }
+    },
+    {
+      "id": "want-64",
+      "kind": "parse",
+      "input": {
+        "message": "{\"roots\":[\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\",\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2\",\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"did:key:z6Mkfmm57fsb6VL7zVusP8zeA9SYkCKdvUhby2G7Yh8vvQ1P\",\"did:key:z6MkwVDfCg9LbbY6xjH3EZk8YSFQZujV5Y4y1ZWeER9tDiN3\",\"did:key:z6Mkj1MDZKcfx9AX5CeXHdysiGkRLzBbALyFuShD6wNeY1E3\",\"did:key:z6MkmNL6xksdEJENGk9Z1qqGsY5njKQdjU1UhnUEUvWyQUVX\",\"did:key:z6MkfDSNRs2i9S6LZ5vd4RbpZ6754H7R3btDqRTeHhamqvuJ\",\"did:key:z6MkpFkurpyZgyna5SAfLpvdzp7W6cvdc1fn9YECrwv3AMbF\",\"did:key:z6MkfFqsFhzZaoXFvWm9Uq8DbhGjLHg2EAohwBtpGuApW6eX\",\"did:key:z6Mku7FYz1HuZo4Xu65omn1vL9EfyDqr7LD2d4oQ4hyHmGaP\",\"did:key:z6MkkgmuCCiYtMnMp5d9Zq7p6Bsy71Nxk4ddnfywzeGnFNeF\",\"did:key:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\",\"did:key:z6Mkgd9vC5PoQn4fiePDTQAsha3eT6LgF6tUPzf28iwXLgde\",\"did:key:z6MkmNZGTCcVSQG2dp1cBYssQWkNEwFHBvsNmBzJs6iGY9eA\",\"did:key:z6MkgeAYjgfXDoaxMou4TKNEtGJ8cYHARPASB12ehQ8b13ie\",\"did:key:z6MktojHN9D8obak7C9wjpTzCRrdE5zC6cxt5ANUFnQskgbs\",\"did:key:z6Mkjut1mue4XRWDrNkvEuxc2MLuB9cN8LpXa5LfK87W5JKb\",\"did:key:z6Mkhow21JWUi49xXiMVnHL18JjZf5dYMSmSwPoHfWU4VN5q\",\"did:key:z6Mkk4Li7FrksouqV6ehQnbKh8R5kEkkqtmpQtohPvE3fnKU\",\"did:key:z6MkhpF78Lxxxj7dhtCcog2PMVEGrPEwpCQnVwGos6Lvmut2\",\"did:key:z6MkmEbJUnLR3xYfgHasnAWCjnbbQk4iZ72cPubf7Yod7wDA\",\"did:key:z6MkgV1VJPdVWLrgxywshqTQwopaLjVEUvQH96okZEkgmeS7\",\"did:key:z6Mkra2zY9LYzbVJUsK3dgi4ybmCNgzHJjnP4dJ6RRCieG4f\",\"did:key:z6Mkv8DmxN6cGJCT88GKSJfBMvsdHyN5m1iJNCyyGv6b832H\",\"did:key:z6Mkr61uLP9M4o2ZsxoycpeAft9i6BHZFmmZVgvmkkbL5rsb\",\"did:key:z6MkixsGj3MVGKMug2VMC2JbtzX3UjaAcfRs7G1RjbSnZJaH\",\"did:key:z6MkjkxcrsuBXGxVYAZFC1hPUViiRXLC5Kup4G9aBkFoPimV\",\"did:key:z6MkodJHzY8Bn6PycRu3pon7V3vzfk12nbndWcBz2mxMAsa2\",\"did:key:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK\",\"did:key:z6MknKrzUBQ488kw5dAksw6Xknx4V3KJY6JmQr1wVNzF7p72\",\"did:key:z6MkkR2HMq9xJ6NiexPumkFnkabGMwvk3vpokjE1VZsNwj79\",\"did:key:z6MksJEPAUwYfRHWTPLXT5JyWEBpo5ZNfzSN9mEsA5HjVUZT\",\"did:key:z6MkpDRswMCnPaoRQQtVWDUMDoY3Lgom8uJT9fYYFfY2CjWV\",\"did:key:z6MkvVNvGpfMBA6LBm15j5ikhnFsbyBDA8nyZ36NFN9ywPoc\",\"did:key:z6Mkv9WMHQD8qwxombLiBsJDJbGiH5WiUpR5jGZrPMy7sB7Q\",\"did:key:z6MkwJFpvJVFe15ygGgYLTYuiPwfhkkDRkMG4eKQFT8g65yE\",\"did:key:z6MkgAnvkP45uNxwCKeNdt6wrYkEjpYX4f7Nrd8MQqFL8Fbn\",\"did:key:z6Mkj6joiZPz3kKe5PpGNLjCrTphanK4S5PXgpwVQPkyrvVk\",\"did:key:z6MkpSnYgFb8LEnvdrraUgp2GB8uHc53rsgL4FkBnfiaY6pe\",\"did:key:z6MkqnwoKGg5VjWaypVSDkp5w9PVjaMwUK4Eszk1d4cejLP8\",\"did:key:z6MkkcXuo2aKz9gak5BhHi1zebGBkbpgLUHgwf6MVqssSy8D\",\"did:key:z6MkmsRnGW1cEVgonyXVbc8NAsG7qc3vKjLok2Q5KjrmJNfc\",\"did:key:z6MkgKA7yrw5kYSiDuQFcye4bMaJpcfHFry3Bx45pdWh3s8i\",\"did:key:z6MkjJRuJtMxfTErK55eWeV7FQLLxpsvzSUQ3AC6DmdNPFja\",\"did:key:z6MkknhhwAGsRrcTTthPSsBbQtrNX6CMqt4poro5jdP6uCue\",\"did:key:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5\",\"did:key:z6MkvHHbrGisC4BxN9M8b95EdXTidoFjeRE3i7Qc355d6yqU\",\"did:key:z6MkqgTgrmU9RmnNpKnggispapnngzYDwgscEr7MWuJnFeYG\",\"did:key:z6MkmWxsPnqTxDhGB7uuiA3hxrFDw258aBSh6PWbjHLtKbJM\",\"did:key:z6MkhT3Crx4XoHZDt9SQDMhzA9HaGvwXK1Gjzg9ByH8fLycQ\",\"did:key:z6MknTBH9mbtdQBt78xgnUC6sdgYashbRxTucg5UJZHkF36D\",\"did:key:z6MkhctUcGzdTWV4B6TYMiG1JzkeyveTpRrvG2p1Unxt1qDg\",\"did:key:z6MkegEGWv83XLbd4B73GRxdCbiEytpLxLE2sjxGzdu3bJSR\",\"did:key:z6MktPiWbFRRVqD9pY3DQvDHkRMkbKV4FhXxzxkLtLABZ6Rt\",\"did:key:z6MkkBfAKBNKKnAqDCekq181CgEYG7u4aShm7E9yRQtUFbcj\",\"did:key:z6Mkn3sUaRJMRwT4iPbBtHUzTk42mHDSA3M3D8krGpZfGW8D\",\"did:key:z6MkwEfJ4V5uWJ8dwxr6F8ASUA2f4jgYi6guf8KgTQBmaQ5a\",\"did:key:z6MkihPywfVny5kpsEM7AYbwMm9gF4n6D3EL1p4W5fi3NZMb\",\"did:key:z6MkmRCLe9s6EiyaSU3aJsq2iEtjVGHSjvkXoPWCfDSPZWpB\"],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "want",
+        "count": 64
+      }
+    },
+    {
+      "id": "want-65",
+      "kind": "parse",
+      "input": {
+        "message": "{\"roots\":[\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\",\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2\",\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"did:key:z6Mkfmm57fsb6VL7zVusP8zeA9SYkCKdvUhby2G7Yh8vvQ1P\",\"did:key:z6MkwVDfCg9LbbY6xjH3EZk8YSFQZujV5Y4y1ZWeER9tDiN3\",\"did:key:z6Mkj1MDZKcfx9AX5CeXHdysiGkRLzBbALyFuShD6wNeY1E3\",\"did:key:z6MkmNL6xksdEJENGk9Z1qqGsY5njKQdjU1UhnUEUvWyQUVX\",\"did:key:z6MkfDSNRs2i9S6LZ5vd4RbpZ6754H7R3btDqRTeHhamqvuJ\",\"did:key:z6MkpFkurpyZgyna5SAfLpvdzp7W6cvdc1fn9YECrwv3AMbF\",\"did:key:z6MkfFqsFhzZaoXFvWm9Uq8DbhGjLHg2EAohwBtpGuApW6eX\",\"did:key:z6Mku7FYz1HuZo4Xu65omn1vL9EfyDqr7LD2d4oQ4hyHmGaP\",\"did:key:z6MkkgmuCCiYtMnMp5d9Zq7p6Bsy71Nxk4ddnfywzeGnFNeF\",\"did:key:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\",\"did:key:z6Mkgd9vC5PoQn4fiePDTQAsha3eT6LgF6tUPzf28iwXLgde\",\"did:key:z6MkmNZGTCcVSQG2dp1cBYssQWkNEwFHBvsNmBzJs6iGY9eA\",\"did:key:z6MkgeAYjgfXDoaxMou4TKNEtGJ8cYHARPASB12ehQ8b13ie\",\"did:key:z6MktojHN9D8obak7C9wjpTzCRrdE5zC6cxt5ANUFnQskgbs\",\"did:key:z6Mkjut1mue4XRWDrNkvEuxc2MLuB9cN8LpXa5LfK87W5JKb\",\"did:key:z6Mkhow21JWUi49xXiMVnHL18JjZf5dYMSmSwPoHfWU4VN5q\",\"did:key:z6Mkk4Li7FrksouqV6ehQnbKh8R5kEkkqtmpQtohPvE3fnKU\",\"did:key:z6MkhpF78Lxxxj7dhtCcog2PMVEGrPEwpCQnVwGos6Lvmut2\",\"did:key:z6MkmEbJUnLR3xYfgHasnAWCjnbbQk4iZ72cPubf7Yod7wDA\",\"did:key:z6MkgV1VJPdVWLrgxywshqTQwopaLjVEUvQH96okZEkgmeS7\",\"did:key:z6Mkra2zY9LYzbVJUsK3dgi4ybmCNgzHJjnP4dJ6RRCieG4f\",\"did:key:z6Mkv8DmxN6cGJCT88GKSJfBMvsdHyN5m1iJNCyyGv6b832H\",\"did:key:z6Mkr61uLP9M4o2ZsxoycpeAft9i6BHZFmmZVgvmkkbL5rsb\",\"did:key:z6MkixsGj3MVGKMug2VMC2JbtzX3UjaAcfRs7G1RjbSnZJaH\",\"did:key:z6MkjkxcrsuBXGxVYAZFC1hPUViiRXLC5Kup4G9aBkFoPimV\",\"did:key:z6MkodJHzY8Bn6PycRu3pon7V3vzfk12nbndWcBz2mxMAsa2\",\"did:key:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK\",\"did:key:z6MknKrzUBQ488kw5dAksw6Xknx4V3KJY6JmQr1wVNzF7p72\",\"did:key:z6MkkR2HMq9xJ6NiexPumkFnkabGMwvk3vpokjE1VZsNwj79\",\"did:key:z6MksJEPAUwYfRHWTPLXT5JyWEBpo5ZNfzSN9mEsA5HjVUZT\",\"did:key:z6MkpDRswMCnPaoRQQtVWDUMDoY3Lgom8uJT9fYYFfY2CjWV\",\"did:key:z6MkvVNvGpfMBA6LBm15j5ikhnFsbyBDA8nyZ36NFN9ywPoc\",\"did:key:z6Mkv9WMHQD8qwxombLiBsJDJbGiH5WiUpR5jGZrPMy7sB7Q\",\"did:key:z6MkwJFpvJVFe15ygGgYLTYuiPwfhkkDRkMG4eKQFT8g65yE\",\"did:key:z6MkgAnvkP45uNxwCKeNdt6wrYkEjpYX4f7Nrd8MQqFL8Fbn\",\"did:key:z6Mkj6joiZPz3kKe5PpGNLjCrTphanK4S5PXgpwVQPkyrvVk\",\"did:key:z6MkpSnYgFb8LEnvdrraUgp2GB8uHc53rsgL4FkBnfiaY6pe\",\"did:key:z6MkqnwoKGg5VjWaypVSDkp5w9PVjaMwUK4Eszk1d4cejLP8\",\"did:key:z6MkkcXuo2aKz9gak5BhHi1zebGBkbpgLUHgwf6MVqssSy8D\",\"did:key:z6MkmsRnGW1cEVgonyXVbc8NAsG7qc3vKjLok2Q5KjrmJNfc\",\"did:key:z6MkgKA7yrw5kYSiDuQFcye4bMaJpcfHFry3Bx45pdWh3s8i\",\"did:key:z6MkjJRuJtMxfTErK55eWeV7FQLLxpsvzSUQ3AC6DmdNPFja\",\"did:key:z6MkknhhwAGsRrcTTthPSsBbQtrNX6CMqt4poro5jdP6uCue\",\"did:key:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5\",\"did:key:z6MkvHHbrGisC4BxN9M8b95EdXTidoFjeRE3i7Qc355d6yqU\",\"did:key:z6MkqgTgrmU9RmnNpKnggispapnngzYDwgscEr7MWuJnFeYG\",\"did:key:z6MkmWxsPnqTxDhGB7uuiA3hxrFDw258aBSh6PWbjHLtKbJM\",\"did:key:z6MkhT3Crx4XoHZDt9SQDMhzA9HaGvwXK1Gjzg9ByH8fLycQ\",\"did:key:z6MknTBH9mbtdQBt78xgnUC6sdgYashbRxTucg5UJZHkF36D\",\"did:key:z6MkhctUcGzdTWV4B6TYMiG1JzkeyveTpRrvG2p1Unxt1qDg\",\"did:key:z6MkegEGWv83XLbd4B73GRxdCbiEytpLxLE2sjxGzdu3bJSR\",\"did:key:z6MktPiWbFRRVqD9pY3DQvDHkRMkbKV4FhXxzxkLtLABZ6Rt\",\"did:key:z6MkkBfAKBNKKnAqDCekq181CgEYG7u4aShm7E9yRQtUFbcj\",\"did:key:z6Mkn3sUaRJMRwT4iPbBtHUzTk42mHDSA3M3D8krGpZfGW8D\",\"did:key:z6MkwEfJ4V5uWJ8dwxr6F8ASUA2f4jgYi6guf8KgTQBmaQ5a\",\"did:key:z6MkihPywfVny5kpsEM7AYbwMm9gF4n6D3EL1p4W5fi3NZMb\",\"did:key:z6MkmRCLe9s6EiyaSU3aJsq2iEtjVGHSjvkXoPWCfDSPZWpB\",\"did:key:z6MkuEUybFgDhSyrmvPMUbezRNH8hHdv8PYpg6PsTcrLXswS\"],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "grants-9",
+      "kind": "parse",
+      "input": {
+        "message": "{\"grants\":[\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",\"{}\"],\"t\":\"mist-auth\",\"type\":\"grant\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "records-9",
+      "kind": "parse",
+      "input": {
+        "message": "{\"records\":[\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",\"{}\"],\"t\":\"mist-auth\",\"type\":\"state\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "grant-as-object",
+      "kind": "parse",
+      "input": {
+        "message": "{\"grants\":[{\"act\":[\"post\"],\"aud\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"exp\":1800144000000,\"id\":\"10101010101010101010101010101010\",\"iss\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"nbf\":1799539200000,\"par\":null,\"rel\":\"device\",\"res\":\"*\",\"sig\":\"D3s7ArCpsR5neelh7RQnG1vdVq3hPi5n-W-Dzi1MLCh9nu2hb4oeE-7khxGZe3pS31PR8cOREc6vqrQiYx9hDQ\",\"t\":\"mist-grant\",\"use\":\"chat\",\"v\":1}],\"t\":\"mist-auth\",\"type\":\"grant\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "record-as-object",
+      "kind": "parse",
+      "input": {
+        "message": "{\"records\":[{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}],\"t\":\"mist-auth\",\"type\":\"state\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "other-tag",
+      "kind": "parse",
+      "input": {
+        "message": "{\"roots\":[],\"t\":\"mistl-cap-present-v1\",\"type\":\"want\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "unknown-version",
+      "kind": "parse",
+      "input": {
+        "message": "{\"roots\":[],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":2}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "unknown-type",
+      "kind": "parse",
+      "input": {
+        "message": "{\"roots\":[],\"t\":\"mist-auth\",\"type\":\"delete\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "inherited-name-as-type",
+      "kind": "parse",
+      "input": {
+        "message": "{\"roots\":[],\"t\":\"mist-auth\",\"type\":\"constructor\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "unknown-field",
+      "kind": "parse",
+      "input": {
+        "message": "{\"note\":\"x\",\"roots\":[],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "field-of-other-type",
+      "kind": "parse",
+      "input": {
+        "message": "{\"states\":[],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "weak-root",
+      "kind": "parse",
+      "input": {
+        "message": "{\"roots\":[\"did:key:z6MkeXATEjyXENzBXBxgC5EHk2JE5aqd7qMGGtDpLUH1e2Sj\"],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "have-without-conflict-field",
+      "kind": "parse",
+      "input": {
+        "message": "{\"states\":[{\"digest\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "have-three-conflicts",
+      "kind": "parse",
+      "input": {
+        "message": "{\"states\":[{\"conflict\":[\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f\"],\"digest\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "have-uppercase-digest",
+      "kind": "parse",
+      "input": {
+        "message": "{\"states\":[{\"conflict\":[],\"digest\":\"B944FA2A08F9A9C49CCF4663B319A6C6720A4A0D708988BF827B74A95AB43714\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "duplicate-key",
+      "kind": "parse",
+      "input": {
+        "message": "{\"v\":1,\"roots\":[],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "duplicate-key"
+      }
+    },
+    {
+      "id": "not-an-object",
+      "kind": "parse",
+      "input": {
+        "message": "[]"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "message-512-kib",
+      "kind": "parse",
+      "input": {
+        "message": "{\"roots\":[],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}",
+        "padTo": 524288
+      },
+      "expected": {
+        "accepted": true,
+        "type": "want",
+        "count": 0
+      }
+    },
+    {
+      "id": "message-over-512-kib",
+      "kind": "parse",
+      "input": {
+        "message": "{\"roots\":[],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}",
+        "padTo": 524289
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "size"
+      }
+    },
+    {
+      "id": "open",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}"
+        ],
+        "message": null
+      },
+      "expected": {
+        "accepted": true,
+        "have": [
+          {
+            "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+            "seq": 2,
+            "digest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92",
+            "conflict": []
+          }
+        ],
+        "want": [
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ]
+      }
+    },
+    {
+      "id": "open-with-conflict",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200001,\"did\":\"did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"iWWvsQX9_iY80_0sMtEDCzNaf9KxJtMSfUOHYkdD9uEiKYv4OHohonUAL-aRU50ip3PvDeTw6a4TxaiZz7jrBA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}"
+        ],
+        "message": null
+      },
+      "expected": {
+        "accepted": true,
+        "have": [
+          {
+            "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+            "seq": 2,
+            "digest": "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92",
+            "conflict": [
+              "3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f",
+              "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+            ]
+          }
+        ],
+        "want": []
+      }
+    },
+    {
+      "id": "open-does-not-name-other-roots",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\",\"seq\":1,\"sig\":\"1scyS-aWYGgCH6VgyqzGfVxzEU6h0Eu3UI3S_qfpVb_5utRIfvdPjrk1ycUdKaFkyVQ6ER1NGzhv-r834ZsXBg\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ],
+        "message": null
+      },
+      "expected": {
+        "accepted": true,
+        "have": [
+          {
+            "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+            "seq": 1,
+            "digest": "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714",
+            "conflict": []
+          }
+        ],
+        "want": []
+      }
+    },
+    {
+      "id": "peer-has-the-same",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}"
+        ],
+        "message": "{\"states\":[{\"conflict\":[],\"digest\":\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [],
+        "sends": {}
+      }
+    },
+    {
+      "id": "peer-is-ahead",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ],
+        "message": "{\"states\":[{\"conflict\":[],\"digest\":\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "sends": {}
+      }
+    },
+    {
+      "id": "peer-is-behind",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}"
+        ],
+        "message": "{\"states\":[{\"conflict\":[],\"digest\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [],
+        "sends": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": [
+            "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          ]
+        }
+      }
+    },
+    {
+      "id": "unknown-to-me",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [],
+        "message": "{\"states\":[{\"conflict\":[],\"digest\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "sends": {}
+      }
+    },
+    {
+      "id": "same-number-other-digest",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}"
+        ],
+        "message": "{\"states\":[{\"conflict\":[],\"digest\":\"3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "sends": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": [
+            "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          ]
+        }
+      }
+    },
+    {
+      "id": "peer-saw-a-conflict",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}"
+        ],
+        "message": "{\"states\":[{\"conflict\":[\"3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f\",\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\"],\"digest\":\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "sends": {}
+      }
+    },
+    {
+      "id": "peer-missed-a-conflict",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200001,\"did\":\"did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"iWWvsQX9_iY80_0sMtEDCzNaf9KxJtMSfUOHYkdD9uEiKYv4OHohonUAL-aRU50ip3PvDeTw6a4TxaiZz7jrBA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}"
+        ],
+        "message": "{\"states\":[{\"conflict\":[],\"digest\":\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [],
+        "sends": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": [
+            "3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f",
+            "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          ]
+        }
+      }
+    },
+    {
+      "id": "both-saw-the-conflict",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200001,\"did\":\"did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"iWWvsQX9_iY80_0sMtEDCzNaf9KxJtMSfUOHYkdD9uEiKYv4OHohonUAL-aRU50ip3PvDeTw6a4TxaiZz7jrBA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}"
+        ],
+        "message": "{\"states\":[{\"conflict\":[\"3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f\",\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\"],\"digest\":\"3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [],
+        "sends": {}
+      }
+    },
+    {
+      "id": "root-not-shared-in-have",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\",\"seq\":1,\"sig\":\"1scyS-aWYGgCH6VgyqzGfVxzEU6h0Eu3UI3S_qfpVb_5utRIfvdPjrk1ycUdKaFkyVQ6ER1NGzhv-r834ZsXBg\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ],
+        "message": "{\"states\":[{\"conflict\":[],\"digest\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1},{\"conflict\":[],\"digest\":\"370c0d0e87cdde50e7a7a86d0a36a94067804fa2d755b2bf05f12945b4b4dedd\",\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\",\"seq\":1}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [],
+        "sends": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": [
+            "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          ]
+        }
+      }
+    },
+    {
+      "id": "unknown-root-not-shared-in-have",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [],
+        "message": "{\"states\":[{\"conflict\":[],\"digest\":\"370c0d0e87cdde50e7a7a86d0a36a94067804fa2d755b2bf05f12945b4b4dedd\",\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\",\"seq\":1}],\"t\":\"mist-auth\",\"type\":\"have\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [],
+        "sends": {}
+      }
+    },
+    {
+      "id": "want-held",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}"
+        ],
+        "message": "{\"roots\":[\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [],
+        "sends": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": [
+            "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          ]
+        }
+      }
+    },
+    {
+      "id": "want-not-held",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [],
+        "message": "{\"roots\":[\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [],
+        "sends": {}
+      }
+    },
+    {
+      "id": "want-not-shared",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\",\"seq\":1,\"sig\":\"1scyS-aWYGgCH6VgyqzGfVxzEU6h0Eu3UI3S_qfpVb_5utRIfvdPjrk1ycUdKaFkyVQ6ER1NGzhv-r834ZsXBg\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ],
+        "message": "{\"roots\":[\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\"],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [],
+        "sends": {}
+      }
+    },
+    {
+      "id": "want-with-conflict",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200001,\"did\":\"did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"iWWvsQX9_iY80_0sMtEDCzNaf9KxJtMSfUOHYkdD9uEiKYv4OHohonUAL-aRU50ip3PvDeTw6a4TxaiZz7jrBA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}"
+        ],
+        "message": "{\"roots\":[\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [],
+        "sends": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": [
+            "3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f",
+            "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          ]
+        }
+      }
+    },
+    {
+      "id": "want-with-forgotten-revocation",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"revoked\":{\"devices\":[{\"at\":1799539260000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":3,\"sig\":\"TGgUN1g9Z8nCOQsAaxFege3L2SbJD3tJi4y9mbGh3SZjX40F9A_qOEBkHz4EboalsBoSawJOjDBTp0TKK2g3AQ\",\"t\":\"mist-state\",\"ts\":1799546400000,\"v\":1}"
+        ],
+        "message": "{\"roots\":[\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [],
+        "sends": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": [
+            "19570ad0b968f8dd55290c7cc25c37a6914788aff2358d07c76b8f392c617371",
+            "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          ]
+        }
+      }
+    },
+    {
+      "id": "repeated-want",
+      "kind": "exchange",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+        ],
+        "sharedRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ],
+        "message": "{\"roots\":[\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"],\"t\":\"mist-auth\",\"type\":\"want\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "want": [],
+        "sends": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": [
+            "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          ]
+        }
+      }
+    },
+    {
+      "id": "successor-gets-the-old-records",
+      "kind": "takeover",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"6f611719d9acbea7f9f737dd7f6ef75fd3fee32f49f450f4e335ce9b7cb559ec\",\"pred\":{\"at\":1799546400000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"B_nwKEiXrojhE8qXtGpCNT2e96oTo6HLkvbXKXGdQQ9OL1SJgRBlxtAzk7nP89DhdPj0JdYpl7Y14UlBocaZCA\",\"t\":\"mist-state\",\"ts\":1799550000000,\"v\":1}"
+        ],
+        "peer": "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+      },
+      "expected": {
+        "accepted": true,
+        "sends": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": [
+            "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          ]
+        }
+      }
+    },
+    {
+      "id": "successor-gets-older-revocations",
+      "kind": "takeover",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92\",\"revoked\":{\"devices\":[{\"at\":1799539260000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":3,\"sig\":\"TGgUN1g9Z8nCOQsAaxFege3L2SbJD3tJi4y9mbGh3SZjX40F9A_qOEBkHz4EboalsBoSawJOjDBTp0TKK2g3AQ\",\"t\":\"mist-state\",\"ts\":1799546400000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"6f611719d9acbea7f9f737dd7f6ef75fd3fee32f49f450f4e335ce9b7cb559ec\",\"pred\":{\"at\":1799546400000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"B_nwKEiXrojhE8qXtGpCNT2e96oTo6HLkvbXKXGdQQ9OL1SJgRBlxtAzk7nP89DhdPj0JdYpl7Y14UlBocaZCA\",\"t\":\"mist-state\",\"ts\":1799550000000,\"v\":1}"
+        ],
+        "peer": "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+      },
+      "expected": {
+        "accepted": true,
+        "sends": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": [
+            "19570ad0b968f8dd55290c7cc25c37a6914788aff2358d07c76b8f392c617371",
+            "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          ]
+        }
+      }
+    },
+    {
+      "id": "successor-gets-both-sides-of-a-conflict",
+      "kind": "takeover",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200001,\"did\":\"did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2\"}],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"iWWvsQX9_iY80_0sMtEDCzNaf9KxJtMSfUOHYkdD9uEiKYv4OHohonUAL-aRU50ip3PvDeTw6a4TxaiZz7jrBA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"6f611719d9acbea7f9f737dd7f6ef75fd3fee32f49f450f4e335ce9b7cb559ec\",\"pred\":{\"at\":1799546400000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"B_nwKEiXrojhE8qXtGpCNT2e96oTo6HLkvbXKXGdQQ9OL1SJgRBlxtAzk7nP89DhdPj0JdYpl7Y14UlBocaZCA\",\"t\":\"mist-state\",\"ts\":1799550000000,\"v\":1}"
+        ],
+        "peer": "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+      },
+      "expected": {
+        "accepted": true,
+        "sends": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": [
+            "3326344238f22d47e9892d520a3b2bccc0130c0eb6e7cc97cf07db4eace9c89f",
+            "942ada028b9585500fae3beb4094c2a788d12ec4941ecd5bacb8e720be9dbf92"
+          ]
+        }
+      }
+    },
+    {
+      "id": "one-of-two-successors",
+      "kind": "takeover",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x",
+          "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[],\"next\":\"f9c3f1afd7f5166ac217fe97df231353b8c3fd91f9f3b985ba033876a692c1b3\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"HkecKvWHn6hz15OBS6O5JO_ZvPz45B4CMQGwqyWb-B752pPgk3oDJa6k6c9m3Jdvlof2MoJjjs9mMwn9RTTRBA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"6f611719d9acbea7f9f737dd7f6ef75fd3fee32f49f450f4e335ce9b7cb559ec\",\"pred\":{\"at\":1799546400000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"B_nwKEiXrojhE8qXtGpCNT2e96oTo6HLkvbXKXGdQQ9OL1SJgRBlxtAzk7nP89DhdPj0JdYpl7Y14UlBocaZCA\",\"t\":\"mist-state\",\"ts\":1799550000000,\"v\":1}",
+          "{\"devices\":[],\"next\":null,\"pred\":{\"at\":1799539200000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"seq\":1,\"sig\":\"3gvGaaSAUGdi5vIWyv5UfXAl1cmH6fBU8oMeGWxU0NvglshEU4wkbdTcOulGUL8h2F3TqsGW1frGrXuB2j3yCQ\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ],
+        "peer": "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+      },
+      "expected": {
+        "accepted": true,
+        "sends": {
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": [
+            "455bec21627f29287afb2d3d10ebb39c6e1e1b201dfe34bad9b0a9ef4b615cce",
+            "b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714"
+          ]
+        }
+      }
+    },
+    {
+      "id": "committed-key-without-its-record",
+      "kind": "takeover",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ],
+        "peer": "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+      },
+      "expected": {
+        "accepted": true,
+        "sends": {}
+      }
+    },
+    {
+      "id": "successor-record-relayed-by-another",
+      "kind": "takeover",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"6f611719d9acbea7f9f737dd7f6ef75fd3fee32f49f450f4e335ce9b7cb559ec\",\"pred\":{\"at\":1799546400000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"B_nwKEiXrojhE8qXtGpCNT2e96oTo6HLkvbXKXGdQQ9OL1SJgRBlxtAzk7nP89DhdPj0JdYpl7Y14UlBocaZCA\",\"t\":\"mist-state\",\"ts\":1799550000000,\"v\":1}"
+        ],
+        "peer": "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+      },
+      "expected": {
+        "accepted": true,
+        "sends": {}
+      }
+    },
+    {
+      "id": "old-root-gets-nothing-this-way",
+      "kind": "takeover",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":\"b944fa2a08f9a9c49ccf4663b319a6c6720a4a0d708988bf827b74a95ab43714\",\"revoked\":{\"devices\":[{\"at\":1799539200000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\"}],\"grants\":[{\"at\":1799539200000,\"id\":\"09090909090909090909090909090909\"}]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":2,\"sig\":\"3G2rEzO8Ewf8sLhEC1sm3NyBIvpC3IBpnHZynxWRmiVCut1f90QAeMdFJzOzgRXStsnsGoIdcdU5-DdM45a8AA\",\"t\":\"mist-state\",\"ts\":1799542800000,\"v\":1}",
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"6f611719d9acbea7f9f737dd7f6ef75fd3fee32f49f450f4e335ce9b7cb559ec\",\"pred\":{\"at\":1799546400000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"B_nwKEiXrojhE8qXtGpCNT2e96oTo6HLkvbXKXGdQQ9OL1SJgRBlxtAzk7nP89DhdPj0JdYpl7Y14UlBocaZCA\",\"t\":\"mist-state\",\"ts\":1799550000000,\"v\":1}"
+        ],
+        "peer": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+      },
+      "expected": {
+        "accepted": true,
+        "sends": {}
+      }
+    },
+    {
+      "id": "claim-without-commitment",
+      "kind": "takeover",
+      "input": {
+        "knownRoots": [
+          "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2",
+          "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[],\"next\":null,\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\",\"seq\":1,\"sig\":\"1scyS-aWYGgCH6VgyqzGfVxzEU6h0Eu3UI3S_qfpVb_5utRIfvdPjrk1ycUdKaFkyVQ6ER1NGzhv-r834ZsXBg\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[],\"next\":null,\"pred\":{\"at\":1799539200000,\"root\":\"did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"e3zDxyaaKCXSSQsuiB5rtxYc6g8GcfkirE7oayRJUHsLKEcTas46UQ9eJCBIqR8wABlTa4rFzBcwoMdMYv6vCQ\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ],
+        "peer": "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+      },
+      "expected": {
+        "accepted": true,
+        "sends": {}
+      }
+    },
+    {
+      "id": "claim-by-another-key",
+      "kind": "takeover",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"},{\"added\":1799452800000,\"did\":\"did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP\",\"kind\":\"native\"}],\"next\":\"9c57f210d4e048e0159b52f3fa976fe9e5ec6f7ca1a66829c730f9cd78053adb\",\"pred\":null,\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\",\"seq\":1,\"sig\":\"xGrbXx3e2F9A7_PlMyHkMUkEZuOGn9kbw6Bau3ojJ_-S0gBkjsqsBAEgd_STFsd1s0LsXCbgQbXHggs3ZjoVAA\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}",
+          "{\"devices\":[],\"next\":null,\"pred\":{\"at\":1799539200000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"seq\":1,\"sig\":\"3gvGaaSAUGdi5vIWyv5UfXAl1cmH6fBU8oMeGWxU0NvglshEU4wkbdTcOulGUL8h2F3TqsGW1frGrXuB2j3yCQ\",\"t\":\"mist-state\",\"ts\":1799539200000,\"v\":1}"
+        ],
+        "peer": "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+      },
+      "expected": {
+        "accepted": true,
+        "sends": {}
+      }
+    },
+    {
+      "id": "old-root-unknown",
+      "kind": "takeover",
+      "input": {
+        "knownRoots": [
+          "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+        ],
+        "now": 1799560800000,
+        "records": [
+          "{\"devices\":[{\"added\":1799452800000,\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"kind\":\"browser\"}],\"next\":\"6f611719d9acbea7f9f737dd7f6ef75fd3fee32f49f450f4e335ce9b7cb559ec\",\"pred\":{\"at\":1799546400000,\"root\":\"did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX\"},\"prev\":null,\"revoked\":{\"devices\":[],\"grants\":[]},\"root\":\"did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x\",\"seq\":1,\"sig\":\"B_nwKEiXrojhE8qXtGpCNT2e96oTo6HLkvbXKXGdQQ9OL1SJgRBlxtAzk7nP89DhdPj0JdYpl7Y14UlBocaZCA\",\"t\":\"mist-state\",\"ts\":1799550000000,\"v\":1}"
+        ],
+        "peer": "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+      },
+      "expected": {
+        "accepted": true,
+        "sends": {}
+      }
+    },
+    {
+      "id": "reopen-request",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"t\":\"mist-reopen\",\"type\":\"request\",\"use\":\"tunnel\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "request"
+      }
+    },
+    {
+      "id": "reopen-pending",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"state\":\"pending\",\"t\":\"mist-reopen\",\"type\":\"result\",\"use\":\"tunnel\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "result",
+        "state": "pending"
+      }
+    },
+    {
+      "id": "reopen-denied",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"state\":\"denied\",\"t\":\"mist-reopen\",\"type\":\"result\",\"use\":\"tunnel\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "result",
+        "state": "denied"
+      }
+    },
+    {
+      "id": "reopen-unavailable",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"state\":\"unavailable\",\"t\":\"mist-reopen\",\"type\":\"result\",\"use\":\"tunnel\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "result",
+        "state": "unavailable"
+      }
+    },
+    {
+      "id": "reopen-unknown-state",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"state\":\"approved\",\"t\":\"mist-reopen\",\"type\":\"result\",\"use\":\"tunnel\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "reopen-result-without-state",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"t\":\"mist-reopen\",\"type\":\"result\",\"use\":\"tunnel\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "reopen-request-with-state",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"state\":\"pending\",\"t\":\"mist-reopen\",\"type\":\"request\",\"use\":\"tunnel\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "reopen-other-use",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"t\":\"mist-reopen\",\"type\":\"request\",\"use\":\"agreement\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "reopen-without-use",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"t\":\"mist-reopen\",\"type\":\"request\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "reopen-request-names-a-device",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"did\":\"did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH\",\"t\":\"mist-reopen\",\"type\":\"request\",\"use\":\"tunnel\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "reopen-unknown-type",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"t\":\"mist-reopen\",\"type\":\"approve\",\"use\":\"tunnel\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "reopen-unknown-version",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"t\":\"mist-reopen\",\"type\":\"request\",\"use\":\"tunnel\",\"v\":2}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "reopen-other-tag",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"t\":\"mist-auth\",\"type\":\"request\",\"use\":\"tunnel\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "reopen-duplicate-key",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"v\":1,\"t\":\"mist-reopen\",\"type\":\"request\",\"use\":\"tunnel\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "duplicate-key"
+      }
+    },
+    {
+      "id": "reopen-not-an-object",
+      "kind": "reopen",
+      "input": {
+        "message": "[]"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "reopen-1024-bytes",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"t\":\"mist-reopen\",\"type\":\"request\",\"use\":\"tunnel\",\"v\":1}",
+        "padTo": 1024
+      },
+      "expected": {
+        "accepted": true,
+        "type": "request"
+      }
+    },
+    {
+      "id": "reopen-over-1024-bytes",
+      "kind": "reopen",
+      "input": {
+        "message": "{\"t\":\"mist-reopen\",\"type\":\"request\",\"use\":\"tunnel\",\"v\":1}",
+        "padTo": 1025
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "size"
+      }
+    }
+  ]
+}

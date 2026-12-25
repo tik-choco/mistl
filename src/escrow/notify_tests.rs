@@ -230,3 +230,28 @@ async fn escrow_notify_state_is_bounded_and_expires() {
     drop(service);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn escrow_notify_frees_idle_rooms_without_further_traffic() {
+    let dir = scratch();
+    let (service, _rx) = service(&dir);
+    let service = Arc::new(service);
+    let notifier = &service.notifier;
+    notifier.attach(&service);
+    for i in 0..50 {
+        notifier.seen(&format!("room-{i}"), &"reader".into());
+    }
+    tokio::time::sleep(Duration::from_secs(500)).await;
+    notifier.seen("room-0", &"reader".into());
+    assert_eq!(notifier.rooms(), (50, true));
+    tokio::time::sleep(Duration::from_secs(170)).await;
+    assert_eq!(notifier.rooms(), (1, true), "the room in use is kept");
+    assert_eq!(notifier.sizes("room-0").0, 1);
+    tokio::time::sleep(Duration::from_secs(500)).await;
+    assert_eq!(notifier.rooms(), (0, false), "the task ends too");
+    // And it starts again with the next client.
+    notifier.seen("room-1", &"reader".into());
+    assert_eq!(notifier.rooms(), (1, true));
+    drop(service);
+    std::fs::remove_dir_all(dir).unwrap();
+}

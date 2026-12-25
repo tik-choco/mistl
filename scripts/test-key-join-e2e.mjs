@@ -32,8 +32,19 @@ try {
   await second.start();
 
   const uses = ['chat', 'profile', 'ai', 'escrow', 'tunnel'];
-  const { code } = await root.call('key.pair.start', { uses });
-  assert.equal((await second.call('key.join.start', { code, uses })).status, 'waiting');
+  const { code } = await root.call('key.pair.start', { uses: ['tunnel'] });
+  await second.call('key.join.start', { code, uses: ['chat'] });
+  const refused = await need('the refusal', async () => {
+    const answer = await second.call('key.join.status');
+    return answer.status !== 'waiting' && answer;
+  }, 90000);
+  assert.equal(refused.status, 'failed');
+  assert.match(refused.error, /refused/);
+  assert.equal((await root.call('key.pair.status')).status, 'waiting');
+  console.log('ok  refused at once when no requested use is allowed; the code stays valid');
+
+  const { code: wider } = await root.call('key.pair.start', { uses });
+  assert.equal((await second.call('key.join.start', { code: wider, uses })).status, 'waiting');
   const joined = await need('the second to join', async () => {
     const answer = await second.call('key.join.status');
     return answer.status !== 'waiting' && answer;

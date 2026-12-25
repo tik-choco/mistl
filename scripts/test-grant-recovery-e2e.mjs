@@ -55,7 +55,7 @@ const nothing = async ({ root, device, issued }) => {
 
 // A tunnel grant that expired five days ago. The device really holds one: a
 // short-lived grant it imported, with the root's record of it moved back.
-async function reopenLab(name, revoked) {
+async function reopenLab(name, { revoked, joined } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'mistl-reopen-'));
   const relay = await freePort();
   const room = `r-${randomBytes(5).toString('hex')}`;
@@ -78,6 +78,11 @@ async function reopenLab(name, revoked) {
       grant.exp = Date.now() - 5 * DAY; grant.nbf = grant.exp - DAY;
     }
     writeFileSync(file(), JSON.stringify(saved), { mode: 0o600 });
+    if (joined) {
+      // The root has since become a device of some other mistl.
+      const marker = { v: 1, root: device.did, joined_at: Date.now() };
+      writeFileSync(path.join(path.dirname(file()), 'root.json'), JSON.stringify(marker), { mode: 0o600 });
+    }
     await root.start();
     if (revoked) await root.cli('key', 'revoke-device', device.did);
     await need('the two to connect', () => linked(root, device));
@@ -87,8 +92,8 @@ async function reopenLab(name, revoked) {
       return answer !== '';
     });
     const waiting = await root.cli('key', 'reopen-requests');
-    if (revoked) {
-      assert.match(answer, /No answer/);
+    if (revoked || joined) {
+      assert.match(answer, joined ? /cannot reopen|unavailable/i : /No answer/);
       assert.match(waiting, /no reopen requests/);
       assert.deepEqual(await valid(), []);
     } else {
@@ -106,8 +111,9 @@ async function reopenLab(name, revoked) {
 }
 
 const results = await Promise.allSettled([
-  reopenLab('tunnel expired 5 days ago: reopened after approval', false),
-  reopenLab('tunnel of a revoked device: nothing happens', true),
+  reopenLab('tunnel expired 5 days ago: reopened after approval'),
+  reopenLab('tunnel of a revoked device: nothing happens', { revoked: true }),
+  reopenLab('tunnel of a root that joined another mistl: unavailable', { joined: true }),
   lab('29 days: chat and profile come back within seconds, once', 29, async ({ root, device, issued, held }) => {
     // The root's minute timer has just run, so a quick answer is not its doing.
     await device.start();

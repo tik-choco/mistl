@@ -521,7 +521,8 @@ fn run_tick(identity: &Identity, online: bool) {
         if !online {
             return;
         }
-        let retry = svc.gossip.retry(own, now);
+        let Service { store, gossip, .. } = &mut *svc;
+        let retry = gossip.retry(&store.signed, own, now);
         let due = svc.distribute_at.is_some_and(|at| at <= now);
         let distribution = if due {
             svc.distribute_at = Some(now + RETRY_DISTRIBUTION);

@@ -244,7 +244,9 @@ know the type ignore it.
 
 - Only peers that made an authorized get, put or delete in the room during the last
   10 minutes are told (at most 256 per room). `escrow_hello` alone is not enough,
-  and nothing is broadcast to the room. The writer is skipped.
+  and nothing is broadcast to the room. The writer is skipped. The list is kept in
+  memory only; it is dropped when a vault room is closed, and within a minute after
+  the 10 minutes otherwise.
 - Room access and read authorization are checked again before each send. A client
   that used a peer session is not sent plain text.
 - Per room and slot, the first change is sent at once; later ones are merged into

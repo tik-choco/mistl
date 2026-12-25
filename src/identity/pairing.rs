@@ -17,7 +17,7 @@
 
 use std::sync::{Arc, LazyLock, Mutex};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
@@ -41,7 +41,7 @@ use super::grants;
 /// the spec's pairing-code alphabet.
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_LEN: usize = 16;
-/// Extra sends of the response, one per second.
+/// Extra sends of a reply, one per second.
 const RESPONSE_REPEATS: usize = 4;
 
 pub(super) const WIRE_REQUEST: &str = "tc-did-pair:request";
@@ -324,11 +324,7 @@ fn register_handler(state: Arc<AppState>, runtime: tokio::runtime::Handle) {
         if event_type != crate::net::EVENT_RAW {
             return;
         }
-        let owns_room = {
-            let session = SESSION.lock().expect("pairing session lock poisoned");
-            matches!(session.as_ref(), Some(s) if s.room == evt_room && matches!(s.status, PairingStatus::Waiting))
-        };
-        if !owns_room {
+        if !is_waiting(evt_room) {
             return;
         }
         let Ok(value) = serde_json::from_slice::<Value>(data) else {
@@ -356,7 +352,8 @@ pub(super) struct Answer {
 
 /// Checks a `tc-did-pair:request` (MAC first, so only a holder of the code
 /// learns anything) and grants the requested uses that the user allowed.
-/// `None`: say nothing and keep waiting.
+/// `None`: not a request from a code holder, so say nothing. `Err`: a proper
+/// request that gets no grant.
 pub(super) fn answer(
     identity: &super::Identity,
     msg: &Value,
@@ -364,15 +361,19 @@ pub(super) fn answer(
     allowed: &[Purpose],
     ttl: Option<Duration>,
     now: i64,
-) -> Option<Answer> {
+) -> Option<Result<Answer>> {
     let mac = msg.get("mac")?.as_str()?;
     if !verify_mac(msg, key, mac) || msg.get("v")?.as_u64() != Some(2) {
         return None;
     }
     let leaf = msg.get("leaf")?.as_str()?;
     let nonce = msg.get("nonce")?.as_str()?;
+    let names = msg.get("use")?.as_array()?;
+    if mist_auth::did::verifying_key(leaf).is_err() || !names.iter().any(Value::is_string) {
+        return None;
+    }
     let mut uses: Vec<Purpose> = Vec::new();
-    for name in msg.get("use")?.as_array()? {
+    for name in names {
         if let Some(purpose) = name.as_str().and_then(|n| n.parse().ok())
             && allowed.contains(&purpose)
             && !uses.contains(&purpose)
@@ -381,14 +382,11 @@ pub(super) fn answer(
         }
     }
     if uses.is_empty() {
-        return None;
+        return Some(Err(anyhow!("none of the requested uses is allowed")));
     }
     let grants = match grants::issue_all(identity, leaf, &uses, ttl, now) {
         Ok(grants) => grants,
-        Err(err) => {
-            warn!(%err, leaf, "pairing: refused to issue grants for this request");
-            return None;
-        }
+        Err(err) => return Some(Err(err)),
     };
     let documents: Vec<&Value> = grants.iter().map(Grant::as_json).collect();
     let mut response = json!({
@@ -399,16 +397,57 @@ pub(super) fn answer(
     });
     response["mac"] = json!(compute_mac(&response, key));
     let app = msg.get("app").and_then(Value::as_str).unwrap_or("unknown");
-    Some(Answer {
+    Some(Ok(Answer {
         leaf: leaf.to_string(),
         app: app.to_string(),
         grants,
         response,
-    })
+    }))
 }
 
-/// Handle one `tc-did-pair:request`. Every failure is a silent drop: pairing
-/// never sends an error reply.
+/// The `rejected` reply to a request that [`answer`] found authentic.
+pub(super) fn rejection(msg: &Value, key: &[u8; 32]) -> Value {
+    let mut error = json!({
+        "v": 2,
+        "type": WIRE_ERROR,
+        "nonce": msg["nonce"],
+        "code": "rejected",
+        "message": "no grant was issued",
+    });
+    error["mac"] = json!(compute_mac(&error, key));
+    error
+}
+
+/// Sends the reply again a few times, as a broadcast can be lost. `resend`
+/// is asked before each one.
+async fn repeat(room: &str, bytes: Vec<u8>, resend: impl Fn() -> bool) {
+    for _ in 0..RESPONSE_REPEATS {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        if !resend() {
+            return;
+        }
+        let _ = crate::net::send_broadcast(room, bytes.clone()).await;
+    }
+}
+
+fn is_waiting(room: &str) -> bool {
+    let session = SESSION.lock().expect("pairing session lock poisoned");
+    matches!(session.as_ref(), Some(s) if s.room == room && matches!(s.status, PairingStatus::Waiting))
+}
+
+/// Tells the requester that it gets nothing. The code stays valid, so the
+/// user can ask again with other uses until it expires.
+async fn reject(room: &str, msg: &Value, key: &[u8; 32]) {
+    let bytes = rejection(msg, key).to_string().into_bytes();
+    if let Err(err) = crate::net::send_broadcast(room, bytes.clone()).await {
+        warn!(%err, room, "pairing: failed to broadcast the rejection");
+    }
+    let room = room.to_string();
+    tokio::spawn(async move { repeat(&room, bytes, || is_waiting(&room)).await });
+}
+
+/// Handle one `tc-did-pair:request`. One without a valid MAC or shape is
+/// dropped silently; one that gets no grant is told `rejected`.
 async fn handle_pair_request(state: &Arc<AppState>, room: &str, msg: Value) {
     // One at a time: a repeated request must not be granted twice.
     static ANSWERING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -431,19 +470,22 @@ async fn handle_pair_request(state: &Arc<AppState>, room: &str, msg: Value) {
         }
     };
     let now = Utc::now().timestamp_millis();
-    let Some(Answer {
+    let key = mac_key(&code);
+    let Some(answered) = answer(&identity, &msg, &key, &uses, ttl, now) else {
+        return;
+    };
+    let Answer {
         leaf,
         app,
         grants,
         response,
-    }) = answer(&identity, &msg, &mac_key(&code), &uses, ttl, now)
-    else {
-        return;
+    } = match super::join::ensure_can_issue().and(answered) {
+        Ok(answer) => answer,
+        Err(err) => {
+            warn!(%err, "pairing: refused");
+            return reject(room, &msg, &key).await;
+        }
     };
-    if let Err(err) = super::join::ensure_can_issue() {
-        warn!(%err, "pairing: refused");
-        return;
-    }
     // The request has no field for the kind: `app` is the device's own claim,
     // used for display only.
     let kind = if app == "mistl" {
@@ -454,7 +496,7 @@ async fn handle_pair_request(state: &Arc<AppState>, room: &str, msg: Value) {
     // Recorded before sending: a grant that cannot be kept is not handed out.
     if let Err(err) = grants::commit(&identity, &leaf, &grants, ttl.is_some(), kind) {
         warn!(%err, "pairing: could not record the grants");
-        return;
+        return reject(room, &msg, &key).await;
     }
 
     let bytes = match serde_json::to_vec(&response) {
@@ -473,10 +515,7 @@ async fn handle_pair_request(state: &Arc<AppState>, room: &str, msg: Value) {
     // so it is repeated first.
     let spent = room.to_string();
     tokio::spawn(async move {
-        for _ in 0..RESPONSE_REPEATS {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            let _ = crate::net::send_broadcast(&spent, bytes.clone()).await;
-        }
+        repeat(&spent, bytes, || true).await;
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         if let Err(err) = crate::net::leave_room(RoomUse::Pairing, &spent).await {
             warn!(%err, room = spent, "pairing: failed to leave room after issuing grants");
@@ -548,14 +587,19 @@ mod tests {
                 0,
             )
         };
-        let got = ask(2, &["chat", "tunnel", "chat", "nope", "ai"]).unwrap();
+        let got = ask(2, &["chat", "tunnel", "chat", "nope", "ai"])
+            .unwrap()
+            .unwrap();
         let uses: Vec<&Value> = got.grants.iter().map(|g| &g.as_json()["use"]).collect();
         assert_eq!(uses, ["chat", "ai"]);
         assert_eq!(got.response["v"], 2);
         assert_eq!(got.response["grants"][0]["iss"], root.did());
         assert_eq!(got.response["grants"][0]["aud"], leaf.did());
         assert!(got.response.get("delegation").is_none());
-        assert!(ask(2, &["tunnel"]).is_none());
+        // Authentic but nothing to issue: refused. Anything else: silence.
+        assert!(ask(2, &["tunnel"]).unwrap().is_err());
+        assert!(ask(2, &["nope"]).unwrap().is_err());
+        assert!(ask(2, &[]).is_none());
         assert!(ask(1, &["chat"]).is_none());
     }
 

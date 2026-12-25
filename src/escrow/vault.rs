@@ -298,6 +298,10 @@ impl Vault {
             return;
         }
         opened.remove(&self.room);
+        if self.service.configured_off || !self.service.configured(&self.room) {
+            // Under the lock, so that a new opening keeps its own clients.
+            self.service.notifier.release(&self.room);
+        }
         drop(opened);
         if !self.service.configured(&self.room) {
             self.service.joined.lock().unwrap().remove(&self.room);

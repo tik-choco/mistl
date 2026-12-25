@@ -824,3 +824,46 @@ async fn opened_rooms_serve_only_admitted_nodes() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn closing_a_vault_forgets_whom_to_notify() {
+    use crate::escrow::vault::Vault;
+    let queue = Queue::default();
+    let (dir, service, _mesh) = node(&queue, config(), &Sources::default());
+    let notifier = &service.notifier;
+    let open = |room: &str| Vault::register(service.clone(), room, None).unwrap();
+    let told = || async {
+        service.changed("opened", &"aa".repeat(16), None);
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        queue.lock().unwrap().drain(..).count()
+    };
+    for i in 0..20 {
+        let room = format!("opened-{i}");
+        let vault = open(&room);
+        notifier.seen(&room, &"reader".into());
+        vault.close().await;
+    }
+    assert_eq!(notifier.rooms().0, 0);
+
+    let first = open("opened");
+    notifier.seen("opened", &"reader".into());
+    assert_eq!(told().await, 1);
+    // Opened again before the first is closed: still in use.
+    let second = open("opened");
+    first.close().await;
+    assert_eq!(told().await, 1);
+    second.close().await;
+    assert_eq!(told().await, 0);
+    let third = open("opened");
+    assert_eq!(told().await, 0, "nobody asked since");
+    notifier.seen("opened", &"reader".into());
+    assert_eq!(told().await, 1);
+    third.close().await;
+
+    // A configured room is served without a vault too.
+    let vault = open(ROOM);
+    notifier.seen(ROOM, &"reader".into());
+    vault.close().await;
+    assert_eq!(notifier.sizes(ROOM).0, 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -507,7 +507,9 @@ mod tests {
     fn round_trip_with_the_issuer() {
         let (root, leaf) = (for_test(), for_test());
         let ask = request(leaf.did(), NONCE, &DEFAULT, &KEY);
-        let answer = pairing::answer(&root, &ask, &KEY, &JOINABLE, None, NOW).unwrap();
+        let answer = pairing::answer(&root, &ask, &KEY, &JOINABLE, None, NOW)
+            .unwrap()
+            .unwrap();
         assert_eq!(answer.app, "mistl");
         let (issuer, grants) =
             check_response(&answer.response, &KEY, NONCE, leaf.did(), &DEFAULT, NOW)
@@ -515,6 +517,19 @@ mod tests {
                 .unwrap();
         assert_eq!(issuer, root.did());
         assert_eq!(grants.len(), 4);
+    }
+
+    #[test]
+    fn a_rejection_ends_the_join() {
+        let (root, leaf) = (for_test(), for_test());
+        let ask = request(leaf.did(), NONCE, &DEFAULT, &KEY);
+        let refused = pairing::answer(&root, &ask, &KEY, &[Purpose::Tunnel], None, NOW);
+        assert!(refused.unwrap().is_err());
+        let error = pairing::rejection(&ask, &KEY);
+        assert_eq!(error["code"], "rejected");
+        let check = |nonce| check_response(&error, &KEY, nonce, leaf.did(), &DEFAULT, NOW);
+        assert!(check(NONCE).unwrap().is_err());
+        assert!(check("other").is_none());
     }
 
     #[test]

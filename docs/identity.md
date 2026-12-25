@@ -134,7 +134,10 @@ Two issuance paths:
   mistlib room. The browser sends
   `{v:2,type:"tc-did-pair:request",leaf,nonce,app,use:[...],mac}` and receives
   `{v:2,type:"tc-did-pair:response",nonce,grants:[...],mac}`, holding one grant
-  per use that was both requested and allowed. Version 1 requests get nothing.
+  per use that was both requested and allowed. If nothing can be granted, it
+  receives `{v:2,type:"tc-did-pair:error",nonce,code:"rejected",message,mac}`
+  and the code stays valid. Requests with a wrong MAC or shape, and version 1
+  requests, get nothing.
   `--use chat,tunnel` sets what may be granted, `--ttl` the lifetime,
   `--timeout` how long to wait (default 5m).
 - **Manual** (`mistl key delegate --leaf <did:key> [--use chat,ai] [--ttl 7d]`):
@@ -181,10 +184,11 @@ This is separate from `mistl tunnel approve`, which allows a connection.
   3 new requests an hour.
 - The device must be connected when you approve.
 
-The message is mistl's own and not yet part of the protocol draft. It travels on
-the authenticated `capability` session, at most 1024 bytes, with exact fields;
-anything else is ignored, as are devices not in the state record. Older
-versions ignore it.
+The message is specified in the protocol repository (`docs/plans/auth/grant.md`,
+section "再開の依頼"). It travels on the authenticated `capability` session, at
+most 1024 bytes, with exact fields; anything else is ignored, as are devices not
+in the state record. Older versions ignore it. A root that has itself joined
+another mistl answers `unavailable`.
 
 - device → root: `{"t":"mist-reopen","v":1,"type":"request","use":"tunnel"}`
 - root → device: `{"t":"mist-reopen","v":1,"type":"result","use":"tunnel","state":"pending"|"denied"|"unavailable"}`

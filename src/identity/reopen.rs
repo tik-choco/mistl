@@ -1,6 +1,7 @@
 //! Reopening an expired `tunnel` grant with the user's approval at the root.
 //!
-//! The `mist-reopen` message is mistl's own, not yet in the protocol draft.
+//! The `mist-reopen` message is specified in the protocol repository:
+//! `docs/plans/auth/grant.md`, section "再開の依頼".
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
@@ -85,15 +86,27 @@ impl Book {
 }
 
 static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(Mutex::default);
-/// The last answer of a root to this device: its DID and the state.
-static ANSWER: Mutex<Option<(String, String)>> = Mutex::new(None);
+/// The root this device last asked, and its answer.
+static ASKED: Mutex<Option<Asked>> = Mutex::new(None);
+
+struct Asked {
+    root: String,
+    answer: Option<String>,
+}
+
+/// Keeps `state` only if it comes from the root that was asked.
+fn take_answer(asked: &mut Option<Asked>, from: &str, state: String) {
+    if let Some(asked) = asked.as_mut().filter(|asked| asked.root == from) {
+        asked.answer = Some(state);
+    }
+}
 
 fn book() -> MutexGuard<'static, Book> {
     BOOK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn answer() -> MutexGuard<'static, Option<(String, String)>> {
-    ANSWER.lock().unwrap_or_else(PoisonError::into_inner)
+fn asked() -> MutexGuard<'static, Option<Asked>> {
+    ASKED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -147,7 +160,7 @@ pub(crate) fn on_message(
     let kind = match message {
         Wire::Result(state) => {
             tracing::debug!(root = peer.did(), %state, "tunnel reopen answer");
-            *answer() = Some((peer.did().to_owned(), state));
+            take_answer(&mut asked(), peer.did(), state);
             return;
         }
         Wire::Request => match listed {
@@ -156,10 +169,13 @@ pub(crate) fn on_message(
         },
     };
     let now = Utc::now().timestamp_millis();
-    let scope = grants::reopen_scope(own, peer.did(), now).unwrap_or_else(|error| {
-        tracing::warn!(%error, "could not check a tunnel reopen request");
-        None
-    });
+    // A device of another mistl cannot issue, so it must not promise to.
+    let scope = super::join::ensure_can_issue()
+        .and_then(|()| grants::reopen_scope(own, peer.did(), now))
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "cannot take a tunnel reopen request");
+            None
+        });
     let waiting = scope.is_some_and(|scope| {
         let mut book = book();
         let (waiting, new) = book.ask(peer.did(), kind, scope, now);
@@ -258,16 +274,20 @@ async fn request(app: &AppState) -> Result<Value> {
         let Some(peer) = session_with(&root).await else {
             continue;
         };
-        *answer() = None;
+        // Before sending: the answer may come at once.
+        *asked() = Some(Asked {
+            root: root.clone(),
+            answer: None,
+        });
         send(
             &peer,
             &json!({"t": TAG, "v": 1, "type": "request", "use": "tunnel"}),
         )?;
         for _ in 0..50 {
-            let state = answer()
+            let state = asked()
                 .as_ref()
-                .filter(|(from, _)| *from == root)
-                .map(|(_, state)| state.clone());
+                .filter(|asked| asked.root == root)
+                .and_then(|asked| asked.answer.clone());
             if let Some(state) = state {
                 return Ok(json!({ "root": root, "state": state }));
             }
@@ -327,6 +347,49 @@ mod tests {
             assert!(ask(&mut book, &i.to_string(), ASK_WINDOW_MS + 4).0);
         }
         assert_eq!(ask(&mut book, "full", ASK_WINDOW_MS + 5), (false, false));
+    }
+
+    #[test]
+    fn only_the_asked_root_can_answer() {
+        let mut asked = None;
+        take_answer(&mut asked, "root", "pending".into());
+        assert!(asked.is_none(), "nothing was asked");
+        asked = Some(Asked {
+            root: "root".into(),
+            answer: None,
+        });
+        take_answer(&mut asked, "other", "denied".into());
+        assert_eq!(asked.as_ref().unwrap().answer, None);
+        take_answer(&mut asked, "root", "pending".into());
+        take_answer(&mut asked, "other", "denied".into());
+        assert_eq!(asked.unwrap().answer.as_deref(), Some("pending"));
+    }
+
+    /// `auth-message-v1.json` is a copy from the protocol repository
+    /// (`docs/data-contracts/test-vectors/`).
+    #[test]
+    fn shared_vectors() {
+        let file: Value =
+            serde_json::from_str(include_str!("../auth_state/fixtures/auth-message-v1.json"))
+                .unwrap();
+        let mut count = 0;
+        for case in file["cases"].as_array().unwrap() {
+            if case["kind"] != "reopen" {
+                continue;
+            }
+            count += 1;
+            let (input, expected) = (&case["input"], &case["expected"]);
+            let mut message = input["message"].as_str().unwrap().as_bytes().to_vec();
+            if let Some(size) = input["padTo"].as_u64() {
+                message.resize(size as usize, b' ');
+            }
+            let want = (expected["accepted"] == true).then(|| match expected["state"].as_str() {
+                Some(state) => Wire::Result(state.into()),
+                None => Wire::Request,
+            });
+            assert_eq!(parse(&message), want, "{}", case["id"]);
+        }
+        assert_eq!(count, 17);
     }
 
     #[test]

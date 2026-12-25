@@ -13,6 +13,8 @@ pub(super) const MAX_RECIPIENTS: usize = 256;
 pub(super) const MAX_ACTIVE_SLOTS: usize = 256;
 const MAX_SENDS: usize = 32;
 const IDLE: Duration = Duration::from_secs(600);
+/// How often recipients of all rooms are checked for [`IDLE`].
+const SWEEP: Duration = Duration::from_secs(60);
 const GAP: Duration = Duration::from_millis(500);
 
 #[derive(Clone)]
@@ -28,9 +30,28 @@ struct Change {
     writer: Option<String>,
 }
 
+#[derive(Default)]
+struct Rooms {
+    clients: HashMap<String, HashMap<String, Recipient>>,
+    /// A task is removing idle recipients. It ends when none are left.
+    sweeping: bool,
+}
+
+impl Rooms {
+    fn sweep(&mut self) {
+        let now = Instant::now();
+        self.clients.retain(|_, clients| {
+            clients.retain(|_, c| now.duration_since(c.seen) < IDLE);
+            !clients.is_empty()
+        });
+        // Rooms come and go: give the memory of many back too.
+        self.clients.shrink_to_fit();
+    }
+}
+
 pub(super) struct Notifier {
     service: OnceLock<Weak<Service>>,
-    rooms: Mutex<HashMap<String, HashMap<String, Recipient>>>,
+    rooms: Mutex<Rooms>,
     /// One sending task per entry.
     active: Mutex<HashMap<(String, String), Change>>,
     sends: Arc<Semaphore>,
@@ -57,7 +78,7 @@ impl Notifier {
     pub(super) fn seen(&self, room: &str, sender: &Sender) {
         let now = Instant::now();
         let mut rooms = self.rooms.lock().unwrap();
-        let clients = rooms.entry(room.into()).or_default();
+        let clients = rooms.clients.entry(room.into()).or_default();
         let node = sender.node();
         if let Some(old) = clients.get(node) {
             // A claimed node id must not replace a session.
@@ -84,23 +105,57 @@ impl Notifier {
             seen: now,
         };
         clients.insert(node.into(), recipient);
+        if !rooms.sweeping
+            && let Some(service) = self.service.get()
+        {
+            rooms.sweeping = true;
+            tokio::spawn(sweep(service.clone()));
+        }
+    }
+
+    /// `room` is not served any more.
+    pub(super) fn release(&self, room: &str) {
+        self.rooms.lock().unwrap().clients.remove(room);
     }
 
     fn recipients(&self, room: &str) -> Vec<Sender> {
         let now = Instant::now();
         let mut rooms = self.rooms.lock().unwrap();
-        let Some(clients) = rooms.get_mut(room) else {
+        let Some(clients) = rooms.clients.get_mut(room) else {
             return Vec::new();
         };
         clients.retain(|_, c| now.duration_since(c.seen) < IDLE);
         clients.values().map(|c| c.sender.clone()).collect()
     }
 
+    /// Rooms with recipients, and whether idle ones are being looked for.
+    #[cfg(test)]
+    pub(super) fn rooms(&self) -> (usize, bool) {
+        let rooms = self.rooms.lock().unwrap();
+        (rooms.clients.len(), rooms.sweeping)
+    }
+
     /// Recipients kept for `room`, and slots being announced.
     #[cfg(test)]
     pub(super) fn sizes(&self, room: &str) -> (usize, usize) {
-        let clients = self.rooms.lock().unwrap().get(room).map_or(0, |c| c.len());
+        let rooms = self.rooms.lock().unwrap();
+        let clients = rooms.clients.get(room).map_or(0, |c| c.len());
         (clients, self.active.lock().unwrap().len())
+    }
+}
+
+async fn sweep(service: Weak<Service>) {
+    loop {
+        tokio::time::sleep(SWEEP).await;
+        let Some(service) = service.upgrade() else {
+            return;
+        };
+        let mut rooms = service.notifier.rooms.lock().unwrap();
+        rooms.sweep();
+        if rooms.clients.is_empty() {
+            rooms.sweeping = false;
+            return;
+        }
     }
 }
 

@@ -202,9 +202,18 @@ impl Gossip {
         }
     }
 
-    fn related(&self, own: &str, peer: &AuthenticatedPeer, root: &str, now: i64) -> bool {
+    fn related(
+        &self,
+        store: &StateStore,
+        own: &str,
+        peer: &AuthenticatedPeer,
+        root: &str,
+        now: i64,
+    ) -> bool {
         root == own
             || root == peer.did()
+            || predecessor(store, own) == Some(root)
+            || succeeded_root(store, peer.did()) == Some(root)
             || self
                 .shared
                 .get(peer.did())
@@ -212,8 +221,16 @@ impl Gossip {
                 .is_some_and(|exp| *exp > now)
     }
 
-    fn shared_roots(&self, own: &str, peer: &AuthenticatedPeer, now: i64) -> BTreeSet<String> {
+    fn shared_roots(
+        &self,
+        store: &StateStore,
+        own: &str,
+        peer: &AuthenticatedPeer,
+        now: i64,
+    ) -> BTreeSet<String> {
         let mut roots = BTreeSet::from([own.to_owned(), peer.did().to_owned()]);
+        roots.extend(predecessor(store, own).map(str::to_owned));
+        roots.extend(succeeded_root(store, peer.did()).map(str::to_owned));
         if let Some(shared) = self.shared.get(peer.did()) {
             roots.extend(
                 shared
@@ -236,7 +253,7 @@ impl Gossip {
         self.note(peer, now);
         let mut summaries = Vec::new();
         let mut want = Vec::new();
-        for did in self.shared_roots(own, peer, now) {
+        for did in self.shared_roots(store, own, peer, now) {
             if let Some(stored) = store.root(&did)
                 && let Some(latest) = stored.latest()
             {
@@ -320,7 +337,7 @@ impl Gossip {
                 let roots: BTreeSet<_> = states
                     .into_iter()
                     .filter_map(|state| {
-                        (self.related(own, peer, &state.root, now)
+                        (self.related(&store.signed, own, peer, &state.root, now)
                             && (known.contains(&state.root.as_str())
                                 || store.signed.root(&state.root).is_some()
                                 || (state.root == peer.did()
@@ -349,7 +366,7 @@ impl Gossip {
                     peer,
                     roots
                         .iter()
-                        .filter(|root| self.related(own, peer, root, now))
+                        .filter(|root| self.related(&store.signed, own, peer, root, now))
                         .flat_map(|root| records_for(&store.signed, root)),
                 )
             }
@@ -410,7 +427,7 @@ impl Gossip {
                 continue;
             }
             if !self.admit(root, peer.did(), now) {
-                if self.related(own, peer, root, now)
+                if self.related(&store.signed, own, peer, root, now)
                     && let Some(info) = self.peers.get_mut(peer)
                     && (info.dropped.len() < state::MAX_ROOTS || info.dropped.contains_key(root))
                 {
@@ -500,12 +517,12 @@ impl Gossip {
         }
         self.peers
             .keys()
-            .filter(|peer| Some(peer.did()) != except && self.related(own, peer, root, now))
+            .filter(|peer| Some(peer.did()) != except && self.related(store, own, peer, root, now))
             .flat_map(|peer| pack_states(peer, records.clone()))
             .collect()
     }
 
-    pub(super) fn retry(&mut self, own: &str, now: i64) -> Vec<Outbound> {
+    pub(super) fn retry(&mut self, store: &StateStore, own: &str, now: i64) -> Vec<Outbound> {
         self.peers
             .retain(|_, info| now.saturating_sub(info.seen) < ROUTE_LIFETIME);
         for info in self.peers.values_mut() {
@@ -540,7 +557,7 @@ impl Gossip {
                 .iter()
                 .filter(|(root, dropped)| {
                     dropped.retry_after <= now
-                        && self.related(own, peer, root, now)
+                        && self.related(store, own, peer, root, now)
                         && self
                             .roots
                             .get(*root)
@@ -645,23 +662,23 @@ fn covers<'a>(
     changed
 }
 
-/// A peer that holds the committed successor key took over that root, so it
-/// gets the root's records: they list the devices it may bring back.
+/// The root that `did` says it took over from.
+fn predecessor<'a>(store: &'a StateStore, did: &str) -> Option<&'a str> {
+    let pred = store.root(did)?.latest()?.predecessor()?;
+    Some(pred.root.as_str())
+}
+
+/// The root that `did` took over from, if that root committed to it.
+fn succeeded_root<'a>(store: &'a StateStore, did: &str) -> Option<&'a str> {
+    predecessor(store, did).filter(|root| store.successors(root).any(|(new, _)| new == did))
+}
+
+/// A successor gets the records of the root it took over from: they list the
+/// devices it may bring back.
 fn predecessor_records(store: &StateStore, peer: &AuthenticatedPeer) -> Vec<Outbound> {
-    let Some(pred) = store
-        .root(peer.did())
-        .and_then(RootState::latest)
-        .and_then(State::predecessor)
-    else {
-        return Vec::new();
-    };
-    if !store
-        .successors(&pred.root)
-        .any(|(did, _)| did == peer.did())
-    {
-        return Vec::new();
-    }
-    pack_states(peer, records_for(store, &pred.root))
+    succeeded_root(store, peer.did())
+        .map(|root| pack_states(peer, records_for(store, root)))
+        .unwrap_or_default()
 }
 
 fn pack_states(

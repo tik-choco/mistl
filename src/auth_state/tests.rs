@@ -366,6 +366,11 @@ impl Node {
             .established(&self.store.signed, self.identity.did(), &known, peer, now)
     }
 
+    fn retry(&mut self, now: i64) -> Vec<Outbound> {
+        self.gossip
+            .retry(&self.store.signed, self.identity.did(), now)
+    }
+
     fn latest(&self, root: &str) -> &State {
         self.store
             .signed
@@ -573,15 +578,10 @@ fn rate_limited_old_records_are_requested_again() {
             .len(),
         5
     );
-    assert!(
-        nodes[1]
-            .gossip
-            .retry(b.did(), NOW + ISSUE_INTERVAL - 1)
-            .is_empty()
-    );
+    assert!(nodes[1].retry(NOW + ISSUE_INTERVAL - 1).is_empty());
     for minute in [1, 2] {
         let later = NOW + minute * ISSUE_INTERVAL;
-        let retry = nodes[1].gossip.retry(b.did(), later);
+        let retry = nodes[1].retry(later);
         assert_eq!(retry, vec![(a.clone(), want(a.did()))]);
         nodes[1].gossip.sent(&a, &retry[0].1, later);
         pump(&mut nodes, 1, retry, later);
@@ -596,12 +596,7 @@ fn rate_limited_old_records_are_requested_again() {
             5 + minute as usize
         );
     }
-    assert!(
-        nodes[1]
-            .gossip
-            .retry(b.did(), NOW + 3 * ISSUE_INTERVAL)
-            .is_empty()
-    );
+    assert!(nodes[1].retry(NOW + 3 * ISSUE_INTERVAL).is_empty());
 }
 
 #[test]
@@ -815,4 +810,168 @@ fn a_successor_is_given_the_records_of_the_root_it_took_over() {
     let summary = nodes[2].establish(&observer, NOW);
     pump(&mut nodes, 2, summary, NOW);
     assert_eq!(nodes[2].latest(original.did()).digest(), old.digest());
+}
+
+/// An old root that listed a device and committed to its successor, and the
+/// successor's first record.
+fn takeover_records(old: &Identity, new: &Identity, device: &str, at: i64) -> (State, State) {
+    let commitment = state::successor_commitment(new.did()).unwrap();
+    let devices = [state::Device {
+        did: device.to_owned(),
+        kind: DeviceKind::Native,
+        added: at,
+    }];
+    let pred = state::Predecessor {
+        root: old.did().to_owned(),
+        at,
+    };
+    let first = |identity: &Identity, next, predecessor, devices| {
+        let changes = StateChanges {
+            root: identity.did(),
+            next,
+            predecessor,
+            devices,
+            revocations: &Revocations::default(),
+        };
+        state::issue(None, changes, at, |bytes| identity.sign(bytes)).unwrap()
+    };
+    (
+        first(old, Some(&commitment), None, &devices),
+        first(new, None, Some(&pred), &[]),
+    )
+}
+
+fn have(record: &State) -> Message {
+    let json = serde_json::json!({"t": "mist-auth", "v": 1, "type": "have", "states": [
+        {"root": record.root(), "seq": record.sequence(), "digest": record.digest(), "conflict": []}
+    ]});
+    Message::decode(json.to_string().as_bytes()).unwrap()
+}
+
+/// mistseed announces the old root's record but never sends it unasked.
+#[test]
+fn a_new_root_lists_devices_from_a_peer_that_only_announces() {
+    super::init_for_test();
+    let (old, new) = (crate::identity::for_test(), crate::identity::for_test());
+    let device = crate::identity::for_test();
+    let at = super::now();
+    let (record, _) = takeover_records(&old, &new, device.did(), at);
+    super::issue_succession(&new, old.did(), Some(at)).unwrap();
+    assert!(super::restorable(new.did()).unwrap().0.is_empty());
+
+    let peer = AuthenticatedPeer::for_test(ROOM, device.did());
+    let mut gossip = Gossip::default();
+    let mut receive = |message| {
+        let known = super::known_roots(new.did());
+        let known: Vec<_> = known.iter().map(String::as_str).collect();
+        let store = &mut super::service().store;
+        gossip.receive(store, new.did(), &known, &peer, message, at)
+    };
+    assert_eq!(
+        receive(have(&record)),
+        [(peer.clone(), want(old.did()))],
+        "asks for the announced record"
+    );
+    receive(state_message([record.to_json().unwrap()]));
+    let (devices, _) = super::restorable(new.did()).unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].did, device.did());
+}
+
+#[test]
+fn rate_limited_records_of_the_old_root_are_requested_again() {
+    let mut nodes = [Node::new(1), Node::new(2), Node::new(3)];
+    let (old, observer) = (nodes[0].peer(), nodes[1].peer());
+    let (_, first) = takeover_records(&nodes[0].identity, &nodes[2].identity, observer.did(), NOW);
+    let new = &mut nodes[2];
+    new.put(&first, NOW);
+    new.know(old.did());
+    let records: Vec<_> = (0..6)
+        .map(|n| {
+            let revoked = revoked(&format!("{n:032x}"), NOW);
+            let record = issue(&nodes[0].identity, None, NOW, revoked);
+            record.to_json().unwrap()
+        })
+        .collect();
+    nodes[2].receive(&observer, state_message(records), NOW);
+    let later = NOW + ISSUE_INTERVAL;
+    assert_eq!(nodes[2].retry(later), [(observer, want(old.did()))]);
+}
+
+/// `fixtures/auth-message-v1.json` is a copy from the protocol repository
+/// (`docs/data-contracts/test-vectors/`).
+fn vectors(kind: &str) -> Vec<serde_json::Value> {
+    let mut file: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/auth-message-v1.json")).unwrap();
+    let serde_json::Value::Array(mut cases) = file["cases"].take() else {
+        panic!("no cases");
+    };
+    cases.retain(|case| case["kind"] == kind);
+    cases
+}
+
+fn sent_digests(out: Vec<Outbound>) -> serde_json::Value {
+    use sha2::{Digest, Sha256};
+    let mut sends = std::collections::BTreeMap::<String, BTreeSet<String>>::new();
+    for (_, message) in out {
+        let Message::State { records, .. } = message else {
+            continue;
+        };
+        for raw in records {
+            let doc = mist_auth::canonical::parse(raw.as_bytes()).unwrap();
+            let bytes = mist_auth::canonical::serialize(&doc).unwrap();
+            sends
+                .entry(doc["root"].as_str().unwrap().to_owned())
+                .or_default()
+                .insert(hex::encode(Sha256::digest(bytes)));
+        }
+    }
+    serde_json::json!(sends)
+}
+
+#[test]
+fn takeover_vectors() {
+    let cases = vectors("takeover");
+    assert_eq!(cases.len(), 10);
+    for case in cases {
+        let (id, input) = (&case["id"], &case["input"]);
+        let now = input["now"].as_i64().unwrap();
+        let mut node = Node::new(99);
+        let own = node.identity.did().to_owned();
+        let roots = input["knownRoots"].as_array().unwrap();
+        node.known = roots.iter().map(|r| r.as_str().unwrap().into()).collect();
+        let known: Vec<_> = node.known.iter().map(String::as_str).collect();
+        let mut old_roots = BTreeSet::new();
+        for raw in input["records"].as_array().unwrap() {
+            let raw = raw.as_str().unwrap();
+            node.store
+                .signed
+                .ingest(raw.as_bytes(), &known, now)
+                .unwrap();
+            let doc: serde_json::Value = serde_json::from_str(raw).unwrap();
+            old_roots.extend(doc["pred"]["root"].as_str().map(str::to_owned));
+        }
+        assert!(!node.known.contains(&own));
+        let peer = AuthenticatedPeer::for_test(ROOM, input["peer"].as_str().unwrap());
+        let expected = &case["expected"]["sends"];
+        assert_eq!(&sent_digests(node.establish(&peer, now)), expected, "{id}");
+        // Later requests get the same. A peer may always ask for its own root.
+        for root in old_roots.iter().filter(|root| *root != peer.did()) {
+            let out = node.receive(&peer, want(root), now);
+            assert_eq!(&sent_digests(out), expected, "{id}");
+        }
+    }
+}
+
+#[test]
+fn message_shape_vectors() {
+    for case in vectors("parse") {
+        let input = &case["input"];
+        let mut message = input["message"].as_str().unwrap().as_bytes().to_vec();
+        if let Some(size) = input["padTo"].as_u64() {
+            message.resize(size as usize, b' ');
+        }
+        let accepted = Message::decode(&message).is_some();
+        assert_eq!(accepted, case["expected"]["accepted"], "{}", case["id"]);
+    }
 }
