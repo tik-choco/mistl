@@ -2,6 +2,7 @@
 //! Other parts of the daemon can open further rooms at run time ([`vault`]).
 mod admission;
 mod client;
+pub(crate) mod codes;
 mod mesh;
 mod notify;
 mod portable;
@@ -720,6 +721,9 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
                 .context("room does not use automatic replication")?;
             Ok(mesh.slots(room))
         }
+        "escrow.vault.status" | "escrow.vault.release" => codes::handle(cmd, args).await,
+        #[cfg(debug_assertions)]
+        "escrow.vault.debug" => codes::debug(args).await,
         "escrow.export" | "escrow.import" => {
             let service = local(state).await?;
             let configured = state.config().escrow.rooms;

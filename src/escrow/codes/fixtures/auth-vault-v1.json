@@ -1,0 +1,2109 @@
+{
+  "spec": "mist-vault v1 (draft)",
+  "status": "draft",
+  "note": "TEST FIXTURE. Every key is a public dummy (one byte repeated 32 times) that belongs to nobody. Signatures, hashes and ciphertexts are derived from those dummies; none is a credential. Vault codes are repeated characters and open nobody's vault.",
+  "keys": {
+    "alice": {
+      "dummySeedByte": 1,
+      "did": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX"
+    },
+    "alicePhone": {
+      "dummySeedByte": 2,
+      "did": "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH"
+    },
+    "bob": {
+      "dummySeedByte": 3,
+      "did": "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2"
+    },
+    "bobLaptop": {
+      "dummySeedByte": 4,
+      "did": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP"
+    },
+    "carol": {
+      "dummySeedByte": 5,
+      "did": "did:key:z6MkmtWtY63GQVBrpMyRJWEzsnxfsGkemu6CtMDwGTv4RYj2"
+    },
+    "aliceNext": {
+      "dummySeedByte": 6,
+      "did": "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x"
+    },
+    "stranger": {
+      "dummySeedByte": 7,
+      "did": "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+    }
+  },
+  "cases": [
+    {
+      "id": "hello-without-code",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":null,\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "hello"
+      }
+    },
+    {
+      "id": "hello-own-code",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":\"tcv1-ccccccccccccccccccccccccca\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "hello"
+      }
+    },
+    {
+      "id": "hello-received-code",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":1799539200000,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "hello"
+      }
+    },
+    {
+      "id": "hello-time-without-code",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":1799539200000,\"code\":null,\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "hello-negative-time",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":-1,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "hello-without-at",
+      "kind": "parse",
+      "input": {
+        "message": "{\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "code-uppercase",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":\"TCV1-AAAAAAAAAAAAAAAAAAAAAAAAAA\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "code-grouped",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":\"tcv1-aaaa-aaaaaaaaaaaaaaaaaaaaaa\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "code-short",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaa\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "code-long",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "code-unused-bits",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaab\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "code-newline",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\\n\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "codes",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":1799539200000,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"previous\":[{\"code\":\"tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba\",\"sealed\":true},{\"code\":\"tcv1-ccccccccccccccccccccccccca\",\"sealed\":false}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "codes"
+      }
+    },
+    {
+      "id": "codes-first",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":1799539200000,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"previous\":[],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "codes"
+      }
+    },
+    {
+      "id": "codes-previous-32",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":1799539200000,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"previous\":[{\"code\":\"tcv1-eeeeeeeeeeeeeeeeeeeeeeeeea\",\"sealed\":true},{\"code\":\"tcv1-fffffffffffffffffffffffffa\",\"sealed\":true},{\"code\":\"tcv1-ggggggggggggggggggggggggga\",\"sealed\":true},{\"code\":\"tcv1-hhhhhhhhhhhhhhhhhhhhhhhhha\",\"sealed\":true},{\"code\":\"tcv1-iiiiiiiiiiiiiiiiiiiiiiiiia\",\"sealed\":true},{\"code\":\"tcv1-jjjjjjjjjjjjjjjjjjjjjjjjja\",\"sealed\":true},{\"code\":\"tcv1-kkkkkkkkkkkkkkkkkkkkkkkkka\",\"sealed\":true},{\"code\":\"tcv1-llllllllllllllllllllllllla\",\"sealed\":true},{\"code\":\"tcv1-mmmmmmmmmmmmmmmmmmmmmmmmma\",\"sealed\":true},{\"code\":\"tcv1-nnnnnnnnnnnnnnnnnnnnnnnnna\",\"sealed\":true},{\"code\":\"tcv1-oooooooooooooooooooooooooa\",\"sealed\":true},{\"code\":\"tcv1-pppppppppppppppppppppppppa\",\"sealed\":true},{\"code\":\"tcv1-qqqqqqqqqqqqqqqqqqqqqqqqqa\",\"sealed\":true},{\"code\":\"tcv1-rrrrrrrrrrrrrrrrrrrrrrrrra\",\"sealed\":true},{\"code\":\"tcv1-sssssssssssssssssssssssssa\",\"sealed\":true},{\"code\":\"tcv1-ttttttttttttttttttttttttta\",\"sealed\":true},{\"code\":\"tcv1-uuuuuuuuuuuuuuuuuuuuuuuuua\",\"sealed\":true},{\"code\":\"tcv1-vvvvvvvvvvvvvvvvvvvvvvvvva\",\"sealed\":true},{\"code\":\"tcv1-wwwwwwwwwwwwwwwwwwwwwwwwwa\",\"sealed\":true},{\"code\":\"tcv1-xxxxxxxxxxxxxxxxxxxxxxxxxa\",\"sealed\":true},{\"code\":\"tcv1-yyyyyyyyyyyyyyyyyyyyyyyyya\",\"sealed\":true},{\"code\":\"tcv1-zzzzzzzzzzzzzzzzzzzzzzzzza\",\"sealed\":true},{\"code\":\"tcv1-2222222222222222222222222a\",\"sealed\":true},{\"code\":\"tcv1-3333333333333333333333333a\",\"sealed\":true},{\"code\":\"tcv1-4444444444444444444444444a\",\"sealed\":true},{\"code\":\"tcv1-5555555555555555555555555a\",\"sealed\":true},{\"code\":\"tcv1-6666666666666666666666666a\",\"sealed\":true},{\"code\":\"tcv1-7777777777777777777777777a\",\"sealed\":true},{\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaae\",\"sealed\":true},{\"code\":\"tcv1-bbbbbbbbbbbbbbbbbbbbbbbbbe\",\"sealed\":true},{\"code\":\"tcv1-ccccccccccccccccccccccccce\",\"sealed\":true},{\"code\":\"tcv1-ddddddddddddddddddddddddde\",\"sealed\":true}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "codes"
+      }
+    },
+    {
+      "id": "codes-previous-33",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":1799539200000,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"previous\":[{\"code\":\"tcv1-eeeeeeeeeeeeeeeeeeeeeeeeea\",\"sealed\":true},{\"code\":\"tcv1-fffffffffffffffffffffffffa\",\"sealed\":true},{\"code\":\"tcv1-ggggggggggggggggggggggggga\",\"sealed\":true},{\"code\":\"tcv1-hhhhhhhhhhhhhhhhhhhhhhhhha\",\"sealed\":true},{\"code\":\"tcv1-iiiiiiiiiiiiiiiiiiiiiiiiia\",\"sealed\":true},{\"code\":\"tcv1-jjjjjjjjjjjjjjjjjjjjjjjjja\",\"sealed\":true},{\"code\":\"tcv1-kkkkkkkkkkkkkkkkkkkkkkkkka\",\"sealed\":true},{\"code\":\"tcv1-llllllllllllllllllllllllla\",\"sealed\":true},{\"code\":\"tcv1-mmmmmmmmmmmmmmmmmmmmmmmmma\",\"sealed\":true},{\"code\":\"tcv1-nnnnnnnnnnnnnnnnnnnnnnnnna\",\"sealed\":true},{\"code\":\"tcv1-oooooooooooooooooooooooooa\",\"sealed\":true},{\"code\":\"tcv1-pppppppppppppppppppppppppa\",\"sealed\":true},{\"code\":\"tcv1-qqqqqqqqqqqqqqqqqqqqqqqqqa\",\"sealed\":true},{\"code\":\"tcv1-rrrrrrrrrrrrrrrrrrrrrrrrra\",\"sealed\":true},{\"code\":\"tcv1-sssssssssssssssssssssssssa\",\"sealed\":true},{\"code\":\"tcv1-ttttttttttttttttttttttttta\",\"sealed\":true},{\"code\":\"tcv1-uuuuuuuuuuuuuuuuuuuuuuuuua\",\"sealed\":true},{\"code\":\"tcv1-vvvvvvvvvvvvvvvvvvvvvvvvva\",\"sealed\":true},{\"code\":\"tcv1-wwwwwwwwwwwwwwwwwwwwwwwwwa\",\"sealed\":true},{\"code\":\"tcv1-xxxxxxxxxxxxxxxxxxxxxxxxxa\",\"sealed\":true},{\"code\":\"tcv1-yyyyyyyyyyyyyyyyyyyyyyyyya\",\"sealed\":true},{\"code\":\"tcv1-zzzzzzzzzzzzzzzzzzzzzzzzza\",\"sealed\":true},{\"code\":\"tcv1-2222222222222222222222222a\",\"sealed\":true},{\"code\":\"tcv1-3333333333333333333333333a\",\"sealed\":true},{\"code\":\"tcv1-4444444444444444444444444a\",\"sealed\":true},{\"code\":\"tcv1-5555555555555555555555555a\",\"sealed\":true},{\"code\":\"tcv1-6666666666666666666666666a\",\"sealed\":true},{\"code\":\"tcv1-7777777777777777777777777a\",\"sealed\":true},{\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaae\",\"sealed\":true},{\"code\":\"tcv1-bbbbbbbbbbbbbbbbbbbbbbbbbe\",\"sealed\":true},{\"code\":\"tcv1-ccccccccccccccccccccccccce\",\"sealed\":true},{\"code\":\"tcv1-ddddddddddddddddddddddddde\",\"sealed\":true},{\"code\":\"tcv1-eeeeeeeeeeeeeeeeeeeeeeeeee\",\"sealed\":true}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "codes-current-in-previous",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":1799539200000,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"previous\":[{\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sealed\":true}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "codes-repeated-previous",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":1799539200000,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"previous\":[{\"code\":\"tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba\",\"sealed\":true},{\"code\":\"tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba\",\"sealed\":false}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "codes-previous-as-text",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":1799539200000,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"previous\":[\"tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba\"],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "codes-without-sealed",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":1799539200000,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"previous\":[{\"code\":\"tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba\"}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "codes-without-code",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":1799539200000,\"code\":null,\"previous\":[],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "codes-without-time",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"previous\":[],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "check",
+      "kind": "parse",
+      "input": {
+        "message": "{\"room\":\"tce-000000000000000000000001\",\"slots\":[\"00000000000000000000000000000001\",\"00000000000000000000000000000002\"],\"t\":\"mist-vault\",\"type\":\"check\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "check"
+      }
+    },
+    {
+      "id": "check-64",
+      "kind": "parse",
+      "input": {
+        "message": "{\"room\":\"tce-000000000000000000000001\",\"slots\":[\"00000000000000000000000000000000\",\"00000000000000000000000000000001\",\"00000000000000000000000000000002\",\"00000000000000000000000000000003\",\"00000000000000000000000000000004\",\"00000000000000000000000000000005\",\"00000000000000000000000000000006\",\"00000000000000000000000000000007\",\"00000000000000000000000000000008\",\"00000000000000000000000000000009\",\"0000000000000000000000000000000a\",\"0000000000000000000000000000000b\",\"0000000000000000000000000000000c\",\"0000000000000000000000000000000d\",\"0000000000000000000000000000000e\",\"0000000000000000000000000000000f\",\"00000000000000000000000000000010\",\"00000000000000000000000000000011\",\"00000000000000000000000000000012\",\"00000000000000000000000000000013\",\"00000000000000000000000000000014\",\"00000000000000000000000000000015\",\"00000000000000000000000000000016\",\"00000000000000000000000000000017\",\"00000000000000000000000000000018\",\"00000000000000000000000000000019\",\"0000000000000000000000000000001a\",\"0000000000000000000000000000001b\",\"0000000000000000000000000000001c\",\"0000000000000000000000000000001d\",\"0000000000000000000000000000001e\",\"0000000000000000000000000000001f\",\"00000000000000000000000000000020\",\"00000000000000000000000000000021\",\"00000000000000000000000000000022\",\"00000000000000000000000000000023\",\"00000000000000000000000000000024\",\"00000000000000000000000000000025\",\"00000000000000000000000000000026\",\"00000000000000000000000000000027\",\"00000000000000000000000000000028\",\"00000000000000000000000000000029\",\"0000000000000000000000000000002a\",\"0000000000000000000000000000002b\",\"0000000000000000000000000000002c\",\"0000000000000000000000000000002d\",\"0000000000000000000000000000002e\",\"0000000000000000000000000000002f\",\"00000000000000000000000000000030\",\"00000000000000000000000000000031\",\"00000000000000000000000000000032\",\"00000000000000000000000000000033\",\"00000000000000000000000000000034\",\"00000000000000000000000000000035\",\"00000000000000000000000000000036\",\"00000000000000000000000000000037\",\"00000000000000000000000000000038\",\"00000000000000000000000000000039\",\"0000000000000000000000000000003a\",\"0000000000000000000000000000003b\",\"0000000000000000000000000000003c\",\"0000000000000000000000000000003d\",\"0000000000000000000000000000003e\",\"0000000000000000000000000000003f\"],\"t\":\"mist-vault\",\"type\":\"check\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "check"
+      }
+    },
+    {
+      "id": "check-65",
+      "kind": "parse",
+      "input": {
+        "message": "{\"room\":\"tce-000000000000000000000001\",\"slots\":[\"00000000000000000000000000000000\",\"00000000000000000000000000000001\",\"00000000000000000000000000000002\",\"00000000000000000000000000000003\",\"00000000000000000000000000000004\",\"00000000000000000000000000000005\",\"00000000000000000000000000000006\",\"00000000000000000000000000000007\",\"00000000000000000000000000000008\",\"00000000000000000000000000000009\",\"0000000000000000000000000000000a\",\"0000000000000000000000000000000b\",\"0000000000000000000000000000000c\",\"0000000000000000000000000000000d\",\"0000000000000000000000000000000e\",\"0000000000000000000000000000000f\",\"00000000000000000000000000000010\",\"00000000000000000000000000000011\",\"00000000000000000000000000000012\",\"00000000000000000000000000000013\",\"00000000000000000000000000000014\",\"00000000000000000000000000000015\",\"00000000000000000000000000000016\",\"00000000000000000000000000000017\",\"00000000000000000000000000000018\",\"00000000000000000000000000000019\",\"0000000000000000000000000000001a\",\"0000000000000000000000000000001b\",\"0000000000000000000000000000001c\",\"0000000000000000000000000000001d\",\"0000000000000000000000000000001e\",\"0000000000000000000000000000001f\",\"00000000000000000000000000000020\",\"00000000000000000000000000000021\",\"00000000000000000000000000000022\",\"00000000000000000000000000000023\",\"00000000000000000000000000000024\",\"00000000000000000000000000000025\",\"00000000000000000000000000000026\",\"00000000000000000000000000000027\",\"00000000000000000000000000000028\",\"00000000000000000000000000000029\",\"0000000000000000000000000000002a\",\"0000000000000000000000000000002b\",\"0000000000000000000000000000002c\",\"0000000000000000000000000000002d\",\"0000000000000000000000000000002e\",\"0000000000000000000000000000002f\",\"00000000000000000000000000000030\",\"00000000000000000000000000000031\",\"00000000000000000000000000000032\",\"00000000000000000000000000000033\",\"00000000000000000000000000000034\",\"00000000000000000000000000000035\",\"00000000000000000000000000000036\",\"00000000000000000000000000000037\",\"00000000000000000000000000000038\",\"00000000000000000000000000000039\",\"0000000000000000000000000000003a\",\"0000000000000000000000000000003b\",\"0000000000000000000000000000003c\",\"0000000000000000000000000000003d\",\"0000000000000000000000000000003e\",\"0000000000000000000000000000003f\",\"00000000000000000000000000000040\"],\"t\":\"mist-vault\",\"type\":\"check\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "check-nothing",
+      "kind": "parse",
+      "input": {
+        "message": "{\"room\":\"tce-000000000000000000000001\",\"slots\":[],\"t\":\"mist-vault\",\"type\":\"check\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "check-repeated-slot",
+      "kind": "parse",
+      "input": {
+        "message": "{\"room\":\"tce-000000000000000000000001\",\"slots\":[\"00000000000000000000000000000001\",\"00000000000000000000000000000001\"],\"t\":\"mist-vault\",\"type\":\"check\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "check-short-slot",
+      "kind": "parse",
+      "input": {
+        "message": "{\"room\":\"tce-000000000000000000000001\",\"slots\":[\"0000000000000000000000000000001\"],\"t\":\"mist-vault\",\"type\":\"check\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "check-other-room-name",
+      "kind": "parse",
+      "input": {
+        "message": "{\"room\":\"my-escrow-room\",\"slots\":[\"00000000000000000000000000000001\"],\"t\":\"mist-vault\",\"type\":\"check\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "moved",
+      "kind": "parse",
+      "input": {
+        "message": "{\"room\":\"tce-000000000000000000000001\",\"slots\":[\"00000000000000000000000000000001\"],\"t\":\"mist-vault\",\"type\":\"moved\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "moved"
+      }
+    },
+    {
+      "id": "heads",
+      "kind": "parse",
+      "input": {
+        "message": "{\"heads\":[{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000001\"},{\"head\":null,\"slot\":\"00000000000000000000000000000002\"}],\"room\":\"tce-000000000000000000000001\",\"t\":\"mist-vault\",\"type\":\"heads\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "heads"
+      }
+    },
+    {
+      "id": "heads-64",
+      "kind": "parse",
+      "input": {
+        "message": "{\"heads\":[{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000000\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000001\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000002\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000003\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000004\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000005\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000006\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000007\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000008\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000009\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000000a\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000000b\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000000c\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000000d\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000000e\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000000f\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000010\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000011\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000012\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000013\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000014\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000015\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000016\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000017\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000018\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000019\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000001a\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000001b\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000001c\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000001d\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000001e\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000001f\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000020\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000021\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000022\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000023\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000024\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000025\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000026\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000027\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000028\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000029\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000002a\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000002b\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000002c\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000002d\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000002e\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000002f\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000030\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000031\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000032\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000033\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000034\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000035\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000036\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000037\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000038\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000039\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000003a\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000003b\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000003c\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000003d\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000003e\"},{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"0000000000000000000000000000003f\"}],\"room\":\"tce-000000000000000000000001\",\"t\":\"mist-vault\",\"type\":\"heads\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "heads"
+      }
+    },
+    {
+      "id": "heads-repeated-slot",
+      "kind": "parse",
+      "input": {
+        "message": "{\"heads\":[{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"slot\":\"00000000000000000000000000000001\"},{\"head\":null,\"slot\":\"00000000000000000000000000000001\"}],\"room\":\"tce-000000000000000000000001\",\"t\":\"mist-vault\",\"type\":\"heads\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "heads-uppercase",
+      "kind": "parse",
+      "input": {
+        "message": "{\"heads\":[{\"head\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"slot\":\"00000000000000000000000000000001\"}],\"room\":\"tce-000000000000000000000001\",\"t\":\"mist-vault\",\"type\":\"heads\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "heads-without-head",
+      "kind": "parse",
+      "input": {
+        "message": "{\"heads\":[{\"slot\":\"00000000000000000000000000000001\"}],\"room\":\"tce-000000000000000000000001\",\"t\":\"mist-vault\",\"type\":\"heads\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "host",
+      "kind": "parse",
+      "input": {
+        "message": "{\"rooms\":[\"tce-000000000000000000000001\",\"tce-000000000000000000000002\"],\"t\":\"mist-vault\",\"type\":\"host\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "host"
+      }
+    },
+    {
+      "id": "host-64",
+      "kind": "parse",
+      "input": {
+        "message": "{\"rooms\":[\"tce-000000000000000000000000\",\"tce-000000000000000000000001\",\"tce-000000000000000000000002\",\"tce-000000000000000000000003\",\"tce-000000000000000000000004\",\"tce-000000000000000000000005\",\"tce-000000000000000000000006\",\"tce-000000000000000000000007\",\"tce-000000000000000000000008\",\"tce-000000000000000000000009\",\"tce-00000000000000000000000a\",\"tce-00000000000000000000000b\",\"tce-00000000000000000000000c\",\"tce-00000000000000000000000d\",\"tce-00000000000000000000000e\",\"tce-00000000000000000000000f\",\"tce-000000000000000000000010\",\"tce-000000000000000000000011\",\"tce-000000000000000000000012\",\"tce-000000000000000000000013\",\"tce-000000000000000000000014\",\"tce-000000000000000000000015\",\"tce-000000000000000000000016\",\"tce-000000000000000000000017\",\"tce-000000000000000000000018\",\"tce-000000000000000000000019\",\"tce-00000000000000000000001a\",\"tce-00000000000000000000001b\",\"tce-00000000000000000000001c\",\"tce-00000000000000000000001d\",\"tce-00000000000000000000001e\",\"tce-00000000000000000000001f\",\"tce-000000000000000000000020\",\"tce-000000000000000000000021\",\"tce-000000000000000000000022\",\"tce-000000000000000000000023\",\"tce-000000000000000000000024\",\"tce-000000000000000000000025\",\"tce-000000000000000000000026\",\"tce-000000000000000000000027\",\"tce-000000000000000000000028\",\"tce-000000000000000000000029\",\"tce-00000000000000000000002a\",\"tce-00000000000000000000002b\",\"tce-00000000000000000000002c\",\"tce-00000000000000000000002d\",\"tce-00000000000000000000002e\",\"tce-00000000000000000000002f\",\"tce-000000000000000000000030\",\"tce-000000000000000000000031\",\"tce-000000000000000000000032\",\"tce-000000000000000000000033\",\"tce-000000000000000000000034\",\"tce-000000000000000000000035\",\"tce-000000000000000000000036\",\"tce-000000000000000000000037\",\"tce-000000000000000000000038\",\"tce-000000000000000000000039\",\"tce-00000000000000000000003a\",\"tce-00000000000000000000003b\",\"tce-00000000000000000000003c\",\"tce-00000000000000000000003d\",\"tce-00000000000000000000003e\",\"tce-00000000000000000000003f\"],\"t\":\"mist-vault\",\"type\":\"host\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "host"
+      }
+    },
+    {
+      "id": "host-65",
+      "kind": "parse",
+      "input": {
+        "message": "{\"rooms\":[\"tce-000000000000000000000000\",\"tce-000000000000000000000001\",\"tce-000000000000000000000002\",\"tce-000000000000000000000003\",\"tce-000000000000000000000004\",\"tce-000000000000000000000005\",\"tce-000000000000000000000006\",\"tce-000000000000000000000007\",\"tce-000000000000000000000008\",\"tce-000000000000000000000009\",\"tce-00000000000000000000000a\",\"tce-00000000000000000000000b\",\"tce-00000000000000000000000c\",\"tce-00000000000000000000000d\",\"tce-00000000000000000000000e\",\"tce-00000000000000000000000f\",\"tce-000000000000000000000010\",\"tce-000000000000000000000011\",\"tce-000000000000000000000012\",\"tce-000000000000000000000013\",\"tce-000000000000000000000014\",\"tce-000000000000000000000015\",\"tce-000000000000000000000016\",\"tce-000000000000000000000017\",\"tce-000000000000000000000018\",\"tce-000000000000000000000019\",\"tce-00000000000000000000001a\",\"tce-00000000000000000000001b\",\"tce-00000000000000000000001c\",\"tce-00000000000000000000001d\",\"tce-00000000000000000000001e\",\"tce-00000000000000000000001f\",\"tce-000000000000000000000020\",\"tce-000000000000000000000021\",\"tce-000000000000000000000022\",\"tce-000000000000000000000023\",\"tce-000000000000000000000024\",\"tce-000000000000000000000025\",\"tce-000000000000000000000026\",\"tce-000000000000000000000027\",\"tce-000000000000000000000028\",\"tce-000000000000000000000029\",\"tce-00000000000000000000002a\",\"tce-00000000000000000000002b\",\"tce-00000000000000000000002c\",\"tce-00000000000000000000002d\",\"tce-00000000000000000000002e\",\"tce-00000000000000000000002f\",\"tce-000000000000000000000030\",\"tce-000000000000000000000031\",\"tce-000000000000000000000032\",\"tce-000000000000000000000033\",\"tce-000000000000000000000034\",\"tce-000000000000000000000035\",\"tce-000000000000000000000036\",\"tce-000000000000000000000037\",\"tce-000000000000000000000038\",\"tce-000000000000000000000039\",\"tce-00000000000000000000003a\",\"tce-00000000000000000000003b\",\"tce-00000000000000000000003c\",\"tce-00000000000000000000003d\",\"tce-00000000000000000000003e\",\"tce-00000000000000000000003f\",\"tce-000000000000000000000040\"],\"t\":\"mist-vault\",\"type\":\"host\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "host-other-room-name",
+      "kind": "parse",
+      "input": {
+        "message": "{\"rooms\":[\"general\"],\"t\":\"mist-vault\",\"type\":\"host\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "host-uppercase-room",
+      "kind": "parse",
+      "input": {
+        "message": "{\"rooms\":[\"tce-00000000000000000000000A\"],\"t\":\"mist-vault\",\"type\":\"host\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "hosted",
+      "kind": "parse",
+      "input": {
+        "message": "{\"rooms\":[{\"room\":\"tce-000000000000000000000000\",\"state\":\"ready\"},{\"room\":\"tce-000000000000000000000001\",\"state\":\"rooms-full\"},{\"room\":\"tce-000000000000000000000002\",\"state\":\"storage-full\"}],\"t\":\"mist-vault\",\"type\":\"hosted\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "type": "hosted"
+      }
+    },
+    {
+      "id": "hosted-unknown-state",
+      "kind": "parse",
+      "input": {
+        "message": "{\"rooms\":[{\"room\":\"tce-000000000000000000000001\",\"state\":\"full\"}],\"t\":\"mist-vault\",\"type\":\"hosted\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "hosted-as-text",
+      "kind": "parse",
+      "input": {
+        "message": "{\"rooms\":[\"tce-000000000000000000000001\"],\"t\":\"mist-vault\",\"type\":\"hosted\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "other-tag",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":null,\"t\":\"mist-auth\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "unknown-version",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":null,\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":2}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "unknown-type",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":null,\"t\":\"mist-vault\",\"type\":\"delete\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "inherited-name-as-type",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":null,\"t\":\"mist-vault\",\"type\":\"constructor\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "unknown-field",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":null,\"note\":\"x\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "duplicate-key",
+      "kind": "parse",
+      "input": {
+        "message": "{\"v\":1,\"at\":null,\"code\":null,\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "duplicate-key"
+      }
+    },
+    {
+      "id": "not-an-object",
+      "kind": "parse",
+      "input": {
+        "message": "[]"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "message-16-kib",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":null,\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}",
+        "padTo": 16384
+      },
+      "expected": {
+        "accepted": true,
+        "type": "hello"
+      }
+    },
+    {
+      "id": "message-over-16-kib",
+      "kind": "parse",
+      "input": {
+        "message": "{\"at\":null,\"code\":null,\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}",
+        "padTo": 16385
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "size"
+      }
+    },
+    {
+      "id": "first-device",
+      "kind": "hello",
+      "input": {
+        "set": null,
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":null,\"code\":null,\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625600000,
+          "code": "tcv1-ddddddddddddddddddddddddda",
+          "previous": []
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "adopt-the-device-code",
+      "kind": "hello",
+      "input": {
+        "set": null,
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":null,\"code\":\"tcv1-ccccccccccccccccccccccccca\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625600000,
+          "code": "tcv1-ccccccccccccccccccccccccca",
+          "previous": []
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "do-not-adopt-after-a-removal",
+      "kind": "hello",
+      "input": {
+        "set": null,
+        "clean": false,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":null,\"code\":\"tcv1-ccccccccccccccccccccccccca\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625600000,
+          "code": "tcv1-ddddddddddddddddddddddddda",
+          "previous": [
+            {
+              "code": "tcv1-ccccccccccccccccccccccccca",
+              "sealed": false
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "code-of-an-earlier-root",
+      "kind": "hello",
+      "input": {
+        "set": null,
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":1799539200000,\"code\":\"tcv1-ccccccccccccccccccccccccca\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625600000,
+          "code": "tcv1-ddddddddddddddddddddddddda",
+          "previous": [
+            {
+              "code": "tcv1-ccccccccccccccccccccccccca",
+              "sealed": false
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "code-of-an-earlier-root-with-a-later-clock",
+      "kind": "hello",
+      "input": {
+        "set": null,
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":1799625600001,\"code\":\"tcv1-ccccccccccccccccccccccccca\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625600002,
+          "code": "tcv1-ddddddddddddddddddddddddda",
+          "previous": [
+            {
+              "code": "tcv1-ccccccccccccccccccccccccca",
+              "sealed": false
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "new-device",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":null,\"code\":null,\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "up-to-date",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":1799539200000,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "reply": false
+      }
+    },
+    {
+      "id": "same-code-entered-by-hand",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":null,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "same-code-older-set",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":1799539199999,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "previous-code",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":1799539199999,\"code\":\"tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "other-code-of-a-device",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":null,\"code\":\"tcv1-ccccccccccccccccccccccccca\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625600000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-ccccccccccccccccccccccccca",
+              "sealed": false
+            },
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "time-always-increases",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799625601000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":null,\"code\":\"tcv1-ccccccccccccccccccccccccca\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625601001,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-ccccccccccccccccccccccccca",
+              "sealed": false
+            },
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "sixteenth-previous-code",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-eeeeeeeeeeeeeeeeeeeeeeeeea",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-fffffffffffffffffffffffffa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-ggggggggggggggggggggggggga",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-hhhhhhhhhhhhhhhhhhhhhhhhha",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-iiiiiiiiiiiiiiiiiiiiiiiiia",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-jjjjjjjjjjjjjjjjjjjjjjjjja",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-kkkkkkkkkkkkkkkkkkkkkkkkka",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-llllllllllllllllllllllllla",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-mmmmmmmmmmmmmmmmmmmmmmmmma",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-nnnnnnnnnnnnnnnnnnnnnnnnna",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-oooooooooooooooooooooooooa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-pppppppppppppppppppppppppa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-qqqqqqqqqqqqqqqqqqqqqqqqqa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-rrrrrrrrrrrrrrrrrrrrrrrrra",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-sssssssssssssssssssssssssa",
+              "sealed": true
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":null,\"code\":\"tcv1-ccccccccccccccccccccccccca\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625600000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-ccccccccccccccccccccccccca",
+              "sealed": false
+            },
+            {
+              "code": "tcv1-eeeeeeeeeeeeeeeeeeeeeeeeea",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-fffffffffffffffffffffffffa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-ggggggggggggggggggggggggga",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-hhhhhhhhhhhhhhhhhhhhhhhhha",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-iiiiiiiiiiiiiiiiiiiiiiiiia",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-jjjjjjjjjjjjjjjjjjjjjjjjja",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-kkkkkkkkkkkkkkkkkkkkkkkkka",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-llllllllllllllllllllllllla",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-mmmmmmmmmmmmmmmmmmmmmmmmma",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-nnnnnnnnnnnnnnnnnnnnnnnnna",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-oooooooooooooooooooooooooa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-pppppppppppppppppppppppppa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-qqqqqqqqqqqqqqqqqqqqqqqqqa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-rrrrrrrrrrrrrrrrrrrrrrrrra",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-sssssssssssssssssssssssssa",
+              "sealed": true
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "too-many-previous-codes",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-eeeeeeeeeeeeeeeeeeeeeeeeea",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-fffffffffffffffffffffffffa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-ggggggggggggggggggggggggga",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-hhhhhhhhhhhhhhhhhhhhhhhhha",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-iiiiiiiiiiiiiiiiiiiiiiiiia",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-jjjjjjjjjjjjjjjjjjjjjjjjja",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-kkkkkkkkkkkkkkkkkkkkkkkkka",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-llllllllllllllllllllllllla",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-mmmmmmmmmmmmmmmmmmmmmmmmma",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-nnnnnnnnnnnnnnnnnnnnnnnnna",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-oooooooooooooooooooooooooa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-pppppppppppppppppppppppppa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-qqqqqqqqqqqqqqqqqqqqqqqqqa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-rrrrrrrrrrrrrrrrrrrrrrrrra",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-sssssssssssssssssssssssssa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-ttttttttttttttttttttttttta",
+              "sealed": true
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":null,\"code\":\"tcv1-ccccccccccccccccccccccccca\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-eeeeeeeeeeeeeeeeeeeeeeeeea",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-fffffffffffffffffffffffffa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-ggggggggggggggggggggggggga",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-hhhhhhhhhhhhhhhhhhhhhhhhha",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-iiiiiiiiiiiiiiiiiiiiiiiiia",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-jjjjjjjjjjjjjjjjjjjjjjjjja",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-kkkkkkkkkkkkkkkkkkkkkkkkka",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-llllllllllllllllllllllllla",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-mmmmmmmmmmmmmmmmmmmmmmmmma",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-nnnnnnnnnnnnnnnnnnnnnnnnna",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-oooooooooooooooooooooooooa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-pppppppppppppppppppppppppa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-qqqqqqqqqqqqqqqqqqqqqqqqqa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-rrrrrrrrrrrrrrrrrrrrrrrrra",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-sssssssssssssssssssssssssa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-ttttttttttttttttttttttttta",
+              "sealed": true
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "root-was-rolled-back",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":1799539200001,\"code\":\"tcv1-ccccccccccccccccccccccccca\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625600000,
+          "code": "tcv1-ddddddddddddddddddddddddda",
+          "previous": [
+            {
+              "code": "tcv1-ccccccccccccccccccccccccca",
+              "sealed": false
+            },
+            {
+              "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "root-was-rolled-back-same-code",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":1799539200001,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625600000,
+          "code": "tcv1-ddddddddddddddddddddddddda",
+          "previous": [
+            {
+              "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "rolled-back-root-seals-joined-codes",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": false
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":1799625600001,\"code\":\"tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625600002,
+          "code": "tcv1-ddddddddddddddddddddddddda",
+          "previous": [
+            {
+              "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "time-at-the-limit",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":1799625900000,\"code\":\"tcv1-ccccccccccccccccccccccccca\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625900001,
+          "code": "tcv1-ddddddddddddddddddddddddda",
+          "previous": [
+            {
+              "code": "tcv1-ccccccccccccccccccccccccca",
+              "sealed": false
+            },
+            {
+              "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "reply": true
+      }
+    },
+    {
+      "id": "time-in-the-future",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":1799625900001,\"code\":\"tcv1-ccccccccccccccccccccccccca\",\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "future"
+      }
+    },
+    {
+      "id": "hello-expected",
+      "kind": "hello",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "clean": true,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda",
+        "message": "{\"at\":1799539200000,\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"previous\":[],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "nothing-was-distributed",
+      "kind": "remove",
+      "input": {
+        "set": null,
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda"
+      },
+      "expected": {
+        "accepted": true,
+        "set": null
+      }
+    },
+    {
+      "id": "new-code",
+      "kind": "remove",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625600000,
+          "code": "tcv1-ddddddddddddddddddddddddda",
+          "previous": [
+            {
+              "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "seal-joined-codes",
+      "kind": "remove",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-ccccccccccccccccccccccccca",
+              "sealed": false
+            },
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625600000,
+          "code": "tcv1-ddddddddddddddddddddddddda",
+          "previous": [
+            {
+              "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-ccccccccccccccccccccccccca",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "later-than-the-old-set",
+      "kind": "remove",
+      "input": {
+        "set": {
+          "at": 1799625600000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        },
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625600001,
+          "code": "tcv1-ddddddddddddddddddddddddda",
+          "previous": [
+            {
+              "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbba",
+              "sealed": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "drop-the-oldest-of-33",
+      "kind": "remove",
+      "input": {
+        "set": {
+          "at": 1799539200000,
+          "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "previous": [
+            {
+              "code": "tcv1-eeeeeeeeeeeeeeeeeeeeeeeeea",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-fffffffffffffffffffffffffa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-ggggggggggggggggggggggggga",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-hhhhhhhhhhhhhhhhhhhhhhhhha",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-iiiiiiiiiiiiiiiiiiiiiiiiia",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-jjjjjjjjjjjjjjjjjjjjjjjjja",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-kkkkkkkkkkkkkkkkkkkkkkkkka",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-llllllllllllllllllllllllla",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-mmmmmmmmmmmmmmmmmmmmmmmmma",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-nnnnnnnnnnnnnnnnnnnnnnnnna",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-oooooooooooooooooooooooooa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-pppppppppppppppppppppppppa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-qqqqqqqqqqqqqqqqqqqqqqqqqa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-rrrrrrrrrrrrrrrrrrrrrrrrra",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-sssssssssssssssssssssssssa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-ttttttttttttttttttttttttta",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-uuuuuuuuuuuuuuuuuuuuuuuuua",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-vvvvvvvvvvvvvvvvvvvvvvvvva",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-wwwwwwwwwwwwwwwwwwwwwwwwwa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-xxxxxxxxxxxxxxxxxxxxxxxxxa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-yyyyyyyyyyyyyyyyyyyyyyyyya",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-zzzzzzzzzzzzzzzzzzzzzzzzza",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-2222222222222222222222222a",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-3333333333333333333333333a",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-4444444444444444444444444a",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-5555555555555555555555555a",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-6666666666666666666666666a",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-7777777777777777777777777a",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaae",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbbe",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-ccccccccccccccccccccccccce",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-ddddddddddddddddddddddddde",
+              "sealed": true
+            }
+          ]
+        },
+        "now": 1799625600000,
+        "newCode": "tcv1-ddddddddddddddddddddddddda"
+      },
+      "expected": {
+        "accepted": true,
+        "set": {
+          "at": 1799625600000,
+          "code": "tcv1-ddddddddddddddddddddddddda",
+          "previous": [
+            {
+              "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-eeeeeeeeeeeeeeeeeeeeeeeeea",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-fffffffffffffffffffffffffa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-ggggggggggggggggggggggggga",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-hhhhhhhhhhhhhhhhhhhhhhhhha",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-iiiiiiiiiiiiiiiiiiiiiiiiia",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-jjjjjjjjjjjjjjjjjjjjjjjjja",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-kkkkkkkkkkkkkkkkkkkkkkkkka",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-llllllllllllllllllllllllla",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-mmmmmmmmmmmmmmmmmmmmmmmmma",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-nnnnnnnnnnnnnnnnnnnnnnnnna",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-oooooooooooooooooooooooooa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-pppppppppppppppppppppppppa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-qqqqqqqqqqqqqqqqqqqqqqqqqa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-rrrrrrrrrrrrrrrrrrrrrrrrra",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-sssssssssssssssssssssssssa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-ttttttttttttttttttttttttta",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-uuuuuuuuuuuuuuuuuuuuuuuuua",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-vvvvvvvvvvvvvvvvvvvvvvvvva",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-wwwwwwwwwwwwwwwwwwwwwwwwwa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-xxxxxxxxxxxxxxxxxxxxxxxxxa",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-yyyyyyyyyyyyyyyyyyyyyyyyya",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-zzzzzzzzzzzzzzzzzzzzzzzzza",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-2222222222222222222222222a",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-3333333333333333333333333a",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-4444444444444444444444444a",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-5555555555555555555555555a",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-6666666666666666666666666a",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-7777777777777777777777777a",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaae",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-bbbbbbbbbbbbbbbbbbbbbbbbbe",
+              "sealed": true
+            },
+            {
+              "code": "tcv1-ccccccccccccccccccccccccce",
+              "sealed": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "take-newer",
+      "kind": "codes",
+      "input": {
+        "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "peer": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "held": {
+          "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "at": 1799539200000
+        },
+        "now": 1799625600000,
+        "message": "{\"at\":1799625600000,\"code\":\"tcv1-ddddddddddddddddddddddddda\",\"previous\":[{\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sealed\":true}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "at": 1799625600000,
+        "code": "tcv1-ddddddddddddddddddddddddda",
+        "previous": [
+          {
+            "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "sealed": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "take-first",
+      "kind": "codes",
+      "input": {
+        "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "peer": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "held": null,
+        "now": 1799625600000,
+        "message": "{\"at\":1799625600000,\"code\":\"tcv1-ddddddddddddddddddddddddda\",\"previous\":[{\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sealed\":true}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "at": 1799625600000,
+        "code": "tcv1-ddddddddddddddddddddddddda",
+        "previous": [
+          {
+            "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "sealed": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "take-from-a-new-root",
+      "kind": "codes",
+      "input": {
+        "root": "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x",
+        "peer": "did:key:z6Mkon22vwz9JoNpGDxCrGZRgeNFTdRTwXYYN3fvAhA3K19x",
+        "held": {
+          "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "at": 1799539200000
+        },
+        "now": 1799625600000,
+        "message": "{\"at\":1799539199999,\"code\":\"tcv1-ddddddddddddddddddddddddda\",\"previous\":[{\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sealed\":true}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "at": 1799539199999,
+        "code": "tcv1-ddddddddddddddddddddddddda",
+        "previous": [
+          {
+            "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "sealed": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "not-my-root",
+      "kind": "codes",
+      "input": {
+        "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "peer": "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2",
+        "held": {
+          "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "at": 1799539200000
+        },
+        "now": 1799625600000,
+        "message": "{\"at\":1799625600000,\"code\":\"tcv1-ddddddddddddddddddddddddda\",\"previous\":[{\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sealed\":true}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "not-root"
+      }
+    },
+    {
+      "id": "no-root-yet",
+      "kind": "codes",
+      "input": {
+        "root": null,
+        "peer": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "held": null,
+        "now": 1799625600000,
+        "message": "{\"at\":1799625600000,\"code\":\"tcv1-ddddddddddddddddddddddddda\",\"previous\":[{\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sealed\":true}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "not-root"
+      }
+    },
+    {
+      "id": "same-set-again",
+      "kind": "codes",
+      "input": {
+        "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "peer": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "held": {
+          "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "at": 1799539200000
+        },
+        "now": 1799625600000,
+        "message": "{\"at\":1799539200000,\"code\":\"tcv1-ddddddddddddddddddddddddda\",\"previous\":[{\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sealed\":true}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "stale"
+      }
+    },
+    {
+      "id": "older-set",
+      "kind": "codes",
+      "input": {
+        "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "peer": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "held": {
+          "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "at": 1799539200000
+        },
+        "now": 1799625600000,
+        "message": "{\"at\":1799539199999,\"code\":\"tcv1-ddddddddddddddddddddddddda\",\"previous\":[{\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sealed\":true}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "stale"
+      }
+    },
+    {
+      "id": "codes-time-at-the-limit",
+      "kind": "codes",
+      "input": {
+        "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "peer": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "held": {
+          "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "at": 1799539200000
+        },
+        "now": 1799625600000,
+        "message": "{\"at\":1799625900000,\"code\":\"tcv1-ddddddddddddddddddddddddda\",\"previous\":[{\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sealed\":true}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": true,
+        "at": 1799625900000,
+        "code": "tcv1-ddddddddddddddddddddddddda",
+        "previous": [
+          {
+            "code": "tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "sealed": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "codes-time-in-the-future",
+      "kind": "codes",
+      "input": {
+        "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "peer": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "held": {
+          "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "at": 1799539200000
+        },
+        "now": 1799625600000,
+        "message": "{\"at\":1799625900001,\"code\":\"tcv1-ddddddddddddddddddddddddda\",\"previous\":[{\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sealed\":true}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "future"
+      }
+    },
+    {
+      "id": "codes-expected",
+      "kind": "codes",
+      "input": {
+        "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "peer": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "held": {
+          "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "at": 1799539200000
+        },
+        "now": 1799625600000,
+        "message": "{\"at\":null,\"code\":null,\"t\":\"mist-vault\",\"type\":\"hello\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    },
+    {
+      "id": "shape-before-sender",
+      "kind": "codes",
+      "input": {
+        "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "peer": "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2",
+        "held": {
+          "root": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "at": 1799539200000
+        },
+        "now": 1799625600000,
+        "message": "{\"at\":1799625600000,\"code\":null,\"previous\":[{\"code\":\"tcv1-aaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sealed\":true}],\"t\":\"mist-vault\",\"type\":\"codes\",\"v\":1}"
+      },
+      "expected": {
+        "accepted": false,
+        "reason": "schema"
+      }
+    }
+  ]
+}

@@ -83,6 +83,11 @@ test-grant-recovery-e2e *args:
 test-key-join-e2e *args:
     node scripts/test-key-join-e2e.mjs {{args}}
 
+# Vault codes from the root to its devices, with three isolated daemons on this
+# machine only (loopback relay): first code, crash, a device removed. Debug build
+test-vault-codes-e2e *args:
+    node scripts/test-vault-codes-e2e.mjs {{args}}
+
 # Two Chromium pages that cannot connect directly talk through a daemon with
 # [peer_relay], on this machine only: --playwright DIR --mistlib DIR [--bin PATH]
 test-peer-relay-e2e *args:

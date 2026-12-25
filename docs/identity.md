@@ -10,15 +10,17 @@ Everything lives in `identity/` under the data directory:
 | `key.pkcs8.b64`, `meta.json` | The same identity in the layout of earlier releases, kept so that they can still read it. |
 | `backup/<UTC timestamp>/` | The identity that `key import` replaced. |
 | `preserved/<hash>/` | Copies of damaged or differing files, saved before mistl overwrote them. |
+| `vault.json` | The [vault codes](escrow.md#one-vault-for-your-own-devices) for your devices. `vault.<hash>.json` belongs to an earlier root. |
 
-Unless the key is protected (below), these files contain private keys. Protect
-copies of them accordingly.
+Unless the key is protected (below), these files contain private keys and vault
+codes. Protect copies of them accordingly.
 
 ### Protecting the key
 
 `mistl key protect` shows how the key is stored; `mistl key protect --yes`
 encrypts it and removes the plain copies, including those in `backup/`,
-`preserved/` and interrupted writes. The dashboard shows "Key not protected"
+`preserved/` and interrupted writes. The vault codes are encrypted with it and
+become `vault.json.sealed`. The dashboard shows "Key not protected"
 until then. mistl does not do this by itself, because removing the plain files
 cannot be undone if the key store is lost.
 
@@ -199,14 +201,15 @@ was sent.
 
 | After the last grant expired | What happens when the device connects |
 | --- | --- |
-| up to 30 days, `chat` and `profile` | They come back without asking, and `mistl key delegations` shows when. |
+| up to 30 days, `chat`, `profile` and `escrow` | They come back without asking, and `mistl key delegations` shows when. |
 | up to 30 days, `tunnel` | Reopened after you approve it here (below). |
-| `ai`, `escrow`, `file-sign`, `agreement` | They need a new grant. |
+| `ai`, `file-sign`, `agreement` | They need a new grant. |
 | more than 30 days | Everything needs a new grant. |
 
 - A lifetime chosen with `--ttl` or in the dashboard is kept on renewal and
   never extended, and such a grant does not come back after it expires. The
   same goes for grants recorded before mistl kept track of this choice.
+- Only grants to your own devices come back, never one given to another person.
 - Nothing is replaced for a revoked device or grant, for a device that is not
   in the state record, or while that record is unreadable, in conflict, or
   retired by a successor. This is checked again right before sending.
@@ -214,7 +217,8 @@ was sent.
 - An expired grant stays invalid for everyone until its replacement arrives.
 
 **A lost device that you do not revoke** keeps being renewed while it is
-online, and can return to `chat` and `profile` for 30 days after it expires.
+online, and can return to `chat`, `profile` and `escrow` (your synced data)
+for 30 days after it expires.
 Revoke it with `mistl key revoke-device DID`.
 
 ### Reopening an expired tunnel grant

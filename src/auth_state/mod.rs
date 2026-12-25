@@ -198,6 +198,32 @@ pub(crate) fn live_devices(own: &str) -> Result<Vec<String>> {
     )
 }
 
+/// What this identity's own record says to the vault codes it hands out.
+pub(crate) fn vault_standing(own: &str) -> Result<crate::escrow::codes::Standing> {
+    use sha2::{Digest, Sha256};
+    let devices = live_devices(own)?;
+    let svc = service();
+    svc.available()?;
+    let stored = svc.store.signed.root(own);
+    let empty = Pending::default();
+    let queued = svc.store.local.get(own).map_or(&empty, |l| &l.queued);
+    let revoked = effective_revocations(stored, queued).devices;
+    let mut digest = Sha256::new();
+    for device in &revoked {
+        digest.update(device.did.as_bytes());
+        digest.update(b"\n");
+    }
+    let follows = stored
+        .and_then(RootState::latest)
+        .and_then(State::predecessor)
+        .is_some();
+    Ok(crate::escrow::codes::Standing {
+        devices,
+        clean: revoked.is_empty() && !follows,
+        revoked: hex::encode(digest.finalize()),
+    })
+}
+
 /// The peer on an authenticated capability session, setting one up if needed.
 pub async fn capability_peer(room: &str, node: &str) -> Result<AuthenticatedPeer> {
     session::authenticate(room, node, CAPABILITY).await
@@ -241,6 +267,7 @@ pub fn revoke_device(identity: &Identity, did: &str, at: i64) -> Result<()> {
         .revoke_devices(identity, [(did.to_owned(), at)], false, now)?
     {
         svc.distribute_at = Some(now);
+        crate::escrow::codes::device_removed();
     }
     Ok(())
 }
@@ -350,6 +377,9 @@ fn on_established(peer: &AuthenticatedPeer) {
 fn on_message(peer: &AuthenticatedPeer, bytes: &[u8]) {
     let Some(own) = own_root() else { return };
     let Some(message) = Message::decode(bytes) else {
+        if crate::escrow::codes::on_message(peer, &own, bytes) {
+            return;
+        }
         let listed = listed_kind(&own, peer.did());
         identity::reopen::on_message(peer, &own, listed, bytes);
         return;

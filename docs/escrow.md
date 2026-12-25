@@ -15,7 +15,8 @@ The exception is the daemon's own [agent board](board.md#shared-channels). Shari
 channel with a private AgentNet network opens the network's room here for its members
 only, without `escrow.enabled` or an entry in `escrow.rooms`. A
 [board backup](board.md#back-up-your-own-channels) opens the room of its code. Both
-appear in `mistl escrow status` as not configured.
+appear in `mistl escrow status` as not configured. The other exception is the
+[vault of your own devices](#one-vault-for-your-own-devices), whose code mistl holds.
 Anyone who knows the application's name and room code can derive its read/write keys
 in this trial protocol. Use a separate mistlib escrow room, rather than the game room.
 
@@ -57,6 +58,48 @@ contain 1–96 ASCII characters from [A-Za-z0-9_./:-]. Configuration accepts at 
 64 rooms, blobs up to 1 GiB, a total limit up to 1 TiB, and up to 65536 slots per room.
 The service additionally caps persisted slots globally at 65536. Defaults are 32 MiB,
 1 GiB total, and 1024 slots per room.
+
+## One vault for your own devices
+
+The root mistl can give all devices of one person the same vault code, so that
+their apps show the same data without anyone copying a code. The messages and
+rules are in the protocol repository (`docs/plans/auth/vault.md`). **This is the
+root's half: apps have to support it too before anything syncs this way.**
+
+- A device that asks over an authenticated session gets the code if it is listed
+  in the root's state record, not revoked, and holds a full `escrow` grant from
+  this root that has not expired. Guests get no answer. Neither do devices whose
+  grant ran out, until it [comes back](identity.md). Both conditions are checked
+  again right before sending. Only the root hands out codes, not a mistl that
+  joined another one.
+- The rooms of the current code and of earlier ones open without `escrow.enabled`,
+  an entry in `escrow.rooms` or a restart. Network connections must be on.
+- A code that a device used before is kept. The first one becomes the shared code;
+  others are listed as earlier vaults for the apps to merge.
+- **Removing a device** (`mistl key revoke-device DID`) makes the earlier vaults
+  read-only here, creates a new code and sends it to the remaining devices. The
+  removed device keeps what it already has, and can still use rooms of single
+  items that it knows. If mistl stops halfway, it finishes after the next start and
+  sends no code before that.
+- An earlier vault is deleted 30 days after every listed device has the new code
+  and has moved every slot. A device that never comes back therefore keeps it;
+  remove that device.
+- A device can also ask for rooms of single items, such as a shared folder. With
+  `escrow.rooms` they count towards the limit of 64, and nothing is closed to make
+  space. The storage limits of `[escrow]` apply.
+
+`mistl escrow vault` shows the rooms, which devices have the current code, hosted
+rooms and problems, but never a code. `mistl escrow vault --release ROOM` stops
+hosting the room of an item and keeps its data.
+
+**Whoever has a code can read and change the data of every app.** The codes are in
+`identity/vault.json`, as plain text until `mistl key protect --yes` encrypts them
+along with the root key. If they cannot be read, mistl hands out nothing instead
+of starting a second vault. `mistl key export` does not contain them; a root
+restored from an export makes a new code and takes in the ones its devices have.
+
+IPC: `escrow.vault.status` `{}` and `escrow.vault.release` `{room}`, from the CLI or
+a dashboard session on this machine.
 
 ## Automatic replication
 

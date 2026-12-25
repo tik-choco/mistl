@@ -66,6 +66,66 @@ fn accept_owned(repo: &Repository, head: &Head, blob: &[u8], bytes: &[u8], owner
 }
 
 #[test]
+fn escrow_frozen_room_takes_nothing_new_from_anyone_even_after_restart() {
+    let dir = scratch();
+    let open = || Repository::open(dir.clone(), EscrowConfig::default()).unwrap();
+    let repo = open();
+    let (one, bytes) = fixture(b"one", 1, None);
+    accept(&repo, &one, b"one", &bytes);
+    let (two, two_bytes) = fixture(b"two", 2, Some(one.hash()));
+    // A write that had started when the room was frozen is not finished.
+    let started = repo.reserve("test-room", &two, None, None).unwrap();
+    repo.freeze(&["test-room".into(), "never-used".into()])
+        .unwrap();
+    let late = repo.commit("test-room", &two, b"two", &two_bytes);
+    assert_eq!(late.unwrap_err().code, "forbidden");
+    drop(started);
+
+    let check = |repo: &Repository| {
+        let expected = [(one.slot.clone(), one.hash())].into();
+        assert_eq!(repo.frozen_heads("test-room"), Some(expected));
+        let put = repo.reserve("test-room", &two, None, None);
+        assert_eq!(put.err().unwrap().code, "forbidden");
+        let removal = delete_request(&one, [7; 32]);
+        for result in [
+            repo.delete("test-room", &removal),
+            repo.mesh_delete("test-room", &removal),
+            repo.learn("test-room", &two, None, None).map(drop),
+        ] {
+            assert_eq!(result.unwrap_err().code, "forbidden");
+        }
+        let import = repo.import("test-room", &two, b"two", &two_bytes).unwrap();
+        assert_eq!(import, repository::ImportOutcome::Skipped("read_only"));
+        assert_eq!(repo.head("test-room", &one.slot).as_ref(), Some(&one));
+        // An empty room stays empty; a repeated put of the kept head is fine.
+        assert!(repo.learn("never-used", &one, None, None).is_err());
+        assert!(
+            repo.reserve("test-room", &one, None, None)
+                .unwrap()
+                .is_none()
+        );
+    };
+    check(&repo);
+    // Freezing again does not take a new picture.
+    repo.freeze(&["test-room".into()]).unwrap();
+    check(&repo);
+    drop(repo);
+    let repo = open();
+    check(&repo);
+    assert!(repo.learn("other-room", &two, None, None).is_ok());
+
+    repo.empty_frozen("test-room").unwrap();
+    assert!(repo.head("test-room", &one.slot).is_none());
+    drop(repo);
+    let repo = open();
+    assert!(repo.learn("test-room", &one, None, None).is_err());
+    drop(repo);
+    std::fs::write(dir.join("frozen.json"), b"{broken").unwrap();
+    assert!(Repository::open(dir.clone(), EscrowConfig::default()).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn escrow_owner_quota_counts_pending_reservations_and_releases_on_drop() {
     const ALICE: &str = "0123456789abcdef";
     const BOB: &str = "fedcba9876543210";

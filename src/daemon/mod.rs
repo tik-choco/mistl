@@ -777,6 +777,14 @@ fn authorize(caller: Caller, cmd: &str, args: &Value) -> Result<()> {
     if cmd == "escrow.replication.membership" && caller != Caller::Ipc {
         bail!("`escrow.replication.membership` is available only through the local mistl CLI");
     }
+    if cmd == "escrow.vault.debug" && caller != Caller::Ipc {
+        bail!("`{cmd}` is available only through local IPC");
+    }
+    if cmd.starts_with("escrow.vault.")
+        && !matches!(caller, Caller::Ipc | Caller::Http { remote: false })
+    {
+        bail!("`{cmd}` requires the mistl CLI or a local dashboard session");
+    }
     if cmd == "escrow.client.request" && caller != Caller::Ipc {
         bail!("`escrow.client.request` is available only through local IPC");
     }

@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use mistlib_core::storage::cid::{MULTICODEC_DAG_CBOR, MULTICODEC_RAW, verify_cid};
 use mistlib_core::storage::{CHUNK_SIZE, FileManifest};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -15,6 +15,7 @@ mod mesh;
 pub(super) use mesh::MeshRecord;
 
 pub const MAX_MANIFEST: usize = 128 * 1024;
+const FROZEN: &str = "frozen.json";
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Record {
@@ -67,6 +68,23 @@ struct Index {
     pending_slots: HashMap<String, PendingSlot>,
     manifests: HashMap<(String, String), (FileManifest, usize)>,
     write_failed: bool,
+    /// Rooms that take no further writes, with their heads (slot to hash) at
+    /// the time they were frozen.
+    frozen: Frozen,
+}
+
+type Frozen = BTreeMap<String, BTreeMap<String, String>>;
+
+impl Index {
+    /// A frozen room only takes the content of the heads it was frozen with.
+    fn writable(&self, room: &str, head: &Head) -> Result<(), Error> {
+        match self.frozen.get(room) {
+            Some(heads) if heads.get(&head.slot) != Some(&head.hash()) => {
+                Err(Error::new("forbidden"))
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 struct PendingSlot {
@@ -177,6 +195,9 @@ impl Repository {
             fail_after_publish: std::sync::atomic::AtomicBool::new(false),
         };
         let mut index = repo.index.lock().unwrap();
+        // A damaged file is an error: guessing would reopen rooms for writing.
+        index.frozen =
+            crate::statefile::read_optional_json(&repo.root.join(FROZEN))?.unwrap_or_default();
         for entry in std::fs::read_dir(repo.root.join("heads"))? {
             let entry = entry?;
             if entry.path().extension().is_none_or(|s| s != "json") {
@@ -354,6 +375,47 @@ impl Repository {
         heads
     }
 
+    /// Makes `rooms` read-only for clients, imports and other providers alike.
+    /// They stay so after a restart, and in this process even on an error.
+    pub fn freeze(&self, rooms: &[String]) -> Result<()> {
+        let mut index = self.index.lock().unwrap();
+        for room in rooms {
+            if index.frozen.contains_key(room) {
+                continue;
+            }
+            let heads = index
+                .records
+                .values()
+                .filter(|record| record.room == *room && record.deleted.is_none())
+                .map(|record| (record.current.slot.clone(), record.current.hash()))
+                .collect();
+            index.frozen.insert(room.clone(), heads);
+        }
+        self.save_frozen(&index)
+    }
+
+    fn save_frozen(&self, index: &Index) -> Result<()> {
+        crate::statefile::write_private(
+            &self.root.join(FROZEN),
+            &serde_json::to_vec(&index.frozen)?,
+        )
+        .context("escrow: saving the read-only rooms")?;
+        sync_dir(&self.root)
+    }
+
+    pub fn frozen_heads(&self, room: &str) -> Option<BTreeMap<String, String>> {
+        self.index.lock().unwrap().frozen.get(room).cloned()
+    }
+
+    /// Deletes everything of a frozen room. It stays frozen, now empty, so that
+    /// nobody who still knows it can fill it again.
+    pub fn empty_frozen(&self, room: &str) -> Result<()> {
+        self.retire_room(room)?;
+        let mut index = self.index.lock().unwrap();
+        index.frozen.insert(room.to_owned(), BTreeMap::new());
+        self.save_frozen(&index)
+    }
+
     pub fn retire_room(&self, room: &str) -> Result<()> {
         let mut index = self.index.lock().unwrap();
         ensure!(
@@ -479,6 +541,7 @@ impl Repository {
         if index.write_failed {
             return Err(Error::new("quota"));
         }
+        index.writable(room, head)?;
         let k = key(room, &head.slot);
         let record = index.records.get(&k);
         if record.is_some_and(|r| r.deleted.is_none() && r.previous.as_ref() == Some(head)) {
@@ -581,6 +644,8 @@ impl Repository {
         if index.write_failed {
             return Err(Error::new("quota"));
         }
+        // Again: the room may have been frozen while the blob was fetched.
+        index.writable(room, head)?;
         let old = index
             .records
             .get(&key(room, &head.slot))
@@ -639,6 +704,9 @@ impl Repository {
         let mut index = self.index.lock().unwrap();
         if index.write_failed {
             return Err(Error::new("quota"));
+        }
+        if index.writable(room, head).is_err() {
+            return Ok(ImportOutcome::Skipped("read_only"));
         }
         let k = key(room, &head.slot);
         let mut previous = None;
@@ -797,6 +865,9 @@ impl Repository {
         // An uncertain publication must be reconciled before deciding a slot is absent.
         if index.write_failed {
             return Err(Error::new("quota"));
+        }
+        if index.frozen.contains_key(room) {
+            return Err(Error::new("forbidden"));
         }
         let k = key(room, &request.slot);
         let Some(record) = index.records.get(&k) else {

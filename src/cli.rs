@@ -1055,6 +1055,12 @@ pub enum EscrowAction {
         #[command(subcommand)]
         action: EscrowRoomsAction,
     },
+    /// Show the vault this mistl keeps for your own devices, or stop hosting a
+    /// room that a device asked for (its data stays)
+    Vault {
+        #[arg(long, value_name = "ROOM")]
+        release: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2604,6 +2610,10 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 "escrow.replication.membership",
                 json!({"room":room,"voters":voters,"learners":learners}),
             ),
+            EscrowAction::Vault { release: None } => client_call("escrow.vault.status", json!({})),
+            EscrowAction::Vault {
+                release: Some(room),
+            } => client_call("escrow.vault.release", json!({ "room": room })),
             EscrowAction::Rooms { action } => match action {
                 EscrowRoomsAction::Add { room } => {
                     client_call("escrow.rooms.add", json!({"room":room}))

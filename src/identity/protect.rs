@@ -158,14 +158,14 @@ fn unprotect(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn sealed_path(path: &Path) -> PathBuf {
+pub(super) fn sealed_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(".");
     name.push(SEALED);
     name.into()
 }
 
-fn remove(path: &Path) -> Result<()> {
+pub(super) fn remove(path: &Path) -> Result<()> {
     std::fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
     if let Some(parent) = path.parent() {
         store::sync_dir(parent)?;
@@ -174,12 +174,15 @@ fn remove(path: &Path) -> Result<()> {
 }
 
 /// Files that hold, or held, a key in plain form: the record, the copy for
-/// earlier releases, their backups, and what an interrupted write left.
+/// earlier releases, their backups, the vault codes, and what an interrupted
+/// write left.
 fn plain_files(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut found = Vec::new();
     for path in files(dir)? {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if !(name.starts_with("key.") || name.starts_with("identity."))
+        if !["key.", "identity.", sidecar::PREFIX]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
             || path
                 .extension()
                 .is_some_and(|extension| extension == SEALED)

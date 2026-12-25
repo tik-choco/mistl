@@ -351,7 +351,11 @@ fn due(entry: &Entry, now: i64) -> Option<(Reissue, i64)> {
         };
         return (v.exp - now < lifetime / 2).then_some((Reissue::Renew, next));
     }
-    let restorable = matches!(v.purpose, Purpose::Chat | Purpose::Profile)
+    // Mistl only records `device` grants; another person's never comes back.
+    let restorable = matches!(
+        v.purpose,
+        Purpose::Chat | Purpose::Profile | Purpose::Escrow
+    ) && entry.grant["rel"] == "device"
         && !entry.lifetime_chosen
         && now <= v.exp + RECOVERY_MS;
     restorable.then_some((Reissue::Restore, default))
@@ -443,6 +447,35 @@ fn hand_over(
     }
     save_to(path, grants)?;
     Ok(documents.len())
+}
+
+/// Whether `leaf` may be sent the vault codes of `own`: it was handed a full
+/// `escrow` grant as our device that still counts, and is in good standing.
+pub(crate) fn holds_vault_grant(own: &str, leaf: &str, now: i64) -> Result<bool> {
+    Ok(vault_grant_in(&load()?, own, leaf, now))
+}
+
+fn vault_grant_in(entries: &[Entry], own: &str, leaf: &str, now: i64) -> bool {
+    entries.iter().any(|e| {
+        let actions = e.grant["act"].as_array().map_or(&[][..], Vec::as_slice);
+        e.delivered
+            && e.revoked_at.is_none()
+            && e.grant["iss"] == own
+            && e.grant["aud"] == leaf
+            && e.grant["rel"] == "device"
+            && ["par", "to", "lim"]
+                .iter()
+                .all(|k| e.grant.get(*k).is_none_or(Value::is_null))
+            && e.grant["res"] == "*"
+            && ["read", "write"]
+                .iter()
+                .all(|act| actions.iter().any(|a| a == act))
+            && e.view().is_some_and(|v| {
+                v.purpose == Purpose::Escrow
+                    && (v.nbf..v.exp).contains(&now)
+                    && crate::auth_state::may_reissue(own, leaf, v.id)
+            })
+    })
 }
 
 /// Longest lifetime of a reopened grant.
@@ -830,31 +863,44 @@ mod tests {
     /// The daemon keeps running (a connection of another device ticks it)
     /// while the device is away: only its last grant counts.
     #[test]
-    fn an_absent_device_only_gets_chat_and_profile_back_for_30_days() {
-        for (away, back) in [(29, true), (30, true), (31, false)] {
-            let lab = Lab::new(&ALL, None);
-            let other = crate::identity::for_test();
-            let exp = START + 14 * DAY;
-            for day in 1..14 + away {
-                assert!(lab.connect_as(other.did(), START + day * DAY).is_empty());
-            }
-            let now = exp + away * DAY;
-            let got = lab.connect(now);
-            if back {
-                assert_eq!(uses(&got), ["chat", "profile"]);
-                assert!(got.iter().all(|(_, exp)| *exp == now + 14 * DAY));
-                let rows = rows(&load_from(&lab.path).unwrap(), now);
-                assert!(
-                    rows.iter()
-                        .any(|r| r["use"] == "chat" && r["restored_at"] == now)
-                );
-                assert!(lab.connect(now + DAY).is_empty(), "restored once");
-            } else {
-                assert!(got.is_empty(), "{got:?}");
+    fn an_absent_device_only_gets_some_uses_back_for_30_days() {
+        for purpose in ALL {
+            let restorable = matches!(purpose, Purpose::Chat | Purpose::Profile | Purpose::Escrow);
+            let lifetime = purpose.default_lifetime_ms();
+            let exp = START + lifetime;
+            for (away, in_time) in [
+                (29 * DAY, true),
+                (30 * DAY, true),
+                (30 * DAY + 1, false),
+                (31 * DAY, false),
+            ] {
+                let lab = Lab::new(&[purpose], None);
+                let other = crate::identity::for_test();
+                let now = exp + away;
+                for day in 1..(now - START) / DAY {
+                    assert!(lab.connect_as(other.did(), START + day * DAY).is_empty());
+                }
+                let got = lab.connect(now);
+                if restorable && in_time {
+                    assert_eq!(got, [(purpose.as_str().to_string(), now + lifetime)]);
+                    let rows = rows(&load_from(&lab.path).unwrap(), now);
+                    assert!(rows.iter().any(|r| r["restored_at"] == now));
+                    assert!(lab.connect(now + DAY).is_empty(), "restored once");
+                } else {
+                    assert!(got.is_empty(), "{away}: {got:?}");
+                }
             }
         }
-        let lab = Lab::new(&ALL, None);
-        assert!(lab.connect(START + 44 * DAY + 1).is_empty());
+    }
+
+    #[test]
+    fn a_grant_to_another_person_does_not_come_back() {
+        let mut e = entry(Purpose::Escrow, 7 * DAY);
+        e.lifetime_chosen = false;
+        let now = START + 8 * DAY;
+        assert_eq!(due(&e, now), Some((Reissue::Restore, 7 * DAY)));
+        e.grant["rel"] = json!("guest");
+        assert_eq!(due(&e, now), None);
     }
 
     #[test]
@@ -893,8 +939,9 @@ mod tests {
         let got = lab.connect(START + 6 * DAY);
         assert_eq!(uses(&got), ["ai", "escrow"], "the tunnel grant had expired");
         // Off for a week right before the chat grant would be renewed.
+        // The escrow grant of day 6 has run out by then and comes back.
         let got = lab.connect(START + 14 * DAY - 1);
-        assert_eq!(uses(&got), ["chat", "profile"]);
+        assert_eq!(uses(&got), ["chat", "profile", "escrow"]);
         assert_eq!(got[0].1, START + 28 * DAY - 1);
     }
 
@@ -904,6 +951,8 @@ mod tests {
         let got = lab.connect(START + DAY + 1);
         assert_eq!(got, [("chat".to_string(), START + 3 * DAY + 1)]);
         assert!(lab.connect(START + 4 * DAY).is_empty());
+        let lab = Lab::new(&[Purpose::Escrow], Some(Duration::days(7)));
+        assert!(lab.connect(START + 8 * DAY).is_empty());
 
         // Records of earlier versions do not say who chose the lifetime.
         let mut old = serde_json::to_value(entry(Purpose::Chat, 7 * DAY)).unwrap();
@@ -956,13 +1005,13 @@ mod tests {
         for i in 0..50 {
             let _ = connect(now + i, false);
         }
-        assert_eq!(issued.get(), 2 * MAX_ATTEMPTS);
-        assert!(load_from(&lab.path).unwrap().len() <= 4 + 2, "no pile-up");
-        assert_eq!(connect(now + ATTEMPT_WINDOW_MS + 50, true).unwrap(), 2);
+        assert_eq!(issued.get(), 3 * MAX_ATTEMPTS);
+        assert!(load_from(&lab.path).unwrap().len() <= 4 + 3, "no pile-up");
+        assert_eq!(connect(now + ATTEMPT_WINDOW_MS + 50, true).unwrap(), 3);
         for i in 51..100 {
             assert_eq!(connect(now + ATTEMPT_WINDOW_MS + i, true).unwrap(), 0);
         }
-        assert_eq!(issued.get(), 2 * MAX_ATTEMPTS + 2);
+        assert_eq!(issued.get(), 3 * MAX_ATTEMPTS + 3);
     }
 
     #[test]
@@ -1003,6 +1052,49 @@ mod tests {
         record_in(&path, vec![entry(Purpose::Chat, DAY)], 0).unwrap();
         assert_eq!(load_from(&path).unwrap().len(), 1);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn vault_codes_need_a_live_escrow_grant_of_a_listed_device() {
+        let now = START + DAY;
+        let holds = |lab: &Lab, root: &Identity, leaf: &str, now| {
+            vault_grant_in(&load_from(&lab.path).unwrap(), root.did(), leaf, now)
+        };
+        let lab = Lab::new(&BROWSER_DEFAULT, None);
+        let other = crate::identity::for_test();
+        assert!(holds(&lab, &lab.root, lab.leaf.did(), now));
+        assert!(!holds(&lab, &other, lab.leaf.did(), now));
+        assert!(!holds(&lab, &lab.root, other.did(), now));
+        // Expired, until the new grant was handed over.
+        let back = START + 10 * DAY;
+        assert!(!holds(&lab, &lab.root, lab.leaf.did(), back));
+        let lost = hand_over(&lab.path, &lab.root, lab.leaf.did(), back, |_| {
+            bail!("gone")
+        });
+        assert!(lost.is_err());
+        assert!(!holds(&lab, &lab.root, lab.leaf.did(), back));
+        assert!(uses(&lab.connect(back)).contains(&"escrow"));
+        assert!(holds(&lab, &lab.root, lab.leaf.did(), back));
+        crate::auth_state::revoke_device(&lab.root, lab.leaf.did(), 1).unwrap();
+        assert!(!holds(&lab, &lab.root, lab.leaf.did(), back));
+
+        let lab = Lab::new(&[Purpose::Chat, Purpose::Ai], None);
+        assert!(!holds(&lab, &lab.root, lab.leaf.did(), now));
+
+        let entries = |change: &dyn Fn(&mut Entry)| {
+            let lab = Lab::new(&[Purpose::Escrow], None);
+            let mut entries = load_from(&lab.path).unwrap();
+            change(&mut entries[0]);
+            vault_grant_in(&entries, lab.root.did(), lab.leaf.did(), now)
+        };
+        assert!(entries(&|_| {}));
+        assert!(!entries(&|e| e.grant["rel"] = json!("guest")));
+        assert!(!entries(&|e| e.grant["act"] = json!(["read"])));
+        assert!(!entries(&|e| e.grant["res"] = json!("room/slot")));
+        assert!(!entries(&|e| e.grant["to"] = json!(["did:key:z"])));
+        assert!(!entries(&|e| e.grant["lim"] = json!({})));
+        assert!(!entries(&|e| e.delivered = false));
+        assert!(!entries(&|e| e.revoked_at = Some(1)));
     }
 
     fn reopened(lab: &Lab, got: &mut Vec<Value>, now: i64) -> bool {

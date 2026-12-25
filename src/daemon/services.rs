@@ -54,6 +54,7 @@ pub(super) fn spawn(state: Arc<AppState>) {
     crate::chat_relay::spawn_background(state.clone());
     crate::peer_relay::spawn_background(state.clone());
     crate::escrow::spawn_background(state.clone());
+    crate::escrow::codes::start(state.clone());
     crate::board::vault::spawn_background(state.clone());
 
     // mistl-to-mistl direct messages: registers the inbound handler so

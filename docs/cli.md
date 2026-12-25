@@ -94,6 +94,8 @@ $ mistl escrow status            # configured rooms and automatic replication st
 $ mistl escrow status-json       # machine-readable status
 $ mistl escrow slots <room>      # automatic replication status for each slot
 $ mistl escrow rooms add <room>
+$ mistl escrow vault             # the vault of your own devices: rooms, who has the current code (never the code)
+$ mistl escrow vault --release <room>   # stop hosting a room a device asked for; its data stays
 
 # Screen share (VRChat)
 $ mistl stream start          # local screen -> rtsp://<LAN IP>:8554/stream

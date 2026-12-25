@@ -16,6 +16,7 @@ mod protect;
 pub(crate) mod reopen;
 pub(crate) mod revocation;
 mod seal;
+pub(crate) mod sidecar;
 mod store;
 mod succession;
 

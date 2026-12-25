@@ -785,6 +785,8 @@ impl Mesh {
                         state.release.get(&record.head.slot).copied(),
                         now,
                     );
+                    // The last copies of a vault that nobody can write again.
+                    let want = want || service.repo.frozen_heads(&room).is_some();
                     if let Some(release) = release {
                         state.release.insert(record.head.slot.clone(), release);
                     } else {

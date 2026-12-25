@@ -114,14 +114,14 @@ const results = await Promise.allSettled([
   reopenLab('tunnel expired 5 days ago: reopened after approval'),
   reopenLab('tunnel of a revoked device: nothing happens', { revoked: true }),
   reopenLab('tunnel of a root that joined another mistl: unavailable', { joined: true }),
-  lab('29 days: chat and profile come back within seconds, once', 29, async ({ root, device, issued, held }) => {
+  lab('29 days: chat, profile and escrow come back within seconds, once', 29, async ({ root, device, issued, held }) => {
     // The root's minute timer has just run, so a quick answer is not its doing.
     await device.start();
     await need('the two to connect', () => linked(root, device));
     const from = Date.now();
-    await need('grants on the device', async () => (await held()).length === 2, 10000);
+    await need('grants on the device', async () => (await held()).length === 3, 10000);
     console.log(`    received ${secs(from)} s after the connection showed up`);
-    assert.deepEqual(issued().map(g => g.grant.use).sort(), ['chat', 'profile']);
+    assert.deepEqual(issued().map(g => g.grant.use).sort(), ['chat', 'escrow', 'profile']);
     const ids = issued().map(g => g.grant.id).sort();
     for (let i = 0; i < 3; i++) {
       await device.stop(); await device.start();

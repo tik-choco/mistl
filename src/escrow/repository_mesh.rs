@@ -201,6 +201,10 @@ impl Repository {
         if index.write_failed {
             return Err(Error::new("quota"));
         }
+        index.writable(room, head)?;
+        if deleted.is_some() && index.frozen.contains_key(room) {
+            return Err(Error::new("forbidden"));
+        }
         let k = key(room, &head.slot);
         let old = index.records.get(&k);
         let outcome = acceptance(old.map(|r| &r.current), head);

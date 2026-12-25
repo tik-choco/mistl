@@ -125,7 +125,7 @@ fn aad(slot: &str, seq: u64) -> String {
 
 impl Keys {
     /// Encrypt and sign the generation that follows `after`.
-    fn seal(
+    pub(super) fn seal(
         &self,
         after: Option<&Head>,
         schema: &str,
@@ -288,7 +288,16 @@ impl Vault {
     /// Stop providing the room. Copies stored here stay.
     pub async fn close(self) {
         self.forget();
-        let _ = crate::net::leave_room(RoomUse::Escrow, &self.room).await;
+        // The settings may name the room as well.
+        if self.service.configured_off || !self.service.configured(&self.room) {
+            let _ = crate::net::leave_room(RoomUse::Escrow, &self.room).await;
+        }
+    }
+
+    /// `false` once another part of the daemon opened and closed the room.
+    pub(super) fn is_open(&self) -> bool {
+        let opened = self.service.opened.lock().unwrap();
+        opened.contains_key(&self.room)
     }
 
     fn forget(&self) {
