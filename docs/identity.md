@@ -11,7 +11,54 @@ Everything lives in `identity/` under the data directory:
 | `backup/<UTC timestamp>/` | The identity that `key import` replaced. |
 | `preserved/<hash>/` | Copies of damaged or differing files, saved before mistl overwrote them. |
 
-These files contain private keys. Protect copies of them accordingly.
+Unless the key is protected (below), these files contain private keys. Protect
+copies of them accordingly.
+
+### Protecting the key
+
+`mistl key protect` shows how the key is stored; `mistl key protect --yes`
+encrypts it and removes the plain copies, including those in `backup/`,
+`preserved/` and interrupted writes. The dashboard shows "Key not protected"
+until then. mistl does not do this by itself, because removing the plain files
+cannot be undone if the key store is lost.
+
+**Before you run it, make an export (`mistl key export`) or a spare key
+(`mistl key next create`).** The key store cannot be copied to another machine:
+move an identity with `mistl key export` and `mistl key import`.
+
+This protects against leaked files and backups. It does not stop a malicious
+program that runs as the same user, and removing a file does not erase it from
+snapshots, older backups or unused disk blocks.
+
+| `--method` | Key store |
+| --- | --- |
+| `auto` (default) | The first of this system that works |
+| `systemd-creds` | Linux with systemd 256 or later: tied to the machine and user. The TPM is not used, so a firmware update does not lock the key |
+| `secret-service` | Linux desktop keyring; needs `secret-tool` (package `libsecret-tools`) and an unlocked keyring whenever mistl starts |
+| `keychain` | macOS login keychain. Other programs of the same user can read it |
+| `dpapi` | Windows, tied to the Windows user. Resetting that user's password as an administrator can make it unreadable |
+| `passphrase` | Never chosen automatically. Start the daemon with `MISTL_IDENTITY_PASSPHRASE_FILE=/path`, for this command and every later start; the file needs at least 8 characters |
+
+If no key store works, nothing changes and the key stays in plain files.
+
+- The order is: write the protected `identity.json`, read it back through the
+  key store and compare, then replace each plain file. After an interruption
+  the DID is the same; run the command again to finish.
+- If the key store cannot return the key, mistl reports an error with the DID
+  and **never creates a new key** or falls back to an older one. Fix the key
+  store and restart, or run `mistl key import` with an export of the identity,
+  or take over with the spare key.
+- `key import` and `key succeed` keep the identity protected. Their
+  `backup/<timestamp>/` then holds the protected `identity.json`; to go back,
+  copy it over `identity/identity.json` while mistl is stopped.
+- `mistl key unprotect --yes` writes the plain files again. **Run it before
+  going back to an earlier release**, which otherwise stops with an error about
+  the key file. `key.pkcs8.b64` stays as a note for that reason: without it,
+  the oldest releases would create a new identity.
+
+IPC: `key.protection` `{}` → `{did, protected, method, plain_files}` (also open
+to a dashboard session on this machine), `key.protect` `{method?, confirm}` and
+`key.unprotect` `{confirm}` (CLI only) → the same.
 
 ### Saving
 
@@ -33,7 +80,8 @@ occur after the new record has been renamed into place.
 A key is used only with metadata that names the DID derived from it. mistl takes
 the first of these that exists:
 
-1. `identity.json`
+1. `identity.json`. If it is protected, or was (`key.pkcs8.b64` is the note
+   described above), nothing below applies
 2. a matching `key.pkcs8.b64` and `meta.json` (this also migrates an
    installation made by an earlier release)
 3. the backup of the DID named in `meta.json`, which undoes a replacement that

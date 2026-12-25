@@ -52,6 +52,7 @@ $ mistl key reopen                            # on a device: ask to reopen its e
 $ mistl key reopen-requests                   # on the issuing mistl: devices waiting
 $ mistl key reopen-approve ID                 # or: mistl key reopen-deny ID
 $ mistl key state                             # own and known state records, conflicts, warnings
+$ mistl key protect                           # how the root key is stored; --yes encrypts it and removes the plain files (export first)
 $ mistl key next create --out spare.json      # spare key: save, read back, commit (MISTL_KEY_PASSPHRASE or --passphrase)
 $ mistl key next set did:key:z6Mk...          # commit to a next root key that you keep elsewhere
 $ mistl key succeed spare.json --previous did:key:z6Mk...  # preview a takeover; --yes runs it

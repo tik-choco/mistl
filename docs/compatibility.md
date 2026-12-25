@@ -148,6 +148,7 @@ From the upgrade run, files under the instance directory:
 | File | Change | Old versions afterwards |
 | --- | --- | --- |
 | `data/identity/identity.json` | Added: the identity in one file. The old key files stay as they were | Use the old files, same DID |
+| `data/identity/*`, only after `mistl key protect --yes` | The key is encrypted, `key.pkcs8.b64` is a note | Stop with an error, and do not create a new key. Run `mistl key unprotect --yes` before the downgrade |
 | `data/state-format.json` | Added: `{"format":1,"written_by":...}` | Ignore it |
 | `data/authz/tokens.json` | Rewritten when a token is used (last use) | Read it, the token still works |
 | `config/config.toml` | Rewritten in the new shape when a setting is saved, with every new section | Ignore the sections they do not know |

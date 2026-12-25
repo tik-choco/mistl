@@ -20,7 +20,7 @@ pub(super) const RECORD: &str = "identity.json";
 pub(super) const KEY: &str = "key.pkcs8.b64";
 pub(super) const META: &str = "meta.json";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct IdentityMeta {
     did: String,
     method: String,
@@ -41,9 +41,37 @@ struct Record {
     private_key_pkcs8: String,
 }
 
+/// Contents of a protected `identity.json`. Releases that do not know it find
+/// no key, and refuse to start with a new one.
+#[derive(Serialize, Deserialize)]
+pub(super) struct SealedRecord {
+    #[serde(flatten)]
+    meta: IdentityMeta,
+    pub(super) sealed_key: seal::Sealed,
+}
+
+impl SealedRecord {
+    /// Not verified against the key.
+    pub(super) fn did(&self) -> &str {
+        &self.meta.did
+    }
+
+    pub(super) fn open_with(&self, unlocked: &seal::Unlocked) -> Result<Stored> {
+        let key = unlocked.open(&self.sealed_key)?;
+        parse_key(&key)
+            .and_then(|key| matched(key, self.meta.clone()))
+            .context("the protected key does not match its DID")
+    }
+}
+
+/// Stands in for `key.pkcs8.b64` while the key is protected. Releases before
+/// `identity.json` would generate a new identity if the file were missing.
+pub(super) const PLACEHOLDER: &[u8] =
+    b"# The key is protected in identity.json. Do not delete this file: see docs/identity.md\n";
+
 pub(super) struct Stored {
     pub(super) identity: Identity,
-    created_at_estimated: bool,
+    pub(super) created_at_estimated: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,6 +90,9 @@ pub(super) enum State {
     /// No identity has ever been stored here.
     Empty,
     Found(Stored, Source),
+    /// `identity.json` holds a protected key. Nothing replaces it: another
+    /// key found on the disk would be another person.
+    Sealed(SealedRecord),
     /// Identity files exist but none yields a usable key.
     Unrecoverable,
 }
@@ -92,7 +123,32 @@ pub(super) fn load_locked(dir: &Path) -> Result<Option<Identity>> {
             }
             Ok(Some(stored.identity))
         }
+        State::Sealed(record) => open_sealed(dir, &record).map(|stored| Some(stored.identity)),
     }
+}
+
+/// The protected identity. If its key store fails, only a plain copy of the
+/// same key (left by an interrupted `key protect`) can stand in for it.
+pub(super) fn open_sealed(dir: &Path, record: &SealedRecord) -> Result<Stored> {
+    let protector = &record.sealed_key.protector;
+    let error = match protector.unlock().and_then(|key| record.open_with(&key)) {
+        Ok(stored) => return Ok(stored),
+        Err(error) => error,
+    };
+    let key = read_optional(&dir.join(KEY))?;
+    let meta = read_optional(&dir.join(META))?;
+    if let Some(copy) = parse_pair(key.as_deref(), meta.as_deref())
+        .filter(|copy| copy.identity.did() == record.did())
+    {
+        warn!(error = %format!("{error:#}"), "the protected key cannot be read; using its plain copy");
+        return Ok(copy);
+    }
+    Err(anyhow!(
+        "the key of {} is protected by {} and cannot be read: {error:#}. No new key was created. {}",
+        record.did(),
+        protector.method.name(),
+        protector.hint()
+    ))
 }
 
 /// Decide which identity the files describe, without writing anything. I/O
@@ -103,10 +159,18 @@ pub(super) fn inspect(dir: &Path) -> Result<State> {
     if let Some(stored) = record.as_deref().and_then(parse_record) {
         return Ok(State::Found(stored, Source::Record));
     }
+    if let Some(sealed) = record.as_deref().and_then(parse_sealed) {
+        return Ok(State::Sealed(sealed));
+    }
     let key = read_optional(&dir.join(KEY))?;
     let meta = read_optional(&dir.join(META))?;
     if let Some(stored) = parse_pair(key.as_deref(), meta.as_deref()) {
         return Ok(State::Found(stored, Source::Legacy));
+    }
+    // The protected record is damaged or gone. The backups are other
+    // identities, so do not turn to them.
+    if key.as_deref() == Some(PLACEHOLDER) {
+        return Ok(State::Unrecoverable);
     }
 
     let backups = read_backups(dir)?;
@@ -221,7 +285,16 @@ pub(super) fn repair(dir: &Path, stored: &Stored, source: Source) -> Result<()> 
 /// commit point. A failure before replacement leaves the old identity in
 /// place. If flushing the directory after replacement fails, durable
 /// completion is uncertain. The next load repairs an incomplete legacy copy.
-pub(super) fn commit(dir: &Path, identity: &Identity) -> Result<()> {
+/// With `protect`, no plain copy of the key is written.
+pub(super) fn commit(
+    dir: &Path,
+    identity: &Identity,
+    protect: Option<&seal::Unlocked>,
+) -> Result<()> {
+    if let Some(unlocked) = protect {
+        write_sealed(dir, identity, false, unlocked)?;
+        return write_placeholder(dir, identity, false);
+    }
     write_record(dir, identity, false)?;
     if let Err(error) = write_legacy(dir, identity, false) {
         warn!(error = %format!("{error:#}"), "identity saved, but its legacy copy was not updated");
@@ -271,7 +344,7 @@ pub(super) fn sync_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
+pub(super) fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -326,6 +399,11 @@ fn parse_key(bytes: &[u8]) -> Option<SigningKey> {
     SigningKey::from_pkcs8_der(&der).ok()
 }
 
+/// Whether `bytes` is `key.pkcs8.b64` of `identity`.
+pub(super) fn is_copy_of(bytes: &[u8], identity: &Identity) -> bool {
+    parse_key(bytes).is_some_and(|key| did_of(&key) == identity.did())
+}
+
 fn did_of(key: &SigningKey) -> String {
     did_from_pubkey(&key.verifying_key().to_bytes())
 }
@@ -349,6 +427,10 @@ fn parse_pair(key: Option<&[u8]>, meta: Option<&[u8]>) -> Option<Stored> {
 fn parse_record(bytes: &[u8]) -> Option<Stored> {
     let record: Record = serde_json::from_slice(bytes).ok()?;
     matched(parse_key(record.private_key_pkcs8.as_bytes())?, record.meta)
+}
+
+pub(super) fn parse_sealed(bytes: &[u8]) -> Option<SealedRecord> {
+    serde_json::from_slice(bytes).ok()
 }
 
 /// Rebuild the metadata of a surviving key. `did:key` follows from the key;
@@ -393,27 +475,68 @@ fn meta_of(identity: &Identity, created_at_estimated: bool) -> IdentityMeta {
     }
 }
 
-fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     crate::statefile::write_private(path, bytes)
         .with_context(|| format!("writing {}", path.display()))
 }
 
-fn write_record(dir: &Path, identity: &Identity, created_at_estimated: bool) -> Result<()> {
+pub(super) fn write_record(
+    dir: &Path,
+    identity: &Identity,
+    created_at_estimated: bool,
+) -> Result<()> {
     let record = Record {
         meta: meta_of(identity, created_at_estimated),
         private_key_pkcs8: encode_key(&identity.signing_key)?,
     };
+    replace_record(dir, &serde_json::to_vec_pretty(&record)?)
+}
+
+/// Replace `identity.json` with a protected one that was checked to open.
+pub(super) fn write_sealed(
+    dir: &Path,
+    identity: &Identity,
+    created_at_estimated: bool,
+    unlocked: &seal::Unlocked,
+) -> Result<()> {
+    let key = zeroize::Zeroizing::new(encode_key(&identity.signing_key)?);
+    let record = SealedRecord {
+        meta: meta_of(identity, created_at_estimated),
+        sealed_key: unlocked.seal(key.as_bytes())?,
+    };
     let bytes = serde_json::to_vec_pretty(&record)?;
+    parse_sealed(&bytes)
+        .context("encoding the protected key")?
+        .open_with(unlocked)?;
+    replace_record(dir, &bytes)
+}
+
+fn replace_record(dir: &Path, bytes: &[u8]) -> Result<()> {
     crate::statefile::create_private_dir(dir)
         .with_context(|| format!("creating {}", dir.display()))?;
     // Make the identity directory durable before replacing its record.
     if let Some(parent) = dir.parent() {
         sync_dir(parent).with_context(|| format!("flushing {}", parent.display()))?;
     }
-    write_file(&dir.join(RECORD), &bytes).context("could not confirm that the identity was saved")
+    write_file(&dir.join(RECORD), bytes).context("could not confirm that the identity was saved")
 }
 
-fn write_legacy(dir: &Path, identity: &Identity, created_at_estimated: bool) -> Result<()> {
+/// The files of earlier releases while the key is protected.
+pub(super) fn write_placeholder(
+    dir: &Path,
+    identity: &Identity,
+    created_at_estimated: bool,
+) -> Result<()> {
+    write_file(&dir.join(KEY), PLACEHOLDER)?;
+    let meta = meta_of(identity, created_at_estimated);
+    write_file(&dir.join(META), &serde_json::to_vec_pretty(&meta)?)
+}
+
+pub(super) fn write_legacy(
+    dir: &Path,
+    identity: &Identity,
+    created_at_estimated: bool,
+) -> Result<()> {
     write_file(
         &dir.join(KEY),
         encode_key(&identity.signing_key)?.as_bytes(),
@@ -423,7 +546,7 @@ fn write_legacy(dir: &Path, identity: &Identity, created_at_estimated: bool) -> 
 }
 
 /// Copy `files` into `preserved/<content hash>/`; repeating it adds nothing.
-fn preserve(dir: &Path, files: &[(&str, Option<&[u8]>)]) -> Result<PathBuf> {
+pub(super) fn preserve(dir: &Path, files: &[(&str, Option<&[u8]>)]) -> Result<PathBuf> {
     let mut hasher = Sha256::new();
     for (name, bytes) in files {
         if let Some(bytes) = bytes {
@@ -546,9 +669,9 @@ mod tests {
     fn replacement_stopped_before_commit_keeps_the_old_identity() {
         let (old, new) = (for_test(), for_test());
         let dir = TestDir::new();
-        commit(&dir.0, &old).unwrap();
+        commit(&dir.0, &old, None).unwrap();
         let other = TestDir::new();
-        commit(&other.0, &new).unwrap();
+        commit(&other.0, &new, None).unwrap();
         // The complete new record, not yet renamed into place.
         dir.write("identity.0123456789abcdef.tmp", &other.read(RECORD));
         dir.assert_identity(&old);
@@ -560,7 +683,7 @@ mod tests {
         // Legacy copy untouched, then only its key replaced.
         for key_replaced in [false, true] {
             let dir = TestDir::new();
-            commit(&dir.0, &old).unwrap();
+            commit(&dir.0, &old, None).unwrap();
             write_record(&dir.0, &new, false).unwrap();
             if key_replaced {
                 dir.write(KEY, &key_bytes(&new));
@@ -581,7 +704,7 @@ mod tests {
         .unwrap();
         for damaged in [b"".to_vec(), b"{broken".to_vec(), mismatched] {
             let dir = TestDir::new();
-            commit(&dir.0, &old).unwrap();
+            commit(&dir.0, &old, None).unwrap();
             dir.write(RECORD, &damaged);
             dir.assert_identity(&old);
             assert!(dir.preserved(RECORD, &damaged));
@@ -760,7 +883,7 @@ mod tests {
     fn record_wins_over_a_different_legacy_pair_and_keeps_its_key() {
         let (current, foreign) = (for_test(), for_test());
         let dir = TestDir::new();
-        commit(&dir.0, &current).unwrap();
+        commit(&dir.0, &current, None).unwrap();
         write_legacy(&dir.0, &foreign, false).unwrap();
         dir.assert_identity(&current);
         assert!(dir.preserved(KEY, &key_bytes(&foreign)));

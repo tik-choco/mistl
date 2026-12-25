@@ -599,6 +599,27 @@ pub enum KeyAction {
         #[command(subcommand)]
         action: KeyNextAction,
     },
+    /// Encrypt the stored root key with the key store of this system
+    ///
+    /// Without --yes, only shows how the key is stored. With it, the plain
+    /// copies of the key are removed: earlier mistl releases can then not use
+    /// this identity, and losing the key store loses the key. Keep an export
+    /// or a spare key.
+    Protect {
+        /// auto, systemd-creds, secret-service, keychain, dpapi or passphrase
+        /// (the daemon reads it from the file in MISTL_IDENTITY_PASSPHRASE_FILE)
+        #[arg(long)]
+        method: Option<String>,
+        /// Protect the key and remove the plain copies
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Store the root key in plain files again, for an earlier mistl release
+    Unprotect {
+        /// Write the plain files
+        #[arg(long)]
+        yes: bool,
+    },
     /// Export the identity as an encrypted tc-storage envelope
     Export {
         /// Output file (stdout if omitted)
@@ -2278,6 +2299,16 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             } => {
                 let response = request("key.next.set", json!({ "did": did }))?;
                 print_key_state(&response);
+                Ok(())
+            }
+            KeyAction::Protect { method, yes } => key_protect(method, yes),
+            KeyAction::Unprotect { yes } => {
+                anyhow::ensure!(
+                    yes,
+                    "this writes the root key to plain files; run again with --yes"
+                );
+                let response = request("key.unprotect", json!({ "confirm": true }))?;
+                println!("{}", render_key_protection(&response));
                 Ok(())
             }
             KeyAction::Export { out, passphrase } => key_export(out, passphrase),
@@ -4019,6 +4050,47 @@ fn key_export(out: Option<std::path::PathBuf>, passphrase: Option<String>) -> Re
             .unwrap_or_default()
     );
     Ok(())
+}
+
+fn key_protect(method: Option<String>, yes: bool) -> Result<()> {
+    if yes {
+        let response = request("key.protect", json!({ "method": method, "confirm": true }))?;
+        println!("{}", render_key_protection(&response));
+    } else {
+        let response = request("key.protection", json!({}))?;
+        println!("{}", render_key_protection(&response));
+        if response["protected"] != true {
+            eprintln!(
+                "Make an export or a spare key first (`mistl key export`, `mistl key next create`), \
+                 then run again with --yes. This removes the plain files; earlier mistl releases \
+                 cannot use the identity afterwards."
+            );
+        }
+    }
+    Ok(())
+}
+
+fn render_key_protection(response: &Value) -> String {
+    let did = response["did"].as_str().unwrap_or("none yet");
+    let plain: Vec<&str> = response["plain_files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let state = match response["method"].as_str() {
+        Some(method) if plain.is_empty() => format!("protected ({method})"),
+        Some(method) => format!("not fully protected ({method}); run `mistl key protect --yes`"),
+        None => "not protected".to_owned(),
+    };
+    let mut text = format!("DID: {did}\nRoot key: {state}");
+    if !plain.is_empty() {
+        text.push_str("\nPlain key files in identity/:");
+        for name in plain {
+            text.push_str(&format!("\n  {name}"));
+        }
+    }
+    text
 }
 
 fn key_passphrase(passphrase: Option<String>) -> Result<String> {

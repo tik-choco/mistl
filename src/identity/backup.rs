@@ -106,14 +106,29 @@ pub(super) fn import_into(
     // Held throughout, so concurrent imports cannot overwrite one another's
     // snapshot of the previous identity.
     let _guard = store::lock();
-    let previous = match store::inspect(dir)? {
+    let mut plain = None;
+    // Method and readability of a protected identity.
+    let mut sealed = None;
+    let previous_did = match store::inspect(dir)? {
         store::State::Empty => None,
-        store::State::Found(stored, source) => Some((stored, source)),
+        store::State::Found(stored, source) => {
+            let did = stored.identity.did().to_owned();
+            plain = Some((stored, source));
+            Some(did)
+        }
+        store::State::Sealed(record) => {
+            let readable = store::open_sealed(dir, &record).is_ok();
+            sealed = Some((record.sealed_key.protector.method, readable));
+            Some(record.did().to_owned())
+        }
         store::State::Unrecoverable => return Err(store::unrecoverable(dir, !dry_run)),
     };
-    let previous_did = previous.as_ref().map(|(stored, _)| stored.identity.did());
-    let changed = previous_did != Some(identity.did());
-    if changed && previous.is_some() && !force && !dry_run {
+    let previous_did = previous_did.as_deref();
+    let replaced = previous_did.is_some_and(|did| did != identity.did());
+    // A protected key that cannot be read any more is written again even for
+    // the same DID: this is how an export brings it back.
+    let changed = previous_did != Some(identity.did()) || matches!(sealed, Some((_, false)));
+    if replaced && !force && !dry_run {
         bail!(
             "replacing identity {} with {} requires force=true",
             previous_did.unwrap(),
@@ -128,19 +143,34 @@ pub(super) fn import_into(
         return Ok(result);
     }
 
-    if let Some((stored, source)) = previous {
+    // A protected identity stays protected. Checked before anything changes.
+    let protect = match sealed {
+        Some((method, _)) => {
+            Some(seal::Unlocked::create(Some(method)).or_else(|_| seal::Unlocked::create(None))?)
+        }
+        None => None,
+    };
+    if let Some((stored, source)) = plain {
         // Recover or migrate first, so the files copied below are the
         // previous identity. A failure here stops the import.
         store::repair(dir, &stored, source)?;
-        result["backup_dir"] = json!(backup_previous(dir)?);
+        result["backup_dir"] = json!(backup_previous(dir, &[store::KEY, store::META])?);
+    } else if sealed.is_some() {
+        // A plain key here is what an interrupted `key protect` left.
+        let mut names = vec![store::RECORD, store::META];
+        if store::read_optional(&dir.join(store::KEY))?.is_some_and(|key| key != store::PLACEHOLDER)
+        {
+            names.push(store::KEY);
+        }
+        result["backup_dir"] = json!(backup_previous(dir, &names)?);
     }
-    store::commit(dir, identity)?;
+    store::commit(dir, identity, protect.as_ref())?;
     Ok(result)
 }
 
 /// Publish the previous key and metadata as one backup before importing.
 /// The caller holds the store lock.
-fn backup_previous(dir: &Path) -> Result<PathBuf> {
+fn backup_previous(dir: &Path, names: &[&str]) -> Result<PathBuf> {
     let root = dir.join("backup");
     let backup = root.join(Utc::now().format("%Y%m%dT%H%M%SZ").to_string());
     crate::statefile::create_private_dir(&root).context("creating identity backup directory")?;
@@ -164,7 +194,7 @@ fn backup_previous(dir: &Path) -> Result<PathBuf> {
     };
     builder.create(&staged).context("staging identity backup")?;
     let result = (|| -> Result<()> {
-        for name in [store::KEY, store::META] {
+        for &name in names {
             let bytes =
                 std::fs::read(dir.join(name)).with_context(|| format!("reading old {name}"))?;
             crate::statefile::write_private(&staged.join(name), &bytes)?;

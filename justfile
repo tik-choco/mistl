@@ -98,6 +98,12 @@ test-node-reuse-e2e *args:
 test-key-succession-e2e *args:
     node scripts/test-key-succession-e2e.mjs {{args}}
 
+# Root key protection with one isolated, offline daemon: plain files gone after
+# protecting, same DID after restarts and a lost key store. [--bin PATH]
+# [--old PATH: an earlier release that must refuse, not make a new key]
+test-key-protection-e2e *args:
+    node scripts/test-key-protection-e2e.mjs {{args}}
+
 # Loopback-only connection evaluation with isolated daemons (no external
 # network): first connect, DM delivery and reconnect times
 test-connect-eval *args:

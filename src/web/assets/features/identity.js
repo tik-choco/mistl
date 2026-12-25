@@ -28,7 +28,7 @@
       restartHelp: 'Restart mistl to use this identity.', restarting: 'Restarting mistl… Reload this page once it is ready.',
       error: 'The request failed. Try again.', secretError: 'Could not process the identity. Check the file or passphrase and try again.',
       copyError: 'Could not copy. Select and copy the text manually.',
-      noSpare: 'No spare key', create: 'Create', later: 'Later',
+      noSpare: 'No spare key', plainKey: 'Key not protected', create: 'Create', later: 'Later',
       spareTitle: 'Choose a spare key passphrase', spareWhy: 'A spare key lets you take over if this key is lost.',
       spareSave: 'Save the file, then pick it here. Keep it off this computer.', spareFile: 'Saved spare key file',
       spareCheck: 'Check file', spareDone: 'Spare key set', spareDid: 'Spare DID', rootDid: 'Root DID (write it down)',
@@ -72,7 +72,7 @@
       restartHelp: 'この ID を使うには mistl を再起動してください。', restarting: 'mistl を再起動しています。準備ができたらページを再読み込みしてください。',
       error: '処理に失敗しました。再試行してください。', secretError: 'ID を処理できませんでした。ファイルやパスフレーズを確認して再試行してください。',
       copyError: 'コピーできませんでした。テキストを選択して手動でコピーしてください。',
-      noSpare: '予備鍵がありません', create: '作成', later: 'あとで',
+      noSpare: '予備鍵がありません', plainKey: '鍵は保護なし', create: '作成', later: 'あとで',
       spareTitle: '予備鍵のパスフレーズは？', spareWhy: '予備鍵があれば、この鍵を失っても引き継げます。',
       spareSave: 'ファイルを保存してから、ここで選んでください。この PC 以外に保管してください。', spareFile: '保存した予備鍵ファイル',
       spareCheck: 'ファイルを確認', spareDone: '予備鍵を設定しました', spareDid: '予備鍵の DID', rootDid: 'root の DID（控えてください）',
@@ -138,6 +138,9 @@
     const spareMark = el('div', 'identity-spare'); spareMark.hidden = true;
     spareMark.append(label(el('span', 'identity-muted'), 'noSpare'), button('create', function () { open('spare'); }));
     card.append(spareMark);
+    const plainMark = el('div', 'identity-spare'); plainMark.hidden = true;
+    plainMark.append(label(el('span', 'identity-muted'), 'plainKey'), el('code', null, 'mistl key protect'));
+    card.append(plainMark);
     const pairButton = label(button('pair', function () { open('pair'); }, 'primary'), 'pair'); card.append(pairButton);
     const reopen = el('div', 'identity-delegations'); card.append(reopen);
     const listHeading = el('div', 'identity-heading identity-list-heading');
@@ -159,7 +162,9 @@
       const state = await optional('key.state');
       const own = state && !state.blocked ? state.own : null;
       const listed = own && own.predecessor ? await optional('key.succeed.devices') : null;
+      const protection = await optional('key.protection');
       if (destroyed) return;
+      plainMark.hidden = !protection || !protection.did || protection.protected === true;
       spareMark.hidden = !own || own.spare !== 'missing' || !!memberOf;
       renderOldDevices((listed && listed.devices) || []);
     }

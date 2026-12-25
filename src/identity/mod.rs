@@ -12,8 +12,10 @@ pub(crate) mod delegation;
 pub(crate) mod grants;
 pub(crate) mod join;
 mod pairing;
+mod protect;
 pub(crate) mod reopen;
 pub(crate) mod revocation;
+mod seal;
 mod store;
 mod succession;
 
@@ -266,6 +268,8 @@ pub(crate) fn stored_did() -> Option<String> {
     let dir = config::data_dir().ok()?.join("identity");
     match store::inspect(&dir).ok()? {
         store::State::Found(stored, _) => Some(stored.identity.did().to_string()),
+        // Without the key: this runs often, and must not wait for a key store.
+        store::State::Sealed(record) => Some(record.did().to_string()),
         _ => None,
     }
 }
@@ -293,7 +297,7 @@ fn generate_identity_in(dir: &Path, display_name: Option<String>) -> Result<Iden
         save_profile_to(&profile_path, &profile)?;
     }
 
-    store::commit(dir, &identity)?;
+    store::commit(dir, &identity, None)?;
     Ok(identity)
 }
 
@@ -312,7 +316,11 @@ async fn load_or_create(state: &AppState) -> Result<Arc<Identity>> {
         crate::statefile::restrict_existing(&dir.join(name));
     }
     let display_name = state.config().identity.display_name.clone();
-    Ok(Arc::new(load_or_create_in(&dir, display_name)?))
+    // A key store may take seconds to answer.
+    let identity = tokio::task::spawn_blocking(move || load_or_create_in(&dir, display_name))
+        .await
+        .context("identity task")??;
+    Ok(Arc::new(identity))
 }
 
 /// Get (lazily loading or generating on first call) the daemon's identity.
@@ -444,6 +452,9 @@ fn parse_grant_ttl(args: &Value) -> Result<Option<chrono::Duration>> {
 /// - `key.import` `{data, passphrase?, force?, dry_run?}` ->
 ///   `{did, previous_did, changed, restart_required, backup_dir?}`; replacing
 ///   an existing identity requires `force` and backs up its key and metadata.
+/// - `key.protection` `{}` -> `{did, protected, method, plain_files}`: how the
+///   key is stored, without reading it.
+/// - `key.protect` `{method?, confirm}` / `key.unprotect` `{confirm}` -> the same
 /// - `key.delegate` `{leaf, uses?, ttl?, kind?}` -> `{grants: [GrantV1]}`,
 ///   one `device` grant per use (default: the browser uses).
 /// - `key.delegations` `{}` -> `[{id, use, aud, exp, expired, revoked_at, restored_at}]`
@@ -527,7 +538,17 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
                 .get("dry_run")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            backup::import_into(&dir, &identity, force, dry_run)
+            tokio::task::spawn_blocking(move || {
+                backup::import_into(&dir, &identity, force, dry_run)
+            })
+            .await
+            .context("import task")?
+        }
+        "key.protection" | "key.protect" | "key.unprotect" => {
+            let (dir, cmd) = (identity_dir()?, cmd.to_owned());
+            tokio::task::spawn_blocking(move || protect::handle(&dir, &cmd, &args))
+                .await
+                .context("protection task")?
         }
         "key.delegate" => {
             join::ensure_can_issue()?;

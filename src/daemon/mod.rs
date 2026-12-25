@@ -727,15 +727,20 @@ fn remote_config_denied(path: &str) -> bool {
 /// External apply is IPC-only. Other restrictions below apply to remote HTTP
 /// callers; their errors name the CLI / a local browser as the way out.
 fn authorize(caller: Caller, cmd: &str, args: &Value) -> Result<()> {
-    if matches!(cmd, "key.devices" | "key.next.set" | "key.reopen.request") && caller != Caller::Ipc
+    if matches!(
+        cmd,
+        "key.devices" | "key.next.set" | "key.reopen.request" | "key.protect" | "key.unprotect"
+    ) && caller != Caller::Ipc
     {
         bail!("`{cmd}` is available only through the local mistl CLI");
     }
     // The dashboard on this machine may also decide who acts as this identity.
-    if (matches!(cmd, "key.state" | "key.revoke-device" | "key.leave")
-        || ["key.next.", "key.succeed", "key.reopen.", "key.join."]
-            .iter()
-            .any(|prefix| cmd.starts_with(prefix)))
+    if (matches!(
+        cmd,
+        "key.state" | "key.protection" | "key.revoke-device" | "key.leave"
+    ) || ["key.next.", "key.succeed", "key.reopen.", "key.join."]
+        .iter()
+        .any(|prefix| cmd.starts_with(prefix)))
         && !matches!(caller, Caller::Ipc | Caller::Http { remote: false })
     {
         bail!("`{cmd}` requires the mistl CLI or a local dashboard session");
