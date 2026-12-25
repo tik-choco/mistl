@@ -41,7 +41,7 @@ use tracing::{debug, info, warn};
 use crate::config::UpdateConfig;
 use crate::daemon::AppState;
 
-pub(crate) use state::saved_identity_dirs;
+pub(crate) use state::{relative_name, saved_identity_dirs};
 pub use swap::watch;
 
 /// GitHub repo used when `[update] repo` is empty.

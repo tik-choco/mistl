@@ -72,7 +72,7 @@ If no key store works, nothing changes and the key stays in plain files.
 IPC: `key.protection` `{}` → `{did, protected, method, plain_files}` (also open
 to a dashboard session on this machine), `key.protect` `{method?, confirm}` and
 `key.unprotect` `{confirm}` (CLI only) → the same. `plain_files` are relative to the
-data directory.
+data directory, with `/` on every platform.
 
 ### Saving
 

@@ -237,7 +237,8 @@ fn excluded(root: Root, path: &Path) -> Option<&'static str> {
     None
 }
 
-fn relative_name(path: &Path) -> String {
+/// The same on every platform: separated by `/`.
+pub(crate) fn relative_name(path: &Path) -> String {
     path.iter()
         .map(|part| part.to_string_lossy())
         .collect::<Vec<_>>()

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use super::seal::{Method, Sealed, Unlocked};
 use super::store::{self, State};
 use super::*;
-use crate::update::{saved_identity_dirs, state_format};
+use crate::update::{relative_name, saved_identity_dirs, state_format};
 
 const SEALED: &str = "sealed";
 
@@ -57,9 +57,7 @@ fn status(dir: &Path) -> Result<Value> {
         .iter()
         .map(|path| {
             path.strip_prefix(data)
-                .unwrap_or(path)
-                .display()
-                .to_string()
+                .map_or_else(|_| path.display().to_string(), relative_name)
         })
         .collect();
     Ok(json!({
