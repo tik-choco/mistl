@@ -746,6 +746,12 @@ exit 3
             "v2.0.0 cannot use this instance's data: bad config; new format"
         );
         assert_eq!(std::fs::read_to_string(dir.exe()).unwrap(), script("1.0.0"));
+        // While the key is protected, the way back is part of the answer.
+        let protected = state_format::PROTECTED_KEY;
+        let error = install(candidate.as_bytes(), "2.0.0", protected, &dir.exe()).unwrap_err();
+        assert!(error.is::<BadCandidate>());
+        assert!(error.to_string().contains("mistl key unprotect --yes"));
+        assert_eq!(std::fs::read_to_string(dir.exe()).unwrap(), script("1.0.0"));
     }
 
     #[test]

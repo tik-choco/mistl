@@ -744,6 +744,26 @@ mod tests {
     }
 
     #[test]
+    fn restore_records_the_format_of_the_key_and_not_of_the_snapshot() {
+        let dirs = Dirs::new();
+        let marker = dirs.data.join("state-format.json");
+        let format = || {
+            let bytes = fs::read(&marker).unwrap();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["format"].clone()
+        };
+        // Saved while the key was protected; it is plain by now.
+        super::super::state_format::require_protected_key(&dirs.data).unwrap();
+        snapshot(&dirs.config, &dirs.data, "1", "2").unwrap();
+        super::super::state_format::settle(&dirs.data).unwrap();
+        assert_eq!(format(), 1);
+        let summary = restore(&dirs.config, &dirs.data, None).unwrap();
+        assert!(summary.errors.is_empty(), "{:?}", summary.errors);
+        // The file did come back, and was corrected.
+        assert_eq!(summary.restored, 1);
+        assert_eq!(format(), 1);
+    }
+
+    #[test]
     fn a_new_snapshot_replaces_the_old_generation() {
         let dirs = Dirs::new();
         let first = snapshot(&dirs.config, &dirs.data, "1", "2").unwrap();

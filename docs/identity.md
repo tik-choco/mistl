@@ -74,6 +74,22 @@ to a dashboard session on this machine), `key.protect` `{method?, confirm}` and
 `key.unprotect` `{confirm}` (CLI only) → the same. `plain_files` are relative to the
 data directory, with `/` on every platform.
 
+#### How the protection is checked
+
+`just ci` runs these tests, on every platform unless noted.
+`just test-key-protection-e2e` adds what needs a real crash or the end of the
+70 s; `--refuses PATH` checks a published release against format 2.
+
+| Property | Tests |
+| --- | --- |
+| Format 2 is recorded before the key is protected, and only while it is | `the_state_format_is_raised_only_while_the_key_is_protected`, `only_a_protected_key_raises_the_format_and_newer_formats_stay` |
+| A release that cannot read format 2 never replaces the executable | Unix: `a_release_without_the_state_check_is_refused_only_while_the_key_is_protected`, `a_candidate_that_cannot_read_state_leaves_the_executable_in_place` |
+| No key or vault code enters a snapshot | `keys_neither_enter_a_snapshot_nor_come_back_from_an_older_one` |
+| Plain copies in existing snapshots are encrypted, and nothing outside them is touched | `protecting_covers_the_copies_in_update_snapshots`, `a_failed_protection_leaves_the_copies_in_update_snapshots`, Unix: `protecting_does_not_follow_links_out_of_update_snapshots` |
+| Restoring a snapshot brings back neither a key nor the wrong format | `keys_neither_enter_a_snapshot_nor_come_back_from_an_older_one`, `restore_records_the_format_of_the_key_and_not_of_the_snapshot`, `the_root_key_is_not_protected_while_an_update_is_watched` |
+| Protection is refused during an update and its watch, and changes nothing | `the_root_key_is_not_protected_while_an_update_is_watched`, `the_key_is_not_protected_while_an_update_is_pending_or_watched`, Unix: `a_daemon_counts_as_watched_after_any_update_until_the_window_is_over` |
+| An interruption or a lost key store never changes the DID | `an_interrupted_run_keeps_the_did_and_can_be_repeated`, `a_broken_key_store_never_changes_the_did`, `an_unusable_key_store_changes_nothing`, `a_damaged_or_missing_record_does_not_bring_back_an_older_identity` |
+
 ### Saving
 
 1. When `key import` replaces an identity, the old key and metadata are

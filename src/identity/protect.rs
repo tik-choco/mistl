@@ -416,6 +416,66 @@ mod tests {
         protect(&dir.0, None).unwrap();
         dir.assert_no_plain(&[&older, &own]);
         assert_eq!(status(&dir.0).unwrap()["protected"], true);
+
+        // Going back to plain files does not put them into snapshots again.
+        unprotect(&dir.0).unwrap();
+        for at in saved {
+            assert!(!dir.0.join(at).join(store::KEY).exists());
+            assert!(sealed_path(&dir.0.join(at).join(store::KEY)).exists());
+        }
+    }
+
+    #[test]
+    fn a_failed_protection_leaves_the_copies_in_update_snapshots() {
+        let own = for_test();
+        let dir = Dir::with(&own);
+        let saved = "../update-backup/state/files-00/data/identity/key.pkcs8.b64";
+        dir.write(saved, key_file(&own).as_bytes());
+        let before = files(dir.data()).unwrap();
+        temp_env::with_var_unset(seal::PASSPHRASE_FILE, || {
+            assert!(protect(&dir.0, Some(Method::Passphrase)).is_err());
+        });
+        assert_eq!(files(dir.data()).unwrap(), before);
+        assert_eq!(dir.read(saved), key_file(&own).as_bytes());
+
+        // The key store is lost before a second run gets to a late copy.
+        protect(&dir.0, Some(Method::Test)).unwrap();
+        dir.write(saved, key_file(&own).as_bytes());
+        dir.break_store();
+        assert!(protect(&dir.0, None).is_err());
+        assert_eq!(dir.read(saved), key_file(&own).as_bytes());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn protecting_does_not_follow_links_out_of_update_snapshots() {
+        let own = for_test();
+        let dir = Dir::with(&own);
+        let key = key_file(&own);
+        // Somebody else's files: a whole snapshot, its data, its identity.
+        let links = [
+            ("state/files-00", "a"),
+            ("state/files-11/data", "b"),
+            ("state/files-22/data/identity", "c"),
+        ];
+        let outside = Dir::new();
+        for (at, name) in links {
+            let target = outside.data().join(name);
+            for inside in ["data/identity", "identity", "."] {
+                store::write_file(&target.join(inside).join(store::KEY), key.as_bytes()).unwrap();
+            }
+            let link = dir.data().join("update-backup").join(at);
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+        }
+        let before = files(outside.data()).unwrap();
+        assert_eq!(before.len(), 9);
+        protect(&dir.0, Some(Method::Test)).unwrap();
+        dir.assert_no_plain(&[&own]);
+        assert_eq!(files(outside.data()).unwrap(), before);
+        for path in before {
+            assert_eq!(std::fs::read(path).unwrap(), key.as_bytes());
+        }
     }
 
     #[test]

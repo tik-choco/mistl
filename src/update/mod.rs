@@ -1401,6 +1401,10 @@ mod tests {
         assert!(refused(Some("1.2.3"), None).contains("v1.2.3 is installed"));
         assert!(refused(None, Some(Duration::from_secs(9))).contains("try again in 10 s"));
         refuse_during_update(None, None).unwrap();
+        // While one is being installed, however long the daemon has been up.
+        let _update = apply_lock().blocking_lock();
+        let error = hold_for_key_protection(Duration::from_secs(3600)).unwrap_err();
+        assert!(error.to_string().contains("an update is in progress"));
     }
 
     #[test]
