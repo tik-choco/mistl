@@ -557,7 +557,44 @@ pub enum KeyAction {
         /// The device's DID
         did: String,
     },
-    /// Set the commitment to an offline successor DID
+    /// Take over from a lost or leaked root with its spare key file
+    Succeed {
+        /// Spare key file made by `mistl key next create`
+        file: std::path::PathBuf,
+        /// DID of the root being replaced
+        #[arg(long)]
+        previous: String,
+        /// Since when the previous root is not trusted (default: now)
+        #[arg(long)]
+        at: Option<String>,
+        /// Take over instead of only showing what would happen
+        #[arg(long)]
+        yes: bool,
+        /// Passphrase of the file (or MISTL_KEY_PASSPHRASE)
+        #[arg(long)]
+        passphrase: Option<String>,
+    },
+    /// List or bring back the devices of the previous root
+    SucceedDevices {
+        /// Device DID to issue new grants to (repeatable)
+        #[arg(long)]
+        restore: Vec<String>,
+    },
+    /// Ask the root mistl to reopen this device's expired tunnel grant
+    Reopen,
+    /// List devices waiting to have their tunnel grant reopened
+    ReopenRequests,
+    /// Reopen the tunnel grant of a waiting device
+    ReopenApprove {
+        /// Request id from `reopen-requests`
+        id: String,
+    },
+    /// Refuse a reopen request
+    ReopenDeny {
+        /// Request id from `reopen-requests`
+        id: String,
+    },
+    /// Set up the spare key that can take over this identity
     Next {
         #[command(subcommand)]
         action: KeyNextAction,
@@ -668,10 +705,35 @@ pub enum KeyAction {
         #[arg(long, default_value = "5m")]
         timeout: String,
     },
+    /// Make this mistl a device of the root mistl that shows CODE (`mistl key
+    /// pair` there). This machine keeps its own key
+    Join {
+        /// The pairing code
+        code: String,
+        /// Uses to ask for (comma separated). Default: chat,profile,ai,escrow.
+        /// tunnel lets this machine open tunnels as you, and the root must
+        /// allow it too
+        #[arg(long = "use", value_delimiter = ',')]
+        uses: Vec<String>,
+        /// Join even if this mistl has devices of its own or another root
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Stop being a device of the root mistl (revoke it there too)
+    Leave,
 }
 
 #[derive(Subcommand)]
 pub enum KeyNextAction {
+    /// Create a spare key, save it encrypted, check the file, then commit to it
+    Create {
+        /// New file for the spare key; best on external storage
+        #[arg(long)]
+        out: std::path::PathBuf,
+        /// Encryption passphrase (or MISTL_KEY_PASSPHRASE)
+        #[arg(long)]
+        passphrase: Option<String>,
+    },
     /// Commit to a successor DID created and stored elsewhere
     Set {
         /// The successor's public DID
@@ -2173,6 +2235,44 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 print_key_state(&response);
                 Ok(())
             }
+            KeyAction::Succeed {
+                file,
+                previous,
+                at,
+                yes,
+                passphrase,
+            } => key_succeed(file, previous, at, yes, passphrase),
+            KeyAction::SucceedDevices { restore } => key_succeed_devices(restore),
+            KeyAction::Next {
+                action: KeyNextAction::Create { out, passphrase },
+            } => key_next_create(out, passphrase),
+            KeyAction::Reopen => {
+                let response = request("key.reopen.request", json!({}))?;
+                let root = response["root"].as_str().unwrap_or("-");
+                println!(
+                    "{}",
+                    match response["state"].as_str() {
+                        Some("pending") => format!(
+                            "Waiting for approval at {root}. There: mistl key reopen-requests"
+                        ),
+                        Some("unavailable") => format!(
+                            "{root} cannot reopen this grant now (not eligible, or asked too often)"
+                        ),
+                        Some("denied") => format!("{root} refused the request"),
+                        _ => format!("No answer from {root}; it may need a newer mistl"),
+                    }
+                );
+                Ok(())
+            }
+            KeyAction::ReopenRequests => {
+                let response = request("key.reopen.list", json!({}))?;
+                println!("{}", render_reopen_requests(&response));
+                Ok(())
+            }
+            KeyAction::ReopenApprove { id } => {
+                client_call("key.reopen.approve", json!({ "id": id }))
+            }
+            KeyAction::ReopenDeny { id } => client_call("key.reopen.deny", json!({ "id": id })),
             KeyAction::Next {
                 action: KeyNextAction::Set { did },
             } => {
@@ -2220,6 +2320,15 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 output,
             } => key_revoke(leaf, at, reason, from, output),
             KeyAction::Pair { uses, ttl, timeout } => key_pair(uses, ttl, timeout),
+            KeyAction::Join { code, uses, yes } => key_join(code, uses, yes),
+            KeyAction::Leave => {
+                let response = request("key.leave", json!({}))?;
+                match response["left"].as_str() {
+                    Some(root) => println!("Left {root}. Revoke this device there too."),
+                    None => println!("Left the root mistl. Revoke this device there too."),
+                }
+                Ok(())
+            }
         },
         Command::Store { json, action } => match action {
             StoreAction::Put { path } => {
@@ -3844,6 +3953,37 @@ fn key_state_time(value: &Value) -> String {
         .map_or_else(|| value.to_string(), |time| time.to_rfc3339())
 }
 
+fn render_reopen_requests(response: &Value) -> String {
+    let requests = response["requests"].as_array();
+    if requests.is_none_or(Vec::is_empty) {
+        return "no reopen requests are waiting".to_string();
+    }
+    let mut lines = vec!["ID\tDEVICE\tKIND\tLAST VALID\tGRANTS BACK".to_string()];
+    for item in requests.into_iter().flatten() {
+        let actions: Vec<_> = item["actions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        lines.push(format!(
+            "{}\t{}\t{}\t{}\ttunnel {} on {} for {:.1} h",
+            item["id"].as_str().unwrap_or("-"),
+            item["did"].as_str().unwrap_or("-"),
+            item["kind"].as_str().unwrap_or("-"),
+            key_state_time(&item["last_valid_at"]),
+            actions.join(","),
+            item["resource"].as_str().unwrap_or("-"),
+            item["lifetime_ms"].as_i64().unwrap_or(0) as f64 / 3_600_000.0,
+        ));
+    }
+    lines.push(
+        "Check the device, then: mistl key reopen-approve <ID> or mistl key reopen-deny <ID>."
+            .to_string(),
+    );
+    lines.join("\n")
+}
+
 fn print_key_state_warnings(response: &Value) {
     for warning in response["warnings"]
         .as_array()
@@ -3878,6 +4018,94 @@ fn key_export(out: Option<std::path::PathBuf>, passphrase: Option<String>) -> Re
             .and_then(Value::as_str)
             .unwrap_or_default()
     );
+    Ok(())
+}
+
+fn key_passphrase(passphrase: Option<String>) -> Result<String> {
+    passphrase
+        .or_else(|| std::env::var("MISTL_KEY_PASSPHRASE").ok())
+        .context("provide --passphrase or set MISTL_KEY_PASSPHRASE")
+}
+
+/// Writes a new private file, never replacing one.
+fn write_new_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn key_next_create(out: std::path::PathBuf, passphrase: Option<String>) -> Result<()> {
+    let passphrase = key_passphrase(passphrase)?;
+    anyhow::ensure!(!out.exists(), "{} already exists", out.display());
+    let created = request("key.next.create", json!({"passphrase": passphrase}))?;
+    let envelope = created.get("envelope").context("missing envelope")?;
+    let text = format!("{}\n", serde_json::to_string_pretty(envelope)?);
+    write_new_private(&out, text.as_bytes())
+        .with_context(|| format!("writing {}", out.display()))?;
+    let data =
+        std::fs::read_to_string(&out).with_context(|| format!("reading {}", out.display()))?;
+    let done = request(
+        "key.next.confirm",
+        json!({"data": data, "passphrase": passphrase}),
+    )?;
+    println!(
+        "Spare key DID: {}",
+        done["did"].as_str().unwrap_or_default()
+    );
+    println!("Root DID: {}", done["root"].as_str().unwrap_or_default());
+    println!(
+        "Move {} to external storage and write down the root DID; a takeover needs both.",
+        out.display()
+    );
+    Ok(())
+}
+
+fn key_succeed(
+    file: std::path::PathBuf,
+    previous: String,
+    at: Option<String>,
+    yes: bool,
+    passphrase: Option<String>,
+) -> Result<()> {
+    let passphrase = key_passphrase(passphrase)?;
+    let data =
+        std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
+    let at = at
+        .map(|at| crate::identity::revocation::parse_at(&at))
+        .transpose()?
+        .map(|at| at.timestamp_millis());
+    let response = request(
+        "key.succeed",
+        json!({
+            "data": data, "passphrase": passphrase, "previous": previous, "at": at,
+            "dry_run": !yes, "confirm": yes,
+        }),
+    )?;
+    println!("{}", serde_json::to_string_pretty(&response)?);
+    if !yes {
+        eprintln!("The previous root stops for good. Run again with --yes to take over.");
+    } else if response["restart_required"] == true {
+        eprintln!("Restart mistl (`mistl daemon restart`) to use the new root.");
+    }
+    Ok(())
+}
+
+fn key_succeed_devices(restore: Vec<String>) -> Result<()> {
+    let response = if restore.is_empty() {
+        request("key.succeed.devices", json!({}))?
+    } else {
+        request("key.succeed.restore", json!({"devices": restore}))?
+    };
+    println!("{}", serde_json::to_string_pretty(&response)?);
     Ok(())
 }
 
@@ -4175,6 +4403,63 @@ fn key_pair(uses: Vec<String>, ttl: Option<String>, timeout: String) -> Result<(
             other => bail!("unexpected pairing status: {other}"),
         }
     }
+}
+
+/// `mistl key join`: ask the root for grants and wait for its answer.
+fn key_join(code: String, uses: Vec<String>, yes: bool) -> Result<()> {
+    let uses = (!uses.is_empty()).then_some(uses);
+    let start = request(
+        "key.join.start",
+        json!({ "code": code, "uses": uses, "confirm": yes }),
+    )?;
+    if start["status"] == "confirm" {
+        if let Some(root) = start["member_of"].as_str() {
+            eprintln!("This mistl is already a device of {root}.");
+        }
+        let devices: Vec<&str> = start["devices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if !devices.is_empty() {
+            eprintln!("This mistl has devices of its own:");
+            for did in devices {
+                eprintln!("  {did}");
+            }
+            eprintln!(
+                "They are not revoked. They stay tied to this machine's own DID and need \
+                 pairing with the root."
+            );
+        }
+        bail!("nothing was changed; run again with --yes to join");
+    }
+    println!("Waiting for the root mistl...");
+    // A little longer than the daemon's own timeout.
+    for _ in 0..70 {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let status = request("key.join.status", json!({}))?;
+        match status["status"].as_str().unwrap_or("none") {
+            "waiting" => continue,
+            "joined" => {
+                let uses: Vec<&str> = status["uses"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let root = status["root"].as_str().unwrap_or_default();
+                println!("joined {root}: {}", uses.join(","));
+                return Ok(());
+            }
+            "failed" => bail!("join failed: {}", status["error"].as_str().unwrap_or("")),
+            "expired" => bail!("no answer from the root mistl (check the code and try again)"),
+            "cancelled" => bail!("join was cancelled"),
+            other => bail!("unexpected join status: {other}"),
+        }
+    }
+    request("key.join.cancel", json!({}))?;
+    bail!("timed out waiting for the root mistl")
 }
 
 /// Ensure the daemon is up, then open the dashboard URL in the default

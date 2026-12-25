@@ -225,6 +225,16 @@ pub(super) struct Opened {
     pub access: Option<Access>,
 }
 
+#[cfg(test)]
+impl Opened {
+    pub(super) fn for_test(access: Access) -> Self {
+        Self {
+            id: 0,
+            access: Some(access),
+        }
+    }
+}
+
 /// Slots of a vault in one room.
 pub(crate) struct Vault {
     service: Arc<Service>,
@@ -384,14 +394,18 @@ impl Vault {
             bail!("another provider has a newer version");
         }
         let (service, room, next) = (self.service.clone(), self.room.clone(), head.clone());
-        tokio::task::spawn_blocking(move || -> Result<(), protocol::Error> {
+        let committed = tokio::task::spawn_blocking(move || -> Result<bool, protocol::Error> {
             if let Some(_reservation) = service.repo.reserve(&room, &next, None, None)? {
                 service.repo.commit(&room, &next, &blob, &manifest)?;
+                return Ok(true);
             }
-            Ok(())
+            Ok(false)
         })
         .await?
         .map_err(|error| explain(error.code))?;
+        if committed {
+            self.service.changed(&self.room, &head.slot, None);
+        }
         self.service
             .publish(&self.room, &head)
             .await

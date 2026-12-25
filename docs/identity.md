@@ -149,7 +149,8 @@ was sent.
 | After the last grant expired | What happens when the device connects |
 | --- | --- |
 | up to 30 days, `chat` and `profile` | They come back without asking, and `mistl key delegations` shows when. |
-| `ai`, `escrow`, `tunnel`, `file-sign`, `agreement` | They need a new grant. |
+| up to 30 days, `tunnel` | Reopened after you approve it here (below). |
+| `ai`, `escrow`, `file-sign`, `agreement` | They need a new grant. |
 | more than 30 days | Everything needs a new grant. |
 
 - A lifetime chosen with `--ttl` or in the dashboard is kept on renewal and
@@ -165,6 +166,29 @@ was sent.
 online, and can return to `chat` and `profile` for 30 days after it expires.
 Revoke it with `mistl key revoke-device DID`.
 
+### Reopening an expired tunnel grant
+
+On the device, run `mistl key reopen` while it is connected to the mistl that
+issued the grant. There, decide with `mistl key reopen-requests`,
+`reopen-approve ID` or `reopen-deny ID`, or on the dashboard of that machine.
+This is separate from `mistl tunnel approve`, which allows a connection.
+
+- The new grant has the actions, resource, verifiers and limit of the last one,
+  and at most its lifetime (never over 24 hours).
+- A revoked device or grant, a conflicting or succeeded state record, or more
+  than 30 days since expiry rules it out, even after the request was made.
+- One request per device waits for 5 minutes (32 in total). A device can make
+  3 new requests an hour.
+- The device must be connected when you approve.
+
+The message is mistl's own and not yet part of the protocol draft. It travels on
+the authenticated `capability` session, at most 1024 bytes, with exact fields;
+anything else is ignored, as are devices not in the state record. Older
+versions ignore it.
+
+- device → root: `{"t":"mist-reopen","v":1,"type":"request","use":"tunnel"}`
+- root → device: `{"t":"mist-reopen","v":1,"type":"result","use":"tunnel","state":"pending"|"denied"|"unavailable"}`
+
 Issued grants are kept in `identity/grants.json`.
 
 IPC/dashboard bridge:
@@ -177,6 +201,57 @@ IPC/dashboard bridge:
 - `key.pair.start` `{uses?, ttl?, timeout?}` → `{code, formatted_code, room, expires_at}`
 - `key.pair.status` `{}` → `{status, code?, leaf?, app?, grants?, expires_at?}`
 - `key.pair.cancel` `{}` → `{cancelled: bool}`
+
+### Spare key and takeover
+
+A spare root key can take over when the root key is lost or leaked. Its file is
+the encrypted envelope of `key.export`; keep it away from this machine and
+write down the root DID.
+
+- `mistl key next create --out FILE` creates the key, writes the file, reads it
+  back and only then commits to its DID. The secret is not kept. The commitment
+  cannot be changed, and reaches devices with the next state record.
+- `mistl key succeed FILE --previous DID [--at TIME]` shows a preview; `--yes`
+  takes over. The previous root stops for good. The first record is saved
+  before the identity is switched, so an interrupted run can be repeated.
+  Restart mistl afterwards, then create a new spare key.
+- `mistl key succeed-devices [--restore DID]...` lists the previous root's
+  devices and issues new `chat`, `profile`, `ai` and `escrow` grants to the
+  chosen ones. They are sent when the device connects. The list appears once a
+  peer that holds the previous root's record has connected.
+
+IPC: `key.next.create` `{passphrase}` → `{did, root, envelope}`;
+`key.next.confirm` `{data, passphrase}`; `key.succeed`
+`{data, passphrase, previous, at?, dry_run?, confirm?}`;
+`key.succeed.devices` `{}`; `key.succeed.restore` `{devices}`.
+
+### A second mistl as a device
+
+On the root run `mistl key pair` (add `--use chat,profile,ai,escrow,tunnel` to
+allow tunnels); on the other machine run `mistl key join CODE`, or use More →
+Join another mistl in the dashboard. The second mistl keeps its own key and DID;
+the root key is never copied. It asks for `chat`, `profile`, `ai` and `escrow`;
+`tunnel` (this machine can open tunnels as you) only with `--use`. `file-sign`
+and `agreement` cannot be joined.
+
+- The request has no device-kind field, so the root lists a device whose `app`
+  is `mistl` as `native`. This is self-claimed and for display only.
+- While joined (`identity/root.json`), `key delegate`, `key pair`,
+  `key next set`, `key link-mistsign` and `authz` device grants are refused, and
+  grants are not renewed for other devices. A damaged file refuses them too.
+  `key did` and `key state` show `member_of`.
+- A mistl with devices of its own, or with another root, needs `--yes`. Nothing
+  is revoked; those devices stay tied to this machine's DID and need pairing
+  with the root.
+- `mistl key leave` removes the file and the held grants of that root, and
+  ignores later renewals from it. Run `mistl key revoke-device DID` on the root
+  too: until then the grants it issued remain valid.
+- Held grants are presented on capability sessions. mistl does not yet attach
+  them to the chat or profile records it sends (the Envelope v2 `grant` field),
+  so peers attribute those to the device's own DID.
+
+IPC: `key.join.start` `{code, uses?, confirm?}`, `key.join.status`,
+`key.join.cancel`, `key.leave`.
 
 ### Signing files (mistsign)
 

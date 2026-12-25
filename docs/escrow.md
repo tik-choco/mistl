@@ -228,6 +228,32 @@ downloading again or moving the current pointer backward. A head older than the
 two retained generations returns conflict; historical acceptance is not tracked. Slots
 are scoped to the mistlib room. Conflicts return the current head, or null if absent.
 
+## Change notifications
+
+Providers that list the `notify` feature send this hint after they durably accept a
+new head or a deletion, from a client or from another provider:
+
+~~~json
+{"v":1,"type":"escrow_changed","slot":"<32 lower hex>","head":"<64 lower hex>"}
+~~~
+
+`head` is the hash of the new head, or `null` after a deletion. The message is not
+signed: fetch the slot with `escrow_get` and verify the head as usual. It can be
+lost or arrive out of order, so keep polling as the fallback. Clients that do not
+know the type ignore it.
+
+- Only peers that made an authorized get, put or delete in the room during the last
+  10 minutes are told (at most 256 per room). `escrow_hello` alone is not enough,
+  and nothing is broadcast to the room. The writer is skipped.
+- Room access and read authorization are checked again before each send. A client
+  that used a peer session is not sent plain text.
+- Per room and slot, the first change is sent at once; later ones are merged into
+  at most one message per 500 ms with the newest head. At most 256 slots are being
+  announced at a time; further hints are dropped.
+- Sends never delay the PUT or DELETE reply. Repeated and rejected requests send
+  nothing.
+- Raft-replicated rooms do not send it and do not list `notify`.
+
 ## Durable storage and browser downloads
 
 Locally held blobs live under <data_dir>/escrow/blobs/, outside the ordinary

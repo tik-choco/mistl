@@ -7,6 +7,8 @@
 .identity-did { overflow-wrap: anywhere; font-size: 12px; }
 .identity-did-row button { flex-shrink: 0; }
 .identity-list-heading { margin-top: 24px; margin-bottom: 8px; }
+.identity-spare { display: flex; align-items: center; gap: 12px; margin: 0 0 18px; }
+.identity-spare[hidden] { display: none; }
 .identity-delegation { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 10px 0; border-bottom: 1px solid var(--panel-border); }
 .identity-delegation small { width: 100%; }
 .identity-leaf { font-size: 12px; overflow-wrap: anywhere; }

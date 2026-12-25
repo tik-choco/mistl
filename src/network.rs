@@ -207,6 +207,9 @@ pub fn offline_command_allowed(cmd: &str) -> bool {
             | "key.generate"
             | "key.delegations"
             | "key.delegate"
+            | "key.join.status"
+            | "key.join.cancel"
+            | "key.leave"
             | "key.revoke"
             | "key.export"
             | "key.import"
@@ -341,6 +344,7 @@ mod tests {
     fn offline_blocks_side_effects() {
         for cmd in [
             "key.pair.start",
+            "key.join.start",
             "ai.provide.start",
             "ai.media.generate",
             "ai.tts",

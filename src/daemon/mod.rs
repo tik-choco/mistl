@@ -727,12 +727,18 @@ fn remote_config_denied(path: &str) -> bool {
 /// External apply is IPC-only. Other restrictions below apply to remote HTTP
 /// callers; their errors name the CLI / a local browser as the way out.
 fn authorize(caller: Caller, cmd: &str, args: &Value) -> Result<()> {
-    if matches!(
-        cmd,
-        "key.state" | "key.devices" | "key.revoke-device" | "key.next.set"
-    ) && caller != Caller::Ipc
+    if matches!(cmd, "key.devices" | "key.next.set" | "key.reopen.request") && caller != Caller::Ipc
     {
         bail!("`{cmd}` is available only through the local mistl CLI");
+    }
+    // The dashboard on this machine may also decide who acts as this identity.
+    if (matches!(cmd, "key.state" | "key.revoke-device" | "key.leave")
+        || ["key.next.", "key.succeed", "key.reopen.", "key.join."]
+            .iter()
+            .any(|prefix| cmd.starts_with(prefix)))
+        && !matches!(caller, Caller::Ipc | Caller::Http { remote: false })
+    {
+        bail!("`{cmd}` requires the mistl CLI or a local dashboard session");
     }
     if cmd == "agentnet.overview" {
         return match caller {
@@ -937,6 +943,9 @@ async fn dispatch_routed(
         && !cmd.starts_with("board.")
         && !cmd.starts_with("companion.")
         && !matches!(cmd, "key.state" | "key.devices" | "key.revoke-device" | "key.next.set")
+        && !cmd.starts_with("key.next.")
+        && !cmd.starts_with("key.succeed")
+        && !matches!(cmd, "key.reopen.list" | "key.reopen.approve" | "key.reopen.deny")
         // Local VMs run offline; creating one may download its base image.
         && !(cmd.starts_with("vm.") && (cmd != "vm.create" || args["template"].is_object()))
         && !matches!(
@@ -1137,6 +1146,9 @@ async fn dispatch_routed(
         }
         "key.state" | "key.devices" | "key.revoke-device" | "key.next.set" => {
             crate::auth_state::handle(cmd, args, state).await
+        }
+        _ if cmd.starts_with("key.reopen.") => {
+            crate::identity::reopen::handle(cmd, args, state).await
         }
         "key.delegate" | "key.pair.start" | "key.pair.status" => {
             let mut result = crate::identity::handle(cmd, args, state).await?;

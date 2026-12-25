@@ -4,6 +4,7 @@
 
 mod gossip;
 mod storage;
+mod succession;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +22,10 @@ use self::storage::{Pending, Store, effective_devices, effective_revocations};
 use crate::daemon::AppState;
 use crate::identity::{self, Identity};
 use crate::net::session::{self, AuthenticatedPeer, Purpose};
+
+pub(crate) use succession::{
+    check_can_commit, commit_next, issue_succession, predecessor_of, restorable, takeover,
+};
 
 const CAPABILITY: Purpose = Purpose::Capability;
 const RETRY_DISTRIBUTION: i64 = 15 * 60_000;
@@ -48,6 +53,7 @@ fn now() -> i64 {
 fn known_roots(own: &str) -> Vec<String> {
     let mut roots = crate::authz::known_roots();
     roots.push(own.to_owned());
+    roots.extend(predecessor_of(own));
     roots.sort_unstable();
     roots.dedup();
     roots
@@ -162,6 +168,34 @@ pub fn may_reissue(root: &str, device: &str, id: &str) -> bool {
         && effective_devices(stored.and_then(RootState::latest), queued, stored)
             .iter()
             .any(|listed| listed.did == device)
+}
+
+/// The kind of `device` if `root`'s record lists it and it is not revoked.
+fn listed_kind(root: &str, device: &str) -> Option<DeviceKind> {
+    let svc = service();
+    svc.available().ok()?;
+    let stored = svc.store.signed.root(root);
+    let empty = Pending::default();
+    let queued = svc.store.local.get(root).map_or(&empty, |l| &l.queued);
+    effective_devices(stored.and_then(RootState::latest), queued, stored)
+        .into_iter()
+        .find(|listed| listed.did == device)
+        .map(|listed| listed.kind)
+}
+
+/// Listed, unrevoked devices of this identity's own record.
+pub(crate) fn live_devices(own: &str) -> Result<Vec<String>> {
+    let svc = service();
+    svc.available()?;
+    let stored = svc.store.signed.root(own);
+    let empty = Pending::default();
+    let queued = svc.store.local.get(own).map_or(&empty, |l| &l.queued);
+    Ok(
+        effective_devices(stored.and_then(RootState::latest), queued, stored)
+            .into_iter()
+            .map(|device| device.did)
+            .collect(),
+    )
 }
 
 /// The peer on an authenticated capability session, setting one up if needed.
@@ -314,10 +348,12 @@ fn on_established(peer: &AuthenticatedPeer) {
 }
 
 fn on_message(peer: &AuthenticatedPeer, bytes: &[u8]) {
+    let Some(own) = own_root() else { return };
     let Some(message) = Message::decode(bytes) else {
+        let listed = listed_kind(&own, peer.did());
+        identity::reopen::on_message(peer, &own, listed, bytes);
         return;
     };
-    let Some(own) = own_root() else { return };
     if let Message::Grant { grants, .. } = message {
         if blocked() {
             return;
@@ -528,7 +564,9 @@ pub(crate) async fn handle(cmd: &str, args: Value, app: &AppState) -> Result<Val
                 args.get("resolve").is_none(),
                 "State conflict resolution is not supported by this command"
             );
-            Ok(status(own_root().as_deref(), false))
+            let mut response = status(own_root().as_deref(), false);
+            identity::join::describe(&mut response);
+            Ok(response)
         }
         "key.devices" => Ok(status(own_root().as_deref(), true)),
         "key.revoke-device" => {
@@ -537,23 +575,22 @@ pub(crate) async fn handle(cmd: &str, args: Value, app: &AppState) -> Result<Val
                 .and_then(Value::as_str)
                 .context("missing device DID")?;
             let identity = identity::current(app).await?;
-            revoke_device(&identity, did, now())?;
+            let at = now();
+            revoke_device(&identity, did, at)?;
+            // The state record above is what counts; this only updates the list.
+            if let Err(error) = identity::grants::mark_revoked(did, at) {
+                tracing::warn!(%error, "could not mark the device's grants as revoked");
+            }
             Ok(status(Some(identity.did()), false))
         }
         "key.next.set" => {
+            identity::join::ensure_can_issue()?;
             let did = args
                 .get("did")
                 .and_then(Value::as_str)
                 .context("missing successor DID")?;
             let identity = identity::current(app).await?;
-            {
-                let mut svc = service();
-                svc.available()?;
-                let now = now();
-                if svc.store.set_next(&identity, did, now)? {
-                    svc.distribute_at = Some(now);
-                }
-            }
+            commit_next(&identity, did)?;
             Ok(status(Some(identity.did()), false))
         }
         _ => anyhow::bail!("unknown authentication state command {cmd}"),
@@ -644,6 +681,8 @@ fn status(own: Option<&str>, devices_only: bool) -> Value {
             "seq": latest.map(State::sequence), "ts": latest.map(State::timestamp),
             "digest": latest.map(State::digest), "devices": devices, "revoked": revoked,
             "next": next, "conflict": conflict, "queued": !queued.is_empty(),
+            "spare": if next.is_some() { "set" } else { "missing" },
+            "predecessor": latest.and_then(State::predecessor),
         },
         "others": others, "blocked": blocked, "warnings": warnings,
     })

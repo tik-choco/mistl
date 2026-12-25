@@ -279,6 +279,36 @@ async fn connect(queue: &Queue, nodes: &[&Arc<Mesh>]) {
 }
 
 #[tokio::test]
+async fn head_learned_from_another_provider_tells_local_clients_once() {
+    let queue = Queue::default();
+    let sources = Sources::default();
+    let (da, a, ma) = node(&queue, config(), &sources);
+    let (db, b, mb) = node(&queue, config(), &sources);
+    connect(&queue, &[&ma, &mb]).await;
+    b.notifier.seen(ROOM, &"reader".into());
+    let (head, manifest) = fixture(1, None, b"encrypted");
+    accept(&a.repo, &head, b"encrypted", &manifest);
+    let hints = || async {
+        ma.advertise(ROOM, &head.slot, Some(&mb.node())).await;
+        let (from, _, bytes) = queue.lock().unwrap().pop_front().unwrap();
+        let message = wire::Guard::default().open(&bytes, ROOM, &from, now_ms());
+        mb.handle(ROOM, &from, message.unwrap()).await;
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        let sent: Vec<_> = queue.lock().unwrap().drain(..).collect();
+        sent.into_iter()
+            .filter(|(_, to, _)| to == "reader")
+            .map(|(_, _, bytes)| serde_json::from_slice::<serde_json::Value>(&bytes).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let expected = json!({"v":1,"type":"escrow_changed","slot":head.slot,"head":head.hash()});
+    assert_eq!(hints().await, [expected]);
+    assert!(hints().await.is_empty());
+    for dir in [da, db] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[tokio::test]
 async fn signed_discovery_replication_proxy_delete_and_conflicts() {
     use mistlib::storage::BlockProvider;
     use mistlib_core::types::NodeId;
@@ -352,7 +382,9 @@ async fn signed_discovery_replication_proxy_delete_and_conflicts() {
     )
     .await;
     assert_eq!(mb.status(ROOM)["conflicts"], 1);
-    a.delete(ROOM, delete(&head), "del").await.unwrap();
+    a.delete(ROOM, delete(&head), "writer", "del")
+        .await
+        .unwrap();
     deliver(&queue, &[&ma, &mb, &mc]).await;
     for s in [&a, &b, &c] {
         assert!(s.repo.head(ROOM, &head.slot).is_none());

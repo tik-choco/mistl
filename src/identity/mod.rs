@@ -10,9 +10,12 @@
 mod backup;
 pub(crate) mod delegation;
 pub(crate) mod grants;
+pub(crate) mod join;
 mod pairing;
+pub(crate) mod reopen;
 pub(crate) mod revocation;
 mod store;
+mod succession;
 
 pub use delegation::{ResolvedSender, resolve_verified_sender};
 
@@ -453,6 +456,9 @@ fn parse_grant_ttl(args: &Value) -> Result<Option<chrono::Duration>> {
 ///   expires_at?}`, `status` one of `none`/`waiting`/`issued`/`expired`/
 ///   `cancelled`.
 /// - `key.pair.cancel` `{}` -> `{cancelled: bool}`
+/// - `key.join.start` `{code, uses?, confirm?}` -> `{status: "waiting"}`, or
+///   `{status: "confirm", devices, member_of}` when nothing was started.
+/// - `key.join.status` / `key.join.cancel` / `key.leave`
 pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Value> {
     match cmd {
         "profile.show" => {
@@ -494,7 +500,9 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
         },
         "key.did" => {
             let identity = current(state).await?;
-            Ok(json!({ "did": identity.did() }))
+            let mut response = json!({ "did": identity.did() });
+            join::describe(&mut response);
+            Ok(response)
         }
         "key.export" => {
             let passphrase = args
@@ -522,6 +530,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             backup::import_into(&dir, &identity, force, dry_run)
         }
         "key.delegate" => {
+            join::ensure_can_issue()?;
             let leaf = args
                 .get("leaf")
                 .and_then(Value::as_str)
@@ -616,6 +625,15 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
         }
         "key.pair.status" => Ok(pairing::status_json()),
         "key.pair.cancel" => Ok(json!({ "cancelled": pairing::cancel().await })),
+        "key.next.create"
+        | "key.next.confirm"
+        | "key.succeed"
+        | "key.succeed.devices"
+        | "key.succeed.restore" => succession::handle(cmd, args, state).await,
+        "key.join.start" => join::start(state, &args).await,
+        "key.join.status" => Ok(join::status_json()),
+        "key.join.cancel" => Ok(json!({ "cancelled": join::cancel().await })),
+        "key.leave" => join::leave().await,
         _ => bail!("unknown identity command: {cmd}"),
     }
 }

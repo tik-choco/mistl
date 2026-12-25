@@ -402,6 +402,47 @@ impl Store {
         })
     }
 
+    /// Signs and saves the first record of `identity` as the successor of
+    /// `previous`. A saved one is reused: a second seq 1 would be a conflict.
+    pub(super) fn succeed(
+        &mut self,
+        identity: &Identity,
+        previous: &str,
+        at: i64,
+        now: i64,
+    ) -> Result<i64> {
+        self.available()?;
+        let root = identity.did();
+        if let Some(latest) = self.signed.root(root).and_then(RootState::latest) {
+            let pred = latest.predecessor().filter(|pred| pred.root == previous);
+            return Ok(pred.context("this key already has records of its own")?.at);
+        }
+        ensure!(valid_time(at) && at <= now, "invalid takeover time");
+        let predecessor = state::Predecessor {
+            root: previous.to_owned(),
+            at,
+        };
+        let record = state::issue(
+            None,
+            StateChanges {
+                root,
+                next: None,
+                predecessor: Some(&predecessor),
+                devices: &[],
+                revocations: &Revocations::default(),
+            },
+            now,
+            |bytes| identity.sign(bytes),
+        )
+        .map_err(|error| anyhow::anyhow!("issuing state record: {error}"))?;
+        let raw = record.to_json().map_err(anyhow::Error::msg)?;
+        self.signed
+            .ingest(raw.as_bytes(), &[root], now)
+            .map_err(anyhow::Error::msg)?;
+        self.save()?;
+        Ok(at)
+    }
+
     pub(super) fn set_next(&mut self, identity: &Identity, next: &str, now: i64) -> Result<bool> {
         ensure!(next != identity.did(), "successor must be a different DID");
         ensure!(

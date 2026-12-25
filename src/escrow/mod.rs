@@ -3,6 +3,7 @@
 mod admission;
 mod client;
 mod mesh;
+mod notify;
 mod portable;
 mod portable_io;
 mod protocol;
@@ -78,6 +79,7 @@ struct Service {
     /// Rooms opened by other parts of the daemon.
     opened: StdMutex<HashMap<String, vault::Opened>>,
     registered: std::sync::atomic::AtomicBool,
+    notifier: notify::Notifier,
 }
 
 impl Service {
@@ -132,11 +134,12 @@ impl Service {
             configured_off: false,
             opened: StdMutex::default(),
             registered: Default::default(),
+            notifier: Default::default(),
         })
     }
 
     fn provider(&self) -> Value {
-        json!({"v":1,"type":"escrow_provider","maxBlob":self.cfg.max_blob_bytes,"version":1,"features":["delete"]})
+        json!({"v":1,"type":"escrow_provider","maxBlob":self.cfg.max_blob_bytes,"version":1,"features":["delete","notify"]})
     }
 
     fn configured(&self, room: &str) -> bool {
@@ -188,6 +191,7 @@ impl Service {
 
     fn provider_for(&self, room: &str) -> Value {
         let mut provider = self.provider();
+        // Raft rooms send no escrow_changed.
         if self.cluster(room).is_some() {
             provider["features"] = json!([
                 "delete",
@@ -197,7 +201,7 @@ impl Service {
                 "delete-continue"
             ]);
         } else if self.mesh(room).is_some() {
-            provider["features"] = json!(["delete", "delete-continue"]);
+            provider["features"] = json!(["delete", "delete-continue", "notify"]);
         }
         provider
     }
@@ -363,6 +367,7 @@ impl Service {
         };
         let (blob, manifest) = self.transfers.pull(room, from.node(), &head).await?;
         self.repo.commit(room, &head, &blob, &manifest)?;
+        self.changed(room, &head.slot, Some(from.node()));
         self.publish(room, &head).await?;
         Ok(head.ack(id))
     }
@@ -379,18 +384,30 @@ impl Service {
         Ok(())
     }
 
-    async fn delete(&self, room: &str, request: Delete, id: &str) -> Result<Value, Error> {
+    async fn delete(
+        &self,
+        room: &str,
+        request: Delete,
+        writer: &str,
+        id: &str,
+    ) -> Result<Value, Error> {
         request.validate()?;
         let stripe = usize::from(sha2_byte(room, &request.slot));
         let _slot = tokio::time::timeout(SLOT_WAIT, self.slots[stripe].lock())
             .await
             .map_err(|_| Error::new("busy"))?;
-        if let Some(mesh) = self.mesh(room) {
-            self.repo.mesh_delete(room, &request)?;
+        let existed = self.repo.head(room, &request.slot).is_some();
+        let mesh = self.mesh(room);
+        match &mesh {
+            Some(_) => self.repo.mesh_delete(room, &request)?,
+            None => self.repo.delete(room, &request)?,
+        }
+        if existed {
+            self.changed(room, &request.slot, Some(writer));
+        }
+        if let Some(mesh) = mesh {
             mesh.advertise(room, &request.slot, None).await;
             mesh.notify();
-        } else {
-            self.repo.delete(room, &request)?;
         }
         Ok(request.reply(id))
     }
@@ -455,6 +472,7 @@ impl Service {
         if let Some(cluster) = self.cluster(room) {
             return cluster.request(from.node(), &msg).await;
         }
+        self.notifier.seen(room, &from);
         let Some(id) = msg["id"].as_str().filter(|s| s.len() <= 64) else {
             return Some(Error::new("bad_request").reply(""));
         };
@@ -470,7 +488,7 @@ impl Service {
             }
             "escrow_delete" => {
                 if let Ok(request) = serde_json::from_value::<Delete>(msg.clone()) {
-                    self.delete(room, request, id).await
+                    self.delete(room, request, from.node(), id).await
                 } else {
                     Err(Error::new("bad_request"))
                 }
@@ -500,6 +518,7 @@ impl Service {
         if msg["v"] != 1 {
             return;
         }
+        self.notifier.attach(self);
         let class = if matches!(msg["type"].as_str(), Some("escrow_put" | "escrow_delete")) {
             Class::Put
         } else {

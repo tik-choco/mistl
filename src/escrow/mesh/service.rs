@@ -86,6 +86,7 @@ pub(super) fn digests(records: &[MeshRecord]) -> (String, String) {
 
 impl Mesh {
     pub fn new(service: &Arc<Service>, me: Arc<Identity>) -> Arc<Self> {
+        service.notifier.attach(service);
         let (incoming, receiver) = mpsc::channel(64);
         let rooms = service
             .cfg
@@ -503,6 +504,7 @@ impl Mesh {
                                 state.manifests.remove(&head.slot);
                             }
                         }
+                        service.changed(room, &head.slot, None);
                         self.advertise(room, &head.slot, None).await;
                         self.notify();
                     }

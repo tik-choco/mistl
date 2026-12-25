@@ -53,7 +53,61 @@ const nothing = async ({ root, device, issued }) => {
   assert.deepEqual(issued(), []);
 };
 
+// A tunnel grant that expired five days ago. The device really holds one: a
+// short-lived grant it imported, with the root's record of it moved back.
+async function reopenLab(name, revoked) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mistl-reopen-'));
+  const relay = await freePort();
+  const room = `r-${randomBytes(5).toString('hex')}`;
+  const root = new Node(bin, dir, 'root', relay, room, `${room}-chat`, { nostr: true });
+  const device = new Node(bin, dir, 'device', relay, room, `${room}-chat`);
+  const file = () => ['dev', 'beta', 'stable'].map(c => path.join(dir, c, 'root/data/identity/grants.json')).find(existsSync);
+  const valid = async () => (await device.call('authz.cap.list')).held.filter(g => g.use === 'tunnel' && g.exp > Date.now());
+  try {
+    await root.prepare(); await device.prepare();
+    await root.start();
+    await need('loopback relay', () => tcpOpen(relay));
+    await device.start();
+    const { grants: [grant] } = await root.call('key.delegate', { leaf: device.did, uses: ['tunnel'], ttl: '10s', kind: 'native' });
+    // Before half of the lifetime is over, so that nothing is renewed.
+    await root.stop();
+    await device.call('authz.cap.import', { cap: grant });
+    await sleep(11000);
+    const saved = JSON.parse(readFileSync(file(), 'utf8'));
+    for (const { grant } of saved.grants) {
+      grant.exp = Date.now() - 5 * DAY; grant.nbf = grant.exp - DAY;
+    }
+    writeFileSync(file(), JSON.stringify(saved), { mode: 0o600 });
+    await root.start();
+    if (revoked) await root.cli('key', 'revoke-device', device.did);
+    await need('the two to connect', () => linked(root, device));
+    let answer;
+    await need('the reopen request to be sent', async () => {
+      answer = await device.cli('key', 'reopen').catch(() => '');
+      return answer !== '';
+    });
+    const waiting = await root.cli('key', 'reopen-requests');
+    if (revoked) {
+      assert.match(answer, /No answer/);
+      assert.match(waiting, /no reopen requests/);
+      assert.deepEqual(await valid(), []);
+    } else {
+      assert.match(answer, /Waiting for approval/);
+      const row = waiting.split('\n').find(line => line.includes(device.did));
+      assert(row, waiting);
+      await root.cli('key', 'reopen-approve', row.split('\t')[0]);
+      await need('the tunnel grant on the device', async () => (await valid()).length === 1, 10000);
+    }
+    console.log(`ok  ${name}`);
+  } finally {
+    await Promise.all([root.stop(), device.stop()]);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 const results = await Promise.allSettled([
+  reopenLab('tunnel expired 5 days ago: reopened after approval', false),
+  reopenLab('tunnel of a revoked device: nothing happens', true),
   lab('29 days: chat and profile come back within seconds, once', 29, async ({ root, device, issued, held }) => {
     // The root's minute timer has just run, so a quick answer is not its doing.
     await device.start();

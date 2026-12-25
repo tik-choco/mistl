@@ -11,8 +11,8 @@
 //!
 //! One pairing session exists at a time per daemon ([`SESSION`]): starting a
 //! new one cancels/replaces whatever was running. A session is a one-shot --
-//! once it successfully issues a delegation it leaves its room immediately
-//! so the spent code can't be reused, and an idle session auto-expires
+//! once it has issued grants it answers no other request, repeats its response
+//! for a few seconds and leaves the room, and an idle session auto-expires
 //! (leaving its room) once its timeout elapses.
 
 use std::sync::{Arc, LazyLock, Mutex};
@@ -41,9 +41,12 @@ use super::grants;
 /// the spec's pairing-code alphabet.
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_LEN: usize = 16;
+/// Extra sends of the response, one per second.
+const RESPONSE_REPEATS: usize = 4;
 
-const WIRE_REQUEST: &str = "tc-did-pair:request";
-const WIRE_RESPONSE: &str = "tc-did-pair:response";
+pub(super) const WIRE_REQUEST: &str = "tc-did-pair:request";
+pub(super) const WIRE_RESPONSE: &str = "tc-did-pair:response";
+pub(super) const WIRE_ERROR: &str = "tc-did-pair:error";
 
 /// One pairing attempt's lifecycle, as tracked by [`SESSION`].
 #[derive(Debug, Clone)]
@@ -112,13 +115,6 @@ pub(super) fn format_code(code: &str) -> String {
 /// `I`/`L` -> `1` and `O` -> `0`, then drop everything outside the alphabet
 /// (hyphens, spaces, `U`, ...). Returns `None` unless the result is exactly
 /// 16 characters.
-///
-/// Not yet called from mistl's own runtime: mistl is always the pairing
-/// *issuer* ([`generate_code`] side), never the party typing a code in --
-/// that's the browser app (mistai's TypeScript port normalizes there). Kept
-/// public and tested here for spec-compatibility and for a future
-/// mistl-side consumer (e.g. a `mistl key pair check <code>` diagnostic).
-#[allow(dead_code)]
 pub fn normalize_code(input: &str) -> Option<String> {
     let mut result = String::with_capacity(CODE_LEN);
     for ch in input.chars() {
@@ -154,7 +150,7 @@ pub fn mac_key(code: &str) -> [u8; 32] {
 /// `base64url_nopad(HMAC-SHA256(key, utf8(stableStringify(msg minus "mac"))))`
 /// -- the spec's message authentication for both directions of the pairing
 /// protocol.
-fn compute_mac(msg: &Value, key: &[u8; 32]) -> String {
+pub(super) fn compute_mac(msg: &Value, key: &[u8; 32]) -> String {
     URL_SAFE_NO_PAD.encode(mac_for(msg, key).finalize().into_bytes())
 }
 
@@ -169,7 +165,7 @@ fn mac_for(msg: &Value, key: &[u8; 32]) -> Hmac<Sha256> {
 
 /// Constant-time check that `claimed` (base64url, no padding) is the MAC of
 /// `msg` under `key`.
-fn verify_mac(msg: &Value, key: &[u8; 32], claimed: &str) -> bool {
+pub(super) fn verify_mac(msg: &Value, key: &[u8; 32], claimed: &str) -> bool {
     match URL_SAFE_NO_PAD.decode(claimed) {
         Ok(bytes) => mac_for(msg, key).verify_slice(&bytes).is_ok(),
         Err(_) => false,
@@ -186,6 +182,7 @@ pub(super) async fn start_pairing(
     ttl: Option<Duration>,
     timeout: Duration,
 ) -> Result<(String, String, DateTime<Utc>)> {
+    super::join::ensure_can_issue()?;
     leave_waiting_session_room().await;
 
     let code = generate_code();
@@ -350,17 +347,17 @@ fn register_handler(state: Arc<AppState>, runtime: tokio::runtime::Handle) {
 }
 
 /// A verified request and what it gets.
-struct Answer {
+pub(super) struct Answer {
     leaf: String,
-    app: String,
+    pub(super) app: String,
     grants: Vec<Grant>,
-    response: Value,
+    pub(super) response: Value,
 }
 
 /// Checks a `tc-did-pair:request` (MAC first, so only a holder of the code
 /// learns anything) and grants the requested uses that the user allowed.
 /// `None`: say nothing and keep waiting.
-fn answer(
+pub(super) fn answer(
     identity: &super::Identity,
     msg: &Value,
     key: &[u8; 32],
@@ -413,6 +410,9 @@ fn answer(
 /// Handle one `tc-did-pair:request`. Every failure is a silent drop: pairing
 /// never sends an error reply.
 async fn handle_pair_request(state: &Arc<AppState>, room: &str, msg: Value) {
+    // One at a time: a repeated request must not be granted twice.
+    static ANSWERING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _answering = ANSWERING.lock().await;
     let (code, uses, ttl) = {
         let session = SESSION.lock().expect("pairing session lock poisoned");
         match session.as_ref() {
@@ -440,14 +440,19 @@ async fn handle_pair_request(state: &Arc<AppState>, room: &str, msg: Value) {
     else {
         return;
     };
+    if let Err(err) = super::join::ensure_can_issue() {
+        warn!(%err, "pairing: refused");
+        return;
+    }
+    // The request has no field for the kind: `app` is the device's own claim,
+    // used for display only.
+    let kind = if app == "mistl" {
+        DeviceKind::Native
+    } else {
+        DeviceKind::Browser
+    };
     // Recorded before sending: a grant that cannot be kept is not handed out.
-    if let Err(err) = grants::commit(
-        &identity,
-        &leaf,
-        &grants,
-        ttl.is_some(),
-        DeviceKind::Browser,
-    ) {
+    if let Err(err) = grants::commit(&identity, &leaf, &grants, ttl.is_some(), kind) {
         warn!(%err, "pairing: could not record the grants");
         return;
     }
@@ -459,16 +464,24 @@ async fn handle_pair_request(state: &Arc<AppState>, room: &str, msg: Value) {
             return;
         }
     };
-    if let Err(err) = crate::net::send_broadcast(room, bytes).await {
+    if let Err(err) = crate::net::send_broadcast(room, bytes.clone()).await {
         warn!(%err, room, "pairing: failed to broadcast the pair response");
         return;
     }
 
-    // One-shot: the code is now spent, so leave the room and mark the
-    // session issued.
-    if let Err(err) = crate::net::leave_room(RoomUse::Pairing, room).await {
-        warn!(%err, room, "pairing: failed to leave room after issuing grants");
-    }
+    // One-shot: the code is now spent. Leaving at once can drop the response,
+    // so it is repeated first.
+    let spent = room.to_string();
+    tokio::spawn(async move {
+        for _ in 0..RESPONSE_REPEATS {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let _ = crate::net::send_broadcast(&spent, bytes.clone()).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        if let Err(err) = crate::net::leave_room(RoomUse::Pairing, &spent).await {
+            warn!(%err, room = spent, "pairing: failed to leave room after issuing grants");
+        }
+    });
     {
         let mut session = SESSION.lock().expect("pairing session lock poisoned");
         if let Some(s) = session.as_mut()

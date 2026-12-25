@@ -51,6 +51,9 @@ pub(crate) struct Entry {
     /// When this device last came back after its grant had expired.
     #[serde(default)]
     pub(crate) restored_at: Option<i64>,
+    /// A first grant still waiting for its device; sent once it connects.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) first: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -260,6 +263,27 @@ pub(crate) fn commit(
     lifetime_chosen: bool,
     kind: DeviceKind,
 ) -> Result<()> {
+    commit_in(
+        &path()?,
+        identity,
+        leaf,
+        grants,
+        lifetime_chosen,
+        kind,
+        false,
+    )
+}
+
+/// [`commit`] into `path`; `first` keeps the grants until `leaf` connects.
+pub(super) fn commit_in(
+    path: &Path,
+    identity: &Identity,
+    leaf: &str,
+    grants: &[Grant],
+    lifetime_chosen: bool,
+    kind: DeviceKind,
+    first: bool,
+) -> Result<()> {
     // First, so that a refused device leaves no grant to renew.
     crate::auth_state::device_added(identity, leaf, kind)?;
     let entries = grants
@@ -267,13 +291,14 @@ pub(crate) fn commit(
         .map(|grant| Entry {
             grant: grant.as_json().clone(),
             renewable: true,
-            delivered: true,
+            delivered: !first,
             revoked_at: None,
             lifetime_chosen,
             restored_at: None,
+            first,
         })
         .collect();
-    record_in(&path()?, entries, Utc::now().timestamp_millis())
+    record_in(path, entries, Utc::now().timestamp_millis())
 }
 
 /// Stops renewing every grant of `leaf`.
@@ -332,6 +357,14 @@ fn due(entry: &Entry, now: i64) -> Option<(Reissue, i64)> {
     restorable.then_some((Reissue::Restore, default))
 }
 
+fn awaits_first(entry: &Entry, now: i64) -> bool {
+    entry.first
+        && !entry.delivered
+        && entry.renewable
+        && entry.revoked_at.is_none()
+        && entry.view().is_some_and(|v| now < v.exp)
+}
+
 /// Issues what `leaf` is due and passes it to `send`, which must address an
 /// authenticated session of `leaf`. Replacements are recorded before they are
 /// sent, and only count as the last grant once `send` succeeded. Returns how
@@ -346,12 +379,20 @@ fn hand_over(
     let _guard = lock();
     let mut grants = load_from(path)?;
     // Replacements that never reached their device do not count.
-    grants.retain(|e| e.delivered && keep(e, now));
+    grants.retain(|e| (e.delivered || e.first) && keep(e, now));
     let mut replaced = Vec::new();
     let mut new = Vec::new();
+    let mut waiting_first = Vec::new();
     for (index, entry) in grants.iter().enumerate() {
         // Grants of a previous identity of this machine are left alone.
         if entry.grant["iss"] != identity.did() || entry.grant["aud"] != leaf {
+            continue;
+        }
+        if awaits_first(entry, now) {
+            let v = entry.view().context("stored grant is incomplete")?;
+            if crate::auth_state::may_reissue(identity.did(), leaf, v.id) {
+                waiting_first.push(index);
+            }
             continue;
         }
         let Some((kind, lifetime)) = due(entry, now) else {
@@ -373,13 +414,16 @@ fn hand_over(
                 Reissue::Renew => entry.restored_at,
                 Reissue::Restore => Some(now),
             },
+            first: false,
         });
     }
-    if new.is_empty() {
+    if new.is_empty() && waiting_first.is_empty() {
         return Ok(0);
     }
-    let documents = new
+    let documents = waiting_first
         .iter()
+        .map(|&index: &usize| &grants[index])
+        .chain(&new)
         .map(|e| mist_auth::canonical::serialize(&e.grant))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|reason| anyhow!("issued grant: {reason}"))?;
@@ -393,8 +437,141 @@ fn hand_over(
     for entry in &mut grants[first..] {
         entry.delivered = true;
     }
+    for index in waiting_first {
+        grants[index].delivered = true;
+        grants[index].first = false;
+    }
     save_to(path, grants)?;
     Ok(documents.len())
+}
+
+/// Longest lifetime of a reopened grant.
+const REOPEN_LIFETIME_MS: i64 = 24 * 3_600_000;
+
+/// The expired `tunnel` grant that may be reopened for `leaf`: the last one
+/// handed over, while the device and the grant are in good standing.
+fn reopenable<'a>(entries: &'a [Entry], own: &str, leaf: &str, now: i64) -> Option<&'a Entry> {
+    let last = entries
+        .iter()
+        .filter(|e| {
+            e.renewable
+                && e.delivered
+                && e.grant["iss"] == own
+                && e.grant["aud"] == leaf
+                && e.view().is_some_and(|v| v.purpose == Purpose::Tunnel)
+        })
+        .max_by_key(|e| e.view().map(|v| v.exp))?;
+    let v = last.view()?;
+    (last.revoked_at.is_none()
+        && (v.exp..=v.exp + RECOVERY_MS).contains(&now)
+        && crate::auth_state::may_reissue(own, leaf, v.id))
+    .then_some(last)
+}
+
+/// What reopening would bring back.
+#[derive(Debug, Clone)]
+pub(crate) struct Scope {
+    pub(crate) last_valid_at: i64,
+    pub(crate) actions: Value,
+    pub(crate) resource: Value,
+    pub(crate) lifetime_ms: i64,
+}
+
+fn scope_in(path: &Path, own: &str, leaf: &str, now: i64) -> Result<Option<Scope>> {
+    let entries = load_from(path)?;
+    let Some(last) = reopenable(&entries, own, leaf, now) else {
+        return Ok(None);
+    };
+    let v = last.view().context("stored grant is incomplete")?;
+    Ok(Some(Scope {
+        last_valid_at: v.exp,
+        actions: last.grant["act"].clone(),
+        resource: last.grant["res"].clone(),
+        lifetime_ms: (v.exp - v.nbf).min(REOPEN_LIFETIME_MS),
+    }))
+}
+
+pub(crate) fn reopen_scope(own: &str, leaf: &str, now: i64) -> Result<Option<Scope>> {
+    scope_in(&path()?, own, leaf, now)
+}
+
+/// Issues the user-approved replacement of an expired `tunnel` grant and
+/// passes it to `send`. `false` if the rules no longer allow it.
+fn reopen_in(
+    path: &Path,
+    identity: &Identity,
+    leaf: &str,
+    now: i64,
+    send: impl FnOnce(&[String]) -> Result<()>,
+) -> Result<bool> {
+    let _guard = lock();
+    let mut grants = load_from(path)?;
+    grants.retain(|e| e.delivered && keep(e, now));
+    let Some(last) = reopenable(&grants, identity.did(), leaf, now) else {
+        return Ok(false);
+    };
+    let stored = mist_auth::canonical::serialize(&last.grant)
+        .map_err(|reason| anyhow!("stored grant: {reason}"))?;
+    let old = grant::check_shape(stored.as_bytes())
+        .map_err(|reason| anyhow!("stored grant: {reason}"))?;
+    let link = &old.links()[0];
+    let verifiers: Option<Vec<&str>> = link
+        .verifiers
+        .as_ref()
+        .map(|list| list.iter().map(String::as_str).collect());
+    let grant = grant::issue(
+        IssueParams {
+            id: &random_id(),
+            issuer: identity.did(),
+            audience: leaf,
+            relationship: Relationship::Device,
+            purpose: Purpose::Tunnel,
+            actions: &link.actions.iter().map(String::as_str).collect::<Vec<_>>(),
+            resource: &link.resource,
+            nbf: now,
+            exp: now + (link.exp - link.nbf).min(REOPEN_LIFETIME_MS),
+            parent: None,
+            verifiers: verifiers.as_deref(),
+            limit: link.limit,
+        },
+        |message| identity.sign(message),
+    )
+    .map_err(|reason| anyhow!("could not issue a tunnel grant: {reason}"))?;
+    let lifetime_chosen = last.lifetime_chosen;
+    let document = mist_auth::canonical::serialize(grant.as_json())
+        .map_err(|reason| anyhow!("issued grant: {reason}"))?;
+    let index = grants.len();
+    grants.push(Entry {
+        grant: grant.as_json().clone(),
+        renewable: true,
+        delivered: false,
+        revoked_at: None,
+        lifetime_chosen,
+        restored_at: Some(now),
+        first: false,
+    });
+    save_to(path, grants.clone())?;
+    // A revocation may have arrived meanwhile.
+    if !crate::auth_state::may_reissue(identity.did(), leaf, &link.id) {
+        return Ok(false);
+    }
+    send(&[document])?;
+    let (older, new) = grants.split_at_mut(index);
+    for old in older.iter_mut().filter(|old| same_slot(old, &new[0])) {
+        old.renewable = false;
+    }
+    new[0].delivered = true;
+    save_to(path, grants)?;
+    Ok(true)
+}
+
+pub(crate) fn reopen(
+    identity: &Identity,
+    leaf: &str,
+    now: i64,
+    send: impl FnOnce(&[String]) -> Result<()>,
+) -> Result<bool> {
+    reopen_in(&path()?, identity, leaf, now, send)
 }
 
 /// How often grants were issued to each device lately. A device that keeps
@@ -424,7 +601,9 @@ static ATTEMPTS: LazyLock<Mutex<Attempts>> = LazyLock::new(Mutex::default);
 fn waiting(path: &Path, identity: &Identity, now: i64) -> Result<Vec<String>> {
     let mut leaves: Vec<String> = load_from(path)?
         .iter()
-        .filter(|e| e.grant["iss"] == identity.did() && due(e, now).is_some())
+        .filter(|e| {
+            e.grant["iss"] == identity.did() && (due(e, now).is_some() || awaits_first(e, now))
+        })
         .filter_map(Entry::view)
         .filter(|v| crate::auth_state::may_reissue(identity.did(), v.aud, v.id))
         .map(|v| v.aud.to_string())
@@ -456,6 +635,10 @@ fn renew(
 }
 
 fn renew_peer(identity: &Identity, peer: &AuthenticatedPeer) -> Result<usize> {
+    // A joined mistl issues no device grants, renewals included.
+    if super::join::ensure_can_issue().is_err() {
+        return Ok(0);
+    }
     let now = Utc::now().timestamp_millis();
     renew(&path()?, identity, peer.did(), now, &ATTEMPTS, |grants| {
         crate::auth_state::send_issued(peer, grants)
@@ -515,6 +698,18 @@ pub(crate) fn start(identity: Arc<Identity>, runtime: tokio::runtime::Handle) {
             tokio::time::sleep(TICK).await;
         }
     });
+}
+
+/// Restored grants survive a failed send and are then sent exactly once.
+#[cfg(test)]
+pub(super) fn assert_first_delivery(path: &Path, identity: &Identity, leaf: &str) {
+    let now = Utc::now().timestamp_millis();
+    let due = waiting(path, identity, now).unwrap();
+    assert!(due.contains(&leaf.to_string()));
+    assert!(hand_over(path, identity, leaf, now, |_| bail!("gone")).is_err());
+    assert_eq!(hand_over(path, identity, leaf, now, |_| Ok(())).unwrap(), 4);
+    assert_eq!(hand_over(path, identity, leaf, now, |_| Ok(())).unwrap(), 0);
+    assert!(load_from(path).unwrap().iter().all(|e| e.delivered));
 }
 
 #[cfg(test)]
@@ -587,6 +782,7 @@ mod tests {
             revoked_at: None,
             lifetime_chosen,
             restored_at: None,
+            first: false,
         }
     }
 
@@ -807,5 +1003,94 @@ mod tests {
         record_in(&path, vec![entry(Purpose::Chat, DAY)], 0).unwrap();
         assert_eq!(load_from(&path).unwrap().len(), 1);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    fn reopened(lab: &Lab, got: &mut Vec<Value>, now: i64) -> bool {
+        reopen_in(&lab.path, &lab.root, lab.leaf.did(), now, |documents| {
+            got.extend(documents.iter().map(|d| serde_json::from_str(d).unwrap()));
+            Ok(())
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn an_expired_tunnel_grant_reopens_for_30_days() {
+        let exp = START + DAY;
+        for (now, allowed) in [
+            (exp - 1, false),
+            (exp + 5 * DAY, true),
+            (exp + 30 * DAY, true),
+            (exp + 31 * DAY, false),
+        ] {
+            let lab = Lab::new(&[Purpose::Tunnel], None);
+            let mut got = Vec::new();
+            assert_eq!(reopened(&lab, &mut got, now), allowed, "{now}");
+            assert_eq!(got.len(), usize::from(allowed));
+            if allowed {
+                assert_eq!(got[0]["exp"], now + DAY);
+                assert!(!reopened(&lab, &mut got, now), "not expired any more");
+                let rows = rows(&load_from(&lab.path).unwrap(), now);
+                assert!(rows.iter().any(|r| r["restored_at"] == now));
+            }
+        }
+    }
+
+    #[test]
+    fn reopening_keeps_a_narrow_scope_and_a_short_lifetime() {
+        let lab = Lab::new(&[Purpose::Chat], None);
+        let grant = grant::issue(
+            IssueParams {
+                id: &random_id(),
+                issuer: lab.root.did(),
+                audience: lab.leaf.did(),
+                relationship: Relationship::Device,
+                purpose: Purpose::Tunnel,
+                actions: &["connect"],
+                resource: "*",
+                nbf: START,
+                exp: START + 3_600_000,
+                parent: None,
+                verifiers: None,
+                limit: None,
+            },
+            |message| lab.root.sign(message),
+        )
+        .unwrap();
+        record_in(&lab.path, vec![entry_of(&grant, true)], START).unwrap();
+        let mut got = Vec::new();
+        assert!(reopened(&lab, &mut got, START + DAY));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0]["use"], "tunnel");
+        assert_eq!(got[0]["act"], json!(["connect"]));
+        assert_eq!(got[0]["exp"], START + DAY + 3_600_000);
+    }
+
+    #[test]
+    fn reopening_is_refused_to_others_and_after_revocation() {
+        let now = START + 6 * DAY;
+        let try_reopen = |lab: &Lab, root: &Identity, leaf: &str| {
+            reopen_in(&lab.path, root, leaf, now, |_| panic!("must not be sent")).unwrap()
+        };
+
+        // Other uses only.
+        let lab = Lab::new(&[Purpose::Chat, Purpose::Ai], None);
+        assert!(!try_reopen(&lab, &lab.root, lab.leaf.did()));
+
+        let lab = Lab::new(&[Purpose::Tunnel], None);
+        let other = crate::identity::for_test();
+        assert!(!try_reopen(&lab, &lab.root, other.did()));
+        // Not the identity that issued it.
+        assert!(!try_reopen(&lab, &other, lab.leaf.did()));
+        let scope = scope_in(&lab.path, lab.root.did(), lab.leaf.did(), now).unwrap();
+        assert!(scope.is_some());
+        // Revoked between request and approval.
+        crate::auth_state::revoke_device(&lab.root, lab.leaf.did(), 1).unwrap();
+        assert!(!try_reopen(&lab, &lab.root, lab.leaf.did()));
+
+        let lab = Lab::new(&[Purpose::Tunnel], None);
+        let entries = load_from(&lab.path).unwrap();
+        let id = entries[0].view().unwrap().id.to_string();
+        crate::auth_state::revoke_grants(&lab.root, &[id]).unwrap();
+        assert!(!try_reopen(&lab, &lab.root, lab.leaf.did()));
     }
 }

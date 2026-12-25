@@ -34,9 +34,16 @@ local and distribution behavior as other device revocations.
   successor DID. The commitment can be set once. Before the first device or
   revocation, it is queued for the first record.
 
+- `mistl key next create`, `mistl key succeed` and `mistl key succeed-devices`
+  handle the spare key and the takeover (see
+  [identity.md](identity.md#spare-key-and-takeover)).
+
 IPC commands are local. `key.state` and `key.devices` take `{}`.
 `key.next.set` and `key.revoke-device` take `{"did":"<DID>"}` and return
-the same shape as `key.state`.
+the same shape as `key.state`. `key.state`, `key.next.create`,
+`key.next.confirm` and `key.succeed*` are also open to a dashboard session on
+this machine. `own.spare` is `"missing"` or `"set"`, and `own.predecessor` is
+`{"root","at"}` or `null`.
 
 ```json
 {
@@ -48,7 +55,9 @@ the same shape as `key.state`.
     "revoked": {"devices": [], "grants": []},
     "next": null,
     "conflict": [],
-    "queued": false
+    "queued": false,
+    "spare": "missing",
+    "predecessor": null
   },
   "others": [],
   "blocked": false,
@@ -116,6 +125,10 @@ peers. An own-root conflict stops issuance. State conflict resolution through
 its signed predecessor link matches an observed commitment. State status
 marks the successor for verification through another channel. Permissions for
 the old root do not transfer to it.
+
+A peer whose session DID is a recognized successor is also sent the records of
+the root it took over, so that it can list that root's devices. The successor
+accepts them because its own record names that root as predecessor.
 
 ## Local file
 

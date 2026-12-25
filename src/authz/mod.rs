@@ -25,7 +25,8 @@ use mist_auth::grant::Purpose;
 use mist_auth::state::StateStore;
 
 pub use capability::{room_segment, writer_did as escrow_writer_did};
-pub use delegation::receive_grants;
+pub(crate) use delegation::{adopt_joined, forget_joined};
+pub use delegation::{expired_tunnel_issuers, receive_grants};
 #[allow(unused_imports)] // Public types for service and command integrations.
 pub use policy::{
     AccessMode, Action, ApiPolicy, LimitOverride, Limits, Period, Policy, Rule, Service,
@@ -1150,6 +1151,9 @@ pub fn known_roots() -> Vec<String> {
         );
     }
     drop(store);
+    if let Ok(Some(member)) = crate::identity::join::membership() {
+        roots.insert(member.root);
+    }
     if let Some(state) = crate::daemon::running_state() {
         roots.extend(
             state
@@ -1231,6 +1235,49 @@ pub fn access_allowed(service: Service, from: &Sender) -> bool {
     !policy.denied(&principal, now)
         && (policy.access_allowed(&principal, now)
             || store.presented_access_allowed(service, &principal, now))
+}
+
+/// Whether [`authorize_p2p_owned`] would allow this, without recording usage.
+pub fn peer_allowed(
+    service: Service,
+    action: Action,
+    from: &Sender,
+    resource: Option<&str>,
+    resource_owner: Option<&str>,
+) -> bool {
+    let mut principal = Principal::from(from);
+    let store = STORE.lock().expect("authz store lock");
+    let request = delegation::Request {
+        purpose: service.purpose(),
+        action: action.grant_action(),
+        resource: resource.unwrap_or("*"),
+        owner: resource_owner,
+        now: Utc::now(),
+        grants_available: !crate::auth_state::blocked(),
+    };
+    crate::auth_state::with(|states| {
+        if let Some(holder) = &principal.did {
+            if capability::stopped(states, holder, request.purpose) {
+                return false;
+            }
+            principal.chain_dids = store.chain_dids(holder);
+        }
+        let policy = store.policy.service(service);
+        if policy.denied(&principal, request.now) {
+            return false;
+        }
+        policy.access_allowed(&principal, request.now)
+            || principal.did.as_deref().is_some_and(|holder| {
+                store
+                    .candidates(holder, request, states)
+                    .into_iter()
+                    .any(|candidate| {
+                        let mut resolved = principal.clone();
+                        resolved.person = Some(candidate.person);
+                        candidate.guest || policy.explicitly_allowed(&resolved, request.now)
+                    })
+            })
+    })
 }
 
 pub fn authorize_p2p(

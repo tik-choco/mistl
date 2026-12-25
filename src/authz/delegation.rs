@@ -167,7 +167,13 @@ impl Book {
     fn prune(&mut self, now: i64) {
         // Keep issued IDs for revocation until they expire and held grants for renewal.
         self.issued.retain(|g| g.0.links()[0].exp > now);
-        self.held.retain(|g| g.0.links()[0].exp > now);
+        // An expired tunnel grant still says whom to ask to reopen it.
+        self.held.retain(|g| {
+            let leaf = &g.0.links()[0];
+            let reopen =
+                leaf.relationship == Relationship::Device && leaf.purpose == Purpose::Tunnel;
+            leaf.exp > now || (reopen && now <= leaf.exp + REOPEN_MS)
+        });
     }
 
     fn import(&mut self, grant: Grant, holder: &str, at: i64, delivery: bool) -> Result<()> {
@@ -718,6 +724,43 @@ pub(super) fn resolve_person(
     }
 }
 
+const REOPEN_MS: i64 = 30 * 86_400_000;
+
+/// Who issued the expired `tunnel` device grants of `own`, latest first.
+pub fn expired_tunnel_issuers(own: &str, now: i64) -> Result<Vec<String>> {
+    let store = STORE.lock().expect("authz store lock");
+    let mine: Vec<_> = store
+        .caps
+        .held
+        .iter()
+        .map(|g| &g.0.links()[0])
+        .filter(|leaf| {
+            leaf.audience == own
+                && leaf.relationship == Relationship::Device
+                && leaf.purpose == Purpose::Tunnel
+        })
+        .collect();
+    let mut expired: Vec<_> = mine
+        .iter()
+        .filter(|leaf| leaf.exp <= now && now <= leaf.exp + REOPEN_MS)
+        .filter(|leaf| {
+            !mine
+                .iter()
+                .any(|new| new.issuer == leaf.issuer && new.exp > now)
+        })
+        .collect();
+    ensure!(
+        !expired.is_empty(),
+        if mine.iter().any(|leaf| leaf.exp > now) {
+            "the tunnel grant has not expired yet"
+        } else {
+            "no tunnel grant that expired within the last 30 days is held; pair again"
+        }
+    );
+    expired.sort_by_key(|leaf| std::cmp::Reverse(leaf.exp));
+    Ok(expired.iter().map(|leaf| leaf.issuer.clone()).collect())
+}
+
 pub fn receive_grants(peer: &AuthenticatedPeer, grants: &[String]) {
     if grants.is_empty() || grants.len() > MAX_PER_NODE || crate::auth_state::blocked() {
         return;
@@ -755,6 +798,12 @@ pub fn receive_grants(peer: &AuthenticatedPeer, grants: &[String]) {
                 store.caps.insert_presented(peer.node(), grant, tracked);
             }
         } else if leaf.audience == local && leaf.issuer == peer.did() {
+            // A root that was left may still renew until it revokes.
+            if leaf.relationship == Relationship::Device
+                && crate::identity::join::has_left(&leaf.issuer)
+            {
+                continue;
+            }
             let mut store = STORE.lock().expect("authz store lock");
             if !store.caps_blocked() && store.import_grant(grant, &local, now, true).is_ok() {
                 imported = true;
@@ -764,6 +813,54 @@ pub fn receive_grants(peer: &AuthenticatedPeer, grants: &[String]) {
     if imported && let Some(runtime) = PRESENT_RUNTIME.get() {
         schedule_presentation(runtime);
     }
+}
+
+/// Stores the grants a root handed this mistl while joining it, in place of
+/// the `device` grants of that root and of `old_root`.
+pub(crate) fn adopt_joined(own: &str, grants: &[Grant], old_root: Option<&str>) -> Result<()> {
+    {
+        let mut store = STORE.lock().expect("authz store lock");
+        ensure!(!store.caps_blocked(), "grant state is unavailable");
+        store.local_did = Some(own.into());
+        let now = Utc::now().timestamp_millis();
+        let mut next = store.caps.clone();
+        next.prune(now);
+        next.held.retain(|g| {
+            let leaf = &g.0.links()[0];
+            leaf.relationship != Relationship::Device
+                || !(grants
+                    .iter()
+                    .any(|new| new.links()[0].issuer == leaf.issuer)
+                    || old_root == Some(leaf.issuer.as_str()))
+        });
+        for grant in grants {
+            next.import(grant.clone(), own, now, true)?;
+        }
+        store.save(HELD, &next.held)?;
+        store.caps = next;
+    }
+    if let Some(runtime) = PRESENT_RUNTIME.get() {
+        schedule_presentation(runtime);
+    }
+    Ok(())
+}
+
+/// Removes held grants issued by `root`; every held `device` grant if the root
+/// is unknown.
+pub(crate) fn forget_joined(root: Option<&str>) -> Result<usize> {
+    let mut store = STORE.lock().expect("authz store lock");
+    ensure!(!store.caps_blocked(), "grant state is unavailable");
+    let mut held = store.caps.held.clone();
+    held.retain(|g| {
+        let leaf = &g.0.links()[0];
+        root.map_or(leaf.relationship != Relationship::Device, |root| {
+            leaf.issuer != root
+        })
+    });
+    let removed = store.caps.held.len() - held.len();
+    store.save(HELD, &held)?;
+    store.caps.held = held;
+    Ok(removed)
 }
 
 async fn deliver(cap: &Value) -> bool {
@@ -856,6 +953,7 @@ pub(super) async fn handle(
             .issue(&args, &identity, now)?;
         let leaf = &grant.links()[0];
         let notice = if leaf.relationship == Relationship::Device {
+            crate::identity::join::ensure_can_issue()?;
             crate::auth_state::device_added(&identity, &leaf.audience, DeviceKind::Native)?;
             Some(
                 "Your signed State record shares device DIDs and kinds with peers who receive the record. Published records cannot be withdrawn.",

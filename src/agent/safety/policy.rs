@@ -929,6 +929,8 @@ pub(super) mod tests {
             vec!["key", "export"],
             vec!["key", "delegate"],
             vec!["key", "pair"],
+            vec!["key", "join", "code"],
+            vec!["key", "leave"],
             vec!["key", "link-mistsign"],
             vec!["key", "revoke", "--leaf", "did:key:z6Mk"],
             vec!["sign", "file"],

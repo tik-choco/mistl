@@ -354,6 +354,9 @@ mod tests {
             rx.try_recv(),
             Err(oneshot::error::TryRecvError::Empty)
         ));
+        let hint = json!({"v":1,"type":"escrow_changed","slot":SLOT,"head":null});
+        client.receive(ROOM, PEER, &serde_json::to_vec(&hint).unwrap());
+        assert_eq!(client.pending.lock().unwrap().len(), 1);
         client.receive(ROOM, PEER, &raw);
         assert_eq!(rx.try_recv().unwrap(), valid);
         assert!(client.pending.lock().unwrap().is_empty());

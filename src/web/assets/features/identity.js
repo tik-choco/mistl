@@ -27,7 +27,24 @@
       imported: 'Identity imported', backupDir: 'Old identity backup', restart: 'Restart now',
       restartHelp: 'Restart mistl to use this identity.', restarting: 'Restarting mistl… Reload this page once it is ready.',
       error: 'The request failed. Try again.', secretError: 'Could not process the identity. Check the file or passphrase and try again.',
-      copyError: 'Could not copy. Select and copy the text manually.'
+      copyError: 'Could not copy. Select and copy the text manually.',
+      noSpare: 'No spare key', create: 'Create', later: 'Later',
+      spareTitle: 'Choose a spare key passphrase', spareWhy: 'A spare key lets you take over if this key is lost.',
+      spareSave: 'Save the file, then pick it here. Keep it off this computer.', spareFile: 'Saved spare key file',
+      spareCheck: 'Check file', spareDone: 'Spare key set', spareDid: 'Spare DID', rootDid: 'Root DID (write it down)',
+      takeover: 'Take over with a spare key', takeoverFile: 'Spare key file', previous: 'Previous root DID',
+      preview: 'Preview', stops: 'The previous root stops for good. This cannot be undone.', takeNow: 'Take over',
+      takenOver: 'Taken over', takenRestart: 'Restart mistl, then create a new spare key and restore your devices.',
+      oldDevices: 'Devices of the previous root', restoreSelected: 'Restore selected', noRecord: 'No record of the previous root is here. Check its DID carefully.',
+      reopenTitle: 'Waiting to reopen tunnel access', kind: 'Kind', lastValid: 'Last usable', comesBack: 'Comes back',
+      approve: 'Approve', deny: 'Deny', revoke: 'Revoke', revokeTitle: 'Revoke this device?',
+      revokeWarning: 'This cannot be undone. The device is never trusted again.',
+      join: 'Join another mistl', joinCode: 'Pairing code shown by the root mistl', joinUses: 'What may this mistl do as you?',
+      tunnelHint: 'tunnel: this machine can open tunnels as you (the root must allow it too).',
+      joining: 'Waiting for the root mistl…', joined: 'Joined', root: 'Root DID', memberOf: 'This mistl is a device of',
+      useRoot: 'Pair and delegate on the root mistl.', joinFailed: 'Could not join. Check the code and try again.',
+      joinConfirm: 'Join anyway?', joinDevices: 'These devices of this mistl are not revoked. They stay tied to its own DID and need pairing with the root.',
+      joinReplace: 'This mistl already belongs to', joinAnyway: 'Join'
     },
     ja: {
       title: '連携アプリ', help: 'ここで連携したブラウザーアプリは、同じユーザーとして認識されます。',
@@ -54,7 +71,24 @@
       imported: 'ID をインポートしました', backupDir: '古い ID のバックアップ先', restart: '今すぐ再起動',
       restartHelp: 'この ID を使うには mistl を再起動してください。', restarting: 'mistl を再起動しています。準備ができたらページを再読み込みしてください。',
       error: '処理に失敗しました。再試行してください。', secretError: 'ID を処理できませんでした。ファイルやパスフレーズを確認して再試行してください。',
-      copyError: 'コピーできませんでした。テキストを選択して手動でコピーしてください。'
+      copyError: 'コピーできませんでした。テキストを選択して手動でコピーしてください。',
+      noSpare: '予備鍵がありません', create: '作成', later: 'あとで',
+      spareTitle: '予備鍵のパスフレーズは？', spareWhy: '予備鍵があれば、この鍵を失っても引き継げます。',
+      spareSave: 'ファイルを保存してから、ここで選んでください。この PC 以外に保管してください。', spareFile: '保存した予備鍵ファイル',
+      spareCheck: 'ファイルを確認', spareDone: '予備鍵を設定しました', spareDid: '予備鍵の DID', rootDid: 'root の DID（控えてください）',
+      takeover: '予備鍵で引き継ぐ', takeoverFile: '予備鍵ファイル', previous: '前の root の DID',
+      preview: '内容を確認', stops: '前の root は完全に停止します。元に戻せません。', takeNow: '引き継ぐ',
+      takenOver: '引き継ぎました', takenRestart: 'mistl を再起動してから、新しい予備鍵を作り、端末を復帰させてください。',
+      oldDevices: '前の root の端末', restoreSelected: '選んだ端末を復帰', noRecord: '前の root の記録がありません。DID をよく確認してください。',
+      reopenTitle: 'tunnel の再開を待っている端末', kind: '種類', lastValid: '最後に使えた日時', comesBack: '戻る範囲',
+      approve: '承認', deny: '拒否', revoke: '端末を失効', revokeTitle: 'この端末を失効しますか？',
+      revokeWarning: 'この操作は取り消せません。この端末は二度と信頼されません。',
+      join: '別の mistl に参加', joinCode: 'root の mistl に表示されたコード', joinUses: 'この mistl に任せる操作は？',
+      tunnelHint: 'tunnel: この端末があなたとして tunnel を開けます（root 側の許可も必要）。',
+      joining: 'root の mistl を待っています…', joined: '参加しました', root: 'root の DID', memberOf: 'この mistl の参加先',
+      useRoot: '連携と委任は root の mistl で行ってください。', joinFailed: '参加できませんでした。コードを確認して再試行してください。',
+      joinConfirm: 'このまま参加しますか？', joinDevices: '次の端末は失効されません。この mistl の DID に結び付いたままなので、root とのペアリングが必要です。',
+      joinReplace: '現在の参加先', joinAnyway: '参加する'
     }
   };
 
@@ -101,20 +135,68 @@
     const notice = el('p', 'identity-error'); notice.hidden = true; notice.setAttribute('role', 'status');
     const copyDid = label(button('copy', function () { copy(did, copyDid, notice); }), 'copy'); copyDid.disabled = true;
     didRow.append(didText, copyDid); card.append(didRow);
+    const spareMark = el('div', 'identity-spare'); spareMark.hidden = true;
+    spareMark.append(label(el('span', 'identity-muted'), 'noSpare'), button('create', function () { open('spare'); }));
+    card.append(spareMark);
     const pairButton = label(button('pair', function () { open('pair'); }, 'primary'), 'pair'); card.append(pairButton);
+    const reopen = el('div', 'identity-delegations'); card.append(reopen);
     const listHeading = el('div', 'identity-heading identity-list-heading');
     listHeading.append(label(el('h4'), 'delegations')); card.append(listHeading);
     const list = el('div', 'identity-delegations'); card.append(list);
     const more = el('details', 'identity-more'), actions = el('div', 'identity-actions');
     more.append(label(el('summary'), 'more'));
-    ['manual', 'backup', 'import'].forEach(function (kind) {
+    ['manual', 'backup', 'import', 'takeover', 'join'].forEach(function (kind) {
       actions.append(label(button(kind, function () { open(kind); }), kind));
     });
-    more.append(actions); card.append(more, notice); host.append(card);
+    const oldDevices = el('fieldset', 'identity-fields'); oldDevices.hidden = true;
+    more.append(actions, oldDevices); card.append(more, notice); host.append(card);
+
+    // Remote sessions may not read the state: the spare key parts stay hidden then.
+    async function optional(cmd) {
+      try { return await call(cmd, {}); } catch (_) { return null; }
+    }
+    async function refreshSpare() {
+      const state = await optional('key.state');
+      const own = state && !state.blocked ? state.own : null;
+      const listed = own && own.predecessor ? await optional('key.succeed.devices') : null;
+      if (destroyed) return;
+      spareMark.hidden = !own || own.spare !== 'missing' || !!memberOf;
+      renderOldDevices((listed && listed.devices) || []);
+    }
+    function renderOldDevices(devices) {
+      oldDevices.replaceChildren(); oldDevices.hidden = !devices.length;
+      if (!devices.length) return;
+      oldDevices.append(label(el('legend'), 'oldDevices'));
+      const boxes = devices.map(function (device) {
+        const choice = el('label', 'identity-choice'), box = el('input'); box.type = 'checkbox'; box.value = device.did;
+        const name = el('code', 'identity-leaf', shortDid(device.did)); name.title = device.did;
+        choice.append(box, name, el('small', 'identity-muted', device.kind + ' · ' + date(device.added)));
+        oldDevices.append(choice); return box;
+      });
+      const restore = button('restoreSelected', async function () {
+        const chosen = boxes.filter(function (box) { return box.checked; }).map(function (box) { return box.value; });
+        if (!chosen.length) return;
+        restore.disabled = true; message(notice, '');
+        try { await call('key.succeed.restore', { devices: chosen }); await refresh(); }
+        catch (_) { message(notice, t('error')); }
+        finally { restore.disabled = false; }
+      });
+      oldDevices.append(restore);
+    }
+    const manualButton = actions.firstChild;
+    const member = el('div', 'identity-detail'), memberRoot = el('code'); member.hidden = true;
+    member.append(label(el('span', 'identity-muted'), 'memberOf'), memberRoot, label(el('small', 'identity-muted'), 'useRoot'));
+    card.insertBefore(member, pairButton);
+    let memberOf = '';
+    function showMember(value) {
+      memberOf = value || ''; memberRoot.textContent = memberOf; member.hidden = !memberOf;
+      pairButton.disabled = !!memberOf || pairingBusy; manualButton.disabled = !!memberOf;
+    }
 
     function renderList() {
       list.replaceChildren();
       if (!delegations.length) { paragraph(list, 'empty', 'identity-muted'); return; }
+      const offered = new Set();
       delegations.forEach(function (item) {
         const row = el('div', 'identity-delegation'), leaf = String(item.aud || '');
         const name = el('code', 'identity-leaf', shortDid(leaf)); name.title = leaf; name.tabIndex = 0; row.append(name);
@@ -123,8 +205,60 @@
         else if (item.expired || item.exp <= Date.now()) row.append(label(el('span', 'identity-expired'), 'expired'));
         row.append(el('small', 'identity-muted', (item.use ? item.use + ' · ' : '') + t('expires') + ': ' + date(item.exp)
           + (item.restored_at ? ' · ' + t('restored') + ': ' + date(item.restored_at) : '')));
+        // Once per device, not once per grant.
+        if (!item.legacy && !item.revoked_at && !offered.has(leaf)) {
+          offered.add(leaf); row.append(button('revoke', function () { open('revoke', leaf); }));
+        }
         list.append(row);
       });
+    }
+    let requests = [], shown = '', deciding = false;
+    function renderRequests() {
+      reopen.replaceChildren();
+      if (!requests.length) return;
+      reopen.append(label(el('h4'), 'reopenTitle'));
+      requests.forEach(function (item) {
+        const row = el('div', 'identity-delegation'), device = String(item.did || '');
+        row.append(el('code', 'identity-leaf', device));
+        row.append(el('small', 'identity-muted', t('kind') + ': ' + item.kind + ' · ' + t('lastValid') + ': ' + date(item.last_valid_at)));
+        row.append(el('small', 'identity-muted', t('comesBack') + ': ' + item.use + ' ' + (item.actions || []).join(', ')
+          + ' · ' + item.resource + ' · ' + Math.round(item.lifetime_ms / 360000) / 10 + ' h'));
+        ['approve', 'deny'].forEach(function (verb) {
+          row.append(button(verb, async function () {
+            if (deciding) return;
+            deciding = true; message(notice, '');
+            try { await call('key.reopen.' + verb, { id: item.id }); }
+            catch (error) { message(notice, String(error && error.message || t('error'))); }
+            finally { deciding = false; }
+            await pollRequests();
+            if (verb === 'approve') await loadDelegations();
+          }));
+        });
+        reopen.append(row);
+      });
+    }
+    async function pollRequests() {
+      let next = [];
+      // Refused for remote dashboard sessions: show nothing there.
+      try { next = (await call('key.reopen.list', {})).requests || []; } catch (_) {}
+      if (destroyed) return;
+      const key = JSON.stringify(next);
+      // Redraw only on change, so that buttons keep their focus.
+      if (key !== shown) { shown = key; requests = next; renderRequests(); }
+    }
+    async function loadDelegations() {
+      try {
+        const rows = await call('key.delegations', {});
+        if (!destroyed && Array.isArray(rows)) { delegations = rows; renderList(); }
+      } catch (_) { message(notice, t('error')); }
+    }
+    function revokeStep(w, device) {
+      step(w, 'revokeTitle'); detail(w, 'leaf', device); paragraph(w.body, 'revokeWarning', 'identity-warning');
+      form(w, 'revoke', async function () {
+        await call('key.revoke-device', { did: device });
+        close(); await loadDelegations(); await pollRequests();
+      }, null);
+      focus(w);
     }
     async function refresh() {
       if (refreshing || destroyed) return;
@@ -133,7 +267,10 @@
         const result = await Promise.all([call('key.did', {}), call('key.delegations', {})]);
         if (destroyed) return;
         did = String(result[0].did || ''); didText.textContent = did; copyDid.disabled = !did;
+        showMember(result[0].member_of);
         delegations = Array.isArray(result[1]) ? result[1] : []; renderList();
+        await refreshSpare();
+        await pollRequests();
       } catch (_) { message(notice, t('error')); }
       finally { refreshing = false; refreshButton.disabled = false; }
     }
@@ -142,17 +279,18 @@
     async function cancelPair(w) {
       try { await call('key.pair.cancel', {}); }
       catch (_) { if (!destroyed) message(notice, t('error')); }
-      finally { pairingBusy = false; pairButton.disabled = false; }
+      finally { pairingBusy = false; pairButton.disabled = !!memberOf; }
     }
     function close() {
       const w = wizard; if (!w) return;
       wizard = null; stopTimers(w); w.closed = true;
       w.data = null; w.passphrase = ''; w.dialog.querySelectorAll('input, textarea').forEach(function (input) { input.value = ''; });
+      if (w.waiting && w.kind === 'join') { w.waiting = false; call('key.join.cancel', {}).catch(function () {}); }
       if (w.waiting) { w.waiting = false; pairingBusy = true; pairButton.disabled = true; cancelPair(w); }
       w.dialog.close(); w.dialog.remove();
       if (w.opener && w.opener.isConnected) w.opener.focus();
     }
-    function open(kind) {
+    function open(kind, device) {
       if (wizard || (kind === 'pair' && pairingBusy)) return;
       const dialog = el('dialog', 'identity-dialog'); dialog.setAttribute('aria-labelledby', 'identity-wizard-title');
       const header = el('div', 'identity-heading'), title = el('h3'); title.id = 'identity-wizard-title';
@@ -174,6 +312,10 @@
       if (kind === 'manual') leafStep(wizard);
       if (kind === 'backup') backupPass(wizard);
       if (kind === 'import') importSource(wizard);
+      if (kind === 'spare') sparePass(wizard);
+      if (kind === 'takeover') takeoverSource(wizard);
+      if (kind === 'revoke') revokeStep(wizard, device);
+      if (kind === 'join') joinStep(wizard);
     }
     function step(w, key) {
       label(w.title, key); w.body.replaceChildren(); message(w.error, '');
@@ -193,7 +335,7 @@
       w.busy = true; message(w.error, ''); w.body.setAttribute('aria-busy', 'true');
       const buttons = Array.from(w.body.querySelectorAll('button')); buttons.forEach(function (b) { b.disabled = true; });
       try { await action(); }
-      catch (_) { if (!w.closed) message(w.error, t(w.kind === 'backup' || w.kind === 'import' ? 'secretError' : 'error')); }
+      catch (_) { if (!w.closed) message(w.error, t(['backup', 'import', 'spare', 'takeover'].includes(w.kind) ? 'secretError' : 'error')); }
       finally {
         w.busy = false; w.body.setAttribute('aria-busy', 'false'); buttons.forEach(function (b) { b.disabled = false; });
       }
@@ -208,6 +350,7 @@
     function lifetimeArg(w) { return w.ttl ? { ttl: w.ttl } : {}; }
     function lifetime(w) {
       step(w, 'lifetime');
+      w.firstPairing = !delegations.length;
       const fields = form(w, 'next', async function () {
         w.ttl = fields.querySelector('input:checked').value;
         if (w.kind === 'pair') await startPair(w);
@@ -254,7 +397,9 @@
           if (status.status === 'issued') {
             w.waiting = false; stopTimers(w); step(w, 'paired');
             detail(w, 'app', status.app || '—'); detail(w, 'leaf', status.leaf || '—');
-            w.body.append(button('done', close, 'primary')); refresh(); focus(w); return;
+            w.body.append(button('done', close, 'primary')); refresh(); focus(w);
+            if (w.firstPairing) offerSpare(w);
+            return;
           }
           if (status.status === 'expired' || status.status === 'cancelled' || status.status === 'none') {
             w.waiting = false; stopTimers(w); step(w, status.status === 'cancelled' ? 'cancelled' : 'expired');
@@ -278,6 +423,55 @@
         lifetime(w);
       });
       const input = inputField(fields, 'leaf', 'text', w.leaf); input.required = true; focus(w);
+    }
+    function joinStep(w) {
+      step(w, 'join');
+      const fields = form(w, 'next', async function () {
+        const uses = Array.from(fields.querySelectorAll('input[type=checkbox]:checked')).map(function (box) { return box.value; });
+        if (!uses.length) return;
+        w.join = { code: code.value.trim(), uses: uses }; await startJoin(w, false);
+      });
+      const code = inputField(fields, 'joinCode', 'text'); code.required = true;
+      paragraph(fields, 'joinUses');
+      ['chat', 'profile', 'ai', 'escrow', 'tunnel'].forEach(function (use) {
+        const choice = el('label', 'identity-choice'), box = el('input'); box.type = 'checkbox';
+        box.value = use; box.checked = use !== 'tunnel'; choice.append(box, el('span', null, use)); fields.append(choice);
+      });
+      paragraph(fields, 'tunnelHint', 'identity-muted'); focus(w);
+    }
+    async function startJoin(w, confirm) {
+      const result = await call('key.join.start', Object.assign({ confirm: confirm }, w.join));
+      if (w.closed) { if (result.status === 'waiting') await call('key.join.cancel', {}); return; }
+      if (result.status === 'confirm') {
+        step(w, 'joinConfirm');
+        if (result.member_of) detail(w, 'joinReplace', result.member_of);
+        if (result.devices.length) {
+          paragraph(w.body, 'joinDevices', 'identity-warning');
+          result.devices.forEach(function (device) { w.body.append(el('code', 'identity-leaf', device)); });
+        }
+        form(w, 'joinAnyway', function () { return startJoin(w, true); }, function () { joinStep(w); });
+        focus(w); return;
+      }
+      w.waiting = true; w.join = null; step(w, 'joining');
+      async function poll() {
+        if (w.closed || !w.waiting) return;
+        try {
+          const status = await call('key.join.status', {});
+          if (w.closed || !w.waiting) return;
+          if (status.status !== 'waiting') {
+            w.waiting = false; stopTimers(w);
+            if (status.status === 'joined') {
+              step(w, 'joined'); detail(w, 'root', status.root); w.body.append(button('done', close, 'primary')); refresh();
+            } else {
+              step(w, 'join'); paragraph(w.body, 'joinFailed', 'identity-error');
+              w.body.append(button('again', function () { joinStep(w); }, 'primary'));
+            }
+            focus(w); return;
+          }
+        } catch (_) { if (!w.closed) message(w.error, t('error')); }
+        if (!w.closed && w.waiting) w.poll = setTimeout(poll, 1500);
+      }
+      w.poll = setTimeout(poll, 1500);
     }
     function backupPass(w) {
       w.passphrase = ''; step(w, 'passTitle'); paragraph(w.body, 'backupWarning', 'identity-warning');
@@ -359,20 +553,117 @@
         w.body.append(button('done', close)); focus(w);
       }, function () { importSource(w); }); focus(w);
     }
+    async function offerSpare(w) {
+      const state = await optional('key.state');
+      if (w.closed || !state || state.blocked || !state.own || state.own.spare !== 'missing') return;
+      paragraph(w.body, 'spareWhy', 'identity-muted');
+      w.body.append(button('create', function () { w.kind = 'spare'; sparePass(w); }));
+    }
+    function laterButton(w) { w.body.append(button('later', close)); }
+    function sparePass(w) {
+      w.passphrase = ''; step(w, 'spareTitle'); paragraph(w.body, 'spareWhy', 'identity-muted');
+      const fields = form(w, 'next', function () {
+        if (Array.from(input.value).length < 8) { message(w.error, t('passShort')); input.focus(); return; }
+        w.passphrase = input.value; input.value = ''; spareConfirm(w);
+      });
+      const input = inputField(fields, 'passLabel', 'password'); input.required = true; input.autocomplete = 'new-password';
+      paragraph(fields, 'passHint', 'identity-muted'); laterButton(w); focus(w);
+    }
+    function download(name, did, envelope) {
+      const blob = new Blob([JSON.stringify(envelope, null, 2) + '\n'], { type: 'application/json' });
+      const url = URL.createObjectURL(blob), link = el('a'); link.href = url;
+      link.download = name + String(did).replace(/^did:key:z/, '').slice(0, 8) + '.json';
+      doc.body.append(link); link.click(); link.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    }
+    function spareConfirm(w) {
+      step(w, 'confirmTitle');
+      const fields = form(w, 'download', async function () {
+        if (input.value !== w.passphrase) { message(w.error, t('passMismatch')); input.focus(); return; }
+        const result = await call('key.next.create', { passphrase: w.passphrase });
+        input.value = '';
+        if (w.closed) return;
+        download('mistl-spare-', result.did, result.envelope); spareCheck(w);
+      }, function () { sparePass(w); });
+      const input = inputField(fields, 'confirmLabel', 'password'); input.required = true; input.autocomplete = 'new-password';
+      laterButton(w); focus(w);
+    }
+    async function readFile(input) {
+      const file = input.files[0];
+      if (!file || file.size >= 1024 * 1024) return null;
+      return file.text();
+    }
+    function spareCheck(w) {
+      step(w, 'spareFile'); paragraph(w.body, 'spareSave', 'identity-warning');
+      const fields = form(w, 'spareCheck', async function () {
+        const data = await readFile(input);
+        if (!data) { message(w.error, t('secretError')); return; }
+        const result = await call('key.next.confirm', { data: data, passphrase: w.passphrase });
+        w.passphrase = ''; input.value = '';
+        if (w.closed) return;
+        step(w, 'spareDone'); detail(w, 'spareDid', result.did); detail(w, 'rootDid', result.root);
+        w.body.append(button('done', close, 'primary')); refresh(); focus(w);
+      });
+      const input = inputField(fields, 'spareFile', 'file'); input.accept = '.json,application/json'; input.required = true;
+      laterButton(w); focus(w);
+    }
+    function takeoverSource(w) {
+      w.data = null; w.passphrase = ''; step(w, 'takeover');
+      const fields = form(w, 'preview', async function () {
+        const data = await readFile(file);
+        if (!data) { message(w.error, t('secretError')); return; }
+        const args = { data: data, passphrase: pass.value, previous: previous.value.trim() };
+        const plan = await call('key.succeed', Object.assign({ dry_run: true }, args));
+        if (w.closed) return;
+        w.data = data; w.passphrase = pass.value; pass.value = ''; file.value = '';
+        takeoverConfirm(w, args.previous, plan);
+      });
+      const file = inputField(fields, 'takeoverFile', 'file'); file.accept = '.json,application/json'; file.required = true;
+      const pass = inputField(fields, 'passLabel', 'password'); pass.required = true;
+      const previous = inputField(fields, 'previous', 'text'); previous.required = true;
+      focus(w);
+    }
+    function takeoverConfirm(w, previous, plan) {
+      step(w, 'takeover'); detail(w, 'previous', previous); detail(w, 'newDid', plan.did);
+      (plan.devices || []).forEach(function (device) {
+        w.body.append(el('p', 'identity-muted', shortDid(device.did) + (device.kind ? ' · ' + device.kind : '')
+          + (device.revoked != null ? ' · ' + t('revoked') : '')));
+      });
+      if ((plan.warnings || []).length) paragraph(w.body, 'noRecord', 'identity-warning');
+      paragraph(w.body, 'stops', 'identity-warning');
+      form(w, 'takeNow', async function () {
+        const result = await call('key.succeed', { data: w.data, passphrase: w.passphrase, previous: previous, confirm: true });
+        w.data = null; w.passphrase = '';
+        if (w.closed) return;
+        step(w, 'takenOver'); detail(w, 'newDid', result.did);
+        if (result.restart_required) {
+          paragraph(w.body, 'takenRestart', 'identity-warning');
+          w.body.append(button('restart', function () {
+            run(w, async function () {
+              await call('daemon.restart', {}); if (w.closed) return;
+              step(w, 'takenOver'); paragraph(w.body, 'restarting'); w.body.append(button('done', close)); focus(w);
+            });
+          }, 'primary'));
+        }
+        w.body.append(button('done', close)); focus(w);
+      }, function () { takeoverSource(w); }); focus(w);
+    }
     const observer = new MutationObserver(function () {
       [card, wizard && wizard.dialog].filter(Boolean).forEach(function (root) {
         root.querySelectorAll('[data-identity-text]').forEach(function (node) { node.textContent = t(node.dataset.identityText, node.identityVars); });
       });
       if (wizard) wizard.dialog.querySelector('.identity-dismiss').setAttribute('aria-label', t('close'));
-      renderList();
+      renderList(); renderRequests();
     });
     observer.observe(doc.documentElement, { attributes: true, attributeFilter: ['lang'] });
     renderList();
+    const requestTimer = setInterval(function () {
+      if (panel && panel.classList.contains('active') && doc.visibilityState === 'visible') pollRequests();
+    }, 5000);
     // Load only on entry to Profile; opening another panel never creates an identity.
     const panel = host.closest('.panel');
     const panelObserver = new MutationObserver(function () { if (panel.classList.contains('active')) refresh(); });
     if (panel) { panelObserver.observe(panel, { attributes: true, attributeFilter: ['class'] }); if (panel.classList.contains('active')) refresh(); }
-    return { refresh: refresh, destroy: function () { destroyed = true; close(); observer.disconnect(); panelObserver.disconnect(); host.replaceChildren(); } };
+    return { refresh: refresh, destroy: function () { destroyed = true; clearInterval(requestTimer); close(); observer.disconnect(); panelObserver.disconnect(); host.replaceChildren(); } };
   }
   global.MistlIdentity = { mount: mount };
 })(window);

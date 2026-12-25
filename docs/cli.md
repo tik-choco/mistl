@@ -48,8 +48,14 @@ $ mistl key delegate --leaf did:key:z6Mk... --use tunnel  # tunnel, file-sign an
 $ mistl key delegations                       # list grants, and old delegations that need a new grant
 $ mistl key devices                           # devices in the signed state record (state-records.md)
 $ mistl key revoke-device did:key:z6Mk...     # stop trusting a device, for good
+$ mistl key reopen                            # on a device: ask to reopen its expired tunnel grant (identity.md)
+$ mistl key reopen-requests                   # on the issuing mistl: devices waiting
+$ mistl key reopen-approve ID                 # or: mistl key reopen-deny ID
 $ mistl key state                             # own and known state records, conflicts, warnings
+$ mistl key next create --out spare.json      # spare key: save, read back, commit (MISTL_KEY_PASSPHRASE or --passphrase)
 $ mistl key next set did:key:z6Mk...          # commit to a next root key that you keep elsewhere
+$ mistl key succeed spare.json --previous did:key:z6Mk...  # preview a takeover; --yes runs it
+$ mistl key succeed-devices                   # devices of the previous root; --restore DID brings one back
 
 # File signatures: run by mistsign, a separate CLI (see identity.md#signing-files-mistsign)
 $ go install github.com/tik-choco/tc-sign/cmd/mistsign@latest
@@ -60,6 +66,9 @@ $ mistl verify --expect did:key:z6Mk... ./report.pdf  # = mistsign verify; exit 
 $ mistl verify --expect did:key:z6Mk... --revocations revocations.json ./report.pdf  # apply revocations
 $ mistl key revoke --leaf did:key:z6Mk... -o revocations.json  # revoke a leaked mistsign key (identity.md#revoking-a-mistsign-key)
 $ mistl key pair                              # no-copy-paste: prints a pairing code, waits for the app to claim it
+$ mistl key join XXXX-XXXX-XXXX-XXXX          # on a second mistl: become a device of the one showing the code
+$ mistl key join CODE --use chat,ai,tunnel    # --yes if this mistl has its own devices or another root
+$ mistl key leave                             # stop being its device (revoke on the root too)
 
 $ mistl profile set display_name "yourname"
 $ mistl profile show

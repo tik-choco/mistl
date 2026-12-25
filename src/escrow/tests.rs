@@ -9,6 +9,8 @@ use mistlib_core::storage::{CHUNK_SIZE, FileManifest};
 use mistlib_core::types::NodeId;
 use provider::EscrowBlockProvider;
 
+#[path = "notify_tests.rs"]
+mod notify_tests;
 #[path = "portable_tests.rs"]
 mod portable_tests;
 
@@ -1647,7 +1649,7 @@ async fn escrow_delete_checks_writer_cas_idempotence_and_releases_quota() {
         ..Default::default()
     };
     let service = Service::open(dir.clone(), cfg.clone()).unwrap();
-    assert_eq!(service.provider()["features"], json!(["delete"]));
+    assert_eq!(service.provider()["features"], json!(["delete", "notify"]));
     let (first, bytes) = fixture(b"checkpoint", 1, None);
     accept(&service.repo, &first, b"checkpoint", &bytes);
     let (current, bytes) = fixture(b"next", 2, Some(first.hash()));
@@ -2003,7 +2005,7 @@ fn escrow_default_mode_preserves_existing_room_current_previous_and_original_byt
         service.repo.block("test-room", &next.cid),
         Some(next_manifest)
     );
-    assert_eq!(service.provider()["features"], json!(["delete"]));
+    assert_eq!(service.provider()["features"], json!(["delete", "notify"]));
     for (path, bytes) in &records {
         assert_eq!(std::fs::read(path).unwrap(), *bytes);
     }

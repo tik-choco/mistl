@@ -98,6 +98,23 @@ fn want(root: &str) -> Message {
 }
 
 #[test]
+fn a_conflicting_record_stops_reissuing() {
+    super::init_for_test();
+    let (root, leaf) = (crate::identity::for_test(), crate::identity::for_test());
+    super::device_added(&root, leaf.did(), DeviceKind::Native).unwrap();
+    assert!(super::may_reissue(root.did(), leaf.did(), ID));
+    for at in [NOW, NOW + 1] {
+        let record = issue(&root, None, at, Revocations::default());
+        super::service()
+            .store
+            .signed
+            .ingest(record.to_json().unwrap().as_bytes(), &[root.did()], NOW + 2)
+            .unwrap();
+    }
+    assert!(!super::may_reissue(root.did(), leaf.did(), ID));
+}
+
+#[test]
 fn strict_wire_shape_and_limits() {
     let root = identity_from_seed([1; 32]);
     let digest = "00".repeat(32);
@@ -714,4 +731,88 @@ fn grants_are_routed_by_the_authenticated_did() {
         super::routed_grants(received, own.did(), peer.did()),
         vec![presentation, delivery]
     );
+}
+
+#[test]
+fn a_takeover_is_saved_once_and_later_records_keep_it() {
+    let dir = TestDir::new();
+    let previous = identity_from_seed([1; 32]);
+    let spare = identity_from_seed([2; 32]);
+    let device = identity_from_seed([3; 32]);
+    let mut store = Store::open(&dir.0);
+    assert!(store.succeed(&spare, previous.did(), NOW + 1, NOW).is_err());
+    store.succeed(&spare, previous.did(), NOW - 5, NOW).unwrap();
+    let first = store.signed.root(spare.did()).unwrap().latest().unwrap();
+    let first = first.clone();
+    assert_eq!((first.sequence(), first.next()), (1, None));
+
+    let mut store = Store::open(&dir.0);
+    let again = store.succeed(&spare, previous.did(), NOW, NOW + 9).unwrap();
+    assert_eq!(again, NOW - 5);
+    assert!(store.succeed(&spare, device.did(), NOW, NOW).is_err());
+    let root = store.signed.root(spare.did()).unwrap();
+    assert_eq!(root.latest().unwrap().digest(), first.digest());
+    assert!(root.conflict_evidence().is_none());
+
+    let later = NOW + ISSUE_INTERVAL;
+    store
+        .device_added(&spare, device.did(), DeviceKind::Native, later)
+        .unwrap();
+    let store = Store::open(&dir.0);
+    let latest = store.signed.root(spare.did()).unwrap().latest().unwrap();
+    assert_eq!(latest.sequence(), 2);
+    assert_eq!(latest.predecessor(), first.predecessor());
+}
+
+#[test]
+fn takeover_needs_a_commitment_that_names_the_spare() {
+    super::init_for_test();
+    let old = crate::identity::for_test();
+    let spare = crate::identity::for_test();
+    let other = crate::identity::for_test();
+    let unknown = super::takeover(spare.did(), old.did()).unwrap();
+    assert!(!unknown.warnings.is_empty());
+    super::commit_next(&old, spare.did()).unwrap();
+    super::device_added(&old, other.did(), DeviceKind::Native).unwrap();
+    assert!(super::takeover(other.did(), old.did()).is_err());
+    let plan = super::takeover(spare.did(), old.did()).unwrap();
+    assert!(plan.warnings.is_empty());
+    assert_eq!(plan.devices[0]["did"], other.did());
+}
+
+#[test]
+fn a_successor_is_given_the_records_of_the_root_it_took_over() {
+    let mut nodes = [Node::new(1), Node::new(2), Node::new(3)];
+    let original = nodes[0].peer();
+    let observer = nodes[1].peer();
+    let successor = nodes[2].peer();
+    nodes[1].know(original.did());
+    nodes[2].know(original.did());
+    let commitment = state::successor_commitment(successor.did()).unwrap();
+    let issue_first = |node: &Node, next: Option<&str>, pred: Option<&state::Predecessor>| {
+        state::issue(
+            None,
+            StateChanges {
+                root: node.identity.did(),
+                next,
+                predecessor: pred,
+                devices: &[],
+                revocations: &Revocations::default(),
+            },
+            NOW,
+            |bytes| node.identity.sign(bytes),
+        )
+        .unwrap()
+    };
+    let old = issue_first(&nodes[0], Some(&commitment), None);
+    let pred = state::Predecessor {
+        root: original.did().to_owned(),
+        at: NOW,
+    };
+    let new = issue_first(&nodes[2], None, Some(&pred));
+    nodes[1].put(&old, NOW);
+    nodes[2].put(&new, NOW);
+    let summary = nodes[2].establish(&observer, NOW);
+    pump(&mut nodes, 2, summary, NOW);
+    assert_eq!(nodes[2].latest(original.did()).digest(), old.digest());
 }

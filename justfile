@@ -78,6 +78,11 @@ test-tunnel-invite-e2e *args:
 test-grant-recovery-e2e *args:
     node scripts/test-grant-recovery-e2e.mjs {{args}}
 
+# A second mistl joins the root as its device, tunnels as the root, and is
+# revoked: three isolated daemons, loopback relay only
+test-key-join-e2e *args:
+    node scripts/test-key-join-e2e.mjs {{args}}
+
 # Two Chromium pages that cannot connect directly talk through a daemon with
 # [peer_relay], on this machine only: --playwright DIR --mistlib DIR [--bin PATH]
 test-peer-relay-e2e *args:
@@ -87,6 +92,11 @@ test-peer-relay-e2e *args:
 # restart one (stop, SIGKILL, network off/on) and time until DMs get through
 test-node-reuse-e2e *args:
     node scripts/test-node-reuse-e2e.mjs {{args}}
+
+# Spare key and takeover with isolated daemons on this machine only (loopback
+# relay): root lost, takeover on a fresh instance, device restored
+test-key-succession-e2e *args:
+    node scripts/test-key-succession-e2e.mjs {{args}}
 
 # Loopback-only connection evaluation with isolated daemons (no external
 # network): first connect, DM delivery and reconnect times

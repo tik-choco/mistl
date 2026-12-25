@@ -263,6 +263,7 @@ impl Gossip {
             out.push((peer.clone(), Message::have(Vec::new())));
         }
         out.extend(wants(peer, want));
+        out.extend(predecessor_records(store, peer));
         out
     }
 
@@ -367,6 +368,7 @@ impl Gossip {
         now: i64,
     ) -> Vec<Outbound> {
         let mut changed = false;
+        let mut from_peer = false;
         let mut forward = BTreeMap::<String, Vec<String>>::new();
         for raw in records {
             // This is the received record string, before any JSON reserialization.
@@ -424,6 +426,7 @@ impl Gossip {
                 continue;
             };
             changed |= result.outcome != Outcome::Duplicate;
+            from_peer |= result.outcome != Outcome::Duplicate && root == peer.did();
             if result.outcome == Outcome::Updated
                 && root == own
                 && let Some(latest) = store.signed.root(root).and_then(RootState::latest)
@@ -444,6 +447,9 @@ impl Gossip {
             return Vec::new();
         }
         let mut out = Vec::new();
+        if from_peer {
+            out.extend(predecessor_records(&store.signed, peer));
+        }
         for (root, extra) in forward {
             out.extend(self.forward(&store.signed, own, &root, Some(peer.did()), now, &extra));
         }
@@ -637,6 +643,25 @@ fn covers<'a>(
         changed |= advance(grants, &entry.id, entry.at);
     }
     changed
+}
+
+/// A peer that holds the committed successor key took over that root, so it
+/// gets the root's records: they list the devices it may bring back.
+fn predecessor_records(store: &StateStore, peer: &AuthenticatedPeer) -> Vec<Outbound> {
+    let Some(pred) = store
+        .root(peer.did())
+        .and_then(RootState::latest)
+        .and_then(State::predecessor)
+    else {
+        return Vec::new();
+    };
+    if !store
+        .successors(&pred.root)
+        .any(|(did, _)| did == peer.did())
+    {
+        return Vec::new();
+    }
+    pack_states(peer, records_for(store, &pred.root))
 }
 
 fn pack_states(
