@@ -81,6 +81,7 @@ fn run() -> Result<()> {
     tracing_subscriber::registry()
         .with(stderr_layer)
         .with(devlog_layer)
+        .with(net::RelayLogLayer::filtered())
         .init();
 
     let mistlib_build: serde_json::Value =

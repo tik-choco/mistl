@@ -650,6 +650,37 @@ for a stream since the daemon started, is left as it is. No restart is needed in
 ([measurements, in Japanese](tunnel-reconnect-2026-12-18.ja.md)). Releases up to
 0.4.0-beta.1 do not do this: there, `mistl daemon restart` helps.
 
+#### Why does nothing connect?
+
+`mistl network status` lists every signaling relay tried since the daemon started:
+
+```json
+"rooms": { "total": 2, "joined": 0 },
+"relays": [
+  { "relay": "wss://relay.example", "state": "failed", "reason": "dns",
+    "error": "IO error: failed to lookup address information: Name or service not known",
+    "failed_at": "2026-12-25T14:00:00Z" }
+],
+"relay_list_error": null,
+"join_errors": [{ "error": "Network error: ...", "rooms": 2 }]
+```
+
+- `state` is the latest outcome over all rooms: `"connected"`, `"failed"`, or
+  `"connecting"` before the first outcome. A failure stays until the relay works
+  again, also while MISTL retries.
+- `reason` is one of `dns`, `tls`, `timeout`, `refused`, `http` (the relay or
+  something in between answered with an HTTP error such as 403), `proxy` and
+  `other`. `error` is the full message. Only the scheme, host and port of a relay
+  are shown.
+- `relay_list_error` (`reason`, `error`, `failed_at`) is set when the public relay
+  list could not be fetched but other relays were left to try. Without any, the
+  failure is in `join_errors`.
+- `join_errors` counts the waiting rooms by their `join_error`. When no relay could
+  be reached, `join_error` names up to five relays with their errors.
+
+Messages for a room that is not joined are dropped without a warning; the daemon log
+has one `could not join the room` warning for each failed attempt.
+
 These two settings used to live in the (now removed) `[mailbox]` section as
 `chat_rooms`/`chat_relay`; a config.toml still carrying them is migrated to
 `[chat_relay]` on the next daemon start, and the old section is dropped.

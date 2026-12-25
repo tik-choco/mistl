@@ -996,7 +996,11 @@ async fn dispatch_routed(
         | "mcp.pair.reject" | "mcp.revoke_all" => {
             crate::mcp::secure::command(cmd, args, state).await
         }
-        "network.status" => Ok(state.network.status()),
+        "network.status" => {
+            let mut status = state.network.status();
+            crate::net::add_connection_status(&mut status);
+            Ok(status)
+        }
         "network.set" => {
             let enabled = args
                 .get("enabled")

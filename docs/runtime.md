@@ -45,6 +45,9 @@ mistl network on
 mistl network status
 ```
 
+While ON, `status` also gives the [reason for each signaling relay that
+cannot be reached](cli.md#why-does-nothing-connect).
+
 The Windows tray and dashboard expose the same control. It applies to the
 selected instance, including P2P, external AI requests, synchronization, webhooks,
 updates, external listeners, and automatic jobs. Local dashboard/IPC and local

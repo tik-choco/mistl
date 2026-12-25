@@ -137,6 +137,15 @@ fn a_tunnel_started_without_its_relay_joins_once_the_relay_is_there() {
         status["join_state"] == "joined" && status["join_error"].is_null()
     });
 
+    // The failures before are not shown any more.
+    let output = command(&root, "node")
+        .args(["network", "status"])
+        .output()
+        .unwrap();
+    let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(status["relays"][0]["state"], "connected", "{status}");
+    assert_eq!(status["relays"][0]["error"], Value::Null, "{status}");
+
     // The CLI would have started another daemon in its place.
     assert!(node.child.try_wait().unwrap().is_none(), "the node exited");
 

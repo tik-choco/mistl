@@ -39,7 +39,10 @@ pub mod noise;
 pub mod peer_auth;
 pub mod peer_profile;
 mod rejoin;
+mod relays;
 pub mod session;
+
+pub use relays::RelayLogLayer;
 
 /// Default rendezvous room used when `[ai] room_id` is unset. Kept at its
 /// historical value for wire compatibility with existing deployments.
@@ -206,11 +209,17 @@ fn record_join_event(
     let state = match event_type {
         mistlib::EVENT_ROOM_JOINED => JoinState::Joined,
         mistlib::EVENT_ROOM_JOIN_FAILED => {
-            JoinState::Waiting(String::from_utf8_lossy(data).into_owned())
+            JoinState::Waiting(relays::explain(&String::from_utf8_lossy(data)))
         }
         _ => return,
     };
     if let Some(entry) = states.get_mut(room) {
+        match &state {
+            // The only warning per failure: nothing is sent into the room
+            // until it is joined (see `can_send`).
+            JoinState::Waiting(error) => warn!(room, %error, "net: could not join the room"),
+            _ => relays::joined(),
+        }
         *entry = state;
     }
 }
@@ -243,6 +252,35 @@ pub fn room_counts() -> Value {
     json!({ "total": states.len(), "joined": joined })
 }
 
+/// Adds to `network.status` why nothing connects:
+/// - `rooms`: see [`room_counts`].
+/// - `relays`: `[{relay, state, reason, error, failed_at}]`, the latest outcome
+///   per signaling relay tried since the daemon started (see [`relays`]).
+/// - `relay_list_error`: `{reason, error, failed_at}`, or `null`.
+/// - `join_errors`: `[{error, rooms}]`, the errors of the rooms that are not
+///   joined with the number of rooms each. Names are left out: some are secret.
+pub fn add_connection_status(value: &mut Value) {
+    let (relays, list_error) = relays::status();
+    value["rooms"] = room_counts();
+    value["relays"] = relays;
+    value["relay_list_error"] = list_error;
+    let states = JOIN_STATES.read().expect("net join states poisoned");
+    value["join_errors"] = join_errors(&states);
+}
+
+fn join_errors(states: &BTreeMap<String, JoinState>) -> Value {
+    let mut errors: BTreeMap<&str, usize> = BTreeMap::new();
+    for state in states.values() {
+        if let JoinState::Waiting(error) = state {
+            *errors.entry(error).or_default() += 1;
+        }
+    }
+    errors
+        .into_iter()
+        .map(|(error, rooms)| json!({ "error": error, "rooms": rooms }))
+        .collect()
+}
+
 static HANDLERS: RwLock<Vec<EventHandler>> = RwLock::new(Vec::new());
 
 /// Ensure the shared transport is up and `room` is joined, then return a
@@ -266,11 +304,20 @@ pub async fn ensure_started(
         if !rooms.contains_key(&room) {
             // A session mistlib runs for a page: its peers were not reported.
             let present = room_connections().await;
+            // One with peers is joined already, and they are announced below.
+            let running = present
+                .iter()
+                .any(|(joined, peers)| *joined == room && !peers.is_empty());
+            let state = if running {
+                JoinState::Joined
+            } else {
+                JoinState::Connecting
+            };
             // Before the join: its outcome may be reported at any time after.
             JOIN_STATES
                 .write()
                 .expect("net join states poisoned")
-                .insert(room.clone(), JoinState::Connecting);
+                .insert(room.clone(), state);
             if let Err(error) = start_join(&room).await {
                 JOIN_STATES
                     .write()
@@ -950,16 +997,31 @@ pub async fn peer_connection_state(node_id: &str) -> String {
     }
 }
 
+/// Whether a message for `room` can reach anyone. Before the join there are no
+/// peers, and mistlib would drop the message with a warning each time.
+fn can_send(room: &str) -> bool {
+    let states = JOIN_STATES.read().expect("net join states poisoned");
+    let joined = states.get(room) == Some(&JoinState::Joined);
+    if !joined {
+        tracing::debug!(room, "net: message dropped, the room is not joined");
+    }
+    joined
+}
+
 /// Reliable direct send to one peer, scoped to `room` (the peer must be
 /// reachable in that specific room's session -- unlike a bare broadcast,
 /// there's no reasonable cross-room fallback). Records TX activity (see
-/// [`activity_snapshot`]) once the send itself has succeeded.
+/// [`activity_snapshot`]) once the send itself has succeeded. `Ok` does not mean
+/// delivered: a message for a room that is not joined is dropped.
 pub async fn send_direct(room: &str, to_node: &str, bytes: Vec<u8>) -> Result<()> {
     queue_direct(room, to_node, &bytes)
 }
 
 /// [`send_direct`] without a runtime: only queues, in call order.
 fn queue_direct(room: &str, to_node: &str, bytes: &[u8]) -> Result<()> {
+    if !can_send(room) {
+        return Ok(());
+    }
     mistlib::app::try_send_message_in_room(
         room.to_string(),
         to_node.to_string(),
@@ -998,8 +1060,12 @@ pub async fn send_direct_wait(room: &str, to_node: &str, bytes: Vec<u8>) -> Resu
 /// sentinel -- the same convention tc-chat's own web client uses
 /// (`node.sendMessage(null, ...)`). Records TX activity under the same empty
 /// peer id, meaning "room-wide" rather than one specific node (see
-/// [`activity_snapshot`]), once the send itself has succeeded.
+/// [`activity_snapshot`]), once the send itself has succeeded. Dropped like
+/// [`send_direct`] while the room is not joined.
 pub async fn send_broadcast(room: &str, bytes: Vec<u8>) -> Result<()> {
+    if !can_send(room) {
+        return Ok(());
+    }
     let len = bytes.len();
     mistlib::app::try_send_message_in_room(
         room.to_string(),
@@ -1037,6 +1103,37 @@ mod room_tests {
         record_join_event(&mut states, failed, "left", b"join cancelled by leave");
         assert_eq!(states.len(), 1);
         assert_eq!(join_state_fields(None), (Value::Null, Value::Null));
+    }
+
+    #[test]
+    fn join_errors_are_counted_without_room_names() {
+        let waiting = |error: &str| JoinState::Waiting(error.into());
+        let states = BTreeMap::from([
+            ("secret-a".to_string(), waiting("no relay")),
+            ("secret-b".to_string(), waiting("no relay")),
+            ("secret-c".to_string(), JoinState::Joined),
+        ]);
+        assert_eq!(
+            join_errors(&states),
+            json!([{ "error": "no relay", "rooms": 2 }])
+        );
+    }
+
+    #[tokio::test]
+    async fn nothing_is_sent_before_the_room_is_joined() {
+        let room = "unit-test-not-joined";
+        let set = |state| JOIN_STATES.write().unwrap().insert(room.into(), state);
+        let sent = || activity_snapshot().iter().any(|entry| entry.room == room);
+        assert!(!can_send(room));
+        for state in [JoinState::Connecting, JoinState::Waiting("x".into())] {
+            set(state);
+            send_broadcast(room, vec![1]).await.unwrap();
+            send_direct(room, "peer", vec![1]).await.unwrap();
+            assert!(!sent());
+        }
+        set(JoinState::Joined);
+        assert!(can_send(room));
+        JOIN_STATES.write().unwrap().remove(room);
     }
 
     #[test]
