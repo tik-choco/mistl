@@ -45,9 +45,16 @@ $ mistl lm serve ollama:smollm2:135m   # also in the AI settings and the local A
 - mistl looks in `OLLAMA_MODELS`, or else in `~/.ollama/models` and, on Linux,
   the service's `/usr/share/ollama/.ollama/models`. Your user may not be allowed
   to read the latter; use Ollama's API then.
+- `ls --ollama` looks at each file without hashing it. `verified` was hashed
+  before and has not changed; `unverified` has the right size but has not been
+  hashed yet. A file that is missing, has the wrong size or cannot be read is
+  listed as not usable, with the reason. `--json` has these as `status`:
+  `verified`, `unverified`, `missing`, `size_mismatch`, `unreadable` or
+  `unsupported`.
 - The file is compared with the SHA-256 in Ollama's manifest before its first
   use, and again if its size or time changes. mistl never writes to Ollama's
   directory: `ollama pull` repairs a damaged file and `ollama rm` removes one.
+  A file that fails is refused before an engine is downloaded.
 - Only the GGUF file is used. The chat template comes from that file; the
   template, system prompt and parameters set in Ollama are not applied, nor is
   a separate image part. Answers can therefore differ from Ollama's.

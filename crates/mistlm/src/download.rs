@@ -365,6 +365,38 @@ impl Drop for Progress<'_> {
     }
 }
 
+/// A downloader whose servers are a loopback stand-in that answers every
+/// request with 404, and the number of connections it received.
+#[cfg(test)]
+pub(crate) fn refusing() -> (Downloader, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::{
+        io::{Read, Write},
+        sync::{Arc, atomic},
+    };
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let count = Arc::new(atomic::AtomicUsize::new(0));
+    let seen = count.clone();
+    // Ends with the test process.
+    std::thread::spawn(move || {
+        for mut socket in listener.incoming().flatten() {
+            seen.fetch_add(1, atomic::Ordering::SeqCst);
+            let _ = socket.set_read_timeout(Some(Duration::from_secs(5)));
+            let _ = socket.read(&mut [0; 4096]);
+            let _ = socket.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    let network = Network {
+        engine_base: base.clone(),
+        model_base: base,
+        https_only: false,
+        use_proxy: false,
+    };
+    (Downloader::new(false, network).unwrap(), count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

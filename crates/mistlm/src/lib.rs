@@ -685,7 +685,7 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
             ))
         }
         LmCommand::Ls { ollama: false } => ls(&cache, machine),
-        LmCommand::Ls { ollama: true } => ls_ollama(machine),
+        LmCommand::Ls { ollama: true } => ls_ollama(&cache, machine),
         LmCommand::Show { model } => show(&cache, &locate(&model)?, machine),
         LmCommand::Rm { model, engine } => {
             if let Some(name) = model
@@ -830,12 +830,20 @@ async fn prepare(
     model: &Model,
     choice: Choice,
 ) -> Result<(Plan, PathBuf)> {
-    let plan = plan(cache, downloads, &model.alias(), choice).await?;
+    if let Some(path) = model.local {
+        ollama::check(&model.alias(), path, model.size)?;
+    }
     let new = match model.state(cache)? {
         State::Missing => true,
         State::Unverified => model.local.is_some(),
         State::Verified => false,
     };
+    // mistl cannot repair a file of another application, so do not download an
+    // engine for a bad one. The check below then only compares the stamp.
+    if model.local.is_some() {
+        model.ensure(cache, downloads, false).await?;
+    }
+    let plan = plan(cache, downloads, &model.alias(), choice).await?;
     let file = model.ensure(cache, downloads, false).await?;
     if new {
         eprintln!("{}: {}", model.alias(), model.note);
@@ -1210,8 +1218,8 @@ fn ls(cache: &Cache, machine: bool) -> Result<()> {
     Ok(())
 }
 
-fn ls_ollama(machine: bool) -> Result<()> {
-    let list = ollama::list()?;
+fn ls_ollama(cache: &Cache, machine: bool) -> Result<()> {
+    let list = ollama::list(cache)?;
     if machine {
         return output_json(&list);
     }
@@ -1223,7 +1231,13 @@ fn ls_ollama(machine: bool) -> Result<()> {
     for item in list {
         let state = match (&item.unusable, item.size) {
             (Some(reason), _) => format!("not usable here: {reason}"),
-            (None, size) => cache::mib(size.unwrap_or_default()),
+            (None, size) => {
+                let checked = match item.status {
+                    ollama::Status::Verified => "verified",
+                    _ => "unverified",
+                };
+                format!("{}  {checked}", cache::mib(size.unwrap_or_default()))
+            }
         };
         output(&format!("{}  {state}", item.model))?;
     }

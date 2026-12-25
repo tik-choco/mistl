@@ -232,6 +232,9 @@ impl Model {
         force: bool,
     ) -> Result<PathBuf> {
         let path = self.path(cache);
+        if self.local.is_some() {
+            ollama::check(&self.alias(), &path, self.size)?;
+        }
         if !force && self.state(cache)? == State::Verified {
             return Ok(path);
         }
@@ -243,7 +246,7 @@ impl Model {
             if let Some(path) = self.local {
                 let name = alias.strip_prefix(ollama::PREFIX).unwrap_or(&alias);
                 bail!(
-                    "{} is missing or does not match its SHA-256. Run `ollama pull {name}` to repair it.",
+                    "{} does not match its SHA-256. Run `ollama pull {name}` to repair it.",
                     path.display()
                 );
             }

@@ -5,10 +5,14 @@
 //! the GGUF; the file is hashed before its first use like any other model, and
 //! only our own stamp is written, to the mistlm cache.
 
-use crate::catalog::Model;
+use crate::{
+    cache::{self, Cache},
+    catalog::{Model, State},
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     env, fs, io,
     path::{Path, PathBuf},
 };
@@ -192,25 +196,7 @@ fn find_in(query: &str, stores: &[PathBuf]) -> Result<Model> {
         let (sha256, size) = manifest.gguf().with_context(|| {
             format!("mistl lm cannot run {alias} from Ollama's files. {VIA_API}")
         })?;
-        return Ok(Model {
-            name: leak(format!("{PREFIX}{}", name.short())),
-            tag: leak(name.tag),
-            repo: "local Ollama store",
-            revision: "-",
-            file: leak(format!("sha256-{sha256}")),
-            size,
-            sha256: leak(sha256.into()),
-            license: "see `ollama show NAME --license`",
-            publisher: "unknown (added with Ollama)",
-            note: NOTE,
-            published: "unknown",
-            local: Some(Box::leak(
-                store
-                    .join("blobs")
-                    .join(format!("sha256-{sha256}"))
-                    .into_boxed_path(),
-            )),
-        });
+        return Ok(model(&name, store, sha256, size));
     }
     let searched = stores
         .iter()
@@ -228,6 +214,28 @@ fn find_in(query: &str, stores: &[PathBuf]) -> Result<Model> {
     }
 }
 
+fn model(name: &Name, store: &Path, sha256: &str, size: u64) -> Model {
+    Model {
+        name: leak(format!("{PREFIX}{}", name.short())),
+        tag: leak(name.tag.clone()),
+        repo: "local Ollama store",
+        revision: "-",
+        file: leak(format!("sha256-{sha256}")),
+        size,
+        sha256: leak(sha256.into()),
+        license: "see `ollama show NAME --license`",
+        publisher: "unknown (added with Ollama)",
+        note: NOTE,
+        published: "unknown",
+        local: Some(Box::leak(
+            store
+                .join("blobs")
+                .join(format!("sha256-{sha256}"))
+                .into_boxed_path(),
+        )),
+    }
+}
+
 pub(crate) const VIA_API: &str = "Ollama itself can still serve it: add http://127.0.0.1:11434/v1 as a connection in mistl's AI settings.";
 const DENIED: &str = "Your user may not read the models of the Ollama service. Add http://127.0.0.1:11434/v1 as a connection in mistl's AI settings instead, or get read access to its models directory";
 
@@ -237,25 +245,84 @@ fn denied(error: &anyhow::Error) -> bool {
         .is_some_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
 }
 
-/// One process looks up one model, so this stays small.
+/// One process looks up one model or lists them once, so this stays small.
 fn leak(text: String) -> &'static str {
     text.leak()
+}
+
+/// What a look at a model's file tells without hashing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Status {
+    /// Hashed before and unchanged since.
+    Verified,
+    /// Present with the right size; hashed before its first use.
+    Unverified,
+    Missing,
+    SizeMismatch,
+    /// The file or its manifest cannot be read.
+    Unreadable,
+    /// The manifest is damaged, or describes something `mistl lm` cannot run.
+    Unsupported,
+}
+
+/// Checks a model's file without reading its contents. An error comes with
+/// the status it stands for.
+fn glance(path: &Path, size: u64) -> std::result::Result<(), (Status, anyhow::Error)> {
+    let unreadable = |error| (Status::Unreadable, error);
+    let Some(info) = cache::regular(path).map_err(unreadable)? else {
+        return Err((
+            Status::Missing,
+            anyhow::anyhow!("its file is missing (removed, or never completely downloaded)"),
+        ));
+    };
+    if info.len() != size {
+        return Err((
+            Status::SizeMismatch,
+            anyhow::anyhow!("its file has {} bytes instead of {size}", info.len()),
+        ));
+    }
+    cache::open_file(path, fs::OpenOptions::new().read(true))
+        .map(drop)
+        .map_err(unreadable)
+}
+
+/// Refuses a file that cannot be the right one, before anything is hashed.
+pub(crate) fn check(alias: &str, path: &Path, size: u64) -> Result<()> {
+    let name = alias.strip_prefix(PREFIX).unwrap_or(alias);
+    glance(path, size).map_err(|(status, error)| {
+        let advice = if status != Status::Unreadable {
+            format!("Run `ollama pull {name}` to repair it.")
+        } else if denied(&error) {
+            format!("{DENIED}.")
+        } else {
+            VIA_API.into()
+        };
+        anyhow::anyhow!(
+            "{alias} cannot be used: {error:#}. {advice}\n{}",
+            path.display()
+        )
+    })
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Listed {
     pub model: String,
+    /// As the manifest gives it, also if the file differs.
     pub size: Option<u64>,
+    pub status: Status,
     /// Why `mistl lm` cannot run it.
     pub unusable: Option<String>,
 }
 
-pub(crate) fn list() -> Result<Vec<Listed>> {
-    list_in(&stores()?)
+pub(crate) fn list(cache: &Cache) -> Result<Vec<Listed>> {
+    list_in(&stores()?, cache)
 }
 
-fn list_in(stores: &[PathBuf]) -> Result<Vec<Listed>> {
-    let mut found: Vec<Listed> = Vec::new();
+fn list_in(stores: &[PathBuf], cache: &Cache) -> Result<Vec<Listed>> {
+    let mut found = BTreeMap::new();
+    // Models whose manifest could not be read; `find` then tries the next store.
+    let mut failed = BTreeMap::new();
     for store in stores {
         let mut paths = vec![store.join("manifests")];
         // manifests/HOST/NAMESPACE/MODEL/TAG
@@ -281,22 +348,62 @@ fn list_in(stores: &[PathBuf]) -> Result<Vec<Listed>> {
             };
             let alias = name.alias();
             // `find` uses the first store that has the model.
-            if found.iter().any(|item| item.model == alias) {
+            if found.contains_key(&alias) {
                 continue;
             }
-            let result = Manifest::read(&path).and_then(|manifest| {
-                let manifest = manifest.context("its manifest disappeared")?;
-                manifest.gguf().map(|(_, size)| size)
-            });
-            found.push(Listed {
-                model: alias,
-                size: result.as_ref().ok().copied(),
-                unusable: result.err().map(|error| format!("{error:#}")),
-            });
+            match Manifest::read(&path) {
+                Ok(Some(manifest)) => {
+                    found.insert(alias, describe(&name, store, &manifest, cache));
+                }
+                // Removed since the directory was read.
+                Ok(None) => {}
+                Err(error) => {
+                    let status = if error.is::<io::Error>() {
+                        Status::Unreadable
+                    } else {
+                        Status::Unsupported
+                    };
+                    failed.insert(alias.clone(), unusable(alias, None, status, &error));
+                }
+            }
         }
     }
-    found.sort_by(|a, b| a.model.cmp(&b.model));
-    Ok(found)
+    for (alias, item) in failed {
+        found.entry(alias).or_insert(item);
+    }
+    Ok(found.into_values().collect())
+}
+
+fn unusable(model: String, size: Option<u64>, status: Status, error: &anyhow::Error) -> Listed {
+    Listed {
+        model,
+        size,
+        status,
+        unusable: Some(format!("{error:#}")),
+    }
+}
+
+fn describe(name: &Name, store: &Path, manifest: &Manifest, cache: &Cache) -> Listed {
+    let alias = name.alias();
+    let (sha256, size) = match manifest.gguf() {
+        Ok(file) => file,
+        Err(error) => return unusable(alias, None, Status::Unsupported, &error),
+    };
+    let model = model(name, store, sha256, size);
+    if let Err((status, error)) = glance(&model.path(cache), size) {
+        return unusable(alias, Some(size), status, &error);
+    }
+    // An unreadable stamp only means that the file is hashed again.
+    let status = match model.state(cache) {
+        Ok(State::Verified) => Status::Verified,
+        _ => Status::Unverified,
+    };
+    Listed {
+        model: alias,
+        size: Some(size),
+        status,
+        unusable: None,
+    }
 }
 
 fn children(path: &Path) -> Result<Vec<PathBuf>> {
@@ -331,11 +438,11 @@ pub(crate) fn stamp_dir(models: &Path, sha256: &str) -> PathBuf {
 mod tests {
     use super::*;
     use crate::{
-        cache::{self, Cache},
-        catalog::State,
         download::{Downloader, Network},
+        gpu::{Backend, Choice},
     };
     use sha2::{Digest, Sha256};
+    use std::sync::atomic::Ordering;
 
     fn add(store: &Path, path: &str, layers: &[(&str, &[u8])]) -> PathBuf {
         fs::create_dir_all(store.join("blobs")).unwrap();
@@ -407,7 +514,8 @@ mod tests {
     #[test]
     fn refuses_what_would_answer_differently_and_lists_the_reason() {
         let dir = cache::test_dir();
-        let store = dir.0.clone();
+        let store = dir.0.join("store");
+        let cache = Cache::open(&dir.0.join("cache")).unwrap();
         let library = |name: &str| format!("registry.ollama.ai/library/{name}/latest");
         add(&store, &library("good"), &[("model", b"GGUF")]);
         add(&store, &library("cloud"), &[("license", b"x")]);
@@ -428,7 +536,7 @@ mod tests {
             assert!(format!("{error:#}").contains("11434/v1"), "{error:#}");
         }
         assert!(find_in("ollama:absent", &stores).is_err());
-        let list = list_in(&stores).unwrap();
+        let list = list_in(&stores, &cache).unwrap();
         let usable: Vec<_> = list
             .iter()
             .filter(|item| item.unusable.is_none())
@@ -436,5 +544,152 @@ mod tests {
             .collect();
         assert_eq!(list.len(), 5);
         assert_eq!(usable, ["ollama:good:latest", "ollama:hf.co/a/b:Q4"]);
+    }
+
+    /// One model for each thing that can be wrong with its file.
+    fn broken_store(store: &Path) -> Vec<(&'static str, Status, PathBuf)> {
+        let blob = |name: &str| {
+            let path = format!("registry.ollama.ai/library/{name}/latest");
+            add(
+                store,
+                &path,
+                &[("model", format!("GGUF {name}").as_bytes())],
+            )
+        };
+        let missing = blob("missing");
+        fs::remove_file(&missing).unwrap();
+        let short = blob("short");
+        fs::write(&short, b"GG").unwrap();
+        let folder = blob("folder");
+        fs::remove_file(&folder).unwrap();
+        fs::create_dir(&folder).unwrap();
+        #[allow(unused_mut)]
+        let mut all = vec![
+            ("missing", Status::Missing, missing),
+            ("short", Status::SizeMismatch, short),
+            ("folder", Status::Unreadable, folder),
+        ];
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = blob("locked");
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0)).unwrap();
+            // root reads it all the same
+            if fs::File::open(&locked).is_err() {
+                all.push(("locked", Status::Unreadable, locked));
+            }
+        }
+        all
+    }
+
+    #[tokio::test]
+    async fn the_list_checks_files_but_does_not_hash_them() {
+        let dir = cache::test_dir();
+        let store = dir.0.join("store");
+        let cache = Cache::open(&dir.0.join("cache")).unwrap();
+        let library = |name: &str| format!("registry.ollama.ai/library/{name}/latest");
+        let broken = broken_store(&store);
+        add(&store, &library("good"), &[("model", b"GGUF good")]);
+        // The right size with other content: only the full check can tell.
+        let altered = add(&store, &library("altered"), &[("model", b"GGUF one")]);
+        fs::write(&altered, b"GGUF two").unwrap();
+        add(&store, &library("damaged"), &[]);
+        fs::write(store.join("manifests").join(library("damaged")), b"{").unwrap();
+
+        let stores = [store];
+        let status = |name: &str| {
+            let alias = format!("ollama:{name}:latest");
+            let list = list_in(&stores, &cache).unwrap();
+            let item = list.into_iter().find(|item| item.model == alias).unwrap();
+            let usable = matches!(item.status, Status::Verified | Status::Unverified);
+            assert_eq!(item.unusable.is_none(), usable, "{item:?}");
+            item.status
+        };
+        for (name, expected, _) in &broken {
+            assert_eq!(status(name), *expected, "{name}");
+        }
+        assert_eq!(status("damaged"), Status::Unsupported);
+        assert_eq!(status("altered"), Status::Unverified);
+        assert_eq!(status("good"), Status::Unverified);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let manifest = stores[0].join("manifests").join(library("damaged"));
+            fs::set_permissions(&manifest, fs::Permissions::from_mode(0)).unwrap();
+            if fs::File::open(&manifest).is_err() {
+                assert_eq!(status("damaged"), Status::Unreadable);
+            }
+        }
+        assert_eq!(fs::read_dir(&cache.models).unwrap().count(), 0);
+
+        let offline = Downloader::new(true, Network::default()).unwrap();
+        let good = find_in("ollama:good", &stores).unwrap();
+        good.ensure(&cache, &offline, false).await.unwrap();
+        assert_eq!(status("good"), Status::Verified);
+        let altered = find_in("ollama:altered", &stores).unwrap();
+        let error = altered.ensure(&cache, &offline, false).await.unwrap_err();
+        assert!(error.to_string().contains("SHA-256"), "{error:#}");
+        assert_eq!(status("altered"), Status::Unverified);
+    }
+
+    #[test]
+    fn a_damaged_manifest_does_not_hide_the_next_store() {
+        let dir = cache::test_dir();
+        let cache = Cache::open(&dir.0.join("cache")).unwrap();
+        let stores = [dir.0.join("first"), dir.0.join("second")];
+        let path = "registry.ollama.ai/library/twice/latest";
+        for store in &stores {
+            add(store, path, &[("model", b"GGUF")]);
+        }
+        fs::write(stores[0].join("manifests").join(path), b"{").unwrap();
+        assert!(find_in("ollama:twice", &stores).is_ok());
+        let list = list_in(&stores, &cache).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].status, Status::Unverified);
+    }
+
+    #[tokio::test]
+    async fn an_unusable_file_is_refused_before_any_engine_download() {
+        let dir = cache::test_dir();
+        let store = dir.0.join("store");
+        let cache = Cache::open(&dir.0.join("cache")).unwrap();
+        let broken = broken_store(&store);
+        let library = |name: &str| format!("registry.ollama.ai/library/{name}/latest");
+        let altered = add(&store, &library("altered"), &[("model", b"GGUF one")]);
+        fs::write(&altered, b"GGUF two").unwrap();
+        let good = add(&store, &library("good"), &[("model", b"GGUF good")]);
+        let stores = [store];
+        let (downloads, requests) = crate::download::refusing();
+
+        for (name, path, reason) in broken
+            .iter()
+            .map(|(name, _, path)| (*name, path, "cannot be used"))
+            .chain([("altered", &altered, "SHA-256")])
+        {
+            let model = find_in(&format!("ollama:{name}"), &stores).unwrap();
+            for choice in [Choice::Auto, Choice::Cpu] {
+                let error = crate::prepare(&cache, &downloads, &model, choice)
+                    .await
+                    .err()
+                    .unwrap()
+                    .to_string();
+                assert!(error.contains(reason), "{name}: {error}");
+                assert!(error.contains(path.to_str().unwrap()), "{name}: {error}");
+            }
+            assert_eq!(requests.load(Ordering::SeqCst), 0, "{name}");
+        }
+        for path in [&cache.engines, &cache.models, &cache.downloads] {
+            assert_eq!(fs::read_dir(path).unwrap().count(), 0);
+        }
+
+        // The same call does ask for the engine once the model is verified.
+        if crate::engine::pin(Backend::Cpu).is_ok() {
+            let model = find_in("ollama:good", &stores).unwrap();
+            let result = crate::prepare(&cache, &downloads, &model, Choice::Cpu).await;
+            assert!(result.is_err());
+            assert!(requests.load(Ordering::SeqCst) > 0);
+            assert!(model.state(&cache).unwrap() == State::Verified);
+            assert_eq!(fs::read(good).unwrap(), b"GGUF good");
+        }
     }
 }
