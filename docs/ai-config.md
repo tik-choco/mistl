@@ -533,8 +533,10 @@ Chat passthrough returns upstream HTTP errors as-is. Transport failures retain
 the generic HTTP 502 response before headers; an interrupted SSE response closes
 without a fabricated completion event. A Room provider runs two relayed (`oai`)
 requests at a time for each peer. This daemon queues further ones in order and
-sends a refused one again, for up to 60 seconds; a request that still has no
-turn gets `503` with code `provider_busy` and `Retry-After`, and was not started.
+sends one again if the provider refused it before starting it, for up to 60
+seconds; a request that still has no turn gets `503` with code `provider_busy`
+and `Retry-After`, and was not started. Any other failure is returned without
+sending the request again, since the upstream may already have run it.
 `mistl ai chat` prints the model resolution message through its normal
 CLI error path.
 

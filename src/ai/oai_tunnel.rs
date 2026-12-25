@@ -43,6 +43,9 @@ pub(super) const CONTENT_WINDOW: u64 = 8 * 1024 * 1024;
 const MAX_BUFFERS: usize = 32;
 const MAX_PER_PEER: usize = 4;
 const MAX_TOTAL_CHARS: usize = 48 * 1024 * 1024;
+/// Refused request ids a provider remembers, for one peer and in total.
+const MAX_REFUSED_PER_PEER: usize = 256;
+const MAX_REFUSED: usize = 4096;
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// Requests a provider runs at a time for one peer. Consumers wait for a free
 /// slot instead of sending a request that would be refused.
@@ -406,10 +409,53 @@ impl JobBindings {
     }
 }
 
+/// Requests refused while their chunks may still be arriving. A refusal is
+/// final: the consumer sends the request again under a new id, so late chunks
+/// must neither take up a buffer nor complete the refused request.
+#[derive(Default)]
+struct Refused(HashMap<(String, String), Instant>);
+
+impl Refused {
+    /// Whether the request was refused. Its chunks are still coming, so keep it.
+    fn contains(&mut self, key: &(String, String), now: Instant) -> bool {
+        match self.0.get_mut(key) {
+            Some(at) if now.duration_since(*at) < TIMEOUT => {
+                *at = now;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn insert(&mut self, key: (String, String), now: Instant) {
+        self.0.retain(|_, at| now.duration_since(*at) < TIMEOUT);
+        if self.0.keys().filter(|(peer, _)| *peer == key.0).count() >= MAX_REFUSED_PER_PEER {
+            self.evict_oldest(Some(&key.0));
+        }
+        if self.0.len() >= MAX_REFUSED {
+            self.evict_oldest(None);
+        }
+        self.0.insert(key, now);
+    }
+
+    fn evict_oldest(&mut self, peer: Option<&str>) {
+        let oldest = self
+            .0
+            .iter()
+            .filter(|((p, _), _)| peer.is_none_or(|peer| p == peer))
+            .min_by_key(|(_, at)| **at)
+            .map(|(key, _)| key.clone());
+        if let Some(key) = oldest {
+            self.0.remove(&key);
+        }
+    }
+}
+
 pub(super) struct TunnelProvider {
     send: SendFn,
     resolve: Resolver,
     pending: Mutex<HashMap<(String, String), (Instant, Assembly)>>,
+    refused: Mutex<Refused>,
     active_chats: Mutex<HashMap<(String, String), CancellationToken>>,
     jobs: JobLimiter,
     bindings: Mutex<JobBindings>,
@@ -433,6 +479,7 @@ impl TunnelProvider {
             send,
             resolve,
             pending: Mutex::new(HashMap::new()),
+            refused: Mutex::new(Refused::default()),
             active_chats: Mutex::new(HashMap::new()),
             jobs: JobLimiter::new(8),
             bindings: Mutex::new(JobBindings::default()),
@@ -457,6 +504,14 @@ impl TunnelProvider {
                 cancel.cancel();
             }
         }
+    }
+
+    /// Call while holding `pending` when more chunks can arrive.
+    fn refuse(&self, key: (String, String)) {
+        self.refused
+            .lock()
+            .expect("oai refused lock")
+            .insert(key, Instant::now());
     }
 
     fn error(&self, from: &str, id: String, message: &str, code: Option<&str>) {
@@ -571,6 +626,14 @@ impl TunnelProvider {
             let now = Instant::now();
             pending.retain(|_, (at, _)| now.duration_since(*at) < TIMEOUT);
             let key = (from.to_string(), id.clone());
+            if self
+                .refused
+                .lock()
+                .expect("oai refused lock")
+                .contains(&key, now)
+            {
+                return Ok(());
+            }
             let authorized = if pending.contains_key(&key) {
                 None
             } else {
@@ -589,6 +652,7 @@ impl TunnelProvider {
                 || total.saturating_add(data.len()) > MAX_TOTAL_CHARS
             {
                 pending.remove(&key);
+                self.refuse(key);
                 self.error(from, id, TOO_MANY_PENDING, Some("request_rejected"));
                 return Ok(());
             }
@@ -613,6 +677,7 @@ impl TunnelProvider {
                 Ok(true) => pending.remove(&key).expect("complete assembly").1,
                 Err(err) => {
                     pending.remove(&key);
+                    self.refuse(key);
                     let code = err.to_string();
                     self.error(from, id, "Invalid or oversized OAI request.", Some(&code));
                     return Ok(());
@@ -620,6 +685,7 @@ impl TunnelProvider {
             }
         };
         let Some(_job) = self.jobs.try_acquire(from, MAX_REQUESTS_PER_PEER) else {
+            self.refuse((from.to_string(), id.clone()));
             self.error(from, id, TOO_MANY_REQUESTS, Some("request_rejected"));
             return Ok(());
         };
@@ -1670,8 +1736,14 @@ impl std::fmt::Display for ProviderBusy {
 
 impl std::error::Error for ProviderBusy {}
 
-fn remote_error(message: String, code: Option<String>) -> anyhow::Error {
-    if message == TOO_MANY_REQUESTS || message == TOO_MANY_PENDING {
+/// Only a refusal made before the provider started the request is
+/// [`ProviderBusy`], as that is sent again. `responding` is whether any part of
+/// a response has arrived.
+fn remote_error(message: String, code: Option<String>, responding: bool) -> anyhow::Error {
+    if !responding
+        && code.as_deref() == Some("request_rejected")
+        && (message == TOO_MANY_REQUESTS || message == TOO_MANY_PENDING)
+    {
         return ProviderBusy.into();
     }
     anyhow::anyhow!("{message} ({})", code.unwrap_or_default())
@@ -1770,7 +1842,8 @@ impl ChatReceiver {
                 .context("OAI response closed")?;
             match msg {
                 ProtocolMessage::OaiError { message, code, .. } => {
-                    return Err(remote_error(message, code));
+                    let responding = self.seq > 0 || !self.parts.is_empty();
+                    return Err(remote_error(message, code, responding));
                 }
                 ProtocolMessage::OaiResponse {
                     seq,
@@ -1825,6 +1898,12 @@ impl Drop for PendingGuard<'_> {
             .expect("oai consumer lock")
             .remove(&self.id);
     }
+}
+
+/// The provider replied (or left) before the whole request was sent, so the
+/// remaining chunks are of no use to it.
+fn answered(rx: &mpsc::Receiver<ProtocolMessage>) -> bool {
+    !rx.is_empty() || rx.is_closed()
 }
 
 impl TunnelConsumer {
@@ -2000,6 +2079,9 @@ impl TunnelConsumer {
         let parts = chunks(body);
         let count = parts.len();
         for (seq, data) in parts.into_iter().enumerate() {
+            if answered(&receiver.rx) {
+                break;
+            }
             tokio::time::timeout_at(
                 receiver.deadline,
                 send_chat_message(
@@ -2101,22 +2183,32 @@ impl TunnelConsumer {
         };
         let parts = chunks(body);
         let count = parts.len();
+        let deadline = tokio::time::Instant::now() + timeout.min(GEN3D_SYNC_TIMEOUT);
         for (seq, data) in parts.into_iter().enumerate() {
-            (self.send)(
-                peer,
-                ProtocolMessage::OaiRequest {
-                    id: id.clone(),
-                    seq: seq as u64,
-                    last: seq + 1 == count,
-                    data,
-                    path: (seq == 0).then(|| path.to_string()),
-                    method: (seq == 0).then(|| method.to_string()),
-                    content_type: (seq == 0).then(|| content_type.to_string()),
-                },
-            );
-            tokio::task::yield_now().await;
+            if answered(&rx) {
+                break;
+            }
+            tokio::time::timeout_at(
+                deadline,
+                send_chat_message(
+                    &self.send,
+                    self.room.as_deref(),
+                    peer,
+                    ProtocolMessage::OaiRequest {
+                        id: id.clone(),
+                        seq: seq as u64,
+                        last: seq + 1 == count,
+                        data,
+                        path: (seq == 0).then(|| path.to_string()),
+                        method: (seq == 0).then(|| method.to_string()),
+                        content_type: (seq == 0).then(|| content_type.to_string()),
+                    },
+                ),
+            )
+            .await
+            .context("OAI request transfer timed out")??;
         }
-        tokio::time::timeout(timeout.min(GEN3D_SYNC_TIMEOUT), async {
+        tokio::time::timeout_at(deadline, async {
             let mut assembly = Assembly::default();
             let mut status = 200;
             let mut content_type = "application/json".to_string();
@@ -2131,10 +2223,10 @@ impl TunnelConsumer {
                     rx.recv().await
                 }
                 .context("OAI response closed")?;
-                received_response = true;
+                let responding = std::mem::replace(&mut received_response, true);
                 match message {
                     ProtocolMessage::OaiError { message, code, .. } => {
-                        return Err(remote_error(message, code));
+                        return Err(remote_error(message, code, responding));
                     }
                     ProtocolMessage::OaiResponse {
                         seq,
@@ -4290,6 +4382,306 @@ mod tests {
         assert_eq!(ids.len(), 3);
         consumer.handle_message("p", &done(&ids[2]));
         waiting.await.unwrap().unwrap();
+    }
+
+    fn image_body() -> Vec<u8> {
+        json!({"model":"raw", "image":"x".repeat(CHUNK_SIZE * 20)})
+            .to_string()
+            .into_bytes()
+    }
+
+    fn hold_buffers(provider: &TunnelProvider, peer: &str) {
+        let mut pending = provider.pending.lock().unwrap();
+        for n in 0..MAX_PER_PEER {
+            pending.insert(
+                (peer.into(), format!("hold{n}")),
+                (Instant::now(), Assembly::default()),
+            );
+        }
+    }
+
+    const METERED: &str = "0123456789abcdef";
+
+    /// Requests charged to [`METERED`] since the last `test_reset`.
+    fn charged_requests() -> u64 {
+        let usage = crate::authz::test_command("authz.usage", json!({"service":"ai"})).unwrap();
+        let account = format!("unverified:{METERED}");
+        usage["ai"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["account"] == account)
+            .map_or(0, |row| row["requests"].as_u64().unwrap())
+    }
+
+    fn refusals(sent: &SentMessages) -> usize {
+        sent.lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, message)| matches!(message, ProtocolMessage::OaiError { .. }))
+            .count()
+    }
+
+    #[tokio::test]
+    async fn late_chunks_of_a_refused_request_leave_no_buffer_and_never_run() {
+        let _authz_guard = crate::authz::TEST_LOCK.lock().await;
+        crate::authz::test_reset();
+        let (target, recorded, server) =
+            mock_upstream(vec![(200, "application/json", b"{}".to_vec()); 2]).await;
+        let (send, sent) = capture();
+        let provider = TunnelProvider::new(send, Arc::new(move |_, _| Ok(Some(target.clone()))));
+        let body = br#"{"model":"raw"}"#;
+        let data = chunks(body).remove(0);
+        let (head, tail) = data.split_at(8);
+        let path = Some("/images/generations");
+        // Handlers of one request run concurrently, so any chunk can be first.
+        for (id, refused, late) in [("in-order", 0, 1), ("reversed", 1, 0)] {
+            hold_buffers(&provider, "p");
+            for seq in [refused, late] {
+                let data = if seq == 0 { head } else { tail };
+                provider
+                    .handle_message("p", request(id, seq, seq == 1, data.into(), path))
+                    .await;
+                provider.pending.lock().unwrap().clear();
+            }
+            // Not even a complete copy may run: the consumer already retries.
+            provider
+                .handle_message("p", request(id, 0, true, data.clone(), path))
+                .await;
+            assert!(provider.pending.lock().unwrap().is_empty(), "{id}");
+        }
+        assert_eq!(sent.lock().unwrap().len(), 2);
+        assert_eq!(refusals(&sent), 2);
+        assert_eq!(charged_requests(), 0);
+
+        // The total size cap can refuse a request whose first chunks were kept.
+        provider
+            .handle_message("p", request("big", 0, false, head.into(), path))
+            .await;
+        provider.pending.lock().unwrap().insert(
+            (METERED.into(), "large".into()),
+            (
+                Instant::now(),
+                Assembly {
+                    chars: MAX_TOTAL_CHARS - head.len(),
+                    ..Assembly::default()
+                },
+            ),
+        );
+        for seq in 1..4 {
+            provider
+                .handle_message("p", request("big", seq, false, "eHh4".into(), None))
+                .await;
+        }
+        assert_eq!(refusals(&sent), 3);
+        assert_eq!(provider.pending.lock().unwrap().len(), 1);
+        provider.drop_peer(METERED);
+
+        // So does a malformed one, and another peer's same id is unaffected.
+        for seq in 0..3 {
+            let data = "x".repeat(if seq == 0 { CHUNK_SIZE + 1 } else { 4 });
+            provider
+                .handle_message("p", request("bad", seq, false, data, path))
+                .await;
+        }
+        assert_eq!(refusals(&sent), 4);
+        assert!(provider.pending.lock().unwrap().is_empty());
+        assert!(recorded.lock().unwrap().is_empty());
+        provider
+            .handle_message(METERED, request("in-order", 0, true, data, path))
+            .await;
+        assert_eq!(recorded.lock().unwrap().len(), 1);
+        assert_eq!(charged_requests(), 1);
+        server.abort();
+        crate::authz::test_reset();
+    }
+
+    #[test]
+    fn remembered_refusals_are_bounded_and_expire() {
+        let mut refused = Refused::default();
+        let now = Instant::now();
+        let key = |peer: &str, n: usize| (peer.to_string(), n.to_string());
+        for n in 0..=MAX_REFUSED_PER_PEER {
+            refused.insert(key("p", n), now + Duration::from_millis(n as u64));
+        }
+        assert_eq!(refused.0.len(), MAX_REFUSED_PER_PEER);
+        assert!(!refused.contains(&key("p", 0), now));
+        assert!(refused.contains(&key("p", MAX_REFUSED_PER_PEER), now));
+        for n in 0..MAX_REFUSED {
+            refused.insert(key(&format!("q{n}"), n), now);
+        }
+        assert_eq!(refused.0.len(), MAX_REFUSED);
+        let later = now + TIMEOUT + Duration::from_secs(1);
+        assert!(!refused.contains(&key("q9", 9), later));
+        refused.insert(key("r", 0), later);
+        assert_eq!(refused.0.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn split_request_refused_while_busy_recovers_and_runs_once() {
+        let _authz_guard = crate::authz::TEST_LOCK.lock().await;
+        for (raw, buffers_full) in [(false, true), (false, false), (true, true), (true, false)] {
+            let case = format!("raw={raw} buffers_full={buffers_full}");
+            crate::authz::test_reset();
+            // A second reply is ready, so that a repeated run would be recorded.
+            let (target, recorded, server) =
+                mock_upstream(vec![(200, "application/json", b"{}".to_vec()); 2]).await;
+            let (reply, replies) = capture();
+            let provider =
+                TunnelProvider::new(reply, Arc::new(move |_, _| Ok(Some(target.clone()))));
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let (log, sent) = capture();
+            let consumer = TunnelConsumer::new(Arc::new(move |to, message: ProtocolMessage| {
+                log(to, message.clone());
+                tx.send(message).unwrap();
+            }));
+            // As in a room, every message is handled in its own task.
+            let network = {
+                let (provider, consumer, replies) =
+                    (provider.clone(), consumer.clone(), replies.clone());
+                tokio::spawn(async move {
+                    while let Some(message) = rx.recv().await {
+                        let (provider, consumer, replies) =
+                            (provider.clone(), consumer.clone(), replies.clone());
+                        tokio::spawn(async move {
+                            provider.handle_message(METERED, message).await;
+                            let new: Vec<_> = replies.lock().unwrap().clone();
+                            for (_, message) in new {
+                                consumer.handle_message("provider", &message);
+                            }
+                        });
+                    }
+                })
+            };
+            let mut jobs = Vec::new();
+            if buffers_full {
+                hold_buffers(&provider, METERED);
+            } else {
+                for _ in 0..MAX_REQUESTS_PER_PEER {
+                    jobs.push(
+                        provider
+                            .jobs
+                            .try_acquire(METERED, MAX_REQUESTS_PER_PEER)
+                            .unwrap(),
+                    );
+                }
+            }
+            let body = image_body();
+            let task = {
+                let (consumer, body) = (consumer.clone(), body.clone());
+                tokio::spawn(async move {
+                    if raw {
+                        let reply = consumer
+                            .request_chat("provider", &body, false, TIMEOUT)
+                            .await?;
+                        let status = reply.status;
+                        reply.buffered().await?;
+                        Ok(status)
+                    } else {
+                        consumer
+                            .request("provider", "/images/generations", &body, TIMEOUT)
+                            .await
+                            .map(|reply| reply.status)
+                    }
+                })
+            };
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while refusals(&replies) == 0 {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .expect("refused while busy");
+            assert!(recorded.lock().unwrap().is_empty(), "{case}");
+            assert_eq!(charged_requests(), 0, "{case}");
+            provider
+                .pending
+                .lock()
+                .unwrap()
+                .retain(|(_, id), _| !id.starts_with("hold"));
+            drop(jobs);
+
+            let status = tokio::time::timeout(Duration::from_secs(10), task)
+                .await
+                .expect("recovers once there is room")
+                .unwrap();
+            let status: Result<u16> = status;
+            assert_eq!(status.unwrap(), 200, "{case}");
+            // Leave time for anything that would run a second time.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(recorded.lock().unwrap().len(), 1, "{case}");
+            assert_eq!(charged_requests(), 1, "{case}");
+            assert!(provider.pending.lock().unwrap().is_empty(), "{case}");
+            assert_eq!(consumer.pending_count(), 0, "{case}");
+            if buffers_full {
+                let sent = sent.lock().unwrap();
+                let id = |n: usize| match &sent[n].1 {
+                    ProtocolMessage::OaiRequest { id, .. } => id.clone(),
+                    _ => unreachable!(),
+                };
+                let first = (0..sent.len()).filter(|n| id(*n) == id(0)).count();
+                assert!(first < chunks(&body).len(), "{case}: sent {first} chunks");
+            }
+            network.abort();
+            server.abort();
+        }
+        crate::authz::test_reset();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_refusal_before_the_start_is_sent_again() {
+        let error = |id: &str, message: &str, code: Option<&str>| ProtocolMessage::OaiError {
+            id: id.into(),
+            message: message.into(),
+            code: code.map(String::from),
+        };
+        for raw in [false, true] {
+            for (part, message, code) in [
+                (Some(1), TOO_MANY_REQUESTS, Some("request_rejected")),
+                (Some(0), TOO_MANY_PENDING, Some("request_rejected")),
+                (None, TOO_MANY_REQUESTS, None),
+                (None, TOO_MANY_REQUESTS, Some("upstream_error")),
+                (None, "request_rejected", Some("request_rejected")),
+                (None, "OAI upstream request failed.", None),
+                (None, "OAI upstream request timed out.", None),
+            ] {
+                let (send, sent) = capture();
+                let consumer = TunnelConsumer::new(send);
+                let task = {
+                    let consumer = consumer.clone();
+                    tokio::spawn(async move {
+                        if raw {
+                            let reply = consumer.request_chat("p", b"{}", true, TIMEOUT).await?;
+                            reply.buffered().await.map(|_| ())
+                        } else {
+                            consumer
+                                .request("p", "/systemone", b"{}", TIMEOUT)
+                                .await
+                                .map(|_| ())
+                        }
+                    })
+                };
+                let id = sent_ids(&sent).await[0].clone();
+                if let Some(seq) = part {
+                    consumer.handle_message(
+                        "p",
+                        &ProtocolMessage::OaiResponse {
+                            id: id.clone(),
+                            seq,
+                            last: false,
+                            data: "eA==".into(),
+                            status: None,
+                            content_type: None,
+                        },
+                    );
+                }
+                consumer.handle_message("p", &error(&id, message, code));
+                let err = task.await.unwrap().unwrap_err();
+                assert!(!err.is::<ProviderBusy>(), "{raw} {part:?} {message}");
+                assert_eq!(sent_ids(&sent).await.len(), 1, "{raw} {part:?} {message}");
+                assert_eq!(consumer.pending_count(), 0);
+            }
+        }
     }
 
     #[tokio::test]
