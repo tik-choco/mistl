@@ -15,6 +15,9 @@ use crate::statefile;
 const MAX_FILE: u64 = 8 * 1024 * 1024;
 const MAX_TOTAL: u64 = 64 * 1024 * 1024;
 const MANIFEST: &str = "manifest.json";
+/// A plain key must not outlive `mistl key protect` in a snapshot, nor come
+/// back from one. mistl saves and repairs these files itself.
+const KEY_FILE: &str = "identity key";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -196,7 +199,8 @@ impl Roots {
     }
 }
 
-/// Bulk exclusions under data: `blocks/` (store), `escrow/blobs/`,
+/// Besides the updater's own files and those holding the root key or the vault
+/// codes, bulk exclusions under data: `blocks/` (store), `escrow/blobs/`,
 /// `vm/images/`, `vm/templates/`, and each VM's `disk.qcow2*` and
 /// `ckpt/chunks/`. The walker also skips custom `storage.blocks_dir` and
 /// `MISTLM_CACHE_DIR` inside either root. The default mistlm cache lives
@@ -209,6 +213,13 @@ fn excluded(root: Root, path: &Path) -> Option<&'static str> {
     ) || name.starts_with("daemon.log")
     {
         return Some("updater or daemon bookkeeping");
+    }
+    if root == Root::Data
+        && path
+            .strip_prefix("identity")
+            .is_ok_and(crate::identity::is_key_file)
+    {
+        return Some(KEY_FILE);
     }
     if root == Root::Data
         && (["blocks", "escrow/blobs", "vm/images", "vm/templates"]
@@ -339,6 +350,34 @@ pub(super) fn snapshot(config: &Path, data: &Path, from: &str, to: &str) -> Resu
     Ok(generation)
 }
 
+/// The `identity/` directories inside snapshots, also interrupted ones and
+/// those whose removal failed. Links are not followed.
+pub(crate) fn saved_identity_dirs(data: &Path) -> Result<Vec<PathBuf>> {
+    let is_dir = |path: &Path| -> Result<bool> {
+        let meta =
+            optional_metadata(path).with_context(|| format!("checking {}", path.display()))?;
+        Ok(meta.is_some_and(|meta| meta.is_dir() && !is_link(&meta)))
+    };
+    let backup = data.join("update-backup");
+    let state = backup.join("state");
+    let mut snapshots = vec![backup.join(".state-tmp")];
+    if is_dir(&backup)? && is_dir(&state)? {
+        for entry in fs::read_dir(&state).with_context(|| format!("listing {}", state.display()))? {
+            snapshots.push(entry?.path());
+        }
+    }
+    let mut found = Vec::new();
+    for snapshot in snapshots {
+        let saved = snapshot.join(Root::Data.name());
+        let identity = saved.join("identity");
+        if is_dir(&snapshot)? && is_dir(&saved)? && is_dir(&identity)? {
+            found.push(identity);
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
 /// Check that a manifest path stays below its root and has no linked parents.
 fn checked_path(root: &Path, relative: &str) -> Result<PathBuf> {
     let mut path = root.to_path_buf();
@@ -449,7 +488,12 @@ pub(super) fn restore(config: &Path, data: &Path, expected: Option<&str>) -> Res
     };
     let mut newer_posts = None;
     let is_posts = |file: &&SavedFile| file.root == Root::Data && file.path == crate::board::POSTS;
-    let others = manifest.files.iter().filter(|file| !is_posts(file));
+    // Snapshots by v0.4.0-beta.3 and earlier contain the key files.
+    let is_key = |file: &&SavedFile| excluded(file.root, Path::new(&file.path)) == Some(KEY_FILE);
+    let others = manifest
+        .files
+        .iter()
+        .filter(|file| !is_posts(file) && !is_key(file));
     for file in others.chain(manifest.files.iter().filter(is_posts)) {
         let result = if is_posts(&file) {
             restore_posts(file, &roots, &saved, &mut newer_posts)
@@ -483,6 +527,12 @@ pub(super) fn restore(config: &Path, data: &Path, expected: Option<&str>) -> Res
         summary
             .errors
             .push(format!("listing added files: {error:#}"));
+    }
+    // The snapshot may be from before the key was protected, or unprotected.
+    if let Err(error) = super::state_format::settle(&roots.data) {
+        summary
+            .errors
+            .push(format!("recording the state format: {error:#}"));
     }
     Ok(summary)
 }
@@ -626,6 +676,70 @@ mod tests {
             (0, 3, 1)
         );
         assert!(summary.errors.is_empty());
+    }
+
+    #[test]
+    fn keys_neither_enter_a_snapshot_nor_come_back_from_an_older_one() {
+        let dirs = Dirs::new();
+        let identity = dirs.data.join("identity");
+        let keys = [
+            "identity.json",
+            "key.pkcs8.b64",
+            "meta.json",
+            "vault.json",
+            "vault.0011.json.sealed",
+            "key.pkcs8.0123.tmp",
+            "backup/20260101T000000Z/key.pkcs8.b64",
+            "preserved/0011/identity.json",
+        ];
+        let put = |text: &str| {
+            for key in keys {
+                statefile::write_private(&identity.join(key), text.as_bytes()).unwrap();
+            }
+        };
+        put("dummy secret");
+        fs::write(identity.join("grants.json"), "{}").unwrap();
+        let generation = snapshot(&dirs.config, &dirs.data, "1", "2").unwrap();
+        let (path, mut manifest) = dirs.manifest();
+        let state = path.parent().unwrap();
+        let names: Vec<_> = manifest.files.iter().map(|file| &*file.path).collect();
+        assert_eq!(names, ["identity/grants.json"]);
+        assert_eq!(
+            manifest
+                .skipped
+                .iter()
+                .filter(|entry| entry.reason == KEY_FILE)
+                .count(),
+            keys.len()
+        );
+
+        // The same snapshot as an earlier release makes it.
+        let saved = state.join(generation).join("data/identity");
+        for key in keys {
+            statefile::write_private(&saved.join(key), b"dummy secret").unwrap();
+            manifest.files.push(SavedFile {
+                root: Root::Data,
+                path: format!("identity/{key}"),
+                size: 12,
+                sha256: hash(b"dummy secret"),
+            });
+        }
+        let bytes = serde_json::to_vec(&manifest).unwrap();
+        let older = format!("files-{}", hash(&bytes));
+        fs::rename(saved.ancestors().nth(2).unwrap(), state.join(&older)).unwrap();
+        fs::write(&path, bytes).unwrap();
+        assert_eq!(
+            saved_identity_dirs(&dirs.data).unwrap(),
+            [state.join(older).join("data/identity")]
+        );
+        put("protected");
+        fs::write(identity.join("grants.json"), "changed").unwrap();
+        let summary = restore(&dirs.config, &dirs.data, None).unwrap();
+        assert!(summary.errors.is_empty(), "{:?}", summary.errors);
+        assert_eq!((summary.restored, summary.added_by_new), (1, 0));
+        for key in keys {
+            assert_eq!(fs::read(identity.join(key)).unwrap(), b"protected");
+        }
     }
 
     #[test]

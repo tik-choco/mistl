@@ -4095,7 +4095,7 @@ fn render_key_protection(response: &Value) -> String {
     };
     let mut text = format!("DID: {did}\nRoot key: {state}");
     if !plain.is_empty() {
-        text.push_str("\nPlain key files in identity/:");
+        text.push_str("\nPlain key files in the data directory:");
         for name in plain {
             text.push_str(&format!("\n  {name}"));
         }

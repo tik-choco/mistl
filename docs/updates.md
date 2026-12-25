@@ -23,7 +23,8 @@ checked, and what is planned. Signing is covered in
 5. The new binary checks the instance's owner marker, config, state format and
    top-level JSON files. It reads the data without starting a daemon or changing
    any files. If it reports a problem, the update is rejected. Older releases
-   without this check can still be installed.
+   without this check can still be installed, unless the root key is
+   [protected](identity.md#protecting-the-key): they cannot read it.
 6. The new binary replaces the executable with a rename.
 7. With `update.auto_restart`, the daemon restarts once nothing is in use.
    Otherwise the update applies at the next daemon start.
@@ -95,6 +96,9 @@ This does not cover:
   left alone, because stopping it could interrupt real work.
 - The first start after a reboot, a login or `mistl daemon stop`. Only a
   restart of the running daemon is watched.
+- The root key, its backups and the vault codes in `identity/`. They are never
+  put into a snapshot, and are not restored from one made by v0.4.0-beta.3 or
+  earlier, so that no plain copy outlives or undoes `mistl key protect`.
 - Files over 8 MiB, files skipped once the snapshot would exceed 64 MiB, and
   excluded files such as daemon logs, VM disks, model caches, and store blocks.
 

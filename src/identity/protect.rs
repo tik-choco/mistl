@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use super::seal::{Method, Sealed, Unlocked};
 use super::store::{self, State};
 use super::*;
+use crate::update::{saved_identity_dirs, state_format};
 
 const SEALED: &str = "sealed";
 
@@ -17,19 +18,28 @@ pub(super) fn handle(dir: &Path, cmd: &str, args: &Value) -> Result<Value> {
         bail!("this rewrites the stored key; pass confirm=true");
     }
     let _guard = store::lock();
-    match cmd {
-        "key.protection" => {}
+    let result = match cmd {
+        "key.protection" => return status(dir),
         "key.protect" => {
             let method = match args.get("method").and_then(Value::as_str) {
                 Some(name) => Method::parse(name)?,
                 None => None,
             };
-            protect(dir, method)?;
+            protect(dir, method)
         }
-        "key.unprotect" => unprotect(dir)?,
+        "key.unprotect" => unprotect(dir),
         _ => bail!("unknown identity command: {cmd}"),
+    };
+    // Also after a failure, which may have come before or after the change.
+    if let Err(error) = state_format::settle(data_dir(dir)?) {
+        tracing::warn!(error = %format!("{error:#}"), "could not record the state format");
     }
+    result?;
     status(dir)
+}
+
+fn data_dir(dir: &Path) -> Result<&Path> {
+    dir.parent().context("identity/ has no data directory")
 }
 
 fn status(dir: &Path) -> Result<Value> {
@@ -42,9 +52,15 @@ fn status(dir: &Path) -> Result<Value> {
         ),
         State::Unrecoverable => return Err(store::unrecoverable(dir, false)),
     };
+    let data = data_dir(dir)?;
     let plain: Vec<String> = plain_files(dir)?
         .iter()
-        .map(|path| path.strip_prefix(dir).unwrap_or(path).display().to_string())
+        .map(|path| {
+            path.strip_prefix(data)
+                .unwrap_or(path)
+                .display()
+                .to_string()
+        })
         .collect();
     Ok(json!({
         "did": did, "protected": method.is_some() && plain.is_empty(),
@@ -61,6 +77,7 @@ fn protect(dir: &Path, method: Option<Method>) -> Result<()> {
         State::Found(stored, source) => {
             store::repair(dir, &stored, source)?;
             let unlocked = Unlocked::create(method)?;
+            state_format::require_protected_key(data_dir(dir)?)?;
             store::write_sealed(
                 dir,
                 &stored.identity,
@@ -77,6 +94,7 @@ fn protect(dir: &Path, method: Option<Method>) -> Result<()> {
                     protector.method.name()
                 );
             }
+            state_format::require_protected_key(data_dir(dir)?)?;
             let unlocked = protector
                 .unlock()
                 .context("the key store does not return the key; plain files were kept")?;
@@ -173,16 +191,25 @@ pub(super) fn remove(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// By name: see [`plain_files`]. Includes the protected forms.
+pub(super) fn may_hold_key(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    ["key.", "identity.", sidecar::PREFIX]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
 /// Files that hold, or held, a key in plain form: the record, the copy for
-/// earlier releases, their backups, the vault codes, and what an interrupted
-/// write left.
+/// earlier releases, their backups, the vault codes, what an interrupted write
+/// left, and copies of all these in the updater's snapshots.
 fn plain_files(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut found = Vec::new();
-    for path in files(dir)? {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if !["key.", "identity.", sidecar::PREFIX]
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
+    let mut paths = files(dir)?;
+    for saved in saved_identity_dirs(data_dir(dir)?)? {
+        paths.extend(files(&saved)?);
+    }
+    for path in paths {
+        if !path.file_name().is_some_and(may_hold_key)
             || path
                 .extension()
                 .is_some_and(|extension| extension == SEALED)
@@ -230,7 +257,7 @@ mod tests {
     impl Dir {
         fn new() -> Self {
             let name = format!("mistl-identity-protect-{:016x}", rand::random::<u64>());
-            Self(std::env::temp_dir().join(name))
+            Self(std::env::temp_dir().join(name).join("identity"))
         }
 
         fn with(identity: &Identity) -> Self {
@@ -243,6 +270,18 @@ mod tests {
             let dir = Self::with(identity);
             protect(&dir.0, Some(Method::Test)).unwrap();
             dir
+        }
+
+        fn data(&self) -> &Path {
+            self.0.parent().unwrap()
+        }
+
+        /// What releases before this one look at in their state check.
+        fn format(&self) -> u64 {
+            let bytes = std::fs::read(self.data().join("state-format.json")).unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()["format"]
+                .as_u64()
+                .unwrap()
         }
 
         fn write(&self, name: &str, bytes: &[u8]) {
@@ -264,7 +303,7 @@ mod tests {
 
         /// Searches every file, whatever its name, for the key in any form.
         fn assert_no_plain(&self, identities: &[&Identity]) {
-            for path in files(&self.0).unwrap() {
+            for path in files(self.data()).unwrap() {
                 let bytes = std::fs::read(&path).unwrap();
                 let text = String::from_utf8_lossy(&bytes);
                 for identity in identities {
@@ -290,7 +329,7 @@ mod tests {
 
     impl Drop for Dir {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = std::fs::remove_dir_all(self.data());
         }
     }
 
@@ -340,6 +379,77 @@ mod tests {
                 .iter()
                 .all(|f| f.extension().unwrap() != SEALED)
         );
+    }
+
+    #[test]
+    fn protecting_covers_the_copies_in_update_snapshots() {
+        let (older, own) = (for_test(), for_test());
+        let dir = Dir::with(&own);
+        // Published, left over, and interrupted snapshots of an earlier release.
+        let saved = [
+            "../update-backup/state/files-00/data/identity",
+            "../update-backup/state/files-11/data/identity",
+            "../update-backup/.state-tmp/data/identity",
+        ];
+        for at in saved {
+            for name in [store::RECORD, store::KEY, store::META] {
+                dir.write(&format!("{at}/{name}"), &dir.read(name));
+            }
+            let backup = format!("{at}/backup/20260101T000000Z/key.pkcs8.b64");
+            dir.write(&backup, key_file(&older).as_bytes());
+            dir.write(&format!("{at}/vault.json"), b"dummy code");
+        }
+        protect(&dir.0, Some(Method::Test)).unwrap();
+        dir.assert_no_plain(&[&older, &own]);
+        for path in files(dir.data()).unwrap() {
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(!bytes.windows(10).any(|part| part == b"dummy code"));
+        }
+
+        // One that turns up later is reported, and handled by a second run.
+        let late = format!("{}/{}", saved[0], store::KEY);
+        dir.write(&late, key_file(&own).as_bytes());
+        let shown = status(&dir.0).unwrap();
+        assert_eq!(shown["protected"], false);
+        assert_eq!(
+            shown["plain_files"],
+            json!(["update-backup/state/files-00/data/identity/key.pkcs8.b64"])
+        );
+        protect(&dir.0, None).unwrap();
+        dir.assert_no_plain(&[&older, &own]);
+        assert_eq!(status(&dir.0).unwrap()["protected"], true);
+    }
+
+    #[test]
+    fn the_state_format_is_raised_only_while_the_key_is_protected() {
+        let dir = Dir::with(&for_test());
+        let run = |cmd: &str, method: &str| {
+            handle(&dir.0, cmd, &json!({"confirm": true, "method": method}))
+        };
+        run("key.protection", "test").unwrap();
+        assert!(!dir.data().join("state-format.json").exists());
+        run("key.protect", "test").unwrap();
+        assert_eq!(dir.format(), 2);
+        run("key.unprotect", "test").unwrap();
+        assert_eq!(dir.format(), 1);
+        // Nothing was protected, so nothing is refused.
+        temp_env::with_var_unset(seal::PASSPHRASE_FILE, || {
+            assert!(run("key.protect", "passphrase").is_err());
+        });
+        assert_eq!(dir.format(), 1);
+        // Without the mark, the key stays plain.
+        dir.write("../state-format.json", b"{broken");
+        assert!(run("key.protect", "test").is_err());
+        assert!(!store::is_protected(&dir.0).unwrap());
+        // A key protected before the mark existed gets it at the next start.
+        dir.write("../state-format.json", br#"{"format":1,"written_by":"0"}"#);
+        run("key.protect", "test").unwrap();
+        dir.write("../state-format.json", br#"{"format":1,"written_by":"0"}"#);
+        assert_eq!(state_format::settle(dir.data()).unwrap(), 2);
+        assert_eq!(dir.format(), 2);
+        // Also when the protected record is gone and only the note is left.
+        std::fs::remove_file(dir.0.join(store::RECORD)).unwrap();
+        assert_eq!(state_format::settle(dir.data()).unwrap(), 2);
     }
 
     #[test]
@@ -403,7 +513,10 @@ mod tests {
             assert_eq!(dir.load().unwrap(), own.did());
             let shown = status(&dir.0).unwrap();
             assert_eq!(shown["protected"], false);
-            assert_eq!(shown["plain_files"], json!([store::KEY]));
+            assert_eq!(
+                shown["plain_files"],
+                json!([format!("identity/{}", store::KEY)])
+            );
             // The only readable copy is never removed.
             assert_eq!(protect(&dir.0, None).is_err(), broken);
             assert_eq!(dir.read(store::KEY) == key, broken);

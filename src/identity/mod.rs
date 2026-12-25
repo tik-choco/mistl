@@ -242,6 +242,19 @@ fn did_from_pubkey(pubkey: &[u8; 32]) -> String {
     format!("did:key:z{}", bs58::encode(bytes).into_string())
 }
 
+/// Whether a file, named relative to `identity/`, belongs to the root key or
+/// the secrets kept with it, in any form. Their metadata counts too: next to
+/// another key it would point recovery at the wrong identity.
+pub(crate) fn is_key_file(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name == store::META || protect::may_hold_key(name))
+}
+
+/// Whether earlier releases cannot read the root key in `<data>/identity`.
+pub(crate) fn key_is_protected(data: &Path) -> Result<bool> {
+    store::is_protected(&data.join("identity"))
+}
+
 fn identity_dir() -> Result<PathBuf> {
     let dir = config::data_dir()?.join("identity");
     crate::statefile::create_private_dir(&dir)
@@ -455,7 +468,8 @@ fn parse_grant_ttl(args: &Value) -> Result<Option<chrono::Duration>> {
 ///   an existing identity requires `force` and backs up its key and metadata.
 /// - `key.protection` `{}` -> `{did, protected, method, plain_files}`: how the
 ///   key is stored, without reading it.
-/// - `key.protect` `{method?, confirm}` / `key.unprotect` `{confirm}` -> the same
+/// - `key.protect` `{method?, confirm}` / `key.unprotect` `{confirm}` -> the same;
+///   `key.protect` is refused while an update is pending or may be undone.
 /// - `key.delegate` `{leaf, uses?, ttl?, kind?}` -> `{grants: [GrantV1]}`,
 ///   one `device` grant per use (default: the browser uses).
 /// - `key.delegations` `{}` -> `[{id, use, aud, exp, expired, revoked_at, restored_at}]`
@@ -547,9 +561,15 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
         }
         "key.protection" | "key.protect" | "key.unprotect" => {
             let (dir, cmd) = (identity_dir()?, cmd.to_owned());
-            tokio::task::spawn_blocking(move || protect::handle(&dir, &cmd, &args))
-                .await
-                .context("protection task")?
+            let uptime = state.started_at.elapsed();
+            tokio::task::spawn_blocking(move || {
+                let _no_update = (cmd == "key.protect")
+                    .then(|| crate::update::hold_for_key_protection(uptime))
+                    .transpose()?;
+                protect::handle(&dir, &cmd, &args)
+            })
+            .await
+            .context("protection task")?
         }
         "key.delegate" => {
             join::ensure_can_issue()?;

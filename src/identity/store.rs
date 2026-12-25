@@ -233,6 +233,13 @@ pub(super) fn inspect(dir: &Path) -> Result<State> {
     })
 }
 
+/// Whether any current file is in the protected form, without opening it.
+pub(super) fn is_protected(dir: &Path) -> Result<bool> {
+    let record = read_optional(&dir.join(RECORD))?;
+    Ok(record.as_deref().and_then(parse_sealed).is_some()
+        || read_optional(&dir.join(KEY))?.as_deref() == Some(PLACEHOLDER))
+}
+
 /// Bring `identity.json` and the legacy copy in line with `stored`. Anything
 /// about to be overwritten is saved under `preserved/` first, since it may be
 /// the only copy of a key.

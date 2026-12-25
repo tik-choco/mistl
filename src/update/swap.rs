@@ -20,11 +20,15 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
+use super::state_format;
+
 const TEMP_PREFIX: &str = ".mistl-update-";
 /// Generous: a virus scanner may inspect the new file before its first run.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 /// A new daemon still running after this long is kept.
 const WATCH: Duration = Duration::from_secs(60);
+/// [`WATCH`] as seen by the watched daemon, with room for a slow supervisor.
+const WATCH_OVER: Duration = Duration::from_secs(70);
 const LOCK_WAIT: Duration = Duration::from_secs(60);
 const STATE_FILE: &str = "update-state.json";
 
@@ -249,7 +253,8 @@ fn collect_output(
     receiver
 }
 
-fn check_candidate_state(exe: &Path, version: &str, timeout: Duration) -> Result<()> {
+/// `format` is the state format recorded for this instance.
+fn check_candidate_state(exe: &Path, version: &str, format: u32, timeout: Duration) -> Result<()> {
     let mut command = Command::new(exe);
     crate::runtime::child_args(&mut command);
     command
@@ -288,18 +293,34 @@ fn check_candidate_state(exe: &Path, version: &str, timeout: Duration) -> Result
     };
     match state_check_outcome(status.code(), &read(stdout)?, &read(stderr)?) {
         StateCheck::Compatible => Ok(()),
+        StateCheck::Unsupported if format > state_format::BASE => Err(BadCandidate(format!(
+            "v{version} cannot use this instance's data: it does not know state format \
+             {format}{}",
+            protected_hint(format)
+        ))
+        .into()),
         StateCheck::Unsupported => {
             info!(version, "update: candidate does not support state-check");
             Ok(())
         }
         StateCheck::Incompatible(problems) => Err(BadCandidate(format!(
-            "v{version} cannot use this instance's data: {}",
-            problems.join("; ")
+            "v{version} cannot use this instance's data: {}{}",
+            problems.join("; "),
+            protected_hint(format)
         ))
         .into()),
         StateCheck::Failed => {
             Err(BadCandidate(format!("v{version} state-check failed ({status})")).into())
         }
+    }
+}
+
+fn protected_hint(format: u32) -> &'static str {
+    if format == state_format::PROTECTED_KEY {
+        ". The root key is protected; run `mistl key unprotect --yes` before going back to a \
+         release that cannot read it"
+    } else {
+        ""
     }
 }
 
@@ -309,6 +330,17 @@ fn hide_window(_command: &mut Command) {
         use std::os::windows::process::CommandExt;
         _command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
+}
+
+/// How long a daemon up for `uptime` may still be undone by [`watch`]. The
+/// supervisor is often an earlier release that leaves no sign of itself, but it
+/// always runs from the kept copy.
+pub(super) fn watch_left(data_dir: &Path, uptime: Duration) -> Option<Duration> {
+    let kept = std::fs::symlink_metadata(backup_path(data_dir));
+    let never = kept.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+    WATCH_OVER
+        .checked_sub(uptime)
+        .filter(|left| !never && !left.is_zero())
 }
 
 fn backup_path(data_dir: &Path) -> PathBuf {
@@ -364,15 +396,15 @@ pub(super) fn verify_backup(path: &Path, current: &str) -> Result<()> {
         .map_err(|error| anyhow::Error::new(NoRollback).context(format!("{error:#}")))
 }
 
-/// Replace `exe` with `bytes`. On any error `exe` is untouched.
-pub(super) fn install(bytes: &[u8], version: &str, exe: &Path) -> Result<()> {
+/// Replace `exe` with `bytes`, if that version can read state `format`. On any error `exe` is untouched.
+pub(super) fn install(bytes: &[u8], version: &str, format: u32, exe: &Path) -> Result<()> {
     let dir = exe
         .parent()
         .context("update: current executable has no parent directory")?;
     sweep(dir);
     let temp = Temp::write(dir, &mut &bytes[..])?;
     probe(&temp.0, version, PROBE_TIMEOUT)?;
-    check_candidate_state(&temp.0, version, PROBE_TIMEOUT)?;
+    check_candidate_state(&temp.0, version, format, PROBE_TIMEOUT)?;
     // On Unix rename directly: `self_replace` there resolves
     // `std::env::current_exe`, which Linux reports as `mistl (deleted)` once an
     // earlier staged update replaced the file.
@@ -588,7 +620,7 @@ mod tests {
         fn install(&self, bytes: &str, version: &str) -> Result<PathBuf> {
             let exe = self.exe();
             let backup = ensure_backup(None, &exe, "1.0.0", &self.data())?;
-            install(bytes.as_bytes(), version, &exe)?;
+            install(bytes.as_bytes(), version, state_format::BASE, &exe)?;
             Ok(backup)
         }
         fn leftovers(&self) -> usize {
@@ -625,7 +657,13 @@ mod tests {
         // although the executable is another version by now.
         let exe = dir.exe();
         let again = ensure_backup(Some(&backup), &exe, "1.0.0", &dir.data()).unwrap();
-        install(script("3.0.0").as_bytes(), "3.0.0", &exe).unwrap();
+        install(
+            script("3.0.0").as_bytes(),
+            "3.0.0",
+            state_format::BASE,
+            &exe,
+        )
+        .unwrap();
         assert_eq!(again, backup);
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), script("1.0.0"));
         restore(&backup, &exe, "1.0.0").unwrap();
@@ -684,8 +722,9 @@ mod tests {
         dir.put("hang", "#!/bin/sh\nexec sleep 30\n");
         let error = probe(&dir.0.join("hang"), "2.0.0", Duration::from_millis(200)).unwrap_err();
         assert!(!error.is::<BadCandidate>(), "{error:#}");
-        let error = check_candidate_state(&dir.0.join("hang"), "2.0.0", Duration::from_millis(200))
-            .unwrap_err();
+        let error =
+            check_candidate_state(&dir.0.join("hang"), "2.0.0", 1, Duration::from_millis(200))
+                .unwrap_err();
         assert!(!error.is::<BadCandidate>(), "{error:#}");
     }
 
@@ -707,6 +746,39 @@ exit 3
             "v2.0.0 cannot use this instance's data: bad config; new format"
         );
         assert_eq!(std::fs::read_to_string(dir.exe()).unwrap(), script("1.0.0"));
+    }
+
+    #[test]
+    fn a_release_without_the_state_check_is_refused_only_while_the_key_is_protected() {
+        let dir = Dir::new();
+        let old = r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+    echo 'mistl 0.3.0 stable'
+    exit 0
+fi
+echo "error: unrecognized subcommand 'state-check'" >&2
+exit 2
+"#;
+        let stage = |format| install(old.as_bytes(), "0.3.0", format, &dir.exe());
+        let error = stage(state_format::PROTECTED_KEY).unwrap_err();
+        assert!(error.is::<BadCandidate>());
+        assert!(error.to_string().contains("mistl key unprotect --yes"));
+        assert_eq!(std::fs::read_to_string(dir.exe()).unwrap(), script("1.0.0"));
+        assert_eq!(dir.leftovers(), 0);
+        stage(state_format::BASE).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.exe()).unwrap(), old);
+    }
+
+    #[test]
+    fn a_daemon_counts_as_watched_after_any_update_until_the_window_is_over() {
+        let dir = Dir::new();
+        let left = |secs| watch_left(&dir.data(), Duration::from_secs(secs));
+        assert_eq!(left(0), None);
+        ensure_backup(None, &dir.exe(), "1.0.0", &dir.data()).unwrap();
+        assert_eq!(left(0), Some(WATCH_OVER));
+        assert!(left(WATCH.as_secs()).is_some());
+        assert_eq!(left(WATCH_OVER.as_secs()), None);
+        assert_eq!(left(3600), None);
     }
 
     #[test]

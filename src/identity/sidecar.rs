@@ -79,8 +79,9 @@ mod tests {
 
     #[test]
     fn secrets_follow_the_protection_of_the_key() {
-        let dir =
+        let data =
             std::env::temp_dir().join(format!("mistl-sidecar-{:016x}", rand::random::<u64>()));
+        let dir = data.join("identity");
         assert!(save_in(&dir, NAME, b"early").is_err(), "no identity yet");
         store::commit(&dir, &for_test(), None).unwrap();
         assert!(load_in(&dir, NAME).unwrap().is_empty());
@@ -118,6 +119,6 @@ mod tests {
         seal::tests::break_store(&sealed);
         store::write_file(&protect::sealed_path(&dir.join(NAME)), &bytes).unwrap();
         assert!(load_in(&dir, NAME).is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&data).unwrap();
     }
 }

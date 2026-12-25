@@ -41,6 +41,7 @@ use tracing::{debug, info, warn};
 use crate::config::UpdateConfig;
 use crate::daemon::AppState;
 
+pub(crate) use state::saved_identity_dirs;
 pub use swap::watch;
 
 /// GitHub repo used when `[update] repo` is empty.
@@ -969,7 +970,9 @@ async fn stage(
         // Replace a symlink's target, not the link (matches `self_replace`).
         #[cfg(unix)]
         let exe = exe.canonicalize().unwrap_or(exe);
-        let result = swap::install(&binary, &version, &exe);
+        let result = state_format::settle(&data_dir)
+            .context("update: recording the state format")
+            .and_then(|format| swap::install(&binary, &version, format, &exe));
         match &result {
             Ok(_) => swap::clear_rejected(&data_dir),
             Err(error) if error.is::<swap::BadCandidate>() => {
@@ -1195,6 +1198,39 @@ fn apply_lock() -> &'static tokio::sync::Mutex<()> {
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
+/// Held while the root key is being protected. Earlier releases cannot read a
+/// protected key, so none may be about to start: no update in progress or
+/// waiting for a restart, and none that may still be undone.
+pub(crate) fn hold_for_key_protection(
+    uptime: Duration,
+) -> Result<tokio::sync::MutexGuard<'static, ()>> {
+    let guard = apply_lock()
+        .try_lock()
+        .map_err(|_| anyhow::anyhow!("an update is in progress; protect the key after it"))?;
+    refuse_during_update(
+        staged_version().as_deref(),
+        swap::watch_left(&crate::config::data_dir()?, uptime),
+    )?;
+    Ok(guard)
+}
+
+fn refuse_during_update(staged: Option<&str>, watch_left: Option<Duration>) -> Result<()> {
+    if let Some(version) = staged {
+        bail!(
+            "v{version} is installed and waits for a restart; run `mistl daemon restart` before \
+             protecting the key"
+        );
+    }
+    if let Some(left) = watch_left {
+        bail!(
+            "mistl started a moment ago and may still go back to the version before the last \
+             update, which might not read a protected key; try again in {} s",
+            left.as_secs() + 1
+        );
+    }
+    Ok(())
+}
+
 /// The last successfully staged version, reset when the daemon restarts.
 fn staged_version_cell() -> &'static Mutex<Option<String>> {
     static CELL: OnceLock<Mutex<Option<String>>> = OnceLock::new();
@@ -1357,6 +1393,14 @@ mod tests {
         assert!(!is_prerelease_version("0.2.0"));
         assert!(!is_prerelease_version("0.2.0+local"));
         assert!(!is_prerelease_version("not-a-version"));
+    }
+
+    #[test]
+    fn the_key_is_not_protected_while_an_update_is_pending_or_watched() {
+        let refused = |staged, left| refuse_during_update(staged, left).unwrap_err().to_string();
+        assert!(refused(Some("1.2.3"), None).contains("v1.2.3 is installed"));
+        assert!(refused(None, Some(Duration::from_secs(9))).contains("try again in 10 s"));
+        refuse_during_update(None, None).unwrap();
     }
 
     #[test]

@@ -149,7 +149,7 @@ From the upgrade run, files under the instance directory:
 | --- | --- | --- |
 | `data/identity/identity.json` | Added: the identity in one file. The old key files stay as they were | Use the old files, same DID |
 | `data/identity/*`, only after `mistl key protect --yes` | The key is encrypted, `key.pkcs8.b64` is a note | Stop with an error, and do not create a new key. Run `mistl key unprotect --yes` before the downgrade |
-| `data/state-format.json` | Added: `{"format":1,"written_by":...}` | Ignore it |
+| `data/state-format.json` | Added: `{"format":1,"written_by":...}`. Format 2 while the root key is protected | v0.3.0 and v0.4.0-beta.1 ignore it. v0.4.0-beta.2 and beta.3 refuse format 2 in their state check |
 | `data/authz/tokens.json` | Rewritten when a token is used (last use) | Read it, the token still works |
 | `config/config.toml` | Rewritten in the new shape when a setting is saved, with every new section | Ignore the sections they do not know |
 
@@ -192,7 +192,7 @@ Rules for later changes:
 - **Going back after a new version kept running.** The snapshot is restored only
   after a crash at startup, or with `mistl update restore-state`. An old version
   reads the new state as shown above, but nothing guarantees it for a later
-  `STATE_FORMAT`.
+  state format. Format 2 (protected root key) is refused by the updater.
 - **Not run:** Windows, macOS and aarch64 binaries; P2P over a local relay (the
   old releases have no `[network] signaling_relays`); tunnels, VMs and inference
   between versions; MCP with a paired provider; storage folder sync, escrow and

@@ -1,18 +1,22 @@
 // One isolated daemon, offline, with throwaway keys: protects the root key with
 // a passphrase file and, where it works, with the key store of this system.
 // secret-service and keychain leave an unused entry in the real key store.
+// `watched` protects it around an update that crashes, which takes 75 s.
+// --old and --refuses take published releases: --old must refuse the protected
+// identity, --refuses (repeatable) must report the state format.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
-import { Node, freePort } from './relay-lab.mjs';
+import { Node, freePort, need, sleep } from './relay-lab.mjs';
 
 const { values } = parseArgs({ options: {
   bin: { type: 'string', default: 'target/debug/mistl' }, old: { type: 'string' },
-  method: { type: 'string', multiple: true, default: ['passphrase', 'auto'] },
+  method: { type: 'string', multiple: true, default: ['passphrase', 'auto', 'watched'] },
+  refuses: { type: 'string', multiple: true, default: [] },
 } });
 const bin = path.resolve(values.bin);
 assert(existsSync(bin), `build mistl first or use --bin (${bin})`);
@@ -99,7 +103,102 @@ async function trial(method) {
   }
 }
 
+/** Every file under `dir` that contains `secret`. */
+const filesWith = (dir, secret) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter(f => f.isFile())
+  .map(f => path.join(f.parentPath, f.name)).filter(f => readFileSync(f).includes(secret));
+
+async function watched() {
+  const root = mkdtempSync(path.join(tmpdir(), 'mistl-protect-watch-'));
+  const passFile = path.join(root, 'pass.txt');
+  writeFileSync(passFile, `${randomBytes(12).toString('hex')}\n`, { mode: 0o600 });
+  const options = { nostr: false, env: { MISTL_IDENTITY_PASSPHRASE_FILE: passFile } };
+  const node = new Node(bin, root, 'own', await freePort(), undefined, undefined, options);
+  const protect = () => node.cli('key', 'protect', '--method', 'passphrase', '--yes');
+  let supervisor;
+  try {
+    await node.prepare();
+    await node.start();
+    const did = node.did;
+    const channel = ['dev', 'beta', 'stable'].find(c => existsSync(path.join(root, c, 'own/data/identity')));
+    const data = path.join(root, channel, 'own/data');
+    const secret = JSON.parse(readFileSync(path.join(data, 'identity/identity.json'))).private_key_pkcs8;
+    const format = () => JSON.parse(readFileSync(path.join(data, 'state-format.json'))).format;
+    await node.stop();
+
+    // The "new version" is this build too, started by the copy of the old one.
+    const exe = path.join(root, 'bin/mistl'), kept = path.join(data, 'update-backup/mistl');
+    for (const file of [exe, kept]) {
+      mkdirSync(path.dirname(file), { recursive: true });
+      copyFileSync(bin, file);
+      chmodSync(file, 0o755);
+    }
+    supervisor = execFile(kept, node.args('daemon', 'update-watch', '--release', '99.0.0', '--exe', exe),
+      { env: { ...process.env, HOME: root, ...options.env } });
+    const ended = new Promise(r => supervisor.once('exit', r));
+    const running = () => need('daemon', async () => (await node.json('daemon', 'status')).pid, 30000);
+    const first = await running();
+    assert.equal(filesWith(path.join(data, 'update-backup/state'), secret).length, 0, 'no key in the snapshot');
+    await assert.rejects(protect(), /may still go back/);
+    assert.equal(filesWith(data, secret).length, 2);
+    assert.equal(format(), 1);
+
+    // As snapshots of earlier releases have it.
+    const generation = readdirSync(path.join(data, 'update-backup/state')).find(name => name.startsWith('files-'));
+    const saved = path.join(data, 'update-backup/state', generation, 'data/identity');
+    cpSync(path.join(data, 'identity'), saved, { recursive: true });
+    process.kill(first, 'SIGABRT');
+    await ended;
+    const started = Date.now();
+    assert.notEqual(await running(), first);
+    assert.equal((await node.json('key', 'list'))[0].did, did);
+    assert.equal(JSON.parse(readFileSync(path.join(data, 'update-state.json'))).rejected.version, '99.0.0');
+    console.log('ok  watched: no protection during the watch, the crash is undone with the same DID');
+
+    await assert.rejects(protect(), /may still go back/);
+    await sleep(started + 71000 - Date.now());
+    assert.match(await protect(), /protected \(passphrase\)/);
+    assert.deepEqual(filesWith(data, secret), []);
+    assert.equal(format(), 2);
+    await node.cli('daemon', 'stop');
+    const { stdout } = await run(bin, node.args('daemon', 'state-check'));
+    assert.equal(JSON.parse(stdout).ok, true);
+    console.log('ok  watched: protected afterwards, no plain key in the data directory, format 2');
+
+    for (const old of values.refuses) {
+      // Published releases use the stable directory and their own owner mark.
+      const copy = path.join(root, path.basename(old));
+      cpSync(path.join(root, channel, 'own'), path.join(copy, 'stable/own'), { recursive: true });
+      rmSync(path.join(copy, 'stable/own/data/instance.json'), { force: true });
+      const check = () => run(path.resolve(old), ['--state-dir', copy, '--instance', 'own', '--no-tray', 'daemon', 'state-check'],
+        { env: { ...process.env, HOME: root } });
+      const error = await check().then(() => null, e => e);
+      assert.equal(error?.code, 3, `${old} accepts the protected key`);
+      assert.match(error.stdout, /state format 2/);
+      writeFileSync(path.join(copy, 'stable/own/data/state-format.json'), '{"format":1,"written_by":"test"}');
+      assert.equal(JSON.parse((await check()).stdout).ok, true);
+      console.log(`ok  ${path.basename(old)} refuses format 2 and accepts format 1`);
+    }
+
+    // Restoring that snapshot brings neither the key nor the old format back.
+    const manifest = path.join(data, 'update-backup/state/manifest.json');
+    assert(existsSync(manifest));
+    await node.cli('update', 'restore-state');
+    assert.deepEqual(filesWith(data, secret), []);
+    assert.equal(format(), 2);
+    await node.start();
+    assert.equal(node.did, did);
+    await node.cli('key', 'unprotect', '--yes');
+    assert.equal(format(), 1);
+    console.log('ok  watched: restore-state keeps the protection, unprotect allows earlier releases again');
+  } finally {
+    supervisor?.kill();
+    await node.cli('daemon', 'stop').catch(() => {});
+    await node.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 await run(bin, ['--version']);
-const results = await Promise.allSettled(values.method.map(trial));
+const results = await Promise.allSettled(values.method.map(method => method === 'watched' ? watched() : trial(method)));
 for (const { reason } of results) if (reason) console.error(reason);
 process.exitCode = results.some(r => r.status === 'rejected') ? 1 : 0;

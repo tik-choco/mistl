@@ -19,7 +19,9 @@ codes. Protect copies of them accordingly.
 
 `mistl key protect` shows how the key is stored; `mistl key protect --yes`
 encrypts it and removes the plain copies, including those in `backup/`,
-`preserved/` and interrupted writes. The vault codes are encrypted with it and
+`preserved/`, interrupted writes and the updater's
+[snapshots](updates.md#when-the-new-version-does-not-work) (a snapshot keeps an
+encrypted copy, which is not restored). The vault codes are encrypted with it and
 become `vault.json.sealed`. The dashboard shows "Key not protected"
 until then. mistl does not do this by itself, because removing the plain files
 cannot be undone if the key store is lost.
@@ -41,6 +43,11 @@ snapshots, older backups or unused disk blocks.
 | `dpapi` | Windows, tied to the Windows user. Resetting that user's password as an administrator can make it unreadable |
 | `passphrase` | Never chosen automatically. Start the daemon with `MISTL_IDENTITY_PASSPHRASE_FILE=/path`, for this command and every later start; the file needs at least 8 characters |
 
+The command is refused while an update is being installed or waits for a restart,
+and, once mistl has updated itself, for the first 70 s after every start. Until
+then a crash could bring back the version before the update, which may not read
+a protected key.
+
 If no key store works, nothing changes and the key stays in plain files.
 
 - The order is: write the protected `identity.json`, read it back through the
@@ -57,10 +64,15 @@ If no key store works, nothing changes and the key stays in plain files.
   going back to an earlier release**, which otherwise stops with an error about
   the key file. `key.pkcs8.b64` stays as a note for that reason: without it,
   the oldest releases would create a new identity.
+- While the key is protected, `state-format.json` says format 2, and
+  `mistl update apply --version` refuses releases that cannot read it, including
+  those without a state check. `unprotect` sets it back to 1. Replacing the
+  executable by hand is not checked.
 
 IPC: `key.protection` `{}` → `{did, protected, method, plain_files}` (also open
 to a dashboard session on this machine), `key.protect` `{method?, confirm}` and
-`key.unprotect` `{confirm}` (CLI only) → the same.
+`key.unprotect` `{confirm}` (CLI only) → the same. `plain_files` are relative to the
+data directory.
 
 ### Saving
 
