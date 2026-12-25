@@ -46,6 +46,7 @@ impl Purpose {
 
     pub const fn default_lifetime_ms(self) -> i64 {
         match self {
+            Self::Chat | Self::Profile => MAX_LIFETIME_MS,
             Self::Tunnel | Self::Agreement => SHORT_LIFETIME_MS,
             _ => DEFAULT_LIFETIME_MS,
         }

@@ -139,6 +139,53 @@ pub fn device_added(identity: &Identity, did: &str, kind: DeviceKind) -> Result<
     Ok(())
 }
 
+/// Whether the grant `id` that `root` (this identity) gave to `device` may be
+/// replaced: both are in good standing in its readable, undisputed record.
+pub fn may_reissue(root: &str, device: &str, id: &str) -> bool {
+    let svc = service();
+    if svc.available().is_err() {
+        return false;
+    }
+    let states = &svc.store.signed;
+    let stored = states.root(root);
+    let empty = Pending::default();
+    let queued = svc.store.local.get(root).map_or(&empty, |l| &l.queued);
+    states.retired_at(root).is_none()
+        && states.retired_at(device).is_none()
+        && stored.is_none_or(|stored| {
+            stored.conflict_evidence().is_none()
+                && !stored.revocation_overflow()
+                && stored.revoked_grant_at(id).is_none()
+        })
+        && !queued.revoked_grants.contains_key(id)
+        // Leaves out revoked devices.
+        && effective_devices(stored.and_then(RootState::latest), queued, stored)
+            .iter()
+            .any(|listed| listed.did == device)
+}
+
+/// The peer on an authenticated capability session, setting one up if needed.
+pub async fn capability_peer(room: &str, node: &str) -> Result<AuthenticatedPeer> {
+    session::authenticate(room, node, CAPABILITY).await
+}
+
+/// Sends grants that this identity issued to `peer`, without waiting.
+pub fn send_issued(peer: &AuthenticatedPeer, grants: &[String]) -> Result<()> {
+    let own = own_root().context("identity unavailable")?;
+    for raw in grants {
+        let grant = grant::check_shape(raw.as_bytes()).map_err(anyhow::Error::msg)?;
+        let link = &grant.links()[0];
+        ensure!(
+            link.issuer == own && link.audience == peer.did(),
+            "grant does not belong to this sender and recipient"
+        );
+    }
+    for batch in grants.chunks(gossip::MAX_RECORDS) {
+        send(peer, &Message::grant(batch.to_vec()))?;
+    }
+    Ok(())
+}
+
 /// Revokes grants that this identity issued.
 pub fn revoke_grants(identity: &Identity, ids: &[String]) -> Result<()> {
     let mut svc = service();
@@ -262,6 +309,8 @@ fn on_established(peer: &AuthenticatedPeer) {
         gossip.established(&store.signed, &own, &known, peer, now())
     };
     dispatch(outbound);
+    // After our record, which the device needs to use some grants.
+    identity::grants::device_connected(peer);
 }
 
 fn on_message(peer: &AuthenticatedPeer, bytes: &[u8]) {

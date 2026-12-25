@@ -441,7 +441,13 @@ async fn handle_pair_request(state: &Arc<AppState>, room: &str, msg: Value) {
         return;
     };
     // Recorded before sending: a grant that cannot be kept is not handed out.
-    if let Err(err) = grants::commit(&identity, &leaf, &grants, DeviceKind::Browser) {
+    if let Err(err) = grants::commit(
+        &identity,
+        &leaf,
+        &grants,
+        ttl.is_some(),
+        DeviceKind::Browser,
+    ) {
         warn!(%err, "pairing: could not record the grants");
         return;
     }

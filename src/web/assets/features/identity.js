@@ -7,11 +7,11 @@
       pair: 'Pair a browser app', delegations: 'Delegations', empty: 'No apps linked yet.',
       more: 'More', manual: 'Delegate manually', backup: 'Back up identity', import: 'Import identity',
       copy: 'Copy', copied: 'Copied', refresh: 'Refresh', close: 'Close', next: 'Next', back: 'Back', done: 'Done',
-      lifetime: 'How long should this app stay linked?', days: '{n} days',
+      lifetime: 'How long should this app stay linked?', days: '{n} days', automatic: 'Automatic',
       codeTitle: 'Enter this code in the app', codeHelp: 'Enter this code in the app’s “Pair with mistl” screen.',
       countdown: 'Code expires in {time}', paired: 'App linked', app: 'App', leaf: 'Browser DID',
       expired: 'Expired', cancelled: 'Pairing cancelled', expiredHelp: 'This code has expired.', again: 'Try again',
-      legacy: 'Old delegation: no longer accepted, link again', revoked: 'Revoked', expires: 'Expires', leafTitle: 'Which browser DID do you want to link?',
+      legacy: 'Old delegation: no longer accepted, link again', revoked: 'Revoked', restored: 'Reconnected', expires: 'Expires', leafTitle: 'Which browser DID do you want to link?',
       invalidLeaf: 'Enter a did:key browser identity.', result: 'Delegation ready',
       backupWarning: 'This file and its passphrase are your identity. Keep both safe and store them separately.',
       passTitle: 'Choose a backup passphrase', passHint: 'Use at least 8 characters.',
@@ -34,11 +34,11 @@
       pair: 'ブラウザーアプリと連携', delegations: '委任一覧', empty: '連携したアプリはまだありません。',
       more: 'その他', manual: '手動で委任', backup: 'ID をバックアップ', import: 'ID をインポート',
       copy: 'コピー', copied: 'コピーしました', refresh: '更新', close: '閉じる', next: '次へ', back: '戻る', done: '完了',
-      lifetime: 'このアプリの連携期間は？', days: '{n} 日',
+      lifetime: 'このアプリの連携期間は？', days: '{n} 日', automatic: '自動',
       codeTitle: 'アプリにこのコードを入力', codeHelp: 'アプリの「mistl と連携」画面にこのコードを入力してください。',
       countdown: 'コードの有効期限まで {time}', paired: 'アプリを連携しました', app: 'アプリ', leaf: 'ブラウザーの DID',
       expired: '期限切れ', cancelled: '連携をキャンセルしました', expiredHelp: 'このコードは期限切れです。', again: 'やり直す',
-      legacy: '旧形式の委任：受け付けられません。もう一度連携してください', revoked: '失効', expires: '有効期限', leafTitle: '連携するブラウザーの DID は？',
+      legacy: '旧形式の委任：受け付けられません。もう一度連携してください', revoked: '失効', restored: '復帰', expires: '有効期限', leafTitle: '連携するブラウザーの DID は？',
       invalidLeaf: 'did:key 形式のブラウザー ID を入力してください。', result: '委任を発行しました',
       backupWarning: 'このファイルとパスフレーズは、あなたの ID そのものです。別々の安全な場所に保管してください。',
       passTitle: 'バックアップ用のパスフレーズは？', passHint: '8 文字以上で入力してください。',
@@ -121,7 +121,8 @@
         if (item.legacy) row.append(label(el('span', 'identity-expired'), 'legacy'));
         else if (item.revoked_at) row.append(label(el('span', 'identity-expired'), 'revoked'));
         else if (item.expired || item.exp <= Date.now()) row.append(label(el('span', 'identity-expired'), 'expired'));
-        row.append(el('small', 'identity-muted', (item.use ? item.use + ' · ' : '') + t('expires') + ': ' + date(item.exp)));
+        row.append(el('small', 'identity-muted', (item.use ? item.use + ' · ' : '') + t('expires') + ': ' + date(item.exp)
+          + (item.restored_at ? ' · ' + t('restored') + ': ' + date(item.restored_at) : '')));
         list.append(row);
       });
     }
@@ -160,7 +161,7 @@
       header.append(title, dismiss);
       const body = el('div', 'identity-body'), error = el('p', 'identity-error'); error.hidden = true; error.setAttribute('role', 'alert');
       dialog.append(header, body, error); doc.body.append(dialog);
-      wizard = { kind: kind, dialog: dialog, title: title, body: body, error: error, ttl: '7d', leaf: '',
+      wizard = { kind: kind, dialog: dialog, title: title, body: body, error: error, ttl: '', leaf: '',
         passphrase: '', data: null, waiting: false, closed: false, busy: false, opener: doc.activeElement };
       dialog.addEventListener('cancel', function (event) { event.preventDefault(); close(); });
       dialog.addEventListener('click', function (event) {
@@ -203,13 +204,15 @@
       input.value = value || ''; input.autocomplete = 'off'; input.spellcheck = false;
       wrap.append(input); parent.append(wrap); return input;
     }
+    // Only a lifetime the user picked is sent: the daemon never extends that one.
+    function lifetimeArg(w) { return w.ttl ? { ttl: w.ttl } : {}; }
     function lifetime(w) {
       step(w, 'lifetime');
       const fields = form(w, 'next', async function () {
         w.ttl = fields.querySelector('input:checked').value;
         if (w.kind === 'pair') await startPair(w);
         else {
-          const result = await call('key.delegate', { leaf: w.leaf, ttl: w.ttl });
+          const result = await call('key.delegate', Object.assign({ leaf: w.leaf }, lifetimeArg(w)));
           if (w.closed) return;
           step(w, 'result'); const json = JSON.stringify(result, null, 2);
           w.body.append(el('pre', 'identity-json', json));
@@ -217,17 +220,17 @@
           w.body.append(copyResult, button('done', close)); refresh(); focus(w);
         }
       }, w.kind === 'manual' ? function () { leafStep(w); } : null);
-      [1, 7, 14].forEach(function (days) {
+      [0, 1, 7, 14].forEach(function (days) {
         const choice = el('label', 'identity-choice'), radio = el('input'); radio.type = 'radio';
-        radio.name = 'identity-ttl'; radio.value = days + 'd'; radio.checked = radio.value === w.ttl;
-        choice.append(radio, label(el('span'), 'days', { n: days })); fields.append(choice);
+        radio.name = 'identity-ttl'; radio.value = days ? days + 'd' : ''; radio.checked = radio.value === w.ttl;
+        choice.append(radio, label(el('span'), days ? 'days' : 'automatic', { n: days })); fields.append(choice);
       }); focus(w);
     }
     async function startPair(w) {
       pairingBusy = true; pairButton.disabled = true;
       let result;
       try {
-        result = await call('key.pair.start', { ttl: w.ttl });
+        result = await call('key.pair.start', lifetimeArg(w));
         if (w.closed) { await cancelPair(w); return; }
       } finally { pairingBusy = false; pairButton.disabled = false; }
       w.waiting = true; w.expires = result.expires_at;

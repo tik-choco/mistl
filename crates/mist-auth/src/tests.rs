@@ -190,6 +190,14 @@ fn grant_issue_rejects_overlong_lifetimes_and_invalid_actions() {
         Purpose::Agreement,
     ] {
         assert!(purpose.default_lifetime_ms() <= purpose.max_lifetime_ms());
+        // chat and profile keep a device recognised for 14 days by default,
+        // so a daemon stopped for a fortnight does not turn it into a stranger.
+        let expected_default = match purpose {
+            Purpose::Chat | Purpose::Profile => 14 * crate::DAY,
+            Purpose::Tunnel | Purpose::Agreement => crate::DAY,
+            _ => 7 * crate::DAY,
+        };
+        assert_eq!(purpose.default_lifetime_ms(), expected_default);
         assert_eq!(
             purpose.browser_default(),
             grant::BROWSER_DEFAULT.contains(&purpose)

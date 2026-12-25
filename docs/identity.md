@@ -112,8 +112,8 @@ A grant names one use; peers accept it only for that use.
 
 | Use | Actions | Default | Maximum |
 | --- | --- | --- | --- |
-| `chat` | post | 7 days | 14 days |
-| `profile` | publish | 7 days | 14 days |
+| `chat` | post | 14 days | 14 days |
+| `profile` | publish | 14 days | 14 days |
 | `ai` | infer | 7 days | 14 days |
 | `escrow` | read, write | 7 days | 14 days |
 | `tunnel` | connect, stdio | 24 hours | 24 hours |
@@ -140,15 +140,37 @@ Two issuance paths:
 - **Manual** (`mistl key delegate --leaf <did:key> [--use chat,ai] [--ttl 7d]`):
   prints `{"grants":[...]}`. A `--ttl` over a use's maximum is an error.
 
-The daemon reissues a grant once less than half of its lifetime is left, and
-sends it to the device when that device is connected and authenticated. Expired
-or revoked grants are not renewed, and `file-sign` and `agreement` are never
-renewed automatically. Issued grants are kept in `identity/grants.json`.
+While a device is connected with an authenticated session, the daemon replaces
+its grants once less than half of the lifetime is left: right after the session
+is set up, then every minute (at most three attempts per device and minute). Nothing is reissued for
+a device that is away: everything below counts from the last grant the device
+was sent.
+
+| After the last grant expired | What happens when the device connects |
+| --- | --- |
+| up to 30 days, `chat` and `profile` | They come back without asking, and `mistl key delegations` shows when. |
+| `ai`, `escrow`, `tunnel`, `file-sign`, `agreement` | They need a new grant. |
+| more than 30 days | Everything needs a new grant. |
+
+- A lifetime chosen with `--ttl` or in the dashboard is kept on renewal and
+  never extended, and such a grant does not come back after it expires. The
+  same goes for grants recorded before mistl kept track of this choice.
+- Nothing is replaced for a revoked device or grant, for a device that is not
+  in the state record, or while that record is unreadable, in conflict, or
+  retired by a successor. This is checked again right before sending.
+- `file-sign` and `agreement` are never renewed automatically.
+- An expired grant stays invalid for everyone until its replacement arrives.
+
+**A lost device that you do not revoke** keeps being renewed while it is
+online, and can return to `chat` and `profile` for 30 days after it expires.
+Revoke it with `mistl key revoke-device DID`.
+
+Issued grants are kept in `identity/grants.json`.
 
 IPC/dashboard bridge:
 
 - `key.delegate` `{leaf, uses?, ttl?}` → `{grants: [GrantV1, ...]}`
-- `key.delegations` `{}` → `[{id, use, aud, exp, expired, revoked_at}, ...]`
+- `key.delegations` `{}` → `[{id, use, aud, exp, expired, revoked_at, restored_at}, ...]`
   plus `{legacy: true, aud, exp, expired, revoked_at}` rows
 - `key.revoke` `{leaf, at?, reason?, from?: [document, ...]}` → the signed
   `tc-sign:revocation` document (see [Revoking a mistsign key](#revoking-a-mistsign-key))

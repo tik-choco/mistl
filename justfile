@@ -73,6 +73,11 @@ test-tunnel-multi-room-e2e *args:
 test-tunnel-invite-e2e *args:
     node scripts/test-tunnel-invite-e2e.mjs {{args}}
 
+# A device returning after its grants expired, with two isolated daemons on
+# this machine only (loopback relay): 29 days, 31 days, revoked
+test-grant-recovery-e2e *args:
+    node scripts/test-grant-recovery-e2e.mjs {{args}}
+
 # Two Chromium pages that cannot connect directly talk through a daemon with
 # [peer_relay], on this machine only: --playwright DIR --mistlib DIR [--bin PATH]
 test-peer-relay-e2e *args:

@@ -596,8 +596,10 @@ pub enum KeyAction {
         /// tunnel, file-sign and agreement only when named here
         #[arg(long = "use", value_delimiter = ',')]
         uses: Vec<String>,
-        /// Lifetime: a number of days, or suffixed s/m/h/d. Default 7 days
-        /// (24 hours for tunnel and agreement); at most 14 days (24 hours)
+        /// Lifetime: a number of days, or suffixed s/m/h/d. Default 14 days
+        /// for chat and profile, 24 hours for tunnel and agreement, otherwise
+        /// 7 days; at most 14 days (24 hours). A lifetime set here is never
+        /// extended, and the grant does not come back after it expires
         #[arg(long)]
         ttl: Option<String>,
     },
@@ -4092,7 +4094,10 @@ fn render_delegations(response: &Value) -> String {
         } else if d["expired"] == true {
             "expired".to_string()
         } else {
-            "active".to_string()
+            match time(&d["restored_at"]) {
+                Some(at) => format!("active, reconnected {at}"),
+                None => "active".to_string(),
+            }
         };
         format!("{id}\t{purpose}\t{aud}\t{exp}\t{status}")
     }));

@@ -443,7 +443,7 @@ fn parse_grant_ttl(args: &Value) -> Result<Option<chrono::Duration>> {
 ///   an existing identity requires `force` and backs up its key and metadata.
 /// - `key.delegate` `{leaf, uses?, ttl?, kind?}` -> `{grants: [GrantV1]}`,
 ///   one `device` grant per use (default: the browser uses).
-/// - `key.delegations` `{}` -> `[{id, use, aud, exp, expired, revoked_at}]`
+/// - `key.delegations` `{}` -> `[{id, use, aud, exp, expired, revoked_at, restored_at}]`
 ///   plus `{legacy: true, aud, exp, expired, revoked_at}` rows for
 ///   delegations of earlier versions, which are no longer accepted.
 /// - `key.pair.start` `{uses?, ttl?, timeout?}` -> `{code, formatted_code,
@@ -536,7 +536,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             let identity = current(state).await?;
             let now = Utc::now().timestamp_millis();
             let issued = grants::issue_all(&identity, leaf, &uses, ttl, now)?;
-            grants::commit(&identity, leaf, &issued, kind)?;
+            grants::commit(&identity, leaf, &issued, ttl.is_some(), kind)?;
             let issued: Vec<&Value> = issued.iter().map(|g| g.as_json()).collect();
             Ok(json!({ "grants": issued }))
         }
