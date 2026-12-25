@@ -127,7 +127,16 @@ pub(super) fn motion_catalog_model(path: &str) -> std::result::Result<String, Tu
         )
         .expect("small error response")
     };
+    // URL parsers drop raw tabs and newlines, so the upstream could read
+    // another model than the one checked here.
+    if path.bytes().any(|b| b.is_ascii_control()) {
+        return Err(invalid());
+    }
     if let Some(segment) = path.strip_prefix(SKELETON_PREFIX) {
+        // They also read `\` as `/` and cut the path at `#`.
+        if segment.contains(['\\', '#', ' ']) {
+            return Err(invalid());
+        }
         return percent_decode(segment)
             .filter(|s| {
                 !s.trim().is_empty() && !s.contains('/') && !matches!(s.as_str(), "." | "..")
@@ -2582,6 +2591,57 @@ mod tests {
         ]) {
             assert_eq!(head.lines().next().unwrap(), request_line);
             assert_eq!(body, expected_body.as_bytes());
+        }
+    }
+
+    /// URL parsers drop tabs and newlines, so a key split by one is not
+    /// `model` to the check but would be a second `model` to the upstream.
+    #[tokio::test]
+    async fn motion_catalogs_reject_paths_that_url_parsers_rewrite() {
+        let clips = ['\t', '\n', '\r', '\0', '\x1f', '\x7f']
+            .into_iter()
+            .flat_map(|c| {
+                [
+                    format!("/motion/clips?model=shared&mo{c}del=private"),
+                    format!("/motion/clips?mo{c}del=private&model=shared"),
+                    format!("/motion/clips?model=shared&%6{c}dodel=private"),
+                    format!("/motion/clips?model=sha{c}red"),
+                    format!("/motion/clips?model=shared{c}"),
+                    format!("/motion/skeletons/sha{c}red"),
+                ]
+            });
+        let skeletons = ["a\\b", "..\\..\\admin", "a#b", "a b", "a ", ".\t."]
+            .map(|model| format!("/motion/skeletons/{model}"));
+        for path in clips.chain(skeletons) {
+            let reply = (200, "application/json", b"[]".to_vec());
+            let (target, recorded, server) = mock_upstream(vec![reply]).await;
+            let (send, _) = capture();
+            let provider =
+                TunnelProvider::new(send, Arc::new(move |_, _| Ok(Some(target.clone()))));
+            let response = provider
+                .dispatch("peer", "GET", &path, "", b"")
+                .await
+                .unwrap();
+            server.abort();
+            let upstream: Vec<_> = recorded
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(head, _)| head.lines().next().unwrap().to_string())
+                .collect();
+            assert!(upstream.is_empty(), "{path:?} was forwarded: {upstream:?}");
+            assert_eq!(response.status, 400, "{path:?}");
+            assert_eq!(json_body(&response)["error"]["code"], "invalid_request");
+        }
+
+        // Percent-encoded forms survive URL parsing and stay one model name.
+        for (path, model) in [
+            ("/motion/clips?model=a%09b", "a\tb"),
+            ("/motion/clips?model=a+b", "a b"),
+            ("/motion/skeletons/a%5Cb", "a\\b"),
+            ("/motion/skeletons/a%20b%23c", "a b#c"),
+        ] {
+            assert_eq!(motion_catalog_model(path).ok().as_deref(), Some(model));
         }
     }
 

@@ -3767,6 +3767,14 @@ mod tests {
             let raw = token_request(&server, &format!("/v1{path}"), Some(&token), None).await;
             assert_denied(&raw, 403, "model_not_allowed");
         }
+        // A tab inside the key would hide a second model from the token check.
+        let relayed = seen.lock().unwrap().len();
+        let path = "/v1/motion/clips?model=motion-model&mo\tdel=other-model";
+        let raw = token_request(&server, path, Some(&token), None).await;
+        assert_denied(&raw, 403, "model_not_allowed");
+        let raw = token_request(&server, path, None, None).await;
+        assert_denied(&raw, 400, "invalid_request");
+        assert_eq!(seen.lock().unwrap().len(), relayed);
         server.stop();
     }
 
