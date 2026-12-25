@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use futures_util::{StreamExt, stream};
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use super::chat_proxy::{self, Endpoint as RawEndpoint, Reply, Usage};
@@ -44,6 +44,14 @@ const MAX_BUFFERS: usize = 32;
 const MAX_PER_PEER: usize = 4;
 const MAX_TOTAL_CHARS: usize = 48 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// Requests a provider runs at a time for one peer. Consumers wait for a free
+/// slot instead of sending a request that would be refused.
+const MAX_REQUESTS_PER_PEER: usize = 2;
+const TOO_MANY_REQUESTS: &str = "Too many concurrent OAI requests.";
+const TOO_MANY_PENDING: &str = "Too many pending OAI requests.";
+/// Longest wait for a slot, including retries after a refusal.
+const QUEUE_TIMEOUT: Duration = Duration::from_secs(60);
+const BUSY_RETRY_MAX: Duration = Duration::from_secs(2);
 pub(super) const RESPONSE_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_SEQ: u64 = (MAX_BASE64_CHARS / CHUNK_SIZE) as u64;
 // Negotiated streaming can have short chunks; retain both a byte and a
@@ -581,12 +589,7 @@ impl TunnelProvider {
                 || total.saturating_add(data.len()) > MAX_TOTAL_CHARS
             {
                 pending.remove(&key);
-                self.error(
-                    from,
-                    id,
-                    "Too many pending OAI requests.",
-                    Some("request_rejected"),
-                );
+                self.error(from, id, TOO_MANY_PENDING, Some("request_rejected"));
                 return Ok(());
             }
             let (at, assembly) = pending.entry(key.clone()).or_insert_with(|| {
@@ -616,13 +619,8 @@ impl TunnelProvider {
                 }
             }
         };
-        let Some(_job) = self.jobs.try_acquire(from, 2) else {
-            self.error(
-                from,
-                id,
-                "Too many concurrent OAI requests.",
-                Some("request_rejected"),
-            );
+        let Some(_job) = self.jobs.try_acquire(from, MAX_REQUESTS_PER_PEER) else {
+            self.error(from, id, TOO_MANY_REQUESTS, Some("request_rejected"));
             return Ok(());
         };
         let mut authorized = ready.authorized.clone().expect("authorized OAI assembly");
@@ -1660,9 +1658,56 @@ pub(super) struct TunnelResponse {
     pub body: Vec<u8>,
 }
 
+/// The provider had no free slot in time. The request was not started.
+#[derive(Debug)]
+pub(super) struct ProviderBusy;
+
+impl std::fmt::Display for ProviderBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the AI provider is busy; try again later")
+    }
+}
+
+impl std::error::Error for ProviderBusy {}
+
+fn remote_error(message: String, code: Option<String>) -> anyhow::Error {
+    if message == TOO_MANY_REQUESTS || message == TOO_MANY_PENDING {
+        return ProviderBusy.into();
+    }
+    anyhow::anyhow!("{message} ({})", code.unwrap_or_default())
+}
+
+/// Backoff after a refusal. Other rooms and other peers use the provider too,
+/// so a request can be refused even while this consumer holds a slot.
+struct BusyRetry {
+    until: tokio::time::Instant,
+    delay: Duration,
+}
+
+impl BusyRetry {
+    fn new(timeout: Duration) -> Self {
+        Self {
+            until: tokio::time::Instant::now() + timeout.min(QUEUE_TIMEOUT),
+            delay: Duration::from_millis(100),
+        }
+    }
+
+    /// Whether to send the refused request again, after waiting.
+    async fn again(&mut self, error: &anyhow::Error) -> bool {
+        if !error.is::<ProviderBusy>() || tokio::time::Instant::now() + self.delay >= self.until {
+            return false;
+        }
+        tokio::time::sleep(self.delay).await;
+        self.delay = (self.delay * 2).min(BUSY_RETRY_MAX);
+        true
+    }
+}
+
 pub(super) struct TunnelConsumer {
     send: SendFn,
     room: Option<String>,
+    /// First come, first served slots of each provider.
+    slots: Mutex<HashMap<String, Arc<Semaphore>>>,
     pending: Mutex<HashMap<String, (String, mpsc::Sender<ProtocolMessage>)>>,
 }
 
@@ -1680,6 +1725,8 @@ struct ChatReceiver {
     last: Option<u64>,
     bytes: usize,
     deadline: tokio::time::Instant,
+    /// Held until the stream ends, as the provider's job is.
+    slot: Option<OwnedSemaphorePermit>,
 }
 
 struct ChatPiece {
@@ -1723,7 +1770,7 @@ impl ChatReceiver {
                 .context("OAI response closed")?;
             match msg {
                 ProtocolMessage::OaiError { message, code, .. } => {
-                    bail!("{message} ({})", code.unwrap_or_default());
+                    return Err(remote_error(message, code));
                 }
                 ProtocolMessage::OaiResponse {
                     seq,
@@ -1785,6 +1832,7 @@ impl TunnelConsumer {
         Arc::new(Self {
             send,
             room: None,
+            slots: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
         })
     }
@@ -1798,12 +1846,31 @@ impl TunnelConsumer {
     }
     pub fn reject_all(&self) {
         self.pending.lock().expect("oai consumer lock").clear();
+        for (_, slots) in self.slots.lock().expect("oai slots lock").drain() {
+            slots.close();
+        }
     }
     pub fn drop_peer(&self, from: &str) {
         self.pending
             .lock()
             .expect("oai consumer lock")
             .retain(|_, (peer, _)| peer != from);
+        if let Some(slots) = self.slots.lock().expect("oai slots lock").remove(from) {
+            slots.close();
+        }
+    }
+    async fn slot(&self, peer: &str, retry: &BusyRetry) -> Result<OwnedSemaphorePermit> {
+        let slots = self
+            .slots
+            .lock()
+            .expect("oai slots lock")
+            .entry(peer.to_string())
+            .or_insert_with(|| Arc::new(Semaphore::new(MAX_REQUESTS_PER_PEER)))
+            .clone();
+        match tokio::time::timeout_at(retry.until, slots.acquire_owned()).await {
+            Ok(slot) => slot.context("OAI response closed"),
+            Err(_) => Err(ProviderBusy.into()),
+        }
     }
     pub fn handle_message(&self, from: &str, msg: &ProtocolMessage) {
         let (id, valid) = match msg {
@@ -1872,11 +1939,48 @@ impl TunnelConsumer {
         if body.len() > MAX_BYTES {
             bail!("OAI request too large");
         }
+        let mut retry = BusyRetry::new(timeout);
+        let slot = self.slot(peer, &retry).await?;
+        let (first, mut receiver) = loop {
+            match self
+                .send_raw(endpoint, peer, body, streaming, timeout)
+                .await
+            {
+                Err(err) if retry.again(&err).await => {}
+                result => break result?,
+            }
+        };
+        receiver.slot = Some(slot);
+        let status = first.status.unwrap_or(200);
+        let content_type = first
+            .content_type
+            .unwrap_or_else(|| "application/json".into());
+        let body = stream::once(async move { Ok(first.body) })
+            .chain(stream::try_unfold(receiver, |mut receiver| async move {
+                Ok(receiver.next().await?.map(|piece| (piece.body, receiver)))
+            }))
+            .boxed();
+        Ok(Reply {
+            status,
+            content_type,
+            body,
+        })
+    }
+
+    /// Sends one raw request and waits for the start of its response.
+    async fn send_raw(
+        self: &Arc<Self>,
+        endpoint: RawEndpoint,
+        peer: &str,
+        body: &[u8],
+        streaming: bool,
+        timeout: Duration,
+    ) -> Result<(ChatPiece, ChatReceiver)> {
         let id = protocol::random_id();
         let rx = {
             let mut pending = self.pending.lock().expect("oai consumer lock");
-            if pending.len() >= 8 || pending.values().filter(|(p, _)| p == peer).count() >= 2 {
-                bail!("Too many pending OAI requests");
+            if pending.len() >= 8 {
+                return Err(ProviderBusy.into());
             }
             let (tx, rx) = mpsc::channel(MAX_SEQ as usize + 2);
             pending.insert(id.clone(), (peer.to_string(), tx));
@@ -1891,6 +1995,7 @@ impl TunnelConsumer {
             last: None,
             bytes: 0,
             deadline: tokio::time::Instant::now() + timeout.min(TIMEOUT),
+            slot: None,
         };
         let parts = chunks(body);
         let count = parts.len();
@@ -1923,20 +2028,7 @@ impl TunnelConsumer {
             .context("OAI request transfer timed out")??;
         }
         let first = receiver.next().await?.context("empty OAI response")?;
-        let status = first.status.unwrap_or(200);
-        let content_type = first
-            .content_type
-            .unwrap_or_else(|| "application/json".into());
-        let body = stream::once(async move { Ok(first.body) })
-            .chain(stream::try_unfold(receiver, |mut receiver| async move {
-                Ok(receiver.next().await?.map(|piece| (piece.body, receiver)))
-            }))
-            .boxed();
-        Ok(Reply {
-            status,
-            content_type,
-            body,
-        })
+        Ok((first, receiver))
     }
 
     /// Like [`Self::request`] with an explicit method (`GET`/`POST`/`DELETE`)
@@ -1969,11 +2061,34 @@ impl TunnelConsumer {
         if body.len() > MAX_BYTES {
             bail!("OAI request too large");
         }
+        let mut retry = BusyRetry::new(timeout);
+        let _slot = self.slot(peer, &retry).await?;
+        loop {
+            match self
+                .send_buffered(peer, method, path, body, content_type, timeout)
+                .await
+            {
+                Err(err) if retry.again(&err).await => {}
+                result => return result,
+            }
+        }
+    }
+
+    /// Sends one request and collects its whole response.
+    async fn send_buffered(
+        &self,
+        peer: &str,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        content_type: &str,
+        timeout: Duration,
+    ) -> Result<TunnelResponse> {
         let id = protocol::random_id();
         let mut rx = {
             let mut pending = self.pending.lock().expect("oai consumer lock");
             if pending.len() >= 8 {
-                bail!("Too many pending OAI requests");
+                return Err(ProviderBusy.into());
             }
             // Fit every sequence plus an error without requiring the receiver to poll.
             let (tx, rx) = mpsc::channel(MAX_SEQ as usize + 2);
@@ -2019,7 +2134,7 @@ impl TunnelConsumer {
                 received_response = true;
                 match message {
                     ProtocolMessage::OaiError { message, code, .. } => {
-                        bail!("{message} ({})", code.unwrap_or_default())
+                        return Err(remote_error(message, code));
                     }
                     ProtocolMessage::OaiResponse {
                         seq,
@@ -4005,6 +4120,176 @@ mod tests {
         assert!(
             matches!(&sent.lock().unwrap()[0], (peer, ProtocolMessage::OaiResponse { status: Some(429), content_type: Some(ct), last: true, .. }) if peer == "consumer" && ct == "application/json")
         );
+    }
+
+    type SentMessages = Arc<Mutex<Vec<(String, ProtocolMessage)>>>;
+
+    /// Lets spawned requests run, then returns the ids sent so far.
+    async fn sent_ids(sent: &SentMessages) -> Vec<String> {
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        sent.lock()
+            .unwrap()
+            .iter()
+            .map(|(_, message)| match message {
+                ProtocolMessage::OaiRequest { id, .. } => id.clone(),
+                _ => panic!("expected a request"),
+            })
+            .collect()
+    }
+
+    fn decide(
+        consumer: &Arc<TunnelConsumer>,
+        peer: &'static str,
+    ) -> tokio::task::JoinHandle<Result<TunnelResponse>> {
+        let consumer = consumer.clone();
+        tokio::spawn(async move { consumer.request(peer, "/systemone", b"{}", TIMEOUT).await })
+    }
+
+    fn done(id: &str) -> ProtocolMessage {
+        ProtocolMessage::OaiResponse {
+            id: id.into(),
+            seq: 0,
+            last: true,
+            data: String::new(),
+            status: Some(200),
+            content_type: None,
+        }
+    }
+
+    fn refused(id: &str) -> ProtocolMessage {
+        ProtocolMessage::OaiError {
+            id: id.into(),
+            message: TOO_MANY_REQUESTS.into(),
+            code: Some("request_rejected".into()),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consumer_queues_requests_beyond_the_providers_limit() {
+        let (send, sent) = capture();
+        let consumer = TunnelConsumer::new(send);
+        let tasks: Vec<_> = (0..4).map(|_| decide(&consumer, "p")).collect();
+        let ids = sent_ids(&sent).await;
+        assert_eq!(ids.len(), MAX_REQUESTS_PER_PEER);
+        // Another provider has its own slots.
+        let other = decide(&consumer, "q");
+        assert_eq!(sent_ids(&sent).await.len(), 3);
+        consumer.handle_message("q", &done(&sent_ids(&sent).await[2]));
+        other.await.unwrap().unwrap();
+        consumer.handle_message("p", &done(&ids[0]));
+        assert_eq!(sent_ids(&sent).await.len(), 4);
+        consumer.handle_message("p", &done(&ids[1]));
+        let ids = sent_ids(&sent).await;
+        assert_eq!(ids.len(), 5);
+        for id in &ids[3..] {
+            consumer.handle_message("p", &done(id));
+        }
+        for task in tasks {
+            assert_eq!(task.await.unwrap().unwrap().status, 200);
+        }
+        assert_eq!(consumer.pending_count(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consumer_sends_a_refused_request_again_until_it_gives_up() {
+        let (send, sent) = capture();
+        let consumer = TunnelConsumer::new(send);
+        let task = decide(&consumer, "p");
+        let id = sent_ids(&sent).await[0].clone();
+        consumer.handle_message("p", &refused(&id));
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let ids = sent_ids(&sent).await;
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        consumer.handle_message("p", &done(&ids[1]));
+        assert_eq!(task.await.unwrap().unwrap().status, 200);
+
+        let started = tokio::time::Instant::now();
+        let task = decide(&consumer, "p");
+        let mut seen = 2;
+        while !task.is_finished() {
+            for id in &sent_ids(&sent).await[seen..] {
+                consumer.handle_message("p", &refused(id));
+                seen += 1;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let err = task.await.unwrap().err().unwrap();
+        assert!(err.is::<ProviderBusy>(), "{err:#}");
+        assert!(started.elapsed() <= QUEUE_TIMEOUT && seen > 10);
+
+        // Any other refusal is final.
+        let task = decide(&consumer, "p");
+        let id = sent_ids(&sent).await[seen].clone();
+        consumer.handle_message(
+            "p",
+            &ProtocolMessage::OaiError {
+                id,
+                message: "model_not_shared".into(),
+                code: Some("model_not_shared".into()),
+            },
+        );
+        let err = task.await.unwrap().err().unwrap();
+        assert!(!err.is::<ProviderBusy>() && err.to_string().contains("model_not_shared"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consumer_stops_waiting_when_time_runs_out_or_the_peer_leaves() {
+        let (send, sent) = capture();
+        let consumer = TunnelConsumer::new(send);
+        let _running = [decide(&consumer, "p"), decide(&consumer, "p")];
+        assert_eq!(sent_ids(&sent).await.len(), 2);
+        let started = tokio::time::Instant::now();
+        let err = decide(&consumer, "p").await.unwrap().err().unwrap();
+        assert!(err.is::<ProviderBusy>());
+        assert_eq!(started.elapsed().as_secs(), QUEUE_TIMEOUT.as_secs());
+
+        let waiting = decide(&consumer, "p");
+        assert_eq!(sent_ids(&sent).await.len(), 2);
+        consumer.drop_peer("p");
+        let err = waiting.await.unwrap().err().unwrap();
+        assert!(!err.is::<ProviderBusy>());
+        assert_eq!(sent_ids(&sent).await.len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn raw_stream_keeps_its_slot_until_the_body_is_dropped() {
+        let (send, sent) = capture();
+        let consumer = TunnelConsumer::new(send);
+        let mut bodies = Vec::new();
+        for n in 0..MAX_REQUESTS_PER_PEER {
+            let copy = consumer.clone();
+            let task =
+                tokio::spawn(async move { copy.request_chat("p", b"{}", true, TIMEOUT).await });
+            let id = sent_ids(&sent).await[n].clone();
+            let ProtocolMessage::OaiResponse {
+                seq, content_type, ..
+            } = done(&id)
+            else {
+                unreachable!()
+            };
+            consumer.handle_message(
+                "p",
+                &ProtocolMessage::OaiResponse {
+                    id,
+                    seq,
+                    last: false,
+                    data: "eA==".into(),
+                    status: Some(200),
+                    content_type,
+                },
+            );
+            bodies.push(task.await.unwrap().unwrap().body);
+        }
+        let waiting = decide(&consumer, "p");
+        assert_eq!(sent_ids(&sent).await.len(), 2);
+        bodies.pop();
+        let ids = sent_ids(&sent).await;
+        assert_eq!(ids.len(), 3);
+        consumer.handle_message("p", &done(&ids[2]));
+        waiting.await.unwrap().unwrap();
     }
 
     #[tokio::test]

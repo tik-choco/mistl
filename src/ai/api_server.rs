@@ -55,6 +55,8 @@
 //! - Unscoped lifecycle routes `/api/ps`, `/health`, and the
 //!   root `/voices` alias use the injected local relay.
 //! - Unresolvable explicit models -> `404` with OpenAI `model_not_found`.
+//! - A Room provider runs two relayed requests at a time for each peer. More
+//!   wait up to 60 seconds, then get `503` with code `provider_busy`.
 //! - Raw chat preserves upstream HTTP errors. Legacy backend errors before
 //!   any deltas were streamed -> `502` with
 //!   `{"error":{"message":...}}` carrying a generic message (the detail is
@@ -1058,7 +1060,8 @@ fn tool_calls_stream_delta(calls: &Value) -> Value {
 }
 
 /// Writes the error for a failed backend call before any response bytes
-/// were committed: 404 `model_not_found`, 400 `tools_unsupported`, else 502.
+/// were committed: 404 `model_not_found`, 400 `tools_unsupported`, 503
+/// `provider_busy`, else 502.
 async fn write_backend_failure(stream: &mut TcpStream, error: &anyhow::Error) {
     if let Some(upstream) = error
         .downcast_ref::<super::openai::UpstreamHttpError>()
@@ -1083,6 +1086,20 @@ async fn write_backend_failure(stream: &mut TcpStream, error: &anyhow::Error) {
         let _ = write_json_response(stream, 404, "Not Found", &body).await;
     } else if is_tools_unsupported(error) {
         let _ = write_json_response(stream, 400, "Bad Request", &tools_unsupported_body()).await;
+    } else if error.is::<super::oai_tunnel::ProviderBusy>() {
+        let body = json!({"error": {
+            "message": error.to_string(),
+            "type": "server_error",
+            "code": "provider_busy",
+        }});
+        let _ = write_json_response_with_headers(
+            stream,
+            503,
+            "Service Unavailable",
+            &body,
+            "Retry-After: 5\r\n",
+        )
+        .await;
     } else {
         warn!("api_server: backend error: {error:#}");
         let _ = write_error(stream, 502, "Bad Gateway", BACKEND_ERROR_MESSAGE).await;
@@ -6907,6 +6924,21 @@ mod tests {
                     "code":"tools_unsupported"}})
             );
         }
+    }
+
+    #[tokio::test]
+    async fn busy_provider_is_503_with_retry_after() {
+        let _authz = authz_test().await;
+        let call: LlmCallFn = Arc::new(|_, _, _, _| {
+            Box::pin(async { Err(super::super::oai_tunnel::ProviderBusy.into()) })
+        });
+        let server = start_test_server(call, fake_models()).await;
+        let raw = send_request(server.addr(), &post_chat(&tool_request_body(false))).await;
+        let (head, body) = split_response(&raw);
+        assert_eq!(status_code(&head), 503, "{head}");
+        assert!(head.contains("Retry-After: 5"), "{head}");
+        let body: Value = serde_json::from_slice(body).unwrap();
+        assert_eq!(body["error"]["code"], "provider_busy");
     }
 
     #[tokio::test]
