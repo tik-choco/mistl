@@ -141,10 +141,8 @@ impl DeliveryInterest {
                 .as_ref()
                 .is_none_or(|kinds| kinds.contains(&ROUTED_KIND))
         }) {
-            builder.add(&DeliveryFilter {
-                p: filter.tags.get(&'p').cloned(),
-                d: filter.tags.get(&'d').cloned(),
-            });
+            let values = |letter| filter.tags.get(&letter).map(Vec::as_slice);
+            builder.add(values('p'), values('d'));
         }
         builder.finish()
     }
@@ -157,7 +155,7 @@ impl DeliveryInterest {
                 return Self::All;
             };
             for filter in filters {
-                builder.add(filter);
+                builder.add(filter.p.as_deref(), filter.d.as_deref());
             }
         }
         builder.finish()
@@ -243,23 +241,18 @@ impl ScopeBuilder {
 /// filter with the union of their #p values (`None`: any #p), so clients in
 /// the same room share its scopes instead of repeating them.
 #[derive(Default)]
-struct DeliveryBuilder {
-    filters: BTreeMap<Option<Vec<String>>, Option<BTreeSet<String>>>,
+struct DeliveryBuilder<'a> {
+    filters: BTreeMap<Option<Vec<&'a str>>, Option<BTreeSet<&'a str>>>,
 }
 
-impl DeliveryBuilder {
-    fn add(&mut self, filter: &DeliveryFilter) {
-        let d = filter.d.clone().map(|mut values| {
-            values.sort_unstable();
-            values.dedup();
-            values
-        });
+impl<'a> DeliveryBuilder<'a> {
+    fn add(&mut self, p: Option<&'a [String]>, d: Option<&'a [String]>) {
         let targets = self
             .filters
-            .entry(d)
+            .entry(d.map(sorted))
             .or_insert_with(|| Some(BTreeSet::new()));
-        match (&mut *targets, &filter.p) {
-            (Some(targets), Some(p)) => targets.extend(p.iter().cloned()),
+        match (&mut *targets, p) {
+            (Some(targets), Some(p)) => targets.extend(p.iter().map(String::as_str)),
             _ => *targets = None,
         }
     }
@@ -272,8 +265,8 @@ impl DeliveryBuilder {
             .filters
             .into_iter()
             .map(|(d, p)| DeliveryFilter {
-                p: p.map(|p| p.into_iter().collect()),
-                d,
+                p: p.map(|p| p.into_iter().map(str::to_owned).collect()),
+                d: d.map(|d| d.into_iter().map(str::to_owned).collect()),
             })
             .collect();
         if !DeliveryInterest::bounded(&filters) {
@@ -304,12 +297,27 @@ pub fn mirrored(filter: &Filter, kinds: &[u32]) -> bool {
             .is_some_and(|k| !k.is_empty() && k.iter().all(|kind| kinds.contains(kind)))
 }
 
-type GroupKey = (Vec<u32>, Option<Vec<String>>, Vec<char>);
+type GroupKey<'a> = (Vec<u32>, Option<Vec<&'a str>>, Vec<char>);
+/// One filter's tags by letter, each with its sorted values.
+type Tags<'a> = Vec<(char, Vec<&'a str>)>;
+
+/// Sorted and without repeats, borrowed: a merge runs on every changed
+/// subscription and visits those of all connections.
+fn sorted(values: &[String]) -> Vec<&str> {
+    let mut values: Vec<_> = values.iter().map(String::as_str).collect();
+    values.sort_unstable();
+    values.dedup();
+    values
+}
 
 /// Merges mirrored filters into at most `max` superset filters,
 /// deterministically ordered (so an unchanged interest compares equal).
 pub fn merge<'a>(filters: impl IntoIterator<Item = &'a Filter>, max: usize) -> Vec<Filter> {
-    let mut merged = pack(filters);
+    limit(pack(filters), max)
+}
+
+/// The second half of [`merge`], for already packed filters.
+pub fn limit(mut merged: Vec<Filter>, max: usize) -> Vec<Filter> {
     if merged.len() > max {
         merged = coarsen(&merged);
     }
@@ -347,28 +355,22 @@ pub fn coarsen(filters: &[Filter]) -> Vec<Filter> {
 /// Unions filters of the same shape, starting another one when the size
 /// limits are reached. A source filter with several letters is never split:
 /// its #d and #p values have to stay together.
-fn pack<'a>(filters: impl IntoIterator<Item = &'a Filter>) -> Vec<Filter> {
-    let mut groups: BTreeMap<GroupKey, BTreeSet<BTreeMap<char, Vec<String>>>> = BTreeMap::new();
-    let sorted = |values: &Vec<String>| {
-        let mut values = values.clone();
-        values.sort_unstable();
-        values.dedup();
-        values
-    };
+pub fn pack<'a>(filters: impl IntoIterator<Item = &'a Filter>) -> Vec<Filter> {
+    let mut groups: BTreeMap<GroupKey, BTreeSet<Tags>> = BTreeMap::new();
     for filter in filters {
         let mut kinds = filter.kinds.clone().unwrap_or_default();
         kinds.sort_unstable();
         kinds.dedup();
         let letters = filter.tags.keys().copied().collect();
         let sources = groups
-            .entry((kinds, filter.authors.as_ref().map(sorted), letters))
+            .entry((kinds, filter.authors.as_deref().map(sorted), letters))
             .or_default();
         match filter.tags.iter().next() {
             Some((letter, values)) if filter.tags.len() == 1 && !values.is_empty() => {
                 sources.extend(
                     values
                         .iter()
-                        .map(|value| BTreeMap::from([(*letter, vec![value.clone()])])),
+                        .map(|value| vec![(*letter, vec![value.as_str()])]),
                 );
             }
             _ => {
@@ -378,21 +380,25 @@ fn pack<'a>(filters: impl IntoIterator<Item = &'a Filter>) -> Vec<Filter> {
     }
     let mut result = Vec::new();
     for ((kinds, authors, _), sources) in groups {
-        let mut finish = |tags: BTreeMap<char, BTreeSet<String>>| {
+        let mut finish = |tags: BTreeMap<char, BTreeSet<&str>>| {
             result.push(Filter {
                 kinds: Some(kinds.clone()),
-                authors: authors.clone(),
+                authors: authors
+                    .as_ref()
+                    .map(|a| a.iter().map(ToString::to_string).collect()),
                 tags: tags
                     .into_iter()
-                    .map(|(letter, values)| (letter, values.into_iter().collect()))
+                    .map(|(letter, values)| {
+                        (letter, values.into_iter().map(str::to_owned).collect())
+                    })
                     .collect(),
                 ..Filter::default()
             });
         };
-        let mut tags: BTreeMap<char, BTreeSet<String>> = BTreeMap::new();
+        let mut tags: BTreeMap<char, BTreeSet<&str>> = BTreeMap::new();
         let mut bytes = 0;
         for source in sources {
-            let added = |tags: &BTreeMap<char, BTreeSet<String>>| {
+            let added = |tags: &BTreeMap<char, BTreeSet<&str>>| {
                 let mut fits = true;
                 let mut added = 0;
                 for (letter, values) in &source {

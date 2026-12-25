@@ -351,16 +351,20 @@ impl Relay {
     }
 
     fn publish_interest(&self, map: &HashMap<InterestSource, InterestEntry>) {
-        let all = interest::merge(
-            map.values().flat_map(|e| e.filters.iter()),
-            interest::MAX_MIRROR_FILTERS,
-        );
-        let local = interest::merge(
+        let of = |conns| {
             map.iter()
-                .filter(|(k, _)| matches!(k, InterestSource::Conn(_)))
-                .flat_map(|(_, e)| e.filters.iter()),
-            interest::MAX_FILTERS,
-        );
+                .filter(move |(k, _)| matches!(k, InterestSource::Conn(_)) == conns)
+                .flat_map(|(_, e)| e.filters.iter())
+        };
+        let conns = interest::pack(of(true));
+        // Without peers, and that is every relay but a cluster's gateway, both
+        // reports are about the same filters.
+        let all = if of(false).next().is_none() {
+            interest::limit(conns.clone(), interest::MAX_MIRROR_FILTERS)
+        } else {
+            interest::merge(of(true).chain(of(false)), interest::MAX_MIRROR_FILTERS)
+        };
+        let local = interest::limit(conns, interest::MAX_FILTERS);
         for (tx, merged) in [(&self.interest_all, all), (&self.interest_local, local)] {
             tx.send_if_modified(|current| {
                 if **current == merged {
@@ -972,6 +976,100 @@ mod tests {
     fn relay(cfg: NostrConfig) -> Relay {
         let store = Store::open(None, StoreLimits { max_events: 100 }, 0).unwrap();
         Relay::new(cfg, store, None, None, None)
+    }
+
+    /// Any order of registering, replacing, expiring and leaving publishes what
+    /// merging the subscriptions still held from scratch gives.
+    #[test]
+    fn published_interest_matches_a_full_merge_after_any_change() {
+        use rand::{Rng, SeedableRng, rngs::StdRng};
+
+        fn filter(rng: &mut StdRng, pool: usize) -> Filter {
+            let mut raw = json!({});
+            match rng.gen_range(0..12) {
+                0..5 => raw["kinds"] = json!([25049]),
+                5..10 => raw["kinds"] = json!([25050]),
+                10 => raw["kinds"] = json!([25050, 25049, 25050]),
+                _ => raw["kinds"] = json!([1, 25050]),
+            }
+            for (letter, share) in [("#d", 0.9), ("#p", 0.5), ("#e", 0.05)] {
+                if rng.gen_bool(share) {
+                    let count = rng.gen_range(0..5);
+                    raw[letter] = (0..count)
+                        .map(|_| format!("{:064}", rng.gen_range(0..pool)))
+                        .collect();
+                }
+            }
+            if rng.gen_bool(0.05) {
+                raw["authors"] = json!([format!("{:064x}", rng.gen_range(0..pool))]);
+            }
+            if rng.gen_bool(0.05) {
+                raw["ids"] = json!(["a".repeat(64)]);
+            }
+            Filter::parse(&raw).unwrap()
+        }
+
+        const TTL: Duration = Duration::from_secs(60);
+        let mut seen = [false; 3];
+        // Few values: much shared. Many: split, widened and truncated merges.
+        for (seed, pool, sources, steps) in
+            [(1, 4, 6, 1500), (2, 60, 60, 600), (3, 5000, 1200, 2500)]
+        {
+            let mut rng = StdRng::seed_from_u64(seed);
+            let relay = relay(NostrConfig::default());
+            let kinds = &relay.cfg().mirror_kinds;
+            let mut held: HashMap<InterestSource, (Vec<Filter>, bool)> = HashMap::new();
+            for step in 0..steps {
+                let n = rng.gen_range(0..sources);
+                let peer = n % 4 == 0 && seed != 3;
+                let source = if peer {
+                    InterestSource::Peer {
+                        room: "room".into(),
+                        peer: n.to_string(),
+                    }
+                } else {
+                    InterestSource::Conn(n)
+                };
+                if rng.gen_ratio(1, 60) {
+                    relay.prune_interest(Instant::now() + 2 * TTL);
+                    held.retain(|_, (_, expires)| !*expires);
+                } else if rng.gen_ratio(1, 6) {
+                    relay.set_interest(source.clone(), &[], None);
+                    held.remove(&source);
+                } else {
+                    let filters: Vec<_> = (0..rng.gen_range(1..4))
+                        .map(|_| filter(&mut rng, pool))
+                        .collect();
+                    relay.set_interest(source.clone(), &filters, peer.then_some(TTL));
+                    held.insert(source, (filters, peer));
+                }
+                if seed == 3 && step % 50 != 0 {
+                    continue;
+                }
+                let conns = || {
+                    held.iter()
+                        .filter(|(source, _)| matches!(source, InterestSource::Conn(_)))
+                        .flat_map(|(_, (filters, _))| filters)
+                };
+                let kept = |f: &&Filter| interest::mirrored(f, kinds);
+                let all = held.values().flat_map(|(filters, _)| filters).filter(kept);
+                let all = interest::merge(all, interest::MAX_MIRROR_FILTERS);
+                let local = interest::merge(conns().filter(kept), interest::MAX_FILTERS);
+                assert_eq!(**relay.interest().borrow(), all, "seed {seed}, step {step}");
+                assert_eq!(
+                    **relay.local_interest().borrow(),
+                    local,
+                    "seed {seed}, step {step}"
+                );
+                seen[0] |= all != local;
+                seen[1] |=
+                    interest::pack(conns().filter(kept)).len() > interest::MAX_MIRROR_FILTERS;
+                let delivery = relay.local_delivery(DeliveryKind::Signal);
+                seen[2] |=
+                    matches!(&**delivery.borrow(), DeliveryInterest::Filters(f) if f.len() > 1);
+            }
+        }
+        assert_eq!(seen, [true; 3], "a case was not reached");
     }
 
     #[test]

@@ -118,6 +118,11 @@ pub async fn serve(
                         }
                     }
                 };
+                // Replies are small and each is flushed: without this, the second one
+                // waits for the client's delayed ACK of the first (40 ms on Linux).
+                if let Err(error) = stream.set_nodelay(true) {
+                    debug!(%peer, %error, "nostr: could not set TCP_NODELAY");
+                }
                 let guard = ConnectionGuard::acquire(&relay, &ips, peer.ip());
                 let relay = relay.clone();
                 let tls = tls.clone();
@@ -1107,6 +1112,25 @@ mod tests {
         forged["content"] = json!("changed after signing");
         write(&mut client, json!(["EVENT", forged])).await;
         assert_eq!(read(&mut client).await[2], false);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn consecutive_replies_do_not_wait_for_a_delayed_ack() {
+        let server = Server::start(NostrConfig::default()).await;
+        let mut client = server.client().await;
+        let event = test_event(&[1; 32], now_secs(), 1, vec![], "stored");
+        assert_eq!(publish(&mut client, &event).await[2], true);
+        // EVENT and EOSE are two writes. The fastest of a few, as the host may be busy.
+        let mut fastest = Duration::MAX;
+        for _ in 0..10 {
+            let start = Instant::now();
+            write(&mut client, json!(["REQ", "feed", {"kinds": [1]}])).await;
+            assert_eq!(read(&mut client).await[0], "EVENT");
+            assert_eq!(read(&mut client).await[0], "EOSE");
+            fastest = fastest.min(start.elapsed());
+        }
+        assert!(fastest < Duration::from_millis(30), "{fastest:?}");
         server.stop().await;
     }
 

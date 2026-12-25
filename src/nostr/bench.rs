@@ -7,6 +7,7 @@
 //! footprint reports the heap that idle subscriptions need, with no events at all.
 //! ws with SLOW=n FLOOD_KIB=k EVENT_BYTES=b sends k KiB meant only for each of n clients that never
 //! read (FLOOD_SHARED=1: the same events to all of them) and samples what the server holds.
+//! interest times `Relay::set_interest` alone: CONNS connections register, rotate and disconnect.
 //! CHURN counts rotations per event in mem and per second in ws. Each rotation replaces two REQs.
 
 use std::cell::Cell;
@@ -34,7 +35,7 @@ use tokio::time::{sleep, sleep_until, timeout};
 use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
 
 use super::{
-    Relay,
+    InterestSource, Relay,
     event::{Event, test_event},
     filter::Filter,
     now_secs, server,
@@ -1783,6 +1784,62 @@ async fn run_ws(p: &Params) {
 fn ws() {
     let p = Params::read();
     runtime(p.workers).block_on(run_ws(&p));
+}
+
+/// `Relay::set_interest` alone, without sockets: every connection opens its two
+/// subscriptions one after the other, rotates them, and disconnects.
+#[test]
+#[ignore]
+fn interest() {
+    let p = Params::read();
+    let w = Workload::new(&p, now_secs());
+    let cfg = NostrConfig::default();
+    let limits = StoreLimits { max_events: 16 };
+    let store = Store::open(None, limits, w.now).unwrap();
+    let relay = Relay::new(cfg, store, None, None, None);
+    let parse = |c: &Conn, offset| w.window(c, offset).map(|(_, v)| Filter::parse(&v).unwrap());
+    let windows: Vec<_> = w.conns.iter().map(|c| [parse(c, 0), parse(c, 1)]).collect();
+    let before = self_rss();
+    let mut result = row(&p, "interest", "relay", "calls");
+    let mut measure = |name: &str, calls: &mut dyn Iterator<Item = (usize, Vec<Filter>)>| {
+        let histogram = Histogram::new();
+        let mut total = Duration::ZERO;
+        for (conn, filters) in calls {
+            let start = Instant::now();
+            relay.set_interest(InterestSource::Conn(conn as u64), &filters, None);
+            let elapsed = start.elapsed();
+            histogram.record(elapsed);
+            total += elapsed;
+        }
+        let fields = json!({
+            format!("{name}_seconds"): total.as_secs_f64(),
+            format!("{name}_us"): percentiles([&histogram].into_iter()),
+        });
+        extend(&mut result, fields);
+    };
+    let all = || windows.iter().enumerate();
+    measure(
+        "register",
+        &mut all().flat_map(|(i, [w, _])| [(i, vec![w[0].clone()]), (i, w.to_vec())]),
+    );
+    let held = self_rss();
+    // Between the two REQs of a rotation one filter is already the next window.
+    measure(
+        "rotate",
+        &mut all().flat_map(|(i, [old, new])| {
+            [(i, vec![new[0].clone(), old[1].clone()]), (i, new.to_vec())]
+        }),
+    );
+    measure("disconnect", &mut all().map(|(i, _)| (i, Vec::new())));
+    extend(
+        &mut result,
+        json!({"interest_rss_growth_bytes": held.saturating_sub(before)}),
+    );
+    emit(result);
+}
+
+fn self_rss() -> u64 {
+    rss("self")[0].unwrap()
 }
 
 #[test]

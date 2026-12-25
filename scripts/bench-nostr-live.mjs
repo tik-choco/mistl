@@ -12,6 +12,7 @@
 // mem: delivery alone, in one process. ws: the real relay and real connections with
 // `[nostr] live_index` off and on. stall: the same while some clients stop reading.
 // footprint: memory of idle subscriptions, without any event.
+// interest: merging the subscriptions of all connections whenever one changes.
 // Everything runs on loopback; Linux only.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -75,11 +76,15 @@ const STALL = [
   [200, 8192, 1],
 ];
 
+// conns, rooms, dist
+const INTEREST = [[100, 10, 'uniform'], [256, 25, 'uniform'], [1000, 100, 'uniform'], [1000, 1, 'giant']];
+
 const median = (values) => {
   const known = values.filter((v) => v != null).sort((a, b) => a - b);
   return known.length ? known[Math.floor(known.length / 2)] : null;
 };
 const show = (v) => (v == null ? '-' : v >= 100 ? Math.round(v).toLocaleString('en-US') : String(+v.toFixed(1)));
+const show3 = (v) => (v == null ? '-' : v.toFixed(3));
 
 const jsonLines = (file) => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
 
@@ -115,6 +120,7 @@ const mb = (v) => (v == null ? null : v / 1e6);
 const VIEWS = {
   stall: [['Connections', 'conns'], ['Not reading', 'slow'], ['KiB for each', 'flood_kib'], ['Same events', 'flood_shared']],
   footprint: [['Connections', 'conns'], ['Subscriptions', (r) => r.extra_subs + 2], ['Own values', 'unique_values']],
+  interest: [['Connections', 'conns'], ['Rooms', (r) => (r.dist === 'giant' ? 1 : r.rooms)]],
 };
 const COLUMNS = {
   stall: [
@@ -125,6 +131,8 @@ const COLUMNS = {
   ],
   footprint: ['rss', 'filters', 'queues', 'index', 'sessions']
     .map((part) => [`${part} B/connection`, (r) => r[`${part}_bytes_per_connection`]]),
+  interest: ['register', 'rotate', 'disconnect'].flatMap((step) => [
+    [`${step} ms in total`, (r) => 1000 * r[`${step}_seconds`]], [`${step} p99 µs`, (r) => r[`${step}_us`].p99]]),
 };
 
 function reportView(view, rows) {
@@ -140,9 +148,9 @@ function reportView(view, rows) {
 
 function report(files) {
   const rows = files.flatMap(load);
-  const viewOf = (r) => (r.bench === 'footprint' ? 'footprint' : r.flood_kib > 0 || r.duration === 20 ? 'stall' : 'delivery');
+  const viewOf = (r) => (r.bench in COLUMNS ? r.bench : r.flood_kib > 0 || r.duration === 20 ? 'stall' : 'delivery');
   const views = Map.groupBy(rows, viewOf);
-  for (const view of ['stall', 'footprint']) if (views.has(view)) reportView(view, views.get(view));
+  for (const view of ['stall', 'footprint', 'interest']) if (views.has(view)) reportView(view, views.get(view));
   if (views.has('delivery')) reportDelivery(views.get('delivery'));
 }
 
@@ -156,12 +164,12 @@ function reportDelivery(rows) {
     if (!variants.has(row.label)) variants.set(row.label, []);
     variants.get(row.label).push(row);
   }
-  console.log('| Bench | Phase | Connections | Rooms | Rooms filled | Rotations | Generic % | Extra subs | Stalled | Delivery | Runs | CPU µs/event | p50 µs | p95 µs | p99 µs | Lost | RSS MB |');
-  console.log(`|${'---|'.repeat(17)}`);
+  console.log('| Bench | Phase | Connections | Rooms | Rooms filled | Rotations | Generic % | Extra subs | Stalled | Delivery | Runs | CPU µs/event | p50 µs | p95 µs | p99 µs | Lost | RSS MB | Registration s |');
+  console.log(`|${'---|'.repeat(18)}`);
   for (const [scenario, variants] of groups) {
     for (const [label, rows] of variants) {
       const at = (pick) => show(median(rows.map(pick)));
-      console.log(`| ${scenario} | ${label} | ${rows.length} | ${at((r) => r.cpu_us_per_event)} | ${at((r) => r.latency_us.p50)} | ${at((r) => r.latency_us.p95)} | ${at((r) => r.latency_us.p99)} | ${rows.reduce((n, r) => n + r.lost, 0)} | ${at((r) => r.rss_after_connections_bytes / 1e6)} |`);
+      console.log(`| ${scenario} | ${label} | ${rows.length} | ${at((r) => r.cpu_us_per_event)} | ${at((r) => r.latency_us.p50)} | ${at((r) => r.latency_us.p95)} | ${at((r) => r.latency_us.p99)} | ${rows.reduce((n, r) => n + r.lost, 0)} | ${at((r) => r.rss_after_connections_bytes / 1e6)} | ${show3(median(rows.map((r) => r.registration_seconds)))} |`);
     }
   }
 }
@@ -194,7 +202,7 @@ if (opt.csv) {
   mkdirSync(opt.out, { recursive: true });
   const bin = opt.bin ?? build();
   const max = Number(opt['max-conns']);
-  const files = ['mem.jsonl', 'ws.jsonl', 'stall.jsonl', 'footprint.jsonl'].map((name) => join(opt.out, name));
+  const files = ['mem.jsonl', 'ws.jsonl', 'stall.jsonl', 'footprint.jsonl', 'interest.jsonl'].map((name) => join(opt.out, name));
   const seeds = { 4: 2, 5: 3 }; // repetitions 1-3 share a seed
   const ordered = (variants, rep) => (rep % 2 ? variants : variants.toReversed());
   const used = new Set();
@@ -230,6 +238,13 @@ if (opt.csv) {
         run(bin, 'footprint', files[3], { LABEL, LIVE_INDEX, PARTS, EXTRA_SUBS, UNIQUE, CONNS: 10000, ROOMS: 1000, REP: rep });
         used.add(files[3]);
       }
+    }
+  }
+  for (let rep = 1; rep <= Number(opt['ws-reps']); rep++) {
+    for (const [CONNS, ROOMS, DIST] of INTEREST) {
+      if (CONNS > max) continue;
+      run(bin, 'interest', files[4], { LABEL: 'relay', CONNS, ROOMS, DIST, REP: rep });
+      used.add(files[4]);
     }
   }
   report([...used]);
