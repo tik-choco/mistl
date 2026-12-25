@@ -10,6 +10,7 @@ mod engine;
 mod estimate;
 mod gpu;
 mod hardware;
+mod ollama;
 mod optimize;
 mod proxy;
 mod session;
@@ -71,7 +72,11 @@ enum LmCommand {
         device: Choice,
     },
     /// List cached models.
-    Ls,
+    Ls {
+        /// List the models Ollama has on this machine instead.
+        #[arg(long)]
+        ollama: bool,
+    },
     /// Show a model's pin, installation status, and engine pin.
     Show { model: String },
     /// Remove a model, the cached engines, or both.
@@ -173,6 +178,11 @@ impl EngineArgs {
 
     fn check_memory(&self, model: &Model) -> Result<()> {
         if let Some(slots @ 2..) = self.parallel {
+            ensure!(
+                model.local.is_none(),
+                "--parallel {slots} cannot be used for {} because its RAM need is unknown. Use --parallel 1.",
+                model.alias()
+            );
             self.total_context()?;
             hardware::check_parallel_memory(model, self.ctx, slots, hardware::memory().1)?;
         }
@@ -623,24 +633,24 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
                 args.model = report.selected.clone().with_context(|| report.human())?;
                 eprintln!("Selected {} (estimated fit). {}", args.model, report.why());
             }
-            let model = resolve(&args.model)?;
+            let model = &locate(&args.model)?;
             let downloads = Downloader::new(offline, Network::default())?;
             run_chat(args, model, &cache, &downloads).await
         }
         LmCommand::Benchmark(args) => benchmark::run(args, &cache, machine).await,
         LmCommand::Serve(args) => {
-            let model = resolve(&args.model)?;
+            let model = &locate(&args.model)?;
             let downloads = Downloader::new(offline, Network::default())?;
             serve(args, model, &cache, &downloads, host).await
         }
         LmCommand::Supervise { serve, session_id } => {
-            let model = resolve(&serve.model)?;
+            let model = &locate(&serve.model)?;
             let downloads = Downloader::new(offline, Network::default())?;
             supervise(serve, model, &cache, &downloads, host, session_id).await
         }
         LmCommand::Ps => ps(&cache, machine),
         LmCommand::Stop { model } => {
-            let alias = model.as_deref().map(resolve).transpose()?.map(Model::alias);
+            let alias = model.as_deref().map(alias).transpose()?;
             let records = session::stop(&cache, alias.as_deref()).await?;
             // A killed supervisor cannot remove its own registration.
             let (live, _) = session::scan(&cache)?;
@@ -660,7 +670,7 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
             Ok(())
         }
         LmCommand::Pull { model, device } => {
-            let model = resolve(&model)?;
+            let model = &locate(&model)?;
             let downloads = Downloader::new(offline, Network::default())?;
             let _lock = cache.lock().await?;
             let (plan, _) = prepare(&cache, &downloads, model, device).await?;
@@ -674,9 +684,16 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
                 plan.backend
             ))
         }
-        LmCommand::Ls => ls(&cache, machine),
-        LmCommand::Show { model } => show(&cache, resolve(&model)?, machine),
+        LmCommand::Ls { ollama: false } => ls(&cache, machine),
+        LmCommand::Ls { ollama: true } => ls_ollama(machine),
+        LmCommand::Show { model } => show(&cache, &locate(&model)?, machine),
         LmCommand::Rm { model, engine } => {
+            if let Some(name) = model
+                .as_deref()
+                .and_then(|m| m.strip_prefix(ollama::PREFIX))
+            {
+                bail!("That file belongs to Ollama. Remove it with `ollama rm {name}`.");
+            }
             let model = model.as_deref().map(resolve).transpose()?;
             rm(&cache, model, engine).await
         }
@@ -691,6 +708,20 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
         | LmCommand::Doctor
         | LmCommand::Optimize { .. } => unreachable!(),
     }
+}
+
+/// A pinned model, or one Ollama has already downloaded.
+fn locate(query: &str) -> Result<Model> {
+    if query.starts_with(ollama::PREFIX) {
+        ollama::find(query)
+    } else {
+        resolve(query).cloned()
+    }
+}
+
+/// The full name of a model, which may no longer exist.
+fn alias(query: &str) -> Result<String> {
+    ollama::alias(query).unwrap_or_else(|| resolve(query).map(Model::alias))
 }
 
 /// The engine to start, and on which GPU.
@@ -800,7 +831,11 @@ async fn prepare(
     choice: Choice,
 ) -> Result<(Plan, PathBuf)> {
     let plan = plan(cache, downloads, &model.alias(), choice).await?;
-    let new = model.state(cache)? == State::Missing;
+    let new = match model.state(cache)? {
+        State::Missing => true,
+        State::Unverified => model.local.is_some(),
+        State::Verified => false,
+    };
     let file = model.ensure(cache, downloads, false).await?;
     if new {
         eprintln!("{}: {}", model.alias(), model.note);
@@ -858,7 +893,16 @@ async fn start(
             };
             engine::start(&plan.dir, file, &owner.record, cache, args, None, client).await?
         }
-        result => result?,
+        result => result.map_err(|error| {
+            if owner.record.model.starts_with(ollama::PREFIX) {
+                error.context(format!(
+                    "This llama.cpp may not support the model. {}",
+                    ollama::VIA_API
+                ))
+            } else {
+                error
+            }
+        })?,
     };
     owner.record.device = plan.backend;
     owner.record.offload = offload;
@@ -1162,6 +1206,26 @@ fn ls(cache: &Cache, machine: bool) -> Result<()> {
             cache::mib(item.size),
             item.state
         ))?;
+    }
+    Ok(())
+}
+
+fn ls_ollama(machine: bool) -> Result<()> {
+    let list = ollama::list()?;
+    if machine {
+        return output_json(&list);
+    }
+    if list.is_empty() {
+        return output(
+            "No Ollama models found. Set OLLAMA_MODELS if they are not in the usual place.",
+        );
+    }
+    for item in list {
+        let state = match (&item.unusable, item.size) {
+            (Some(reason), _) => format!("not usable here: {reason}"),
+            (None, size) => cache::mib(size.unwrap_or_default()),
+        };
+        output(&format!("{}  {state}", item.model))?;
     }
     Ok(())
 }

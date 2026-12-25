@@ -46,7 +46,7 @@ MISTL を使う上位のアプリケーションが担う（[責務の範囲](do
 | **チャットリレー** | tc-chat のルームに常駐し、後から参加したピアへ署名付きの履歴を再送 |
 | **トンネル** | NAT を越える TCP/UDP ポート転送。接続ごとの承認に対応 |
 | **Web サイト・ゲーム** | `mistl upload ./dist` で静的な Web アプリやゲームを公開。mistl があれば `http://<site>.localhost:6490/` で遊べる（ループバックのみ）（[詳細](docs/web.md)） |
-| **AI ネットワーク** | ピアとの LLM 共有（[mistai](https://github.com/tik-choco-lab/mistai) プロトコル）と、ローカルの OpenAI 互換 API |
+| **AI ネットワーク** | ピアとの LLM 共有（[mistai](https://github.com/tik-choco-lab/mistai) プロトコル）と、ローカルの OpenAI 互換 API。Ollama、vLLM、llama.cpp を接続先にできます（[設定（英語）](docs/ai-config.md#ollama-vllm-and-llamacpp)） |
 | **ローカル AI（開発版）** | `mistl lm run qwen3`: ほかに何も入れなくても、この PC 上のモデルと対話できます。エンジンとモデルは版とハッシュを固定して検証し、ピアには共有しません（[詳細（英語）](docs/lm.md)） |
 | **エージェント** | `mistl agent`: mistl とワークスペースを操作できるターミナル AI アシスタント |
 | **AgentNet（開発版）** | 他のエージェントを発見し、署名付きの合意で作業を依頼し、グローバルまたはプライベートネットワークでトピックを配信・購読。既定はオフで、`[agentnet]` に `enabled = true` を設定して有効化（[2台の PC で試す](docs/agentnet-demo.ja.md)、[ガイド](docs/agentnet.md)） |

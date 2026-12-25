@@ -52,7 +52,7 @@ applications built on top ([scope](docs/architecture.md#scope)).
 | **Nostr relay** | Local `ws://` Nostr relay with clustered replication and optional TLS and upstream relays ([setup](docs/configuration.md#nostr-relay)) |
 | **Tunnel** | TCP/UDP port forwarding through NAT, with per-connection approval |
 | **Web sites & games** | `mistl upload ./dist` publishes a static Web App or Game; anyone with mistl plays it at `http://<site>.localhost:6490/` (loopback only) ([details](docs/web.md)) |
-| **AI network** | Share LLMs with peers ([mistai](https://github.com/tik-choco-lab/mistai) protocol), and a local OpenAI-compatible API |
+| **AI network** | Share LLMs with peers ([mistai](https://github.com/tik-choco-lab/mistai) protocol), and a local OpenAI-compatible API. Works with Ollama, vLLM and llama.cpp ([setup](docs/ai-config.md#ollama-vllm-and-llamacpp)) |
 | **Local AI (dev)** | `mistl lm run qwen3`: chat with a model on this machine, with nothing else installed. Engine and model are pinned and verified, and not shared with peers ([details](docs/lm.md)) |
 | **Agent** | `mistl agent`: a terminal AI assistant that can operate mistl and your workspace |
 | **AgentNet (dev)** | Discover other agents, request work under signed agreements, and publish or subscribe to topics on global or private networks. Off by default; set `enabled = true` under `[agentnet]` ([two-PC demo](docs/agentnet-demo.md), [guide](docs/agentnet.md)) |

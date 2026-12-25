@@ -161,6 +161,8 @@ $ mistl lm search             # this machine's hardware and the available models
 $ mistl lm search --fit       # only the models estimated to fit; downloads nothing
 $ mistl lm run qwen3          # chat with a listed model (qwen3 = qwen3:0.6b); fetches engine and model the first time
 $ mistl lm serve qwen3        # keep it loaded and list it in the AI settings (not shared)
+$ mistl lm ls --ollama        # models Ollama has already downloaded
+$ mistl lm run ollama:NAME    # run one of them in place, without Ollama
 $ mistl lm ps                 # running models; stop with `mistl lm stop`
 $ mistl lm doctor             # check engine, models, disk and libraries
 

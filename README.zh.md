@@ -43,7 +43,7 @@ MISTL 是基础设施：通过 CLI、本地 API 和 P2P 协议提供通用功能
 | **聊天中继** | 持续驻留 tc-chat 房间，向后加入的用户重放带签名的历史记录 |
 | **隧道** | 穿透 NAT 的 TCP/UDP 端口转发，每次连接都需批准 |
 | **网站与游戏** | `mistl upload ./dist` 发布静态 Web 应用或游戏；装有 mistl 的人可在 `http://<site>.localhost:6490/` 打开（仅限本机回环）（[详情](docs/web.md)） |
-| **AI 网络** | 与其他节点共享 LLM（[mistai](https://github.com/tik-choco-lab/mistai) 协议），并提供兼容 OpenAI 的本地 API |
+| **AI 网络** | 与其他节点共享 LLM（[mistai](https://github.com/tik-choco-lab/mistai) 协议），并提供兼容 OpenAI 的本地 API。可连接 Ollama、vLLM 和 llama.cpp（[设置（英文）](docs/ai-config.md#ollama-vllm-and-llamacpp)） |
 | **本地 AI（开发版）** | `mistl lm run qwen3`：无需安装其他软件，即可与本机上的模型对话。引擎和模型固定版本并校验哈希，不会共享给其他节点（[详情（英文）](docs/lm.md)） |
 | **智能体** | `mistl agent`：可操作 mistl 和你的工作区的终端 AI 助手 |
 | **AgentNet（开发版）** | 发现其他智能体，通过签名协议委托任务，并在全局或私有网络中发布和订阅主题。默认关闭，在 `[agentnet]` 下设置 `enabled = true` 启用（[双机演示（英文）](docs/agentnet-demo.md)、[指南](docs/agentnet.md)） |

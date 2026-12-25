@@ -1,6 +1,7 @@
 use crate::{
     cache::{self, Cache},
     download::{Artifact, Downloader},
+    ollama,
 };
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct Model {
     pub name: &'static str,
     pub tag: &'static str,
@@ -25,6 +26,10 @@ pub(crate) struct Model {
     /// Day the publisher created the Hugging Face repository (`createdAt` of
     /// its API), as YYYY-MM-DD. Not the day of the pin.
     pub published: &'static str,
+    /// A file that belongs to another application (Ollama). It is read in
+    /// place and never downloaded, repaired or removed.
+    #[serde(skip)]
+    pub local: Option<&'static Path>,
 }
 
 pub(crate) const MODELS: &[Model] = &[
@@ -40,6 +45,7 @@ pub(crate) const MODELS: &[Model] = &[
         publisher: "Qwen",
         note: "The smallest download of these. Answer quality is not evaluated; check facts.",
         published: "2025-05-05",
+        local: None,
     },
     Model {
         name: "qwen3",
@@ -53,6 +59,7 @@ pub(crate) const MODELS: &[Model] = &[
         publisher: "Qwen",
         note: "Between 0.6b and 4b in size. Answer quality is not evaluated; check facts.",
         published: "2025-05-05",
+        local: None,
     },
     Model {
         name: "qwen3",
@@ -66,6 +73,7 @@ pub(crate) const MODELS: &[Model] = &[
         publisher: "Qwen",
         note: "The largest of these. Needs about 5.5 GB of RAM. Answer quality is not evaluated; check facts.",
         published: "2025-05-05",
+        local: None,
     },
 ];
 
@@ -138,12 +146,19 @@ impl Model {
         format!("{}:{}", self.name, self.tag)
     }
 
+    /// Holds the stamp, and the model unless it is `local`.
     pub fn dir(&self, cache: &Cache) -> PathBuf {
+        if self.local.is_some() {
+            return ollama::stamp_dir(&cache.models, self.sha256);
+        }
         cache.models.join(format!("{}-{}", self.name, self.tag))
     }
 
     pub fn path(&self, cache: &Cache) -> PathBuf {
-        self.dir(cache).join(self.file)
+        match self.local {
+            Some(path) => path.to_owned(),
+            None => self.dir(cache).join(self.file),
+        }
     }
 
     fn stamp(&self, info: &Metadata) -> Result<Stamp> {
@@ -159,6 +174,9 @@ impl Model {
     }
 
     fn info(&self, cache: &Cache) -> Result<Option<Metadata>> {
+        if let Some(path) = self.local {
+            return cache::regular(path);
+        }
         let dir = self.dir(cache);
         match cache::metadata(&dir)? {
             None => Ok(None),
@@ -217,8 +235,18 @@ impl Model {
         if !force && self.state(cache)? == State::Verified {
             return Ok(path);
         }
+        if self.local.is_some() {
+            eprintln!("Checking {} ({}).", self.alias(), cache::mib(self.size));
+        }
         if !self.verify(cache)? {
             let alias = self.alias();
+            if let Some(path) = self.local {
+                let name = alias.strip_prefix(ollama::PREFIX).unwrap_or(&alias);
+                bail!(
+                    "{} is missing or does not match its SHA-256. Run `ollama pull {name}` to repair it.",
+                    path.display()
+                );
+            }
             let url = self.url(&downloads.network.model_base);
             let artifact = Artifact {
                 name: &alias,
@@ -234,6 +262,7 @@ impl Model {
             cache::make_dir(&self.dir(cache), false)?;
             downloads.fetch(cache, &artifact, &path).await?;
         }
+        cache::make_dir(&self.dir(cache), false)?;
         let info = self
             .info(cache)?
             .context("Model disappeared. Run mistl lm pull again.")?;

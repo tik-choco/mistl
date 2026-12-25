@@ -190,7 +190,7 @@ impl Files {
             record.id == id
                 && record.port != 0
                 && cache::is_id(&record.api_key)
-                && catalog::resolve(&record.model).is_ok_and(|model| model.alias() == record.model),
+                && crate::alias(&record.model).is_ok_and(|alias| alias == record.model),
             "Invalid session record {id}. Stop the active invocation and retry."
         );
         Ok(Some(record))

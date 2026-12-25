@@ -203,6 +203,40 @@ mistl config set ai.tts.speed null
 Legacy typed room chat uses the streaming LLM protocol, even when the local HTTP
 client asks for a non-streaming result.
 
+## Ollama, vLLM and llama.cpp
+
+All three work through their OpenAI-compatible API. Add a connection in the
+dashboard's AI settings, or an entry in `ai.providers`:
+
+| Server | Base URL (default port) | API key |
+| --- | --- | --- |
+| Ollama | `http://127.0.0.1:11434/v1` | empty |
+| vLLM (`vllm serve MODEL`) | `http://127.0.0.1:8000/v1` | the value of `--api-key`, if set |
+| llama.cpp (`llama-server -m FILE`) | `http://127.0.0.1:8080/v1` | the value of `--api-key`, if set |
+
+`mistl lm serve` needs no entry: it starts its own llama.cpp and
+[registers itself](lm.md#using-it-from-mistl). It can also run
+[models Ollama has already downloaded](lm.md#models-you-already-have-in-ollama).
+
+mistl does not install or start vLLM or Ollama. `mistl network on` is required,
+even for a server on `127.0.0.1`; only `mistl lm serve` works while external
+connections are OFF.
+
+The models then appear in `mistl ai models`, and `mistl ai serve start` offers
+them all at `http://127.0.0.1:6478/v1`. The model name selects the server:
+
+```sh
+curl http://127.0.0.1:6478/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"MODEL","messages":[{"role":"user","content":"hi"}]}'
+```
+
+Tested on 2026-12-25 on Linux x86_64 on the CPU with Ollama 0.40.22, vLLM
+0.35.0 and `mistl lm serve` (llama.cpp b13358), each with SmolLM2 135M: model
+list, chat, streaming, JSON Schema output, `/completions` and `/responses`.
+Tool calls and embeddings depend on the model and on how the server was started;
+mistl passes on its error. vLLM on a GPU has not been tested.
+
 ## Room-scoped local API and OpenAI tunnel
 
 With `mistl ai serve start`, the default base is `http://127.0.0.1:6478/v1`.

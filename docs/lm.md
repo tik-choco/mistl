@@ -31,6 +31,35 @@ with the default 8192-token context. Their answer quality has not been evaluated
 under equal conditions: a larger file is no proof of better answers, and any of
 them can be wrong about simple facts. Thinking is off unless `--think` is given.
 
+### Models you already have in Ollama
+
+`ollama:NAME[:TAG]` runs a model that Ollama has downloaded, with mistl's
+llama.cpp. Ollama does not have to be running, and the model is not copied.
+
+```console
+$ mistl lm ls --ollama                 # what Ollama has here, and what cannot be used
+$ mistl lm run ollama:smollm2:135m
+$ mistl lm serve ollama:smollm2:135m   # also in the AI settings and the local API
+```
+
+- mistl looks in `OLLAMA_MODELS`, or else in `~/.ollama/models` and, on Linux,
+  the service's `/usr/share/ollama/.ollama/models`. Your user may not be allowed
+  to read the latter; use Ollama's API then.
+- The file is compared with the SHA-256 in Ollama's manifest before its first
+  use, and again if its size or time changes. mistl never writes to Ollama's
+  directory: `ollama pull` repairs a damaged file and `ollama rm` removes one.
+- Only the GGUF file is used. The chat template comes from that file; the
+  template, system prompt and parameters set in Ollama are not applied, nor is
+  a separate image part. Answers can therefore differ from Ollama's.
+- Models with an adapter, split models, and models without a GGUF file (cloud
+  models, for example) are refused. The pinned llama.cpp may not support every
+  other model either. Ollama can still serve those: see
+  [Ollama, vLLM and llama.cpp](ai-config.md#ollama-vllm-and-llamacpp).
+- `--parallel` above 1 is refused because the RAM need is unknown. `auto`,
+  `search`, `recommend` and `benchmark` cover the pinned models only.
+
+Tested on Linux x86_64 on the CPU with `smollm2:135m` from Ollama 0.40.22.
+
 ## Commands
 
 | Command | |
@@ -39,7 +68,7 @@ them can be wrong about simple facts. Thinking is off unless `--think` is given.
 | `serve MODEL` | Keep a model loaded in the background and list it in mistl's AI settings |
 | `ps`, `stop [MODEL]` | Running sessions |
 | `search [TEXT]`, `show MODEL` | The models this version knows, with source, revision, hash and license |
-| `pull MODEL`, `ls`, `rm MODEL`, `rm --engine` | The cache |
+| `pull MODEL`, `ls`, `ls --ollama`, `rm MODEL`, `rm --engine` | The cache |
 | `update` | Bring the cache in line with this mistl version. New pins arrive with a mistl update |
 | `doctor` | Check platform, RAM, disk, GPUs, engine, models (full hash), libraries, network. Exits non-zero on a failure |
 

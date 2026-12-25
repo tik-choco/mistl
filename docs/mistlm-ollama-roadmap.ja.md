@@ -10,7 +10,7 @@
 | モデル | 3種類のQwen GGUFをリビジョン・サイズ・SHA-256で照合して取得。再開・オフライン利用・ローカルAI APIに対応 | 公開カタログ、GGUF取り込み、実行エンジン別マニフェスト |
 | 常駐・並列 | llama.cppの単一スロットを使用。P2Pはローカルモデル共有と別の許可が必要 | 常駐時間、VRAMに応じた配置・解放、待ち行列、モデルごとの並列制御 |
 
-その後の進み：CUDA 12.8とROCm 10.0（いずれもLinux x86_64）、Metal、Windows x86_64とLinux arm64のVulkanの配布物を固定した。どれも実GPUでは未検証。最新の状態は[GPUの表](lm.md#gpu)を見る。
+その後の進み：CUDA 12.8とROCm 10.0（いずれもLinux x86_64）、Metal、Windows x86_64とLinux arm64のVulkanの配布物を固定した。どれも実GPUでは未検証。最新の状態は[GPUの表](lm.md#gpu)を見る。Ollamaが取得済みのGGUFは、コピーせずに `ollama:NAME` で実行できる（[条件](lm.md#models-you-already-have-in-ollama)）。任意のローカルGGUFの指定は未対応。
 
 根拠：[MISTL LM](https://github.com/tik-choco/mistl/blob/b10191b9791b1330d5c9f3f31d372e01e380ada5/docs/lm.md)、[Ollama GPU](https://docs.ollama.com/gpu)、[Ollamaスケジューラー](https://github.com/ollama/ollama/blob/v0.40.22/server/sched.go)、[Ollamaマニフェスト](https://github.com/ollama/ollama/blob/v0.40.22/manifest/manifest.go)。
 
