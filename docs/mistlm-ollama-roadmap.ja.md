@@ -10,7 +10,7 @@
 | モデル | 3種類のQwen GGUFをリビジョン・サイズ・SHA-256で照合して取得。再開・オフライン利用・ローカルAI APIに対応 | 公開カタログ、GGUF取り込み、実行エンジン別マニフェスト |
 | 常駐・並列 | llama.cppの単一スロットを使用。P2Pはローカルモデル共有と別の許可が必要 | 常駐時間、VRAMに応じた配置・解放、待ち行列、モデルごとの並列制御 |
 
-その後の進み：CUDA 12.8とROCm 10.0（いずれもLinux x86_64）、Metal、Windows x86_64とLinux arm64のVulkanの配布物を固定した。どれも実GPUでは未検証。最新の状態は[GPUの表](lm.md#gpu)を見る。Ollamaが取得済みのGGUFは、コピーせずに `ollama:NAME` で実行できる（[条件](lm.md#models-you-already-have-in-ollama)）。任意のローカルGGUFの指定は未対応。
+その後の進み：CUDA 12.8とROCm 10.0（いずれもLinux x86_64）、Metal、Windows x86_64とLinux arm64のVulkanの配布物を固定した。Apple Silicon向けには、llama.cppとは別に `--device mlx` でMLX-LMも選べる。どれも実GPUでは未検証。最新の状態は[GPUの表](lm.md#gpu)を見る。Ollamaが取得済みのGGUFは、コピーせずに `ollama:NAME` で実行できる（[条件](lm.md#models-you-already-have-in-ollama)）。任意のローカルGGUFの指定は未対応。
 
 根拠：[MISTL LM](https://github.com/tik-choco/mistl/blob/b10191b9791b1330d5c9f3f31d372e01e380ada5/docs/lm.md)、[Ollama GPU](https://docs.ollama.com/gpu)、[Ollamaスケジューラー](https://github.com/ollama/ollama/blob/v0.40.22/server/sched.go)、[Ollamaマニフェスト](https://github.com/ollama/ollama/blob/v0.40.22/manifest/manifest.go)。
 
@@ -19,7 +19,7 @@
 1. **GPUと診断。** `doctor` から `run qwen3:4b` まで通し、実GPUの使用を確認する。macOS arm64は、上流がMetalを組み込んだ既存のアーカイブを再利用できる。CUDAはエンジンとランタイムを個別に固定・検証し、必要な端末だけ取得する。Vulkan・ROCmも対象OSとドライバーを明示する。専用VRAMと統合メモリを区別。GPUを明示した場合は失敗理由を表示し、黙ってCPUに切り替えない。[上流のMetal設定](https://github.com/ggml-org/llama.cpp/blob/b13358/.github/workflows/release.yml#L96-L109)
 2. **モデル選択・移行。** ローカルGGUFから始め、Hugging Faceでは配布元とリビジョンを固定。既存Ollamaモデルは元データを変更せず、対応するGGUFのハッシュ・サイズ・ライセンスを確認して再利用する。テンプレートや構成部品を再現できなければ、同じ出力とは扱わない。`recommend` と `--best/--fast` は選んだモデル・品質・想定メモリの理由を説明する。
 3. **常駐と並列。** [現行の単一スロット指定](https://github.com/tik-choco/mistl/blob/b10191b9791b1330d5c9f3f31d372e01e380ada5/crates/mistlm/src/engine.rs#L482-L521)から、[llama.cppの既存スロット・continuous batching](https://github.com/ggml-org/llama.cpp/blob/b13358/tools/server/README.md)を活用する方式に進む。既定1は維持し、並列数を増やしても要求ごとのコンテキスト長が減らないことを試験する。待ち行列・取消・安全なメモリ解放も測る。Tool Calling、構造化出力、Embedding、Visionはモデル・テンプレートごとにAPIの実応答を検証する。
-4. **複数端末。** 許可された提供者へ要求単位で振り分ける。モデルのハッシュ・待ち時間・実測TTFT・速度・負荷を比較し、異なるモデルや端末へ無断で送らない。再試行は出力開始前かつ副作用がない場合に限る。モデル配布と入力送信の許可は別。テンソルやKVを端末間で分割する案は、この方式の実測後に判断する。[vLLM](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/)・[SGLang](https://docs.sglang.io/)・[MLX-LM](https://github.com/ml-explore/mlx-lm)は用途別の候補とし、本体の必須依存にしない。
+4. **複数端末。** 許可された提供者へ要求単位で振り分ける。モデルのハッシュ・待ち時間・実測TTFT・速度・負荷を比較し、異なるモデルや端末へ無断で送らない。再試行は出力開始前かつ副作用がない場合に限る。モデル配布と入力送信の許可は別。テンソルやKVを端末間で分割する案は、この方式の実測後に判断する。[vLLM](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/)・[SGLang](https://docs.sglang.io/)・[MLX-LM](https://github.com/ml-explore/mlx-lm)は用途別の候補とし、本体の必須依存にしない（MLX-LMは、名前を指定したときだけ取得するエンジンとして追加済み）。
 
 ## 性能の判定
 

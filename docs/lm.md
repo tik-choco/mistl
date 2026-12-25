@@ -90,6 +90,7 @@ it either. `--json` gives machine-readable output.
 | --- | --- |
 | `auto` (default) | A GPU if one works, otherwise the CPU. If there is a GPU it cannot use, it says why. It uses CUDA and ROCm only once their engine is in the cache |
 | `vulkan`, `cuda`, `rocm`, `metal` | Only that. If it does not work, the command fails with the reason and runs nothing on the CPU |
+| `mlx` | Only [MLX](#mlx), another engine for Apple Silicon |
 | `cpu` | Only the CPU |
 
 ```console
@@ -132,6 +133,36 @@ $ mistl lm doctor                          # GPUs, VRAM, and why one is not used
 | ROCm 10.0, Linux x86_64 | Engine pinned and hash/tree checked; it loads with a ROCm 10.0 installation. **Never run on an AMD GPU yet**. Needs glibc 2.38 or newer and [ROCm 10.0](#rocm) |
 | CUDA and ROCm on Windows and Linux arm64 | No pin yet, so naming them always fails. `auto` tries Vulkan where it is pinned |
 | Metal, Apple Silicon macOS | Uses the same verified engine archive and cache as CPU. Selection and offload parsing tested with fixtures; **not yet tested on Apple hardware** |
+| MLX, Apple Silicon macOS 15 | Engine and models pinned and hash/tree checked. The server was tested on Linux with the CPU build of the same MLX version; **not yet run on Apple hardware** |
+
+### MLX
+
+On Apple Silicon there are two ways to use the GPU. `auto` and `--device metal`
+use llama.cpp. `--device mlx` uses Apple's MLX through
+[MLX-LM](https://github.com/ml-explore/mlx-lm) instead:
+
+```console
+$ mistl lm run qwen3:4b --device mlx --verbose
+$ mistl lm serve qwen3:4b --device mlx
+```
+
+It needs macOS 15 or newer. You do not need Python: mistl downloads its own copy,
+used for nothing else (100 MiB with MLX-LM, about 350 MB unpacked).
+
+- `auto` never uses MLX, also after you have downloaded it. Which of the two is
+  faster on your Mac has not been measured; compare the timings of `--verbose`.
+- MLX does not read GGUF files. mistl downloads Qwen's own MLX edition the first
+  time and keeps it next to the GGUF file. `ls` marks it with `(MLX)`; `rm MODEL`
+  removes both. `ollama:NAME` models cannot be used.
+- `serve`, `--parallel`, `--ctx`, `--think` and mistl's API work as with
+  llama.cpp. `--threads` has no effect. Only text is supported, no images.
+- Answers differ from llama.cpp's: the files are quantized in another way.
+
+| Name | MLX edition | Download |
+| --- | --- | --- |
+| `qwen3:0.6b` | `Qwen/Qwen3-0.6B-MLX-8bit` | 597 MiB |
+| `qwen3:1.7b` | `Qwen/Qwen3-1.7B-MLX-8bit` | 1703 MiB |
+| `qwen3:4b` | `Qwen/Qwen3-4B-MLX-4bit` | 2049 MiB |
 
 ### ROCm
 
@@ -155,13 +186,21 @@ the error message name what is missing.
 - CUDA needs a second archive from the same release with NVIDIA's `libcudart`,
   `libcublas` and `libcublasLt`, under NVIDIA's license. It is pinned the same
   way and unpacked next to the engine. `libcuda.so.1` comes from your driver.
+- MLX is CPython 3.13 from
+  [python-build-standalone](https://github.com/astral-sh/python-build-standalone)
+  and 40 wheels from PyPI: MLX-LM 0.32.2 with all its dependencies. Each has its
+  own pin, in `crates/mistlm/src/mlx.rs`; `mistl lm show qwen3 --json` lists them
+  on Apple Silicon. MLX-LM's server has no access key and loads any model a
+  request names, so mistl runs it through a small wrapper (`mlx_server.py`) that
+  requires the key, serves only the chosen model and keeps the Hugging Face
+  libraries offline.
 - An archive is checked before it is unpacked. The installed engine directory is
   checked again **before every start**: a changed, missing or additional file
   means it is not run, but downloaded again (or refused with `--offline`).
 - A model is hashed after download. Later runs compare size and modification
   time, and hash it again if they differ. `doctor` always hashes.
 - Interrupted downloads resume. A finished file with a wrong hash is deleted.
-- Only `llama-server` and its libraries are unpacked. It runs with an
+- Of llama.cpp, only `llama-server` and its libraries are unpacked. An engine runs with an
   empty environment (with ROCm, only the library directory is added), listens on
   a random `127.0.0.1` port and requires a random key for each session. Its own web page and network access are turned off.
 
@@ -232,8 +271,8 @@ Linux needs glibc 2.34 or newer, OpenSSL 3, libstdc++ and libgomp. `doctor` name
 the package if one is missing (`sudo apt install libgomp1`). Windows needs the
 Microsoft Visual C++ Redistributable 2015–2022.
 
-On macOS, an engine can outlive a `mistl lm` process that was killed with
-`kill -9`. Linux and Windows end it together with its owner.
+On macOS, llama.cpp can outlive a `mistl lm` process that was killed with
+`kill -9`. Linux and Windows end it together with its owner, and MLX ends itself.
 
 Speed on that Linux machine while it was busy with other work (load average
 35–65), default 8 threads: 9–32 tokens/s for `qwen3:0.6b`, 13–14 for `1.7b`,
@@ -248,9 +287,14 @@ $ just test-lm-e2e --offline-auto  # `run auto` without a network: what it refus
 $ just test-lm-search           # what `search` shows on this machine; add --simulate on Linux
 $ just test-lm-update-e2e ...   # mistl updates itself during real answers; Linux
 $ cargo test -p mistlm
+$ cargo test -p mistlm -- --ignored --nocapture mlx_answers   # MLX with a real model; Apple Silicon, 700 MB
 ```
+
+Without a Mac, `gh workflow run release.yml --ref develop -f mlx=true` runs the
+last one on an Apple Silicon runner of GitHub.
 
 To move a pin: take size and hash of the new files from a trusted download,
 update the tables, put the archives in a directory and run
 `MISTLM_TEST_ARCHIVES=DIR cargo test -p mistlm -- --ignored`. It fails until the
-tree hashes match the unpacked files.
+tree hashes match the unpacked files. For the MLX files alone, use
+`MISTLM_TEST_MLX_ARCHIVES=DIR cargo test -p mistlm -- --ignored pinned_mlx`.

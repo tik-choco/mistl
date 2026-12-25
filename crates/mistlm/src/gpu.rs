@@ -3,7 +3,7 @@
 //! Two steps, so that nothing is downloaded for a GPU that cannot work: first
 //! what the system says (`adapters`, `blocked`), then what the pinned engine
 //! itself finds (`engine::devices`).
-use crate::{cache, clean, engine};
+use crate::{cache, clean, engine, mlx};
 #[cfg(target_os = "linux")]
 use anyhow::{Context, ensure};
 use anyhow::{Result, bail};
@@ -24,6 +24,8 @@ pub(crate) enum Choice {
     Rocm,
     Vulkan,
     Metal,
+    /// MLX-LM instead of llama.cpp, on Apple Silicon.
+    Mlx,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,14 +37,17 @@ pub(crate) enum Backend {
     Rocm,
     Vulkan,
     Metal,
+    Mlx,
 }
 
 impl Backend {
+    /// What `auto` tries. MLX is another engine with its own model files, so it
+    /// is used only when named.
     pub const GPU_ORDER: [Self; 4] = [Self::Metal, Self::Cuda, Self::Rocm, Self::Vulkan];
 
     pub fn matches_device(self, device: &Device) -> bool {
         match self {
-            Self::Cpu => false,
+            Self::Cpu | Self::Mlx => false,
             Self::Cuda => device.id.starts_with("CUDA"),
             Self::Rocm => device.id.starts_with("ROCm"),
             Self::Vulkan => device.id.starts_with("Vulkan"),
@@ -57,6 +62,7 @@ impl Backend {
             Self::Rocm => "rocm",
             Self::Vulkan => "vulkan",
             Self::Metal => "metal",
+            Self::Mlx => "mlx",
         }
     }
 }
@@ -77,6 +83,7 @@ impl Choice {
             Self::Rocm => Some(Backend::Rocm),
             Self::Vulkan => Some(Backend::Vulkan),
             Self::Metal => Some(Backend::Metal),
+            Self::Mlx => Some(Backend::Mlx),
         }
     }
 
@@ -320,7 +327,7 @@ pub(crate) fn vram_fit(backend: Backend, adapters: &[Adapter], need: u64) -> Opt
         .iter()
         .filter(|a| a.blocked.is_none())
         .filter(|a| match backend {
-            Backend::Cpu | Backend::Metal => false,
+            Backend::Cpu | Backend::Metal | Backend::Mlx => false,
             Backend::Cuda => a.nvidia,
             Backend::Rocm => a.gfx.as_deref().is_some_and(|gfx| ROCM_GFX.contains(&gfx)),
             Backend::Vulkan => true,
@@ -346,6 +353,7 @@ pub(crate) fn blocked(backend: Backend, adapters: &[Adapter]) -> Result<Option<R
     engine::pin(backend)?;
     match backend {
         Backend::Cpu | Backend::Metal => Ok(None),
+        Backend::Mlx => mlx::supported().map(|()| None),
         Backend::Cuda | Backend::Rocm => {
             #[cfg(target_os = "linux")]
             {

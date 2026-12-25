@@ -10,6 +10,7 @@ mod engine;
 mod estimate;
 mod gpu;
 mod hardware;
+mod mlx;
 mod ollama;
 mod optimize;
 mod proxy;
@@ -600,8 +601,12 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
                 .collect::<Vec<_>>()
                 .join(", ");
             output(&format!(
-                "{}  {}  {}  keep: {}",
-                item.model, size, item.state, reasons
+                "{}{}  {}  {}  keep: {}",
+                item.model,
+                if item.format == "mlx" { " (MLX)" } else { "" },
+                size,
+                item.state,
+                reasons
             ))?;
         }
         return output("Reclaimable: 0 bytes (application use cannot be verified).");
@@ -678,9 +683,9 @@ async fn dispatch(args: LmArgs, host: &dyn Host) -> Result<()> {
                 eprintln!("Prepared for the CPU. {note}");
             }
             output(&format!(
-                "{} and llama.cpp {} ({}) are verified and ready.",
+                "{} and {} ({}) are verified and ready.",
                 model.alias(),
-                engine::BUILD,
+                engine::pin(plan.backend)?.product(),
                 plan.backend
             ))
         }
@@ -741,6 +746,17 @@ async fn plan(cache: &Cache, downloads: &Downloader, alias: &str, choice: Choice
             let result = async {
                 let adapters = gpu::adapters();
                 gpu::blocked(backend, &adapters)?;
+                if backend == Backend::Mlx {
+                    let dir = engine::pin(backend)?
+                        .ensure(cache, downloads, alias)
+                        .await?;
+                    return Ok(Plan {
+                        backend,
+                        dir,
+                        gpu: None,
+                        note: None,
+                    });
+                }
                 gpu_plan(
                     cache,
                     downloads,
@@ -830,6 +846,19 @@ async fn prepare(
     model: &Model,
     choice: Choice,
 ) -> Result<(Plan, PathBuf)> {
+    if choice == Choice::Mlx {
+        let weights = model.mlx.with_context(|| {
+            refused(
+                Backend::Mlx,
+                &anyhow::anyhow!("{} has no MLX edition.", model.alias()),
+            )
+        })?;
+        let plan = plan(cache, downloads, &model.alias(), choice).await?;
+        let dir = weights
+            .ensure(&model.alias(), cache, downloads, false)
+            .await?;
+        return Ok((plan, dir));
+    }
     if let Some(path) = model.local {
         ollama::check(&model.alias(), path, model.size)?;
     }
@@ -862,6 +891,15 @@ async fn start(
     args: &EngineArgs,
     client: &reqwest::Client,
 ) -> Result<(engine::Process, Endpoint)> {
+    if plan.backend == Backend::Mlx {
+        let (process, endpoint, offload) =
+            mlx::start(&plan.dir, file, &owner.record, cache, args, client)
+                .await
+                .map_err(|error| refused(plan.backend, &error))?;
+        owner.record.device = plan.backend;
+        owner.record.offload = offload;
+        return Ok((process, endpoint));
+    }
     let mut plan = plan;
     let result = engine::start(
         &plan.dir,
@@ -1184,6 +1222,7 @@ struct Installed {
     file: PathBuf,
     size: u64,
     state: State,
+    format: &'static str,
 }
 
 fn ls(cache: &Cache, machine: bool) -> Result<()> {
@@ -1198,6 +1237,18 @@ fn ls(cache: &Cache, machine: bool) -> Result<()> {
                 file: model.relative_path(cache),
                 size,
                 state,
+                format: "gguf",
+            });
+        }
+        let Some(weights) = model.mlx else { continue };
+        let state = weights.state(cache)?;
+        if state != State::Missing {
+            installed.push(Installed {
+                model: model.alias(),
+                file: Path::new("models").join(weights.dir),
+                size: weights.size(),
+                state,
+                format: "mlx",
             });
         }
     }
@@ -1209,10 +1260,11 @@ fn ls(cache: &Cache, machine: bool) -> Result<()> {
     }
     for item in installed {
         output(&format!(
-            "{}  {}  {}",
+            "{}  {}  {}{}",
             item.model,
             cache::mib(item.size),
-            item.state
+            item.state,
+            if item.format == "mlx" { "  (MLX)" } else { "" }
         ))?;
     }
     Ok(())
@@ -1251,12 +1303,15 @@ fn show(cache: &Cache, model: &Model, machine: bool) -> Result<()> {
     let rocm = engine::pin(Backend::Rocm).ok();
     let vulkan = engine::pin(Backend::Vulkan).ok();
     let metal = engine::pin(Backend::Metal).ok();
+    let mlx = engine::pin(Backend::Mlx).ok();
+    let mlx_state = model.mlx.map(|weights| weights.state(cache)).transpose()?;
     let file = model.relative_path(cache);
     if machine {
         return output_json(&json!({
             "alias": model.alias(), "model": model, "cache_dir": cache.root.to_string_lossy(),
-            "installed_path": file, "state": state,
-            "engine": {"build": engine::BUILD, "commit": engine::COMMIT, "license": engine::LICENSE, "pin": pinned, "cuda_pin": cuda, "rocm_pin": rocm, "vulkan_pin": vulkan, "metal_pin": metal}
+            "installed_path": file, "state": state, "mlx_state": mlx_state,
+            "engine": {"build": engine::BUILD, "commit": engine::COMMIT, "license": engine::LICENSE, "pin": pinned, "cuda_pin": cuda, "rocm_pin": rocm, "vulkan_pin": vulkan, "metal_pin": metal, "mlx_pin": mlx,
+                "mlx_packages": mlx.map(|_| mlx::wheels().collect::<Vec<_>>())}
         }));
     }
     output(&format!(
@@ -1278,7 +1333,26 @@ fn show(cache: &Cache, model: &Model, machine: bool) -> Result<()> {
     if pinned.is_none() {
         output("There is no pinned engine for this platform.")?;
     }
-    for pin in [pinned, cuda, rocm, vulkan, metal].into_iter().flatten() {
+    if let (Some(weights), Some(state)) = (model.mlx, mlx_state) {
+        output(&format!(
+            "MLX edition  {} at {} ({}, {} bytes, {state})",
+            weights.repo,
+            weights.revision,
+            weights.quantization,
+            weights.size()
+        ))?;
+    }
+    if mlx.is_some() {
+        output(&format!(
+            "MLX engine  MLX-LM {} with {} pinned packages; --json lists them",
+            mlx::VERSION,
+            mlx::wheels().count()
+        ))?;
+    }
+    for pin in [pinned, cuda, rocm, vulkan, metal, mlx]
+        .into_iter()
+        .flatten()
+    {
         output(&format!(
             "Asset ({})  {} ({} bytes)\nArchive SHA-256  {}\nTree SHA-256  {}",
             pin.backend, pin.asset, pin.size, pin.sha256, pin.tree_sha256
@@ -1362,6 +1436,9 @@ async fn rm(cache: &Cache, model: Option<&Model>, engine: bool) -> Result<()> {
     if let Some(model) = model {
         cache::remove(&model.dir(cache)).with_context(|| format!("Removing {}", model.alias()))?;
         cache::remove(&cache.downloads.join(format!("{}.partial", model.sha256)))?;
+        if let Some(weights) = model.mlx {
+            weights.remove(cache)?;
+        }
         output(&format!("Removed cached files for {}.", model.alias()))?;
     }
     if engine {
@@ -1381,6 +1458,7 @@ async fn update(cache: &Cache, downloads: &Downloader) -> Result<()> {
     // The Metal engine shares the CPU install; do not verify it twice.
     for backend in std::iter::once(Backend::Cpu)
         .chain(Backend::GPU_ORDER)
+        .chain([Backend::Mlx])
         .filter(|&backend| backend != Backend::Metal)
     {
         match engine::pin(backend) {
@@ -1394,6 +1472,13 @@ async fn update(cache: &Cache, downloads: &Downloader) -> Result<()> {
     for model in MODELS {
         if model.has_cached_files(cache)? {
             model.ensure(cache, downloads, true).await?;
+        }
+        if let Some(weights) = model.mlx
+            && weights.cached(cache)?
+        {
+            weights
+                .ensure(&model.alias(), cache, downloads, true)
+                .await?;
         }
     }
     engine::remove_installs(cache, true)?;
@@ -1593,27 +1678,32 @@ pub(crate) mod tests {
 
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     #[test]
-    fn explicit_metal_never_prepares_cpu_or_downloads_a_model() {
-        let root = cache::test_dir();
-        let args = parse(&[
-            "--offline",
-            "--cache-dir",
-            root.0.to_str().unwrap(),
-            "run",
-            "qwen3:4b",
-            "--device",
-            "metal",
-        ])
-        .unwrap();
-        let error = run(args, &UnusedHost).unwrap_err().to_string();
-        assert!(error.contains("--device metal cannot be used"), "{error}");
-        assert!(
-            error.contains("Nothing was run on the CPU instead."),
-            "{error}"
-        );
-        let cache = Cache::open(&root.0).unwrap();
-        assert_eq!(std::fs::read_dir(cache.engines).unwrap().count(), 0);
-        assert_eq!(std::fs::read_dir(cache.models).unwrap().count(), 0);
+    fn explicit_metal_and_mlx_never_prepares_cpu_or_downloads_a_model() {
+        for device in ["metal", "mlx"] {
+            let root = cache::test_dir();
+            let args = parse(&[
+                "--offline",
+                "--cache-dir",
+                root.0.to_str().unwrap(),
+                "run",
+                "qwen3:4b",
+                "--device",
+                device,
+            ])
+            .unwrap();
+            let error = run(args, &UnusedHost).unwrap_err().to_string();
+            assert!(
+                error.contains(&format!("--device {device} cannot be used")),
+                "{error}"
+            );
+            assert!(
+                error.contains("Nothing was run on the CPU instead."),
+                "{error}"
+            );
+            let cache = Cache::open(&root.0).unwrap();
+            assert_eq!(std::fs::read_dir(cache.engines).unwrap().count(), 0);
+            assert_eq!(std::fs::read_dir(cache.models).unwrap().count(), 0);
+        }
     }
 
     #[test]

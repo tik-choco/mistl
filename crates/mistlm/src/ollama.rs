@@ -233,6 +233,7 @@ fn model(name: &Name, store: &Path, sha256: &str, size: u64) -> Model {
                 .join(format!("sha256-{sha256}"))
                 .into_boxed_path(),
         )),
+        mlx: None,
     }
 }
 

@@ -12,7 +12,7 @@ mistl lm --json optimize --dry-run
 
 The report covers recognized models from this build's pinned catalog in the
 selected cache. It reports observed model bytes, cached verification status,
-and reasons to keep a model. `--keep MODEL` can be repeated to record explicit
+and reasons to keep a model. An [MLX edition](lm.md#mlx) has its own row. `--keep MODEL` can be repeated to record explicit
 intent in this preview; it is not a persistent pin. The catalog default is the
 model reached by `qwen3`, not every application's currently selected model.
 In-progress or unreadable session records do not count as proof of inactivity.

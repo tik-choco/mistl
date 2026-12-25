@@ -1,6 +1,7 @@
 use crate::{
     cache::{self, Cache},
     download::{Artifact, Downloader},
+    mlx::{WeightFile, Weights},
     ollama,
 };
 use anyhow::{Context, Result, bail};
@@ -30,7 +31,16 @@ pub(crate) struct Model {
     /// place and never downloaded, repaired or removed.
     #[serde(skip)]
     pub local: Option<&'static Path>,
+    /// The publisher's own conversion for `--device mlx`.
+    pub mlx: Option<Weights>,
 }
+
+/// The same file in all three repositories.
+const TOKENIZER: WeightFile = WeightFile {
+    name: "tokenizer.json",
+    size: 11422654,
+    sha256: "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+};
 
 pub(crate) const MODELS: &[Model] = &[
     Model {
@@ -46,6 +56,30 @@ pub(crate) const MODELS: &[Model] = &[
         note: "The smallest download of these. Answer quality is not evaluated; check facts.",
         published: "2025-05-05",
         local: None,
+        mlx: Some(Weights {
+            repo: "Qwen/Qwen3-0.6B-MLX-8bit",
+            revision: "e53d3ae02ebc79eac17f1fa9e23a2b65ce227893",
+            quantization: "MLX 8-bit",
+            dir: "qwen3-0.6b-mlx",
+            files: &[
+                TOKENIZER,
+                WeightFile {
+                    name: "config.json",
+                    size: 939,
+                    sha256: "38389b41020f14d1da77914bbcf2c6f7db3f3c238f4d9d648e883aa588ec39e8",
+                },
+                WeightFile {
+                    name: "tokenizer_config.json",
+                    size: 9690,
+                    sha256: "f45a828b27bfe1ae2080246d6de51c29370a0978f15b3299123830d5ba9e08a1",
+                },
+                WeightFile {
+                    name: "model.safetensors",
+                    size: 614818196,
+                    sha256: "2cbc483f9ec09c0353a1f0ca203d74301289d92448a705e1f316cb8eb932c263",
+                },
+            ],
+        }),
     },
     Model {
         name: "qwen3",
@@ -60,6 +94,30 @@ pub(crate) const MODELS: &[Model] = &[
         note: "Between 0.6b and 4b in size. Answer quality is not evaluated; check facts.",
         published: "2025-05-05",
         local: None,
+        mlx: Some(Weights {
+            repo: "Qwen/Qwen3-1.7B-MLX-8bit",
+            revision: "95400cbada1bef81d2c4fb6f9d2b10aa27f1f1a0",
+            quantization: "MLX 8-bit",
+            dir: "qwen3-1.7b-mlx",
+            files: &[
+                TOKENIZER,
+                WeightFile {
+                    name: "config.json",
+                    size: 939,
+                    sha256: "387d47c904acbcdb2d124f25db20aa3ce65e96b40766039245a7db09ccda2a05",
+                },
+                WeightFile {
+                    name: "tokenizer_config.json",
+                    size: 9690,
+                    sha256: "f45a828b27bfe1ae2080246d6de51c29370a0978f15b3299123830d5ba9e08a1",
+                },
+                WeightFile {
+                    name: "model.safetensors",
+                    size: 1774542441,
+                    sha256: "f92dae910b67e4fe47bd9af5cfbab46682baac1aca45e0669ebe8150b4885f7e",
+                },
+            ],
+        }),
     },
     Model {
         name: "qwen3",
@@ -74,6 +132,30 @@ pub(crate) const MODELS: &[Model] = &[
         note: "The largest of these. Needs about 5.5 GB of RAM. Answer quality is not evaluated; check facts.",
         published: "2025-05-05",
         local: None,
+        mlx: Some(Weights {
+            repo: "Qwen/Qwen3-4B-MLX-4bit",
+            revision: "52a5ab34fa604bc8af6d3ce0cac0cab10b7eb495",
+            quantization: "MLX 4-bit",
+            dir: "qwen3-4b-mlx",
+            files: &[
+                TOKENIZER,
+                WeightFile {
+                    name: "config.json",
+                    size: 988,
+                    sha256: "76eae114d67a444c7296be7a6bc0409ecc15c340e113f1bac7572cb7d0928b6f",
+                },
+                WeightFile {
+                    name: "tokenizer_config.json",
+                    size: 9732,
+                    sha256: "d5d09f07b48c3086c508b30d1c9114bd1189145b74e982a265350c923acd8101",
+                },
+                WeightFile {
+                    name: "model.safetensors",
+                    size: 2137326367,
+                    sha256: "e56a94b846a2dce7d1cc154ce58b9cfc4b8d99e8ffb74bfe256a265f4cbc7fb9",
+                },
+            ],
+        }),
     },
 ];
 
@@ -113,10 +195,24 @@ impl std::fmt::Display for State {
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
-struct Stamp {
+pub(crate) struct Stamp {
     sha256: String,
     size: u64,
     mtime: i128,
+}
+
+impl Stamp {
+    pub fn new(sha256: &str, info: &Metadata) -> Result<Self> {
+        Ok(Self {
+            sha256: sha256.into(),
+            size: info.len(),
+            mtime: info
+                .modified()?
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos() as i128)
+                .unwrap_or_else(|error| -(error.duration().as_nanos() as i128)),
+        })
+    }
 }
 
 /// How long after its publication a model counts as new.
@@ -162,15 +258,7 @@ impl Model {
     }
 
     fn stamp(&self, info: &Metadata) -> Result<Stamp> {
-        Ok(Stamp {
-            sha256: self.sha256.into(),
-            size: info.len(),
-            mtime: info
-                .modified()?
-                .duration_since(UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos() as i128)
-                .unwrap_or_else(|error| -(error.duration().as_nanos() as i128)),
-        })
+        Stamp::new(self.sha256, info)
     }
 
     fn info(&self, cache: &Cache) -> Result<Option<Metadata>> {

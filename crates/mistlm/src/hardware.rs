@@ -5,6 +5,7 @@ use crate::{
     estimate::{self, Measured},
     gpu,
     gpu::{Adapter, Backend, Choice},
+    mlx::Weights,
 };
 use clap::ValueEnum;
 use serde::Serialize;
@@ -259,6 +260,11 @@ impl Target {
             ),
             None => target(backend, Certainty::Expected, None),
         }
+    }
+
+    /// The files this device would load instead of the GGUF file.
+    fn mlx(&self, model: &Model) -> Option<Weights> {
+        model.mlx.filter(|_| self.backend == Backend::Mlx)
     }
 
     pub(crate) fn is_cpu(&self) -> bool {
@@ -532,9 +538,12 @@ fn candidate(
     engine_bytes: Option<u64>,
     offline: bool,
 ) -> Candidate {
+    // The estimates are those of the GGUF file, which is the larger one.
     let (_, gpu) = estimates(model, ctx);
     let ram = hw.ram_fit(model, ctx);
-    let disk = (if cached { 0 } else { model.size }) + engine_bytes.unwrap_or_default();
+    let mlx = target.mlx(model);
+    let size = mlx.map_or(model.size, |weights| weights.size());
+    let disk = (if cached { 0 } else { size }) + engine_bytes.unwrap_or_default();
     let disk = disk + if disk == 0 { 0 } else { DISK_RESERVE };
     let status = match (engine_bytes, ram.fits(), hw.free_cache_disk_bytes) {
         (None, _, _) => "engine_unavailable",
@@ -549,7 +558,7 @@ fn candidate(
         model: model.alias(),
         parameters: model.tag,
         publisher: model.publisher,
-        repository: model.repo,
+        repository: mlx.map_or(model.repo, |weights| weights.repo),
         estimated_tokens_per_second: None,
         estimate_from: None,
         estimate_error_percent: None,
@@ -559,12 +568,13 @@ fn candidate(
         latest: model.is_new(catalog::now()),
         published: model.published,
         recommended: false,
-        quantization: match model.tag {
-            "4b" => "Q4_K_M",
+        quantization: match (mlx, model.tag) {
+            (Some(weights), _) => weights.quantization,
+            (None, "4b") => "Q4_K_M",
             _ => "Q8_0",
         },
         license: model.license,
-        model_bytes: model.size,
+        model_bytes: size,
         ram_estimate_bytes: ram.need,
         gpu_memory_estimate_bytes: gpu,
         additional_disk_estimate_bytes: disk,
@@ -858,8 +868,16 @@ pub(crate) fn recommend_for(
     let mut candidates: Vec<_> = MODELS
         .iter()
         .map(|model| {
-            let cached = matches!(model.state(&cache), Ok(State::Verified))
-                || (offline && matches!(model.verify(&cache), Ok(true)));
+            let cached = match device.mlx(model) {
+                Some(weights) => {
+                    matches!(weights.state(&cache), Ok(State::Verified))
+                        || (offline && matches!(weights.verify(&cache), Ok(true)))
+                }
+                None => {
+                    matches!(model.state(&cache), Ok(State::Verified))
+                        || (offline && matches!(model.verify(&cache), Ok(true)))
+                }
+            };
             candidate(model, hw, &device, ctx, cached, engine_bytes, offline)
         })
         .collect();

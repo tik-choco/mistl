@@ -13,6 +13,9 @@
 # builds, packages and smoke-tests x86_64 and ARM64 like a tag does. Only a tag
 # *push* publishes: a run started by hand never does, also not on a tag.
 #
+# MLX on Apple Silicon, by hand only (downloads about 700 MB, builds no release):
+#   gh workflow run release.yml --ref develop -f mlx=true
+#
 # The version is taken from the tag and stamped into Cargo.toml before
 # building, so `mistl --version` matches the tag without a manual bump.
 #
@@ -46,6 +49,10 @@ on:
         description: Package and smoke-test the Linux files (x86_64, ARM64) without publishing
         type: boolean
         default: false
+      mlx:
+        description: Only run a real model with `mistl lm --device mlx` on an Apple Silicon runner
+        type: boolean
+        default: false
 
 # Only the release job may write.
 permissions:
@@ -53,7 +60,7 @@ permissions:
 
 concurrency:
   # A dry run neither cancels the verification of a push nor is cancelled by it.
-  group: release-${{ github.ref }}${{ inputs.dist && '-dist' || '' }}
+  group: release-${{ github.ref }}${{ inputs.dist && '-dist' || '' }}${{ inputs.mlx && '-mlx' || '' }}
   # A newer branch push supersedes an older verification; tag builds always finish.
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
@@ -69,7 +76,35 @@ env:
   CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
 jobs:
+  # `mistl lm --device mlx` with the pinned engine and qwen3:0.6b on a real
+  # Metal GPU. The other jobs are skipped then.
+  mlx:
+    if: github.event_name == 'workflow_dispatch' && inputs.mlx
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # Cargo reads the manifests of the path dependencies for any package.
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MISTLIB_REPO }}
+          ref: ${{ env.MISTLIB_REF }}
+          token: ${{ secrets.MISTLIB_DEV_TOKEN || github.token }}
+          path: .mistlib-src
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MISTLIB_CONSENSUS_REPO }}
+          ref: ${{ env.MISTLIB_CONSENSUS_REF }}
+          token: ${{ secrets.MISTLIB_DEV_TOKEN || github.token }}
+          path: .mistlib-consensus-src
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Unit tests
+        run: cargo test -p mistlm --locked
+      - name: Answer with MLX
+        run: cargo test -p mistlm --locked -- --ignored --nocapture mlx_answers
+
   plan:
+    if: ${{ !inputs.mlx }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
@@ -243,6 +278,7 @@ jobs:
   # network: the measurement with a real GGUF and Ollama is manual, see
   # docs/lm-benchmark.md. Uses /proc and ports 21611-21615 on 127.0.0.1.
   lm-benchmark:
+    if: ${{ !inputs.mlx }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

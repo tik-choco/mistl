@@ -24,6 +24,8 @@ pub(crate) enum Protection {
 #[derive(Serialize)]
 pub(crate) struct ModelReport {
     pub model: String,
+    /// `gguf` or `mlx`; a model can be cached in both.
+    pub format: &'static str,
     pub bytes: Option<u64>,
     pub state: &'static str,
     pub protection: Vec<Protection>,
@@ -93,47 +95,64 @@ pub(crate) fn preview(root: &Path, keep: &[String]) -> Result<Report> {
     let sessions = session::inspect_models(&cache).ok();
     let default = catalog::resolve("qwen3")?.alias();
     for model in MODELS {
-        let (state, bytes) = match model.state(&cache) {
-            Ok(State::Missing) => continue,
-            Ok(state) => match cache::regular(&model.path(&cache)) {
-                Ok(Some(info)) => (
-                    if state == State::Verified {
-                        "verified"
-                    } else {
-                        "unverified"
-                    },
-                    Some(info.len()),
-                ),
-                _ => ("unknown", None),
-            },
-            Err(_) => ("unknown", None),
-        };
-        let model = model.alias();
-        let mut protection = vec![Protection::ApplicationUseUnknown];
-        if default == model {
-            protection.push(Protection::CatalogDefault);
+        let mut found = Vec::new();
+        match model.state(&cache) {
+            Ok(State::Missing) => {}
+            Ok(state) => found.push(match cache::regular(&model.path(&cache)) {
+                Ok(Some(info)) => ("gguf", label(state), Some(info.len())),
+                _ => ("gguf", "unknown", None),
+            }),
+            Err(_) => found.push(("gguf", "unknown", None)),
         }
-        if report.requested_keep.contains(&model) {
-            protection.push(Protection::RequestedKeep);
-        }
-        if let Some(sessions) = &sessions {
-            if sessions.contains(&model) {
-                protection.push(Protection::ActiveSession);
+        if let Some(weights) = model.mlx {
+            match weights.state(&cache) {
+                Ok(State::Missing) => {}
+                // Without a check the files may be incomplete.
+                Ok(state) => found.push((
+                    "mlx",
+                    label(state),
+                    (state == State::Verified).then(|| weights.size()),
+                )),
+                Err(_) => found.push(("mlx", "unknown", None)),
             }
-        } else {
-            protection.push(Protection::SessionInventoryUnknown);
         }
-        if state != "verified" {
-            protection.push(Protection::LocalCacheIdentityUnknown);
+        for (format, state, bytes) in found {
+            let model = model.alias();
+            let mut protection = vec![Protection::ApplicationUseUnknown];
+            if default == model {
+                protection.push(Protection::CatalogDefault);
+            }
+            if report.requested_keep.contains(&model) {
+                protection.push(Protection::RequestedKeep);
+            }
+            if let Some(sessions) = &sessions {
+                if sessions.contains(&model) {
+                    protection.push(Protection::ActiveSession);
+                }
+            } else {
+                protection.push(Protection::SessionInventoryUnknown);
+            }
+            if state != "verified" {
+                protection.push(Protection::LocalCacheIdentityUnknown);
+            }
+            report.cached_models.push(ModelReport {
+                model,
+                format,
+                bytes,
+                state,
+                protection,
+            });
         }
-        report.cached_models.push(ModelReport {
-            model,
-            bytes,
-            state,
-            protection,
-        });
     }
     Ok(report)
+}
+
+fn label(state: State) -> &'static str {
+    if state == State::Verified {
+        "verified"
+    } else {
+        "unverified"
+    }
 }
 
 impl Protection {

@@ -4,6 +4,7 @@ use crate::{
     clean,
     download::{Artifact, Downloader},
     gpu::{self, Adapter, Backend, Device, Offload},
+    mlx,
     session::Record,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -173,6 +174,17 @@ const PINS: &[Pin] = &[
         tree_sha256: "8830fe578bb6df4db1695145cee2f58f4862d34db34481e8ec7741567c3c2a7e",
         max_unpacked: 2_300_000_000,
     },
+    // CPython; the wheels of MLX-LM are in mlx.rs.
+    Pin {
+        platform: "macos-aarch64",
+        backend: Backend::Mlx,
+        asset: "cpython-3.13.18+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz",
+        size: 22986874,
+        sha256: "d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8",
+        runtime: None,
+        tree_sha256: "776a6182800814a6882cdb3431b28d4c8a9cefa6cfe0f3dfdf758724fe4396a8",
+        max_unpacked: 450_000_000,
+    },
 ];
 
 pub(crate) fn pin(backend: Backend) -> Result<&'static Pin> {
@@ -209,6 +221,28 @@ impl Pin {
             sha256: self.sha256,
         })
         .chain(self.runtime)
+        .chain(self.is_mlx().then(mlx::wheels).into_iter().flatten())
+    }
+
+    fn is_mlx(&self) -> bool {
+        self.backend == Backend::Mlx
+    }
+
+    /// Name and version of the engine.
+    pub fn product(&self) -> String {
+        if self.is_mlx() {
+            format!("MLX-LM {}", mlx::VERSION)
+        } else {
+            format!("llama.cpp {BUILD}")
+        }
+    }
+
+    fn url(&self, asset: &str, downloads: &Downloader) -> String {
+        if self.is_mlx() {
+            mlx::url(asset)
+        } else {
+            format!("{}/{BUILD}/{asset}", downloads.network.engine_base)
+        }
     }
 
     pub fn download_size(&self) -> u64 {
@@ -220,7 +254,7 @@ impl Pin {
     }
 
     pub fn requires_explicit_install(&self) -> bool {
-        matches!(self.backend, Backend::Cuda | Backend::Rocm)
+        matches!(self.backend, Backend::Cuda | Backend::Rocm | Backend::Mlx)
     }
 
     pub fn auto_allowed(&self, cache: &Cache, offline: bool) -> bool {
@@ -237,6 +271,9 @@ impl Pin {
     }
 
     pub fn dir(&self, cache: &Cache) -> PathBuf {
+        if self.is_mlx() {
+            return cache.engines.join(mlx::DIR);
+        }
         let cpu = format!("{BUILD}-{}", self.platform);
         cache.engines.join(match self.backend {
             Backend::Cpu | Backend::Metal => cpu,
@@ -250,6 +287,9 @@ impl Pin {
 
     pub fn verify(&self, cache: &Cache) -> Result<()> {
         let dir = self.dir(cache);
+        if self.is_mlx() {
+            return mlx::verify_tree(&dir, self.tree_sha256, self.max_unpacked);
+        }
         verify_tree(&dir, self.tree_sha256, self.max_unpacked)?;
         let server = cache::regular(&dir.join(SERVER))?.context("llama-server is missing")?;
         #[cfg(unix)]
@@ -275,7 +315,8 @@ impl Pin {
         if let Err(error) = self.verify(cache) {
             if downloads.offline {
                 bail!(
-                    "The pinned llama.cpp engine for {} is missing or failed verification ({error:#}). Run `mistl lm pull {alias} --device {}` online.",
+                    "The pinned {} engine for {} is missing or failed verification ({error:#}). Run `mistl lm pull {alias} --device {}` online.",
+                    self.product(),
                     self.backend,
                     self.backend
                 );
@@ -308,10 +349,7 @@ impl Pin {
                 );
             }
             for archive in self.archives() {
-                let url = format!(
-                    "{}/{BUILD}/{}",
-                    downloads.network.engine_base, archive.asset
-                );
+                let url = self.url(archive.asset, downloads);
                 downloads
                     .fetch(
                         cache,
@@ -320,9 +358,12 @@ impl Pin {
                     )
                     .await?;
             }
-            self.extract(&scratch.0, &extracted).context(
-                "Installing the pinned llama.cpp engine. Retry the pull if installation failed",
-            )?;
+            self.extract(&scratch.0, &extracted).with_context(|| {
+                format!(
+                    "Installing the pinned {} engine. Retry the pull if installation failed",
+                    self.product()
+                )
+            })?;
             let previous = scratch.0.join("previous");
             if cache::metadata(&dir)?.is_some() {
                 fs::rename(&dir, &previous)
@@ -346,6 +387,10 @@ impl Pin {
                 "{} size or SHA-256 does not match the pin",
                 archive.asset
             );
+        }
+        if self.is_mlx() {
+            mlx::unpack(archives, self.asset, dir, self.max_unpacked)?;
+            return mlx::verify_tree(dir, self.tree_sha256, self.max_unpacked);
         }
         let engine_root = format!("llama-{BUILD}");
         let mut total = 0;
@@ -375,6 +420,14 @@ pub(crate) fn remove_installs(cache: &Cache, keep_current: bool) -> Result<()> {
     for entry in fs::read_dir(&cache.engines)? {
         let entry = entry?;
         let name = entry.file_name();
+        if name
+            .to_str()
+            .is_some_and(|name| name.starts_with("mlx-") && !(keep_current && name == mlx::DIR))
+        {
+            cache::remove(&entry.path())
+                .with_context(|| format!("Removing engine {}", name.to_string_lossy()))?;
+            continue;
+        }
         let Some((build, platform)) = name.to_str().and_then(|name| name.split_once('-')) else {
             continue;
         };
@@ -614,14 +667,21 @@ fn command(
     rocm: bool,
     runtime: impl FnOnce() -> Result<gpu::RocmRuntime>,
 ) -> Result<Command> {
-    let mut command = Command::new(dir.join(SERVER));
-    command.current_dir(dir).env_clear().stdin(Stdio::null());
+    let mut command = isolated(&dir.join(SERVER), dir)?;
     if rocm {
         command.env("LD_LIBRARY_PATH", runtime()?.dir);
     }
     if let Some(key) = key {
         command.env("LLAMA_API_KEY", key);
     }
+    Ok(command)
+}
+
+/// An engine process with an empty environment that ends with its parent
+/// where the system can do that.
+pub(crate) fn isolated(program: &Path, dir: &Path) -> Result<Command> {
+    let mut command = Command::new(program);
+    command.current_dir(dir).env_clear().stdin(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -712,6 +772,7 @@ pub(crate) struct Process {
     child: Child,
     log: PathBuf,
     key: Option<String>,
+    name: &'static str,
     #[cfg(windows)]
     job: windows_sys::Win32::Foundation::HANDLE,
 }
@@ -720,15 +781,21 @@ impl Process {
     fn spawn(mut command: Command, log: PathBuf, key: Option<&str>) -> Result<Self> {
         let output = cache::new_file(&log)?;
         command.stdout(output.try_clone()?).stderr(output);
-        let child = command
-            .spawn()
-            .context("Starting llama-server. Run `mistl lm doctor` to check its dependencies")?;
+        let name = if command.get_program().to_string_lossy().contains("python") {
+            "The MLX-LM server"
+        } else {
+            "llama-server"
+        };
+        let child = command.spawn().with_context(|| {
+            format!("{name} could not be started. Run `mistl lm doctor` to check its dependencies")
+        })?;
         #[cfg(windows)]
         let (child, job) = attach_job(child)?;
         Ok(Self {
             child,
             log,
             key: key.map(str::to_owned),
+            name,
             #[cfg(windows)]
             job,
         })
@@ -736,7 +803,12 @@ impl Process {
 
     pub fn check(&mut self) -> Result<()> {
         if let Some(status) = self.child.try_wait()? {
-            return Err(exit_error(status, &self.log, self.key.as_deref()));
+            return Err(exit_error(
+                self.name,
+                status,
+                &self.log,
+                self.key.as_deref(),
+            ));
         }
         Ok(())
     }
@@ -805,8 +877,20 @@ pub(crate) async fn start(
         if gpu.is_some() { "gpu-" } else { "" }
     ));
     let command = server_command(dir, model, &record.model, &record.api_key, options, gpu)?;
-    let mut process = Process::spawn(command, log.clone(), Some(&record.api_key))?;
-    let mut reader = BufReader::new(cache::open_file(&log, OpenOptions::new().read(true))?);
+    let (process, endpoint) = launch(command, &log, record, client).await?;
+    let offload = gpu.map(|device| offloaded(&log, device)).transpose()?;
+    Ok((process, endpoint, offload))
+}
+
+/// Runs a server and waits until it lists the model of the session.
+pub(crate) async fn launch(
+    command: Command,
+    log: &Path,
+    record: &Record,
+    client: &Client,
+) -> Result<(Process, Endpoint)> {
+    let mut process = Process::spawn(command, log.to_owned(), Some(&record.api_key))?;
+    let mut reader = BufReader::new(cache::open_file(log, OpenOptions::new().read(true))?);
     let mut line = Vec::new();
     let mut port = None;
     let deadline = Instant::now() + STARTUP_TIMEOUT;
@@ -836,16 +920,16 @@ pub(crate) async fn start(
             let remaining = deadline.saturating_duration_since(Instant::now());
             if ready(client, &endpoint, remaining).await {
                 process.check()?;
-                let offload = gpu.map(|device| offloaded(&log, device)).transpose()?;
-                return Ok((process, endpoint, offload));
+                return Ok((process, endpoint));
             }
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         tokio::time::sleep(remaining.min(READY_POLL)).await;
     }
     bail!(
-        "llama-server did not become ready within 300 seconds. Run `mistl lm doctor` or try a smaller --ctx.\nRecent engine log\n{}",
-        redacted_tail(&log, Some(&record.api_key))
+        "{} did not become ready within 300 seconds. Run `mistl lm doctor` or try a smaller --ctx.\nRecent engine log\n{}",
+        process.name,
+        redacted_tail(log, Some(&record.api_key))
     );
 }
 
@@ -861,7 +945,7 @@ fn offloaded(log: &Path, device: &Device) -> Result<Offload> {
     Ok(offload)
 }
 
-fn head(log: &Path) -> Result<String> {
+pub(crate) fn head(log: &Path) -> Result<String> {
     let mut bytes = Vec::new();
     cache::open_file(log, OpenOptions::new().read(true))?
         .take(4 << 20)
@@ -924,7 +1008,7 @@ async fn probe(dir: &Path, cache: &Cache, rocm: bool, args: &[&str]) -> Result<S
             return if status.success() {
                 head(&log)
             } else {
-                Err(exit_error(status, &log, None))
+                Err(exit_error(process.name, status, &log, None))
             };
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -956,7 +1040,7 @@ fn redacted_tail(log: &Path, key: Option<&str>) -> String {
     }
 }
 
-fn exit_error(status: ExitStatus, log: &Path, key: Option<&str>) -> anyhow::Error {
+fn exit_error(name: &str, status: ExitStatus, log: &Path, key: Option<&str>) -> anyhow::Error {
     let lines = redacted_tail(log, key);
     let glibc = lines
         .match_indices("GLIBC_")
@@ -989,7 +1073,14 @@ fn exit_error(status: ExitStatus, log: &Path, key: Option<&str>) -> anyhow::Erro
     } else {
         "Run `mistl lm doctor` to check this installation.".into()
     };
-    anyhow::anyhow!("llama-server exited ({status}). {hint}\n{lines}")
+    anyhow::anyhow!("{name} exited ({status}). {hint}\n{lines}")
+}
+
+#[cfg(test)]
+pub(crate) fn extract_mlx_for_test(archives: &Path) {
+    let pin = PINS.iter().find(|pin| pin.is_mlx()).unwrap();
+    let dir = cache::test_dir();
+    pin.extract(archives, &dir.0).unwrap();
 }
 
 #[cfg(test)]

@@ -242,7 +242,7 @@ fn server_error(value: &Value, fallback: &str) -> anyhow::Error {
         return ContextLimit(message).into();
     }
     anyhow::anyhow!(
-        "llama-server rejected the chat request ({message}). Check `mistl lm ps` and the engine log."
+        "The engine rejected the chat request ({message}). Check `mistl lm ps` and the engine log."
     )
 }
 
@@ -255,19 +255,24 @@ async fn complete(
 ) -> Result<String> {
     let sent = std::time::Instant::now();
     let mut first = None;
-    let mut response = client
-        .post(format!("{}/chat/completions", endpoint.base_url))
-        .bearer_auth(&endpoint.api_key)
-        .json(&json!({
+    let mut request = json!({
             "model": endpoint.model, "messages": messages, "stream": true,
             "chat_template_kwargs": {"enable_thinking": think},
             "temperature": if think { 0.6 } else { 0.7 },
             "top_p": if think { 0.95 } else { 0.8 },
             "top_k": 20
-        }))
+    });
+    if verbose {
+        // MLX-LM reports the timings only together with the token counts.
+        request["stream_options"] = json!({"include_usage": true});
+    }
+    let mut response = client
+        .post(format!("{}/chat/completions", endpoint.base_url))
+        .bearer_auth(&endpoint.api_key)
+        .json(&request)
         .send()
         .await
-        .context("Connecting to llama-server. Check `mistl lm ps` and the engine log")?;
+        .context("Connecting to the engine. Check `mistl lm ps` and the engine log")?;
     if !response.status().is_success() {
         let status = response.status();
         let value = response.json::<Value>().await.unwrap_or(Value::Null);
@@ -284,7 +289,7 @@ async fn complete(
             return Ok(());
         }
         let value: Value = serde_json::from_slice(data)
-            .context("Invalid chat event from llama-server. Check the engine log and retry")?;
+            .context("Invalid chat event from the engine. Check the engine log and retry")?;
         if let Some(error) = value.get("error") {
             return Err(server_error(error, "chat stream error"));
         }
@@ -329,7 +334,7 @@ async fn complete(
     while let Some(chunk) = response
         .chunk()
         .await
-        .context("Reading chat from llama-server. Check the engine log and retry")?
+        .context("Reading chat from the engine. Check the engine log and retry")?
     {
         sse.push(&chunk, &mut event)?;
         if sse.done {

@@ -261,6 +261,21 @@ async fn check_cache(cache: &Cache, hw: &Hardware, report: &mut Report, offline:
                 check_model_ram(hw, model, report);
             }
         }
+        if let Some(weights) = model.mlx
+            && !matches!(weights.cached(cache), Ok(false))
+        {
+            let label = format!("{alias} for MLX");
+            let repair = format!("Run `mistl lm pull {alias} --device mlx` online.");
+            match weights.verify(cache) {
+                Ok(true) => report.add("ok", label, "Sizes and SHA-256 match the pins."),
+                Ok(false) => report.add(
+                    "fail",
+                    label,
+                    format!("Model verification failed. {repair}"),
+                ),
+                Err(error) => report.error("fail", label, &repair, &error),
+            }
+        }
     }
 
     let partials = (|| -> Result<usize> {
@@ -430,6 +445,7 @@ async fn check_gpus(cache: &Cache, adapters: &[Adapter], report: &mut Report, of
             Err(error) => report.error("warn", label, "Not used. Its engine failed.", &error),
         }
     }
+    check_mlx(cache, report, offline);
     report.add(
         "ok",
         "--device auto",
@@ -441,6 +457,44 @@ async fn check_gpus(cache: &Cache, adapters: &[Adapter], report: &mut Report, of
             }
         }),
     );
+}
+
+/// MLX-LM is an addition for Apple Silicon that only runs when it is named.
+fn check_mlx(cache: &Cache, report: &mut Report, offline: bool) {
+    let Ok(pin) = engine::pin(Backend::Mlx) else {
+        return;
+    };
+    let label = "Backend mlx";
+    if let Err(error) = gpu::blocked(Backend::Mlx, &[]) {
+        report.add("ok", label, format!("Not usable. {error:#}"));
+    } else if !pin.installed(cache) {
+        let online = if offline { " online" } else { "" };
+        report.add(
+            "ok",
+            label,
+            format!(
+                "Not downloaded yet. `--device mlx`{online} would download {}. `auto` does not use it.",
+                cache::mib(pin.download_size())
+            ),
+        );
+    } else {
+        match pin.verify(cache) {
+            Ok(()) => report.add(
+                "ok",
+                label,
+                format!(
+                    "{} matches the pin. Used only with `--device mlx`.",
+                    pin.product()
+                ),
+            ),
+            Err(error) => report.error(
+                "fail",
+                label,
+                "Engine verification failed. Run `mistl lm pull qwen3 --device mlx` online to reinstall it.",
+                &error,
+            ),
+        }
+    }
 }
 
 #[cfg(test)]
