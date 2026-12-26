@@ -26,7 +26,7 @@ MCP はアプリを操作し、MistAI はモデルを借り、AgentNet は別の
 
 それぞれの PC で用意します。
 
-- mistl を[導入](../README.ja.md#導入)し、`mistl agentnet --help` が動くことを確かめます。v0.4.0-beta.1 までのリリースにこのコマンドはありません。新しい版が出るまでは、[`develop` ブランチをビルド](building.md)（英語）し、そのバイナリを `mistl` として使います。2台とも同じ版にします。
+- プレリリースの [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4) から使う環境向けのバイナリを入手し、`mistl agentnet --help` が動くことを確かめます。安定版の v0.3.0 にこのコマンドはありません。2台とも同じ版にします。
 - [初回ガイドの手順2](first-run.ja.md#2-最初のモデルを設定する)で、応答する既定モデルを設定します。ごく小さいモデルは翻訳によく失敗します（[参考結果](#参考結果)）。
 - ダイレクトメッセージなど、1行の文字列を相手の PC へ非公開で渡す手段を用意します。
 - Windows では PowerShell 7.4 以降か Git Bash を使います。Windows PowerShell 5.1 では、下の JSON の引用符が変わってしまいます。

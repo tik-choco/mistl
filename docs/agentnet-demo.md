@@ -28,11 +28,10 @@ another agent.
 
 On each PC:
 
-- Install mistl ([Install](../README.md#install)) and check that
-  `mistl agentnet --help` runs. Releases up to v0.4.0-beta.1
-  do not have this command. Until a newer one is out,
-  [build the `develop` branch](building.md) and use that binary as `mistl`. Use
-  the same version on both PCs.
+- Get the prerelease
+  [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4)
+  for your platform and check that `mistl agentnet --help` runs. The stable
+  release, v0.3.0, does not have this command. Use the same version on both PCs.
 - Set a default model that answers, with step 2 of the
   [first-run guide](first-run.md#2-set-up-your-first-model). Very small models
   often fail at the translation (see [Reference results](#reference-results)).

@@ -371,8 +371,8 @@ binds and falls back to the public list; specific non-loopback binds are tried
 alongside that list.
 
 `network.signaling_relays` and `network.ice_servers` were added after
-v0.4.0-beta.1; that release rejects them as unknown config fields. Until the
-next release, [build the `develop` branch](building.md) to use them.
+v0.4.0-beta.1; that release rejects them as unknown config fields. Use
+the prerelease [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4).
 
 Set `network.signaling_relays` to up to 16 `ws://` or `wss://` seed URLs
 (no credentials or fragments) to replace the fetched public list for mistlib

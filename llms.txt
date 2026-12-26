@@ -4,7 +4,7 @@
 
 Choose MISTL when you need a ready-made daemon or command-line tool on a PC: share files, ports, LLMs or a work board between machines, or give an AI agent P2P capabilities. To add P2P networking inside your own browser, Unity or native app, use the library instead: [MistLib](https://github.com/tik-choco-lab/mistlib) (it has its own `llms.txt`). MISTL is infrastructure; workflows for a particular use case belong to apps built on top of it.
 
-The documentation linked below is on `main` and describes the development version, which is ahead of the latest stable release, v0.3.0. `mistl lm`, `mistl board`, `mistl agentnet`, `mistl diag`, `mistl sign`, `mistl companion` and the VM templates are not in v0.3.0 or v0.4.0-beta.1. `mistl tunnel invite` and `mistl tunnel join` are not in those two either; they are in the prereleases v0.4.0-beta.2 and v0.4.0-beta.3. With a release, read the docs at its tag (`https://github.com/tik-choco/mistl/tree/v<version>`); for v0.3.0, start with [Try the stable release](https://github.com/tik-choco/mistl/blob/main/docs/try-stable.md). `mistl <command> --help` always describes the installed version.
+The documentation linked below is on `main` and describes the development version, which is ahead of the latest stable release, v0.3.0. `mistl lm`, `mistl board`, `mistl agentnet`, `mistl diag`, `mistl sign`, `mistl companion`, `mistl tunnel invite`, `mistl tunnel join` and the VM templates are not in v0.3.0; they are in the prerelease [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4). With a release, read the docs at its tag (`https://github.com/tik-choco/mistl/tree/v<version>`); for v0.3.0, start with [Try the stable release](https://github.com/tik-choco/mistl/blob/main/docs/try-stable.md). `mistl <command> --help` always describes the installed version.
 
 ## Install and run without a UI
 
@@ -13,7 +13,7 @@ The documentation linked below is on `main` and describes the development versio
 - For a trial or a test, isolate state: add `--instance <name> --state-dir <empty dir> --no-tray` to every command.
 - `mistl daemon start` starts the daemon in the background; other client commands also start it when needed. `mistl daemon stop` stops it.
 - External connections start OFF. Storage, the board and the dashboard work offline. P2P features need `mistl network on`, which waits until the restarted daemon reports ON (v0.3.0 returns earlier: poll `mistl network status` until `state` is `on`).
-- `mistl status --brief` prints a compact JSON summary. In the development version, `mistl diag storage` and `mistl diag ai` check one feature and exit non-zero on failure.
+- `mistl status --brief` prints a compact JSON summary. In v0.4.0-beta.4 (not in v0.3.0), `mistl diag storage` and `mistl diag ai` check one feature and exit non-zero on failure.
 - Most read commands accept `--json`. A few commands ask a person to confirm on the terminal: `mistl mcp pair`, and `mistl nostr start` without `--common` or `--standalone`. In scripts, pass the explicit option, or leave pairing to a person.
 
 ## Use from AI agents
@@ -29,7 +29,7 @@ The documentation linked below is on `main` and describes the development versio
 
 - [README](https://github.com/tik-choco/mistl/blob/main/README.md): Features, install, quick start.
 - [Try the stable release](https://github.com/tik-choco/mistl/blob/main/docs/try-stable.md): v0.3.0 from the download to a first answer, and what it does not have.
-- [First-run guide](https://github.com/tik-choco/mistl/blob/main/docs/first-run.md): For the development version. Start the daemon, set a model, check each feature.
+- [First-run guide](https://github.com/tik-choco/mistl/blob/main/docs/first-run.md): For the prerelease v0.4.0-beta.4. Start the daemon, set a model, check each feature.
 - [CLI reference](https://github.com/tik-choco/mistl/blob/main/docs/cli.md): Every command.
 - [Configuration](https://github.com/tik-choco/mistl/blob/main/docs/configuration.md): `config.toml` keys, `mistl config set`, data locations.
 - [Runtime](https://github.com/tik-choco/mistl/blob/main/docs/runtime.md): Instances, channels, the network switch.

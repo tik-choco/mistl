@@ -81,8 +81,8 @@ Read these at the v0.3.0 tag, so that they match your binary:
 
 ## Not in v0.3.0
 
-These are in the development version only. v0.4.0-beta.1 does not have them
-either. To try them, [build the `develop` branch](building.md).
+These are in the prerelease
+[v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4).
 
 | Feature | Command |
 | --- | --- |
@@ -96,8 +96,9 @@ either. To try them, [build the `develop` branch](building.md).
 
 [Tunnel invite links](tunnel-invite.md) (`mistl tunnel invite` and `join`) are
 not in v0.3.0 either. They are in the prerelease
-[v0.4.0-beta.3](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.3).
+[v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4).
 
 Checked on 2026-12-16 with the published Linux x86-64 binaries and a small
-Ollama model: steps 1 to 4 with v0.3.0, the missing commands with both
-releases. Windows and macOS have not been checked.
+Ollama model: steps 1 to 4, and the missing commands, with v0.3.0. On
+2026-12-26, `--help` of the published Linux x86-64 v0.4.0-beta.4 listed all of
+them. Windows and macOS have not been checked.

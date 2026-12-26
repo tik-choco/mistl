@@ -1,8 +1,9 @@
 //! Keeps the agent-facing summaries (`llms.txt`, `skills/`) and the entry
 //! guides (README, first-run, try-stable) in step with the
 //! CLI and the docs of the same commit: every `mistl ...` command they name must
-//! parse as a subcommand path with known flags, and every link into this
-//! repository must resolve. Run with `cargo test agent_docs`.
+//! parse as a subcommand path with known flags, every link into this
+//! repository must resolve, and the guides must offer one published prerelease.
+//! Run with `cargo test agent_docs`.
 
 use clap::CommandFactory;
 use std::path::{Path, PathBuf};
@@ -243,4 +244,65 @@ fn invocation_check_rejects_stale_commands() {
     assert!(ok("mistl <command> --help"));
     assert!(!ok("mistl board mcpp"));
     assert!(!ok("mistl status --no-such-flag"));
+}
+
+/// The guides to features that the stable release does not have.
+const PRERELEASE_GUIDES: [&str; 9] = [
+    "docs/agentnet.md",
+    "docs/agentnet-demo.md",
+    "docs/agentnet-demo.ja.md",
+    "docs/board.md",
+    "docs/companion.md",
+    "docs/configuration.md",
+    "docs/lm.md",
+    "docs/tunnel-invite.md",
+    "docs/vm.md",
+];
+
+/// The newest prerelease a page links to, as (`v0.4.0-beta.4`, 4).
+fn newest_prerelease(text: &str) -> Option<(String, u32)> {
+    let prefix = format!("{REPO_URL}releases/tag/");
+    link_targets(text)
+        .iter()
+        .filter_map(|t| t.strip_prefix(&prefix))
+        .filter_map(|tag| Some((tag.to_string(), tag.split_once("-beta.")?.1.parse().ok()?)))
+        .max_by_key(|(_, n)| *n)
+}
+
+/// Released features must point to one published prerelease, not to a build of
+/// `develop`. This does not check that the prerelease really has the feature.
+#[test]
+fn guides_offer_the_same_prerelease_instead_of_a_develop_build() {
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+    let expected = newest_prerelease(&read(&root().join("README.md")))
+        .expect("README.md links a prerelease")
+        .0;
+    let mut files = entry_guides();
+    files.push(root().join("llms.txt"));
+    files.extend(PRERELEASE_GUIDES.iter().map(|p| root().join(p)));
+    let mut errors = Vec::new();
+    for file in files {
+        let text = read(&file);
+        let found = newest_prerelease(&text).map(|(tag, _)| tag);
+        if found.as_ref() != Some(&expected) {
+            errors.push(format!(
+                "{}: offers {found:?}, README.md offers {expected}",
+                file.display()
+            ));
+        }
+        for stale in [
+            "Development version only",
+            "(dev)",
+            "（開発版）",
+            "（开发版）",
+            "`develop` branch",
+            "`develop` ブランチ",
+            "`develop` 分支",
+        ] {
+            if text.contains(stale) {
+                errors.push(format!("{}: still says {stale:?}", file.display()));
+            }
+        }
+    }
+    assert!(errors.is_empty(), "version notes:\n{}", errors.join("\n"));
 }

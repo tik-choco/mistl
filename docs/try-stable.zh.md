@@ -69,7 +69,7 @@ v0.3.0 自身不能运行模型。如果没有，请只做第 1 步和第 2 步�
 
 ## v0.3.0 中没有的功能
 
-以下功能只在开发版中提供，v0.4.0-beta.1 中也没有。如需试用，请[构建 `develop` 分支](building.md)（英文）。
+以下功能可在预发布版 [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4) 中使用。
 
 | 功能 | 命令 |
 | --- | --- |
@@ -81,7 +81,7 @@ v0.3.0 自身不能运行模型。如果没有，请只做第 1 步和第 2 步�
 | [AgentNet](agentnet.md) | `mistl agentnet` |
 | [文件签名](identity.md#signing-files-mistsign) | `mistl sign` |
 
-v0.3.0 中也没有[隧道邀请链接](tunnel-invite.md)（英文，`mistl tunnel invite` 和 `join`）。预发布版 [v0.4.0-beta.3](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.3) 中已提供。
+v0.3.0 中也没有[隧道邀请链接](tunnel-invite.md)（英文，`mistl tunnel invite` 和 `join`）。预发布版 [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4) 中已提供。
 
-2026-12-16 使用已发布的 Linux x86-64 版本和一个小型 Ollama 模型确认：第 1 至 4 步使用 v0.3.0，缺少的命令在两个版本上都已确认。
+2026-12-16 使用已发布的 Linux x86-64 版本和一个小型 Ollama 模型确认：第 1 至 4 步以及缺少的命令均在 v0.3.0 上确认。2026-12-26 通过已发布的 Linux x86-64 版 v0.4.0-beta.4 的 `--help` 确认上述命令全部存在。
 尚未在 Windows 和 macOS 上确认。

@@ -5,7 +5,7 @@ id** across boots and moves. Local checkpoints capture a guest's disk. An option
 replicates those checkpoints to other hosts and elects a host after a failure.
 
 This page describes the development version. The [OpenClaw template](#openclaw-template)
-is not in any release yet. With v0.3.0, read
+is in the prerelease v0.4.0-beta.4, not in v0.3.0. With v0.3.0, read
 [this page at the v0.3.0 tag](https://github.com/tik-choco/mistl/blob/v0.3.0/docs/vm.md).
 
 ## Requirements
@@ -261,8 +261,8 @@ slot frees up.
 
 ### OpenClaw template
 
-> **Development version only.** This template is not in v0.3.0 or v0.4.0-beta.1.
-> To use it, [build the `develop` branch](building.md). For the stable release, see
+> **Prerelease only.** This template is not in the stable release, v0.3.0. To use it, get
+> [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4). For the stable release, see
 > [Try the stable release](try-stable.md).
 
 A template creates a VM with software already set up. `openclaw` installs the
@@ -362,7 +362,7 @@ mistl agent --vm <id> -p "set up a cron job that ..."
 
 ## Keep guests running while the daemon restarts
 
-> Development version, Linux only, off by default.
+> Not in v0.3.0; in the prerelease v0.4.0-beta.4. Linux only, off by default.
 
 ```sh
 mistl config set vm.keep_on_restart true

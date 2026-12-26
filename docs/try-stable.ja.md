@@ -69,7 +69,7 @@ v0.3.0 だけではモデルを動かせません。用意がない場合は、�
 
 ## v0.3.0 にない機能
 
-次の機能は開発版だけにあり、v0.4.0-beta.1 にもありません。試すには [`develop` ブランチをビルド](building.md)（英語）します。
+次の機能は、プレリリースの [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4) で使えます。
 
 | 機能 | コマンド |
 | --- | --- |
@@ -81,7 +81,7 @@ v0.3.0 だけではモデルを動かせません。用意がない場合は、�
 | [AgentNet](agentnet.md) | `mistl agentnet` |
 | [ファイル署名](identity.md#signing-files-mistsign) | `mistl sign` |
 
-[トンネルの招待リンク](tunnel-invite.md)（英語。`mistl tunnel invite` と `join`）も v0.3.0 にはありません。プレリリースの [v0.4.0-beta.3](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.3) で使えます。
+[トンネルの招待リンク](tunnel-invite.md)（英語。`mistl tunnel invite` と `join`）も v0.3.0 にはありません。プレリリースの [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4) で使えます。
 
-2026-12-16 に、公開されている Linux x86-64 版と Ollama の小さなモデルで確かめました。手順1〜4は v0.3.0 で、コマンドがないことは両方の版で確認しています。
+2026-12-16 に、公開されている Linux x86-64 版と Ollama の小さなモデルで確かめました。手順1〜4と、コマンドがないことは v0.3.0 で確認しています。2026-12-26 に、公開されている Linux x86-64 版の v0.4.0-beta.4 の `--help` で、上のコマンドがすべてあることを確かめました。
 Windows と macOS では未確認です。

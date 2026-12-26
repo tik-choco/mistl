@@ -1,6 +1,6 @@
 # Tunnel invite links
 
-> **Not in the stable release yet.** Use the prerelease [v0.4.0-beta.3](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.3).
+> **Not in the stable release yet.** Use the prerelease [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4).
 > The [version table](#which-versions-have-it) shows what was checked.
 
 An invite link lets someone reach a TCP or UDP service on your PC, such as a
@@ -15,17 +15,16 @@ only MISTL and the application itself. No ports are opened on either router.
 | [v0.4.0-beta.1](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.1) | No | |
 | [v0.4.0-beta.2](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.2) | Yes | Passed on one PC |
 | [v0.4.0-beta.3](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.3) | Yes | Passed on one PC |
+| [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4) | Yes | Passed on one PC |
 
-Checked on 2026-12-25 with the published Linux x86-64 binaries. The second
-column only says that the commands exist. The connection test is the two scripts
-in [Checking it](#checking-it), run with those binaries: all daemons were on one
-PC and the service was a test echo server over TCP. Two PCs on different
+Checked on 2026-12-25 (v0.4.0-beta.4: 2026-12-26) with the published Linux
+x86-64 binaries. The second column only says that the commands exist. The
+connection test is the two scripts in [Checking it](#checking-it), run with
+those binaries: all daemons were on one PC and the service was a test echo server over TCP. Two PCs on different
 networks, UDP, the dashboard steps, Windows and macOS were not checked.
 
 A prerelease may still change. With v0.3.0 you can forward ports without a link:
 see [its CLI reference](https://github.com/tik-choco/mistl/blob/v0.3.0/docs/cli.md).
-The `develop` branch also has these commands, if you
-[build from source](building.md) anyway.
 
 ## Host
 
