@@ -33,7 +33,8 @@ permanently retires the previous root and cannot unlock its key.
 `mistl key protect --yes` encrypts the key and removes the plain copies,
 including those in `backup/`, `preserved/`, interrupted writes and the updater's
 [snapshots](updates.md#when-the-new-version-does-not-work) (a snapshot keeps an
-encrypted copy, which is not restored). The vault codes are encrypted with it and
+encrypted copy, which is not restored). This excludes [MISTL OS snapshots](updates.md#rollback-with-a-protected-root-key),
+which may still contain plaintext. The vault codes are encrypted with it and
 become `vault.json.sealed`. The dashboard shows "Key not protected" until then.
 
 #### When to reconsider automatic protection
@@ -79,10 +80,9 @@ If no key store works, nothing changes and the key stays in plain files.
   `backup/<timestamp>/` then holds the protected `identity.json`; to go back,
   copy it over `identity/identity.json` while mistl is stopped.
 - `mistl key unprotect --yes` needs access to the key store to write the
-  plain files again. **Run it with the current version before going back
-  to an earlier release.** Check with `mistl key protect` that the key is
-  unprotected. If unlocking fails, stay on the current version and restore
-  access to the key store first. While the key is protected, `key.pkcs8.b64`
+  plain files again. This is a separate storage decision. For
+  [rollback](updates.md#rollback-with-a-protected-root-key), keep protection
+  enabled and use a compatible version. While protected, `key.pkcs8.b64`
   contains a note that makes older releases stop with an error. Without that
   file, the oldest releases would create a new identity.
 - While the key is protected, `state-format.json` says format 2, and

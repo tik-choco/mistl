@@ -63,6 +63,58 @@ them too while an update is staged.
 - A restart caused by saving a setting waits only for streams and tunnel
   connections, not for VMs.
 
+### Rollback with a protected root key
+
+**Refuse the rollback** if the target mistl cannot read the
+[protected root key](identity.md#protecting-the-key), including when it lacks
+`daemon state-check`. This policy applies to automatic and manual rollback,
+including an OS slot switch. The policy allows no override, even for urgent
+VM recovery. If an older error message suggests removing protection, keep
+the key protected and choose a compatible build.
+An unreadable key would disable operations that require the owner's identity.
+Keeping the current version leaves the option to relax this rule later, once
+recovery tests show that the same DID and signing still work across the switch.
+
+The updater checks candidates before installation. Do not assume this check
+also runs when a supervisor restores a binary, someone copies a file or the
+bootloader selects a slot. Apply the same rule when choosing a recovery path.
+
+Two MISTL OS decisions remain in effect:
+
+- **Keep the existing shared overlay.** A mistl installed in the shared upper
+  layer takes precedence across A/B slots. Without it, the selected slot
+  supplies mistl. Switching slots alone therefore guarantees neither a change
+  of version nor compatibility. Revisit pinning if a required OS rollback
+  cannot retain a compatible mistl. Test both slots and fallback boot with
+  and without the shared binary before changing the mechanism.
+- **Leave existing plaintext in OS snapshots.** Automatic cleanup could
+  destroy the last recoverable copy. Restrict access as for a private key.
+  `mistl key protect` does not secure these separate OS backups. Reconsider
+  cleanup only after an independent protected backup has restored the same
+  DID and vault codes in a recovery test and the owner approves deletion.
+
+#### Urgent VM recovery
+
+1. If the guest is reachable, leave it running. Avoid stopping the daemon
+   or rebooting just to revert mistl. Check [guest survival](vm.md#keep-guests-running-while-the-daemon-restarts)
+   before any restart.
+2. Keep or return to the last working OS slot with a compatible mistl.
+   Before switching, identify the binary that would actually run, including
+   any shared override. Run that binary's `daemon state-check` against the
+   existing instance with the service's user, config and data directories.
+   If the check is unavailable or fails, stay on the compatible system or
+   obtain a compatible build. Do not unprotect the key, restore plaintext
+   or roll back instance state to get past a refusal.
+3. Start the compatible service if needed. Check `mistl daemon status` and
+   compare the DID from `mistl key protect` with the recorded root DID.
+   A state check alone does not verify key store access. If the identity
+   cannot be unlocked or differs, stop here and follow
+   [key recovery](identity.md#key-stores-and-rollback).
+4. Check `mistl vm status <id>`. For a stopped guest, confirm no other host
+   owns its disk before running `mistl vm start <id>`. For an unmanaged
+   guest the same command retries takeover. Never launch a second copy.
+   Recheck status and verify the guest's service responds.
+
 ### When the new version does not work
 
 After the old daemon stops, the kept copy of the old version saves small config
@@ -102,7 +154,8 @@ This does not cover:
 - Files over 8 MiB, files skipped once the snapshot would exceed 64 MiB, and
   excluded files such as daemon logs, VM disks, model caches, and store blocks.
 
-To go back by hand, stop the daemon and run `mistl update restore-state`. It
+Before a manual rollback, [check the target version](#rollback-with-a-protected-root-key).
+If compatible, stop the daemon and run `mistl update restore-state`. It
 restores the latest snapshot and reports the versions and file counts. Use
 `--json` for a JSON summary. To put the old executable back too, copy
 `update-backup/mistl` (`mistl.exe` on Windows) over the executable (`exe_path`
@@ -190,6 +243,7 @@ a newer release is out, or as soon as you can. These steps were
 
 #### If the new version does not start
 
+Use this procedure only if the kept copy can [read the current key](#rollback-with-a-protected-root-key).
 After the restart `mistl daemon status` fails, and the old updater does not bring
 anything back. If a daemon of the new version is still running, stop it first. When
 the new program does not work at all, the kept copy takes the same commands
