@@ -17,20 +17,38 @@ codes. Protect copies of them accordingly.
 
 ### Protecting the key
 
-`mistl key protect` shows how the key is stored; `mistl key protect --yes`
-encrypts it and removes the plain copies, including those in `backup/`,
-`preserved/`, interrupted writes and the updater's
+**Root key protection stays manual for now.** Starting or updating mistl
+does not automatically remove plaintext keys. Run `mistl key protect` to
+check the current state. Only run `mistl key protect --yes` once you are
+ready to remove the plain copies. The default `--method auto` chooses a key
+store when you run the command.
+
+**Before protecting the key**, use `mistl key export` if you need to recover
+the same root DID. Keep the export off the machine. To move the identity,
+use `mistl key import` on the new machine. A [spare key](#spare-key-and-takeover)
+(`mistl key next create --out FILE`) lets you take over with a **new** DID.
+Keep the spare file and the current root DID off the machine. Taking over
+permanently retires the previous root and cannot unlock its key.
+
+`mistl key protect --yes` encrypts the key and removes the plain copies,
+including those in `backup/`, `preserved/`, interrupted writes and the updater's
 [snapshots](updates.md#when-the-new-version-does-not-work) (a snapshot keeps an
 encrypted copy, which is not restored). The vault codes are encrypted with it and
-become `vault.json.sealed`. The dashboard shows "Key not protected"
-until then. mistl does not do this by itself, because removing the plain files
-cannot be undone if the key store is lost.
+become `vault.json.sealed`. The dashboard shows "Key not protected" until then.
 
-**Before you run it, make an export (`mistl key export`) or a spare key
-(`mistl key next create`).** The key store cannot be copied to another machine:
-move an identity with `mistl key export` and `mistl key import`.
+#### When to reconsider automatic protection
 
-This protects against leaked files and backups. It does not stop a malicious
+Removing the plain copies affects both downgrades and recovery if the key
+store becomes unavailable. Revisit automation only after testing on real
+machines with each proposed key store. Verify that the same DID survives a
+restart and a downgrade after unprotecting, and test recovery from a lost
+key store using an export and, separately, takeover with a spare key.
+Even if these checks pass, deleting plaintext still requires the user's
+explicit confirmation.
+
+#### Key stores and rollback
+
+Key protection guards against leaked files and backups. It does not stop a malicious
 program that runs as the same user, and removing a file does not erase it from
 snapshots, older backups or unused disk blocks.
 
@@ -60,10 +78,13 @@ If no key store works, nothing changes and the key stays in plain files.
 - `key import` and `key succeed` keep the identity protected. Their
   `backup/<timestamp>/` then holds the protected `identity.json`; to go back,
   copy it over `identity/identity.json` while mistl is stopped.
-- `mistl key unprotect --yes` writes the plain files again. **Run it before
-  going back to an earlier release**, which otherwise stops with an error about
-  the key file. `key.pkcs8.b64` stays as a note for that reason: without it,
-  the oldest releases would create a new identity.
+- `mistl key unprotect --yes` needs access to the key store to write the
+  plain files again. **Run it with the current version before going back
+  to an earlier release.** Check with `mistl key protect` that the key is
+  unprotected. If unlocking fails, stay on the current version and restore
+  access to the key store first. While the key is protected, `key.pkcs8.b64`
+  contains a note that makes older releases stop with an error. Without that
+  file, the oldest releases would create a new identity.
 - While the key is protected, `state-format.json` says format 2, and
   `mistl update apply --version` refuses releases that cannot read it, including
   those without a state check. `unprotect` sets it back to 1. Replacing the
