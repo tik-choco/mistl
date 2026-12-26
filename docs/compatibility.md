@@ -7,7 +7,7 @@ binary itself is covered in [updates.md](updates.md).
 ## What is kept
 
 For every release pinned in [`tests/compat/releases.json`](../tests/compat/releases.json)
-(today v0.3.0 and v0.4.0-beta.1 to v0.4.0-beta.3):
+(today v0.3.0 and v0.4.0-beta.1 to v0.4.0-beta.4):
 
 | Surface | Kept |
 | --- | --- |
@@ -27,7 +27,7 @@ with metadata. These are refused in shared channels until you allow them, and
 
 | Check | When | Covers |
 | --- | --- | --- |
-| `cargo test --test compat_state` ([`tests/compat_state.rs`](../tests/compat_state.rs)) | Every push, with the other tests (`just ci`, `release.yml`) | The state files the releases wrote ([`tests/compat/fixtures/`](../tests/compat/fixtures)) pass `daemon state-check` unchanged; a newer state format and a damaged file are refused; every pinned release has such files; every command and option in [`cli-v0.4.0-beta.1.txt`](../tests/compat/cli-v0.4.0-beta.1.txt) and [`cli-v0.4.0-beta.3.txt`](../tests/compat/cli-v0.4.0-beta.3.txt) still exists. Offline, a few seconds |
+| `cargo test --test compat_state` ([`tests/compat_state.rs`](../tests/compat_state.rs)) | Every push, with the other tests (`just ci`, `release.yml`) | The state files the releases wrote ([`tests/compat/fixtures/`](../tests/compat/fixtures)) pass `daemon state-check` unchanged; a newer state format and a damaged file are refused; every pinned release has such files; every command and option in [`cli-v0.4.0-beta.1.txt`](../tests/compat/cli-v0.4.0-beta.1.txt), [`cli-v0.4.0-beta.3.txt`](../tests/compat/cli-v0.4.0-beta.3.txt) and [`cli-v0.4.0-beta.4.txt`](../tests/compat/cli-v0.4.0-beta.4.txt) still exists. Offline, a few seconds |
 | `just test-compat-e2e` ([`scripts/test-compat-e2e.mjs`](../scripts/test-compat-e2e.mjs)) | By hand; weekly and before every release in CI ([`compat.yml`](../.github/workflows/compat.yml)) | Everything in the table above with the real release binaries, each SHA-256 checked against the pin. Offline except `--p2p` (public signaling). About 10 s, 20 s with `--p2p` |
 | `just test-board-compat-e2e --old <v0.4.0-beta.3>` ([`scripts/test-board-compat-e2e.mjs`](../scripts/test-board-compat-e2e.mjs)) | By hand | Board metadata with the real release: a shared channel with an older member, and going back and updating again without losing posts. Loopback only, about 90 s |
 | `ONLY=state just test-migration-e2e <old> <new>` | By hand | The updater's data check and state snapshot, see [updates.md](updates.md#what-was-checked) |
@@ -68,6 +68,27 @@ have (commands, dashboard files, board posts) is checked from the release that
 added it, see `hasBeta2` in the script.
 
 ## Results
+
+### Develop `cb4d463`, with v0.4.0-beta.4 pinned
+
+2026-12-26, x86_64 Linux, isolated like the release candidate below. A stable
+channel `lab` build of `cb4d463` (version not stamped, `0.1.0`) against three of
+the five pinned releases, each binary matching its pinned SHA-256 and build id:
+
+| | v0.3.0 | v0.4.0-beta.1 | v0.4.0-beta.4 |
+| --- | --- | --- | --- |
+| Passed | 112 | 112 | 142 |
+| Failed | 0 | 0 | 0 |
+| `n/a` | 10 | 10 | 7 |
+| Changed | 1 | 1 | 0 |
+
+The change is the same `notice` key as below, which v0.4.0-beta.4 already has.
+v0.4.0-beta.4 also accepts state format 2 in its state check and refuses
+format 3.
+
+**Not** run: v0.4.0-beta.2 and v0.4.0-beta.3 (their binaries were not at hand;
+last checked in the next section), P2P, and opening a protected root key with
+v0.4.0-beta.4.
 
 ### Develop `fe1a11e`, with v0.4.0-beta.2 and v0.4.0-beta.3 pinned
 
@@ -148,8 +169,8 @@ From the upgrade run, files under the instance directory:
 | File | Change | Old versions afterwards |
 | --- | --- | --- |
 | `data/identity/identity.json` | Added: the identity in one file. The old key files stay as they were | Use the old files, same DID |
-| `data/identity/*`, only after `mistl key protect --yes` | The key is encrypted, `key.pkcs8.b64` is a note | Stop with an error, and do not create a new key. [Refuse rollback](updates.md#rollback-with-a-protected-root-key) to these releases while protected |
-| `data/state-format.json` | Added: `{"format":1,"written_by":...}`. Format 2 while the root key is protected | v0.3.0 and v0.4.0-beta.1 ignore it. v0.4.0-beta.2 and beta.3 refuse format 2 in their state check |
+| `data/identity/*`, only after `mistl key protect --yes` | The key is encrypted, `key.pkcs8.b64` is a note | Up to v0.4.0-beta.3: stop with an error, and do not create a new key. [Refuse rollback](updates.md#rollback-with-a-protected-root-key) to these releases while protected. v0.4.0-beta.4 has `key protect` itself |
+| `data/state-format.json` | Added: `{"format":1,"written_by":...}`. Format 2 while the root key is protected | v0.3.0 and v0.4.0-beta.1 ignore it. v0.4.0-beta.2 and beta.3 refuse format 2 in their state check, v0.4.0-beta.4 accepts it |
 | `data/authz/tokens.json` | Rewritten when a token is used (last use) | Read it, the token still works |
 | `config/config.toml` | Rewritten in the new shape when a setting is saved, with every new section | Ignore the sections they do not know |
 
@@ -192,7 +213,8 @@ Rules for later changes:
 - **Going back after a new version kept running.** The snapshot is restored only
   after a crash at startup, or with `mistl update restore-state`. An old version
   reads the new state as shown above, but nothing guarantees it for a later
-  state format. Format 2 (protected root key) is refused by the updater.
+  state format. The updater refuses to go back to v0.4.0-beta.3 or
+  earlier on format 2 (protected root key).
 - **Not run:** Windows, macOS and aarch64 binaries; P2P over a local relay (the
   old releases have no `[network] signaling_relays`); tunnels, VMs and inference
   between versions; MCP with a paired provider; storage folder sync, escrow and

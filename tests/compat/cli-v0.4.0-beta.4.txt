@@ -1,0 +1,2360 @@
+# Command paths and long options of mistl v0.4.0-beta.4 (x86_64 Linux), from its --help output.
+# A path alone is a command; 'path --flag' is an option of it. <root> is the top level.
+<root> --help
+<root> --instance
+<root> --no-tray
+<root> --state-dir
+<root> --version
+network
+network --help
+network --instance
+network --no-tray
+network --state-dir
+network on
+network on --help
+network on --instance
+network on --no-tray
+network on --state-dir
+network off
+network off --help
+network off --instance
+network off --no-tray
+network off --state-dir
+network status
+network status --help
+network status --instance
+network status --no-tray
+network status --state-dir
+build-info
+build-info --help
+build-info --instance
+build-info --no-tray
+build-info --state-dir
+mcp
+mcp --help
+mcp --instance
+mcp --no-tray
+mcp --state-dir
+mcp status
+mcp status --help
+mcp status --instance
+mcp status --json
+mcp status --no-tray
+mcp status --state-dir
+mcp pair
+mcp pair --destructive
+mcp pair --help
+mcp pair --instance
+mcp pair --no-tray
+mcp pair --state-dir
+mcp pair --write
+mcp pair-status
+mcp pair-status --help
+mcp pair-status --instance
+mcp pair-status --no-tray
+mcp pair-status --state-dir
+mcp approve
+mcp approve --destructive
+mcp approve --help
+mcp approve --instance
+mcp approve --no-tray
+mcp approve --state-dir
+mcp approve --write
+mcp reject
+mcp reject --help
+mcp reject --instance
+mcp reject --no-tray
+mcp reject --state-dir
+mcp revoke-all
+mcp revoke-all --help
+mcp revoke-all --instance
+mcp revoke-all --no-tray
+mcp revoke-all --state-dir
+daemon
+daemon --help
+daemon --instance
+daemon --no-tray
+daemon --state-dir
+daemon run
+daemon run --help
+daemon run --host
+daemon run --instance
+daemon run --no-tray
+daemon run --state-dir
+daemon start
+daemon start --help
+daemon start --host
+daemon start --instance
+daemon start --no-tray
+daemon start --state-dir
+daemon stop
+daemon stop --help
+daemon stop --instance
+daemon stop --no-tray
+daemon stop --state-dir
+daemon restart
+daemon restart --help
+daemon restart --instance
+daemon restart --no-tray
+daemon restart --no-wait
+daemon restart --state-dir
+daemon status
+daemon status --help
+daemon status --instance
+daemon status --no-tray
+daemon status --state-dir
+profile
+profile --help
+profile --instance
+profile --no-tray
+profile --state-dir
+profile show
+profile show --help
+profile show --instance
+profile show --no-tray
+profile show --state-dir
+profile set
+profile set --help
+profile set --instance
+profile set --no-tray
+profile set --state-dir
+key
+key --help
+key --instance
+key --no-tray
+key --state-dir
+key generate
+key generate --help
+key generate --instance
+key generate --no-tray
+key generate --state-dir
+key list
+key list --help
+key list --instance
+key list --no-tray
+key list --state-dir
+key did
+key did --help
+key did --instance
+key did --no-tray
+key did --state-dir
+key state
+key state --help
+key state --instance
+key state --json
+key state --no-tray
+key state --resolve
+key state --state-dir
+key devices
+key devices --help
+key devices --instance
+key devices --no-tray
+key devices --state-dir
+key revoke-device
+key revoke-device --help
+key revoke-device --instance
+key revoke-device --no-tray
+key revoke-device --state-dir
+key succeed
+key succeed --at
+key succeed --help
+key succeed --instance
+key succeed --no-tray
+key succeed --passphrase
+key succeed --previous
+key succeed --state-dir
+key succeed --yes
+key succeed-devices
+key succeed-devices --help
+key succeed-devices --instance
+key succeed-devices --no-tray
+key succeed-devices --restore
+key succeed-devices --state-dir
+key reopen
+key reopen --help
+key reopen --instance
+key reopen --no-tray
+key reopen --state-dir
+key reopen-requests
+key reopen-requests --help
+key reopen-requests --instance
+key reopen-requests --no-tray
+key reopen-requests --state-dir
+key reopen-approve
+key reopen-approve --help
+key reopen-approve --instance
+key reopen-approve --no-tray
+key reopen-approve --state-dir
+key reopen-deny
+key reopen-deny --help
+key reopen-deny --instance
+key reopen-deny --no-tray
+key reopen-deny --state-dir
+key next
+key next --help
+key next --instance
+key next --no-tray
+key next --state-dir
+key next create
+key next create --help
+key next create --instance
+key next create --no-tray
+key next create --out
+key next create --passphrase
+key next create --state-dir
+key next set
+key next set --help
+key next set --instance
+key next set --no-tray
+key next set --state-dir
+key protect
+key protect --help
+key protect --instance
+key protect --method
+key protect --no-tray
+key protect --state-dir
+key protect --yes
+key unprotect
+key unprotect --help
+key unprotect --instance
+key unprotect --no-tray
+key unprotect --state-dir
+key unprotect --yes
+key export
+key export --help
+key export --instance
+key export --no-tray
+key export --out
+key export --passphrase
+key export --state-dir
+key import
+key import --dry-run
+key import --force
+key import --help
+key import --instance
+key import --no-tray
+key import --passphrase
+key import --state-dir
+key delegate
+key delegate --help
+key delegate --instance
+key delegate --leaf
+key delegate --no-tray
+key delegate --state-dir
+key delegate --ttl
+key delegate --use
+key delegations
+key delegations --help
+key delegations --instance
+key delegations --no-tray
+key delegations --state-dir
+key link-mistsign
+key link-mistsign --agreement
+key link-mistsign --help
+key link-mistsign --instance
+key link-mistsign --keystore
+key link-mistsign --no-tray
+key link-mistsign --state-dir
+key link-mistsign --ttl
+key revoke
+key revoke --at
+key revoke --from
+key revoke --help
+key revoke --instance
+key revoke --leaf
+key revoke --no-tray
+key revoke --output
+key revoke --reason
+key revoke --state-dir
+key pair
+key pair --help
+key pair --instance
+key pair --no-tray
+key pair --state-dir
+key pair --timeout
+key pair --ttl
+key pair --use
+key join
+key join --help
+key join --instance
+key join --no-tray
+key join --state-dir
+key join --use
+key join --yes
+key leave
+key leave --help
+key leave --instance
+key leave --no-tray
+key leave --state-dir
+sign
+sign --help
+sign --instance
+sign --no-tray
+sign --state-dir
+verify
+verify --help
+verify --instance
+verify --no-tray
+verify --state-dir
+store
+store --help
+store --instance
+store --json
+store --no-tray
+store --state-dir
+store put
+store put --help
+store put --instance
+store put --json
+store put --no-tray
+store put --state-dir
+store get
+store get --help
+store get --instance
+store get --json
+store get --no-tray
+store get --output
+store get --state-dir
+store ls
+store ls --help
+store ls --instance
+store ls --json
+store ls --no-tray
+store ls --state-dir
+store put-file
+store put-file --help
+store put-file --instance
+store put-file --json
+store put-file --no-tray
+store put-file --state-dir
+store get-file
+store get-file --help
+store get-file --instance
+store get-file --json
+store get-file --no-tray
+store get-file --output
+store get-file --state-dir
+store parse-link
+store parse-link --help
+store parse-link --instance
+store parse-link --json
+store parse-link --no-tray
+store parse-link --state-dir
+store fetch-share
+store fetch-share --help
+store fetch-share --instance
+store fetch-share --json
+store fetch-share --no-tray
+store fetch-share --output
+store fetch-share --state-dir
+store sandbox
+store sandbox --help
+store sandbox --instance
+store sandbox --json
+store sandbox --no-tray
+store sandbox --state-dir
+store sandbox import
+store sandbox import --help
+store sandbox import --instance
+store sandbox import --json
+store sandbox import --no-tray
+store sandbox import --state-dir
+store sandbox ls
+store sandbox ls --help
+store sandbox ls --instance
+store sandbox ls --json
+store sandbox ls --no-tray
+store sandbox ls --state-dir
+store sandbox rm
+store sandbox rm --help
+store sandbox rm --instance
+store sandbox rm --json
+store sandbox rm --no-tray
+store sandbox rm --state-dir
+store sandbox export
+store sandbox export --help
+store sandbox export --instance
+store sandbox export --json
+store sandbox export --no-tray
+store sandbox export --output
+store sandbox export --state-dir
+store connect
+store connect --help
+store connect --instance
+store connect --json
+store connect --no-tray
+store connect --room
+store connect --state-dir
+store folder-get
+store folder-get --help
+store folder-get --instance
+store folder-get --json
+store folder-get --no-tray
+store folder-get --state-dir
+store sandbox-import
+store sandbox-import --help
+store sandbox-import --instance
+store sandbox-import --json
+store sandbox-import --no-tray
+store sandbox-import --state-dir
+store sandbox-list
+store sandbox-list --help
+store sandbox-list --instance
+store sandbox-list --json
+store sandbox-list --no-tray
+store sandbox-list --state-dir
+store folder-sync
+store folder-sync --help
+store folder-sync --instance
+store folder-sync --json
+store folder-sync --no-tray
+store folder-sync --state-dir
+store folder-sync start
+store folder-sync start --dir
+store folder-sync start --help
+store folder-sync start --instance
+store folder-sync start --json
+store folder-sync start --no-tray
+store folder-sync start --state-dir
+store folder-sync ls
+store folder-sync ls --help
+store folder-sync ls --instance
+store folder-sync ls --json
+store folder-sync ls --no-tray
+store folder-sync ls --state-dir
+store folder-sync stop
+store folder-sync stop --help
+store folder-sync stop --instance
+store folder-sync stop --json
+store folder-sync stop --no-tray
+store folder-sync stop --state-dir
+store folder-share
+store folder-share --help
+store folder-share --instance
+store folder-share --json
+store folder-share --no-tray
+store folder-share --state-dir
+store folder-share start
+store folder-share start --help
+store folder-share start --instance
+store folder-share start --json
+store folder-share start --name
+store folder-share start --no-tray
+store folder-share start --passphrase
+store folder-share start --room
+store folder-share start --state-dir
+store folder-share ls
+store folder-share ls --help
+store folder-share ls --instance
+store folder-share ls --json
+store folder-share ls --no-tray
+store folder-share ls --state-dir
+store folder-share stop
+store folder-share stop --help
+store folder-share stop --instance
+store folder-share stop --json
+store folder-share stop --no-tray
+store folder-share stop --state-dir
+store folder-access
+store folder-access --help
+store folder-access --instance
+store folder-access --json
+store folder-access --no-tray
+store folder-access --state-dir
+store folder-access ls
+store folder-access ls --help
+store folder-access ls --instance
+store folder-access ls --json
+store folder-access ls --no-tray
+store folder-access ls --state-dir
+store folder-access approve
+store folder-access approve --help
+store folder-access approve --instance
+store folder-access approve --json
+store folder-access approve --no-tray
+store folder-access approve --remember
+store folder-access approve --state-dir
+store folder-access deny
+store folder-access deny --help
+store folder-access deny --instance
+store folder-access deny --json
+store folder-access deny --no-tray
+store folder-access deny --state-dir
+store folder-access allow
+store folder-access allow --help
+store folder-access allow --instance
+store folder-access allow --json
+store folder-access allow --no-tray
+store folder-access allow --state-dir
+store folder-access revoke
+store folder-access revoke --help
+store folder-access revoke --instance
+store folder-access revoke --json
+store folder-access revoke --no-tray
+store folder-access revoke --state-dir
+stream
+stream --help
+stream --instance
+stream --no-tray
+stream --state-dir
+stream start
+stream start --help
+stream start --instance
+stream start --no-tray
+stream start --room
+stream start --state-dir
+stream start --window
+stream relay
+stream relay --help
+stream relay --instance
+stream relay --no-tray
+stream relay --room
+stream relay --state-dir
+stream selftest
+stream selftest --audio
+stream selftest --fps
+stream selftest --height
+stream selftest --help
+stream selftest --instance
+stream selftest --no-tray
+stream selftest --seconds
+stream selftest --state-dir
+stream selftest --width
+stream share
+stream share --help
+stream share --instance
+stream share --no-tray
+stream share --room
+stream share --state-dir
+stream share --window
+stream stop
+stream stop --help
+stream stop --instance
+stream stop --no-tray
+stream stop --state-dir
+stream status
+stream status --help
+stream status --instance
+stream status --no-tray
+stream status --state-dir
+chat
+chat --help
+chat --instance
+chat --no-tray
+chat --state-dir
+chat rooms
+chat rooms --help
+chat rooms --instance
+chat rooms --no-tray
+chat rooms --state-dir
+chat log
+chat log --help
+chat log --instance
+chat log --limit
+chat log --no-tray
+chat log --state-dir
+escrow
+escrow --help
+escrow --instance
+escrow --no-tray
+escrow --state-dir
+escrow status
+escrow status --help
+escrow status --instance
+escrow status --no-tray
+escrow status --state-dir
+escrow status-json
+escrow status-json --help
+escrow status-json --instance
+escrow status-json --no-tray
+escrow status-json --state-dir
+escrow slots
+escrow slots --help
+escrow slots --instance
+escrow slots --no-tray
+escrow slots --state-dir
+escrow export
+escrow export --force
+escrow export --help
+escrow export --instance
+escrow export --no-tray
+escrow export --room
+escrow export --state-dir
+escrow import
+escrow import --help
+escrow import --instance
+escrow import --no-tray
+escrow import --room
+escrow import --state-dir
+escrow membership
+escrow membership --help
+escrow membership --instance
+escrow membership --learners
+escrow membership --no-tray
+escrow membership --state-dir
+escrow membership --voters
+escrow rooms
+escrow rooms --help
+escrow rooms --instance
+escrow rooms --no-tray
+escrow rooms --state-dir
+escrow rooms add
+escrow rooms add --help
+escrow rooms add --instance
+escrow rooms add --no-tray
+escrow rooms add --state-dir
+escrow rooms remove
+escrow rooms remove --help
+escrow rooms remove --instance
+escrow rooms remove --no-tray
+escrow rooms remove --state-dir
+escrow rooms list
+escrow rooms list --help
+escrow rooms list --instance
+escrow rooms list --no-tray
+escrow rooms list --state-dir
+escrow vault
+escrow vault --help
+escrow vault --instance
+escrow vault --no-tray
+escrow vault --release
+escrow vault --state-dir
+authz
+authz --help
+authz --instance
+authz --json
+authz --no-tray
+authz --state-dir
+authz show
+authz show --help
+authz show --instance
+authz show --json
+authz show --no-tray
+authz show --state-dir
+authz mode
+authz mode --help
+authz mode --instance
+authz mode --json
+authz mode --no-tray
+authz mode --state-dir
+authz allow
+authz allow --help
+authz allow --instance
+authz allow --json
+authz allow --no-tray
+authz allow --state-dir
+authz allow add
+authz allow add --expires
+authz allow add --help
+authz allow add --instance
+authz allow add --json
+authz allow add --no-tray
+authz allow add --note
+authz allow add --state-dir
+authz allow add --ttl
+authz allow rm
+authz allow rm --help
+authz allow rm --instance
+authz allow rm --json
+authz allow rm --no-tray
+authz allow rm --state-dir
+authz deny
+authz deny --help
+authz deny --instance
+authz deny --json
+authz deny --no-tray
+authz deny --state-dir
+authz deny add
+authz deny add --expires
+authz deny add --help
+authz deny add --instance
+authz deny add --json
+authz deny add --no-tray
+authz deny add --note
+authz deny add --state-dir
+authz deny add --ttl
+authz deny rm
+authz deny rm --help
+authz deny rm --instance
+authz deny rm --json
+authz deny rm --no-tray
+authz deny rm --state-dir
+authz limits
+authz limits --clear
+authz limits --help
+authz limits --instance
+authz limits --json
+authz limits --max-output-chars
+authz limits --max-requests
+authz limits --max-stored
+authz limits --no-tray
+authz limits --period
+authz limits --state-dir
+authz limits --subject
+authz usage
+authz usage --help
+authz usage --instance
+authz usage --json
+authz usage --no-tray
+authz usage --state-dir
+authz usage reset
+authz usage reset --account
+authz usage reset --help
+authz usage reset --instance
+authz usage reset --json
+authz usage reset --no-tray
+authz usage reset --state-dir
+authz api
+authz api --help
+authz api --instance
+authz api --json
+authz api --no-tray
+authz api --state-dir
+authz api require-token
+authz api require-token --help
+authz api require-token --instance
+authz api require-token --json
+authz api require-token --no-tray
+authz api require-token --state-dir
+authz token
+authz token --help
+authz token --instance
+authz token --json
+authz token --no-tray
+authz token --state-dir
+authz token create
+authz token create --expires
+authz token create --help
+authz token create --instance
+authz token create --json
+authz token create --max-output-chars
+authz token create --max-requests
+authz token create --model
+authz token create --no-tray
+authz token create --period
+authz token create --scope
+authz token create --state-dir
+authz token create --ttl
+authz token list
+authz token list --help
+authz token list --instance
+authz token list --json
+authz token list --no-tray
+authz token list --state-dir
+authz token update
+authz token update --clear-expiry
+authz token update --clear-models
+authz token update --expires
+authz token update --help
+authz token update --instance
+authz token update --json
+authz token update --max-output-chars
+authz token update --max-requests
+authz token update --model
+authz token update --name
+authz token update --no-tray
+authz token update --period
+authz token update --state-dir
+authz token revoke
+authz token revoke --help
+authz token revoke --instance
+authz token revoke --json
+authz token revoke --no-tray
+authz token revoke --state-dir
+authz token delete
+authz token delete --help
+authz token delete --instance
+authz token delete --json
+authz token delete --no-tray
+authz token delete --state-dir
+authz cap
+authz cap --help
+authz cap --instance
+authz cap --json
+authz cap --no-tray
+authz cap --state-dir
+authz cap issue
+authz cap issue --action
+authz cap issue --deliver
+authz cap issue --expires
+authz cap issue --help
+authz cap issue --instance
+authz cap issue --json
+authz cap issue --max-output-chars
+authz cap issue --max-requests
+authz cap issue --no-tray
+authz cap issue --parent
+authz cap issue --period
+authz cap issue --rel
+authz cap issue --resource
+authz cap issue --state-dir
+authz cap issue --to
+authz cap issue --ttl
+authz cap import
+authz cap import --help
+authz cap import --instance
+authz cap import --json
+authz cap import --no-tray
+authz cap import --state-dir
+authz cap list
+authz cap list --help
+authz cap list --instance
+authz cap list --json
+authz cap list --no-tray
+authz cap list --state-dir
+authz cap revoke
+authz cap revoke --help
+authz cap revoke --instance
+authz cap revoke --json
+authz cap revoke --local
+authz cap revoke --no-tray
+authz cap revoke --state-dir
+authz cap remove
+authz cap remove --help
+authz cap remove --instance
+authz cap remove --json
+authz cap remove --no-tray
+authz cap remove --state-dir
+authz cap verify
+authz cap verify --action
+authz cap verify --help
+authz cap verify --instance
+authz cap verify --json
+authz cap verify --no-tray
+authz cap verify --resource
+authz cap verify --service
+authz cap verify --state-dir
+authz issuer
+authz issuer --help
+authz issuer --instance
+authz issuer --json
+authz issuer --no-tray
+authz issuer --state-dir
+authz issuer add
+authz issuer add --help
+authz issuer add --instance
+authz issuer add --json
+authz issuer add --no-tray
+authz issuer add --state-dir
+authz issuer rm
+authz issuer rm --help
+authz issuer rm --instance
+authz issuer rm --json
+authz issuer rm --no-tray
+authz issuer rm --state-dir
+authz peers
+authz peers --help
+authz peers --instance
+authz peers --json
+authz peers --no-tray
+authz peers --state-dir
+ai
+ai --help
+ai --instance
+ai --no-tray
+ai --state-dir
+ai external
+ai external --help
+ai external --instance
+ai external --no-tray
+ai external --state-dir
+ai external apply
+ai external apply --help
+ai external apply --instance
+ai external apply --no-tray
+ai external apply --owner
+ai external apply --state-dir
+ai external remove
+ai external remove --help
+ai external remove --instance
+ai external remove --no-tray
+ai external remove --owner
+ai external remove --state-dir
+ai external get
+ai external get --help
+ai external get --instance
+ai external get --no-tray
+ai external get --owner
+ai external get --state-dir
+ai chat
+ai chat --help
+ai chat --instance
+ai chat --json
+ai chat --model
+ai chat --no-tray
+ai chat --reasoning-effort
+ai chat --state-dir
+ai speech
+ai speech --force
+ai speech --format
+ai speech --help
+ai speech --instance
+ai speech --model
+ai speech --no-tray
+ai speech --output
+ai speech --room
+ai speech --speed
+ai speech --state-dir
+ai speech --voice
+ai voices
+ai voices --help
+ai voices --instance
+ai voices --no-tray
+ai voices --room
+ai voices --state-dir
+ai transcribe
+ai transcribe --help
+ai transcribe --instance
+ai transcribe --model
+ai transcribe --no-tray
+ai transcribe --room
+ai transcribe --state-dir
+ai image
+ai image --help
+ai image --instance
+ai image --no-tray
+ai image --state-dir
+ai image generate
+ai image generate --force
+ai image generate --help
+ai image generate --instance
+ai image generate --model
+ai image generate --no-tray
+ai image generate --output
+ai image generate --param
+ai image generate --room
+ai image generate --state-dir
+ai image edit
+ai image edit --force
+ai image edit --help
+ai image edit --image
+ai image edit --instance
+ai image edit --model
+ai image edit --no-tray
+ai image edit --output
+ai image edit --param
+ai image edit --room
+ai image edit --state-dir
+ai video
+ai video --help
+ai video --instance
+ai video --no-tray
+ai video --state-dir
+ai video generate
+ai video generate --force
+ai video generate --help
+ai video generate --image
+ai video generate --instance
+ai video generate --model
+ai video generate --no-tray
+ai video generate --no-wait
+ai video generate --output
+ai video generate --param
+ai video generate --room
+ai video generate --state-dir
+ai video list
+ai video list --help
+ai video list --instance
+ai video list --no-tray
+ai video list --room
+ai video list --state-dir
+ai video status
+ai video status --help
+ai video status --instance
+ai video status --no-tray
+ai video status --room
+ai video status --state-dir
+ai video download
+ai video download --force
+ai video download --help
+ai video download --instance
+ai video download --no-tray
+ai video download --output
+ai video download --room
+ai video download --state-dir
+ai video download --variant
+ai video delete
+ai video delete --help
+ai video delete --instance
+ai video delete --no-tray
+ai video delete --room
+ai video delete --state-dir
+ai music
+ai music --help
+ai music --instance
+ai music --no-tray
+ai music --state-dir
+ai music generate
+ai music generate --force
+ai music generate --help
+ai music generate --instance
+ai music generate --model
+ai music generate --no-tray
+ai music generate --no-wait
+ai music generate --output
+ai music generate --param
+ai music generate --room
+ai music generate --state-dir
+ai music list
+ai music list --help
+ai music list --instance
+ai music list --no-tray
+ai music list --room
+ai music list --state-dir
+ai music status
+ai music status --help
+ai music status --instance
+ai music status --no-tray
+ai music status --room
+ai music status --state-dir
+ai music download
+ai music download --force
+ai music download --help
+ai music download --instance
+ai music download --no-tray
+ai music download --output
+ai music download --room
+ai music download --state-dir
+ai music download --variant
+ai music delete
+ai music delete --help
+ai music delete --instance
+ai music delete --no-tray
+ai music delete --room
+ai music delete --state-dir
+ai 3d
+ai 3d --help
+ai 3d --instance
+ai 3d --no-tray
+ai 3d --state-dir
+ai 3d generate
+ai 3d generate --force
+ai 3d generate --help
+ai 3d generate --image
+ai 3d generate --instance
+ai 3d generate --model
+ai 3d generate --no-tray
+ai 3d generate --no-wait
+ai 3d generate --output
+ai 3d generate --param
+ai 3d generate --room
+ai 3d generate --state-dir
+ai 3d generate --timeout
+ai 3d ls
+ai 3d ls --help
+ai 3d ls --instance
+ai 3d ls --no-tray
+ai 3d ls --room
+ai 3d ls --state-dir
+ai 3d status
+ai 3d status --help
+ai 3d status --instance
+ai 3d status --no-tray
+ai 3d status --room
+ai 3d status --state-dir
+ai 3d wait
+ai 3d wait --force
+ai 3d wait --help
+ai 3d wait --instance
+ai 3d wait --no-tray
+ai 3d wait --output
+ai 3d wait --room
+ai 3d wait --state-dir
+ai 3d wait --timeout
+ai 3d get
+ai 3d get --force
+ai 3d get --help
+ai 3d get --instance
+ai 3d get --no-tray
+ai 3d get --output
+ai 3d get --room
+ai 3d get --state-dir
+ai 3d rm
+ai 3d rm --help
+ai 3d rm --instance
+ai 3d rm --no-tray
+ai 3d rm --room
+ai 3d rm --state-dir
+ai status
+ai status --help
+ai status --instance
+ai status --no-tray
+ai status --state-dir
+ai models
+ai models --help
+ai models --instance
+ai models --no-tray
+ai models --state-dir
+ai provide
+ai provide --help
+ai provide --instance
+ai provide --no-tray
+ai provide --state-dir
+ai provide start
+ai provide start --help
+ai provide start --instance
+ai provide start --no-tray
+ai provide start --state-dir
+ai provide stop
+ai provide stop --help
+ai provide stop --instance
+ai provide stop --no-tray
+ai provide stop --state-dir
+ai serve
+ai serve --help
+ai serve --instance
+ai serve --no-tray
+ai serve --state-dir
+ai serve start
+ai serve start --help
+ai serve start --instance
+ai serve start --no-tray
+ai serve start --state-dir
+ai serve stop
+ai serve stop --help
+ai serve stop --instance
+ai serve stop --no-tray
+ai serve stop --state-dir
+lm
+lm --cache-dir
+lm --help
+lm --instance
+lm --json
+lm --no-tray
+lm --offline
+lm --state-dir
+lm run
+lm run --best
+lm run --cache-dir
+lm run --ctx
+lm run --device
+lm run --fast
+lm run --help
+lm run --instance
+lm run --json
+lm run --no-tray
+lm run --offline
+lm run --parallel
+lm run --queue
+lm run --queue-wait
+lm run --state-dir
+lm run --system
+lm run --think
+lm run --threads
+lm run --verbose
+lm benchmark
+lm benchmark --cache-dir
+lm benchmark --ctx
+lm benchmark --help
+lm benchmark --instance
+lm benchmark --json
+lm benchmark --no-tray
+lm benchmark --offline
+lm benchmark --record
+lm benchmark --state-dir
+lm benchmark --threads
+lm serve
+lm serve --cache-dir
+lm serve --ctx
+lm serve --device
+lm serve --help
+lm serve --instance
+lm serve --json
+lm serve --no-tray
+lm serve --offline
+lm serve --parallel
+lm serve --queue
+lm serve --queue-wait
+lm serve --state-dir
+lm serve --threads
+lm ps
+lm ps --cache-dir
+lm ps --help
+lm ps --instance
+lm ps --json
+lm ps --no-tray
+lm ps --offline
+lm ps --state-dir
+lm stop
+lm stop --cache-dir
+lm stop --help
+lm stop --instance
+lm stop --json
+lm stop --no-tray
+lm stop --offline
+lm stop --state-dir
+lm search
+lm search --all
+lm search --best
+lm search --cache-dir
+lm search --ctx
+lm search --device
+lm search --fastest
+lm search --fit
+lm search --help
+lm search --installed
+lm search --instance
+lm search --json
+lm search --latest
+lm search --no-tray
+lm search --offline
+lm search --parallel
+lm search --queue
+lm search --queue-wait
+lm search --state-dir
+lm search --task
+lm search --threads
+lm search --uncensored
+lm discover
+lm discover --cache-dir
+lm discover --help
+lm discover --instance
+lm discover --json
+lm discover --no-tray
+lm discover --offline
+lm discover --refresh
+lm discover --state-dir
+lm discover --task
+lm discover --uncensored
+lm pull
+lm pull --cache-dir
+lm pull --device
+lm pull --help
+lm pull --instance
+lm pull --json
+lm pull --no-tray
+lm pull --offline
+lm pull --state-dir
+lm ls
+lm ls --cache-dir
+lm ls --help
+lm ls --instance
+lm ls --json
+lm ls --no-tray
+lm ls --offline
+lm ls --ollama
+lm ls --state-dir
+lm show
+lm show --cache-dir
+lm show --help
+lm show --instance
+lm show --json
+lm show --no-tray
+lm show --offline
+lm show --state-dir
+lm rm
+lm rm --cache-dir
+lm rm --engine
+lm rm --help
+lm rm --instance
+lm rm --json
+lm rm --no-tray
+lm rm --offline
+lm rm --state-dir
+lm update
+lm update --cache-dir
+lm update --help
+lm update --instance
+lm update --json
+lm update --no-tray
+lm update --offline
+lm update --state-dir
+lm hardware
+lm hardware --cache-dir
+lm hardware --help
+lm hardware --instance
+lm hardware --json
+lm hardware --no-tray
+lm hardware --offline
+lm hardware --state-dir
+lm recommend
+lm recommend --cache-dir
+lm recommend --ctx
+lm recommend --device
+lm recommend --help
+lm recommend --instance
+lm recommend --json
+lm recommend --mode
+lm recommend --no-tray
+lm recommend --offline
+lm recommend --parallel
+lm recommend --queue
+lm recommend --queue-wait
+lm recommend --state-dir
+lm recommend --threads
+lm optimize
+lm optimize --cache-dir
+lm optimize --dry-run
+lm optimize --help
+lm optimize --instance
+lm optimize --json
+lm optimize --keep
+lm optimize --no-tray
+lm optimize --offline
+lm optimize --state-dir
+lm doctor
+lm doctor --cache-dir
+lm doctor --help
+lm doctor --instance
+lm doctor --json
+lm doctor --no-tray
+lm doctor --offline
+lm doctor --state-dir
+sched
+sched --help
+sched --instance
+sched --no-tray
+sched --state-dir
+sched add
+sched add --command
+sched add --disabled
+sched add --help
+sched add --instance
+sched add --name
+sched add --no-tray
+sched add --schedule
+sched add --state-dir
+sched ls
+sched ls --help
+sched ls --instance
+sched ls --json
+sched ls --no-tray
+sched ls --state-dir
+sched set
+sched set --command
+sched set --help
+sched set --instance
+sched set --name
+sched set --no-tray
+sched set --schedule
+sched set --state-dir
+sched rm
+sched rm --help
+sched rm --instance
+sched rm --no-tray
+sched rm --state-dir
+sched enable
+sched enable --help
+sched enable --instance
+sched enable --no-tray
+sched enable --state-dir
+sched disable
+sched disable --help
+sched disable --instance
+sched disable --no-tray
+sched disable --state-dir
+sched run
+sched run --help
+sched run --instance
+sched run --no-tray
+sched run --state-dir
+sched logs
+sched logs --help
+sched logs --id
+sched logs --instance
+sched logs --limit
+sched logs --no-tray
+sched logs --state-dir
+sched next
+sched next --help
+sched next --instance
+sched next --json
+sched next --n
+sched next --no-tray
+sched next --state-dir
+bot
+bot --help
+bot --instance
+bot --no-tray
+bot --state-dir
+bot list
+bot list --help
+bot list --instance
+bot list --no-tray
+bot list --state-dir
+bot run
+bot run --help
+bot run --instance
+bot run --no-tray
+bot run --state-dir
+bot enable
+bot enable --help
+bot enable --instance
+bot enable --no-tray
+bot enable --state-dir
+bot disable
+bot disable --help
+bot disable --instance
+bot disable --no-tray
+bot disable --state-dir
+bot logs
+bot logs --help
+bot logs --id
+bot logs --instance
+bot logs --limit
+bot logs --no-tray
+bot logs --state-dir
+bot items
+bot items --help
+bot items --id
+bot items --instance
+bot items --limit
+bot items --no-tray
+bot items --state-dir
+bot status
+bot status --help
+bot status --instance
+bot status --no-tray
+bot status --state-dir
+nostr
+nostr --help
+nostr --instance
+nostr --no-tray
+nostr --state-dir
+nostr status
+nostr status --help
+nostr status --instance
+nostr status --json
+nostr status --no-tray
+nostr status --state-dir
+nostr start
+nostr start --common
+nostr start --help
+nostr start --instance
+nostr start --json
+nostr start --no-tray
+nostr start --standalone
+nostr start --state-dir
+nostr stop
+nostr stop --help
+nostr stop --instance
+nostr stop --json
+nostr stop --no-tray
+nostr stop --state-dir
+nostr query
+nostr query --author
+nostr query --filter
+nostr query --help
+nostr query --instance
+nostr query --json
+nostr query --kind
+nostr query --limit
+nostr query --no-tray
+nostr query --state-dir
+tunnel
+tunnel --help
+tunnel --instance
+tunnel --no-tray
+tunnel --state-dir
+tunnel status
+tunnel status --help
+tunnel status --instance
+tunnel status --no-tray
+tunnel status --state-dir
+tunnel start
+tunnel start --help
+tunnel start --instance
+tunnel start --no-tray
+tunnel start --state-dir
+tunnel stop
+tunnel stop --help
+tunnel stop --instance
+tunnel stop --no-tray
+tunnel stop --state-dir
+tunnel room
+tunnel room --help
+tunnel room --instance
+tunnel room --join
+tunnel room --leave
+tunnel room --list
+tunnel room --new
+tunnel room --no-tray
+tunnel room --state-dir
+tunnel serve
+tunnel serve --help
+tunnel serve --instance
+tunnel serve --no-tray
+tunnel serve --room
+tunnel serve --state-dir
+tunnel connect
+tunnel connect --help
+tunnel connect --instance
+tunnel connect --no-tray
+tunnel connect --state-dir
+tunnel invite
+tunnel invite --help
+tunnel invite --instance
+tunnel invite --json
+tunnel invite --name
+tunnel invite --no-tray
+tunnel invite --room
+tunnel invite --state-dir
+tunnel join
+tunnel join --help
+tunnel join --instance
+tunnel join --json
+tunnel join --no-tray
+tunnel join --port
+tunnel join --state-dir
+tunnel ls
+tunnel ls --help
+tunnel ls --instance
+tunnel ls --no-tray
+tunnel ls --state-dir
+tunnel rm
+tunnel rm --help
+tunnel rm --instance
+tunnel rm --no-tray
+tunnel rm --room
+tunnel rm --state-dir
+tunnel approve
+tunnel approve --help
+tunnel approve --instance
+tunnel approve --no-tray
+tunnel approve --remember
+tunnel approve --state-dir
+tunnel deny
+tunnel deny --help
+tunnel deny --instance
+tunnel deny --no-tray
+tunnel deny --remember
+tunnel deny --state-dir
+tunnel accept
+tunnel accept --help
+tunnel accept --instance
+tunnel accept --no-tray
+tunnel accept --state-dir
+tunnel reject
+tunnel reject --help
+tunnel reject --instance
+tunnel reject --no-tray
+tunnel reject --state-dir
+tunnel propose
+tunnel propose --help
+tunnel propose --instance
+tunnel propose --no-tray
+tunnel propose --room
+tunnel propose --state-dir
+tunnel trust
+tunnel trust --help
+tunnel trust --instance
+tunnel trust --no-tray
+tunnel trust --revoke
+tunnel trust --state-dir
+tunnel rule
+tunnel rule --help
+tunnel rule --instance
+tunnel rule --no-tray
+tunnel rule --state-dir
+tunnel rule ls
+tunnel rule ls --help
+tunnel rule ls --instance
+tunnel rule ls --no-tray
+tunnel rule ls --state-dir
+tunnel rule add
+tunnel rule add --help
+tunnel rule add --hosts
+tunnel rule add --instance
+tunnel rule add --no-tray
+tunnel rule add --note
+tunnel rule add --peer
+tunnel rule add --ports
+tunnel rule add --proto
+tunnel rule add --state-dir
+tunnel rule rm
+tunnel rule rm --help
+tunnel rule rm --instance
+tunnel rule rm --no-tray
+tunnel rule rm --state-dir
+tunnel tui
+tunnel tui --help
+tunnel tui --instance
+tunnel tui --no-tray
+tunnel tui --state-dir
+vm
+vm --help
+vm --instance
+vm --json
+vm --no-tray
+vm --state-dir
+vm ha
+vm ha --help
+vm ha --instance
+vm ha --json
+vm ha --no-tray
+vm ha --state-dir
+vm ha enable
+vm ha enable --help
+vm ha enable --instance
+vm ha enable --interval
+vm ha enable --json
+vm ha enable --no-tray
+vm ha enable --peer
+vm ha enable --state-dir
+vm ha enable --witness
+vm ha join
+vm ha join --help
+vm ha join --instance
+vm ha join --json
+vm ha join --no-tray
+vm ha join --state-dir
+vm ha status
+vm ha status --help
+vm ha status --instance
+vm ha status --json
+vm ha status --no-tray
+vm ha status --state-dir
+vm ha disable
+vm ha disable --help
+vm ha disable --instance
+vm ha disable --json
+vm ha disable --no-tray
+vm ha disable --state-dir
+vm pool
+vm pool --help
+vm pool --instance
+vm pool --json
+vm pool --no-tray
+vm pool --state-dir
+vm pool create
+vm pool create --help
+vm pool create --instance
+vm pool create --json
+vm pool create --no-tray
+vm pool create --state-dir
+vm pool join
+vm pool join --help
+vm pool join --instance
+vm pool join --json
+vm pool join --no-tray
+vm pool join --state-dir
+vm pool leave
+vm pool leave --help
+vm pool leave --instance
+vm pool leave --json
+vm pool leave --no-tray
+vm pool leave --state-dir
+vm pool status
+vm pool status --help
+vm pool status --instance
+vm pool status --json
+vm pool status --no-tray
+vm pool status --state-dir
+vm pool invite
+vm pool invite --help
+vm pool invite --instance
+vm pool invite --json
+vm pool invite --no-tray
+vm pool invite --state-dir
+vm protect
+vm protect --help
+vm protect --instance
+vm protect --json
+vm protect --no-tray
+vm protect --state-dir
+vm move
+vm move --help
+vm move --instance
+vm move --json
+vm move --no-tray
+vm move --state-dir
+vm move --to
+vm doctor
+vm doctor --help
+vm doctor --instance
+vm doctor --json
+vm doctor --no-tray
+vm doctor --state-dir
+vm key
+vm key --help
+vm key --instance
+vm key --json
+vm key --no-tray
+vm key --state-dir
+vm templates
+vm templates --help
+vm templates --instance
+vm templates --json
+vm templates --no-tray
+vm templates --state-dir
+vm create
+vm create --allow
+vm create --autostart
+vm create --board
+vm create --cpus
+vm create --disk
+vm create --help
+vm create --instance
+vm create --json
+vm create --memory
+vm create --model
+vm create --name
+vm create --no-start
+vm create --no-tray
+vm create --ssh-key
+vm create --state-dir
+vm create --template
+vm ls
+vm ls --help
+vm ls --instance
+vm ls --json
+vm ls --no-tray
+vm ls --state-dir
+vm status
+vm status --help
+vm status --instance
+vm status --json
+vm status --no-tray
+vm status --state-dir
+vm start
+vm start --help
+vm start --instance
+vm start --json
+vm start --no-tray
+vm start --state-dir
+vm stop
+vm stop --force
+vm stop --help
+vm stop --instance
+vm stop --json
+vm stop --no-tray
+vm stop --state-dir
+vm checkpoint
+vm checkpoint --help
+vm checkpoint --instance
+vm checkpoint --json
+vm checkpoint --no-tray
+vm checkpoint --state-dir
+vm checkpoints
+vm checkpoints --help
+vm checkpoints --instance
+vm checkpoints --json
+vm checkpoints --no-tray
+vm checkpoints --state-dir
+vm restore
+vm restore --help
+vm restore --instance
+vm restore --json
+vm restore --no-tray
+vm restore --seq
+vm restore --state-dir
+vm rm
+vm rm --help
+vm rm --instance
+vm rm --json
+vm rm --no-tray
+vm rm --state-dir
+vm logs
+vm logs --help
+vm logs --instance
+vm logs --json
+vm logs --no-tray
+vm logs --state-dir
+vm ssh
+vm ssh --help
+vm ssh --instance
+vm ssh --json
+vm ssh --no-tray
+vm ssh --node
+vm ssh --state-dir
+upload
+upload --coi
+upload --dry-run
+upload --entry
+upload --help
+upload --instance
+upload --json
+upload --name
+upload --no-coi
+upload --no-tray
+upload --spa
+upload --state-dir
+web
+web --help
+web --instance
+web --json
+web --no-tray
+web --state-dir
+web ls
+web ls --help
+web ls --instance
+web ls --json
+web ls --no-tray
+web ls --state-dir
+web status
+web status --help
+web status --instance
+web status --json
+web status --no-tray
+web status --state-dir
+web install
+web install --help
+web install --instance
+web install --json
+web install --no-tray
+web install --state-dir
+web install --trust
+web rm
+web rm --help
+web rm --instance
+web rm --json
+web rm --no-tray
+web rm --state-dir
+web trust
+web trust --help
+web trust --instance
+web trust --json
+web trust --no-tray
+web trust --state-dir
+web untrust
+web untrust --help
+web untrust --instance
+web untrust --json
+web untrust --no-tray
+web untrust --state-dir
+web url
+web url --help
+web url --instance
+web url --json
+web url --no-tray
+web url --state-dir
+web open
+web open --help
+web open --instance
+web open --json
+web open --no-tray
+web open --state-dir
+agent
+agent --approval
+agent --context-window
+agent --help
+agent --instance
+agent --list-models
+agent --max-steps
+agent --mcp
+agent --mcp-allow
+agent --model
+agent --no-tray
+agent --node
+agent --persist-requests
+agent --prompt
+agent --reasoning-effort
+agent --safety-api
+agent --safety-model
+agent --state-dir
+agent --tool-mode
+agent --vm
+agent --yes
+agent register
+agent register --env
+agent register --help
+agent register --instance
+agent register --json
+agent register --no-tray
+agent register --state-dir
+agent ls
+agent ls --help
+agent ls --instance
+agent ls --json
+agent ls --no-tray
+agent ls --state-dir
+agent whoami
+agent whoami --as
+agent whoami --help
+agent whoami --instance
+agent whoami --json
+agent whoami --no-tray
+agent whoami --state-dir
+board
+board --as
+board --help
+board --instance
+board --json
+board --no-tray
+board --state-dir
+board ls
+board ls --all
+board ls --as
+board ls --help
+board ls --instance
+board ls --json
+board ls --limit
+board ls --meta
+board ls --no-tray
+board ls --state-dir
+board post
+board post --as
+board post --help
+board post --instance
+board post --json
+board post --meta
+board post --no-tray
+board post --state-dir
+board read
+board read --as
+board read --help
+board read --instance
+board read --json
+board read --no-tray
+board read --state-dir
+board reply
+board reply --as
+board reply --help
+board reply --instance
+board reply --json
+board reply --meta
+board reply --no-tray
+board reply --state-dir
+board search
+board search --all
+board search --as
+board search --channel
+board search --help
+board search --instance
+board search --json
+board search --limit
+board search --meta
+board search --no-tray
+board search --semantic
+board search --state-dir
+board unread
+board unread --as
+board unread --help
+board unread --instance
+board unread --json
+board unread --limit
+board unread --no-tray
+board unread --state-dir
+board watch
+board watch --as
+board watch --help
+board watch --instance
+board watch --json
+board watch --no-tray
+board watch --state-dir
+board task
+board task --as
+board task --help
+board task --instance
+board task --json
+board task --no-tray
+board task --state-dir
+board task add
+board task add --as
+board task add --help
+board task add --instance
+board task add --json
+board task add --meta
+board task add --no-tray
+board task add --state-dir
+board task ls
+board task ls --all
+board task ls --as
+board task ls --help
+board task ls --instance
+board task ls --json
+board task ls --limit
+board task ls --no-tray
+board task ls --state-dir
+board task claim
+board task claim --as
+board task claim --channel
+board task claim --help
+board task claim --instance
+board task claim --json
+board task claim --lease
+board task claim --no-tray
+board task claim --state-dir
+board task release
+board task release --as
+board task release --help
+board task release --instance
+board task release --json
+board task release --no-tray
+board task release --state-dir
+board task done
+board task done --as
+board task done --help
+board task done --instance
+board task done --json
+board task done --no-tray
+board task done --state-dir
+board share
+board share --as
+board share --help
+board share --instance
+board share --json
+board share --metadata
+board share --net
+board share --no-tray
+board share --state-dir
+board unshare
+board unshare --as
+board unshare --help
+board unshare --instance
+board unshare --json
+board unshare --no-tray
+board unshare --state-dir
+board shares
+board shares --as
+board shares --help
+board shares --instance
+board shares --json
+board shares --no-tray
+board shares --state-dir
+board backup
+board backup --as
+board backup --help
+board backup --instance
+board backup --json
+board backup --no-tray
+board backup --state-dir
+board backup on
+board backup on --as
+board backup on --code-stdin
+board backup on --help
+board backup on --instance
+board backup on --json
+board backup on --no-tray
+board backup on --state-dir
+board backup status
+board backup status --as
+board backup status --help
+board backup status --instance
+board backup status --json
+board backup status --no-tray
+board backup status --state-dir
+board backup off
+board backup off --as
+board backup off --forget
+board backup off --help
+board backup off --instance
+board backup off --json
+board backup off --no-tray
+board backup off --state-dir
+board downgrade
+board downgrade --as
+board downgrade --help
+board downgrade --instance
+board downgrade --json
+board downgrade --no-tray
+board downgrade --state-dir
+board import
+board import --as
+board import --help
+board import --instance
+board import --json
+board import --no-tray
+board import --state-dir
+board mcp
+board mcp --as
+board mcp --help
+board mcp --instance
+board mcp --json
+board mcp --no-tray
+board mcp --state-dir
+companion
+companion --help
+companion --instance
+companion --json
+companion --no-tray
+companion --state-dir
+companion create
+companion create --help
+companion create --instance
+companion create --json
+companion create --no-tray
+companion create --state-dir
+companion create --vm
+companion ls
+companion ls --help
+companion ls --instance
+companion ls --json
+companion ls --no-tray
+companion ls --state-dir
+companion pair
+companion pair --device
+companion pair --help
+companion pair --instance
+companion pair --json
+companion pair --no-tray
+companion pair --state-dir
+companion unpair
+companion unpair --device
+companion unpair --help
+companion unpair --instance
+companion unpair --json
+companion unpair --no-tray
+companion unpair --state-dir
+companion rm
+companion rm --help
+companion rm --instance
+companion rm --json
+companion rm --no-tray
+companion rm --state-dir
+agentnet
+agentnet --help
+agentnet --instance
+agentnet --no-tray
+agentnet --state-dir
+agentnet status
+agentnet status --help
+agentnet status --instance
+agentnet status --net
+agentnet status --no-tray
+agentnet status --state-dir
+agentnet peers
+agentnet peers --help
+agentnet peers --instance
+agentnet peers --net
+agentnet peers --no-tray
+agentnet peers --state-dir
+agentnet agreements
+agentnet agreements --help
+agentnet agreements --instance
+agentnet agreements --limit
+agentnet agreements --net
+agentnet agreements --no-tray
+agentnet agreements --state-dir
+agentnet verify-agreement
+agentnet verify-agreement --help
+agentnet verify-agreement --instance
+agentnet verify-agreement --no-tray
+agentnet verify-agreement --state-dir
+agentnet call
+agentnet call --help
+agentnet call --instance
+agentnet call --net
+agentnet call --no-tray
+agentnet call --state-dir
+agentnet call --timeout
+agentnet call --to
+agentnet publish
+agentnet publish --help
+agentnet publish --instance
+agentnet publish --net
+agentnet publish --no-tray
+agentnet publish --state-dir
+agentnet subscribe
+agentnet subscribe --help
+agentnet subscribe --instance
+agentnet subscribe --net
+agentnet subscribe --no-tray
+agentnet subscribe --state-dir
+agentnet poll
+agentnet poll --help
+agentnet poll --instance
+agentnet poll --net
+agentnet poll --no-tray
+agentnet poll --state-dir
+agentnet poll --wait
+agentnet hook
+agentnet hook --help
+agentnet hook --instance
+agentnet hook --no-tray
+agentnet hook --state-dir
+agentnet hook add
+agentnet hook add --help
+agentnet hook add --instance
+agentnet hook add --net
+agentnet hook add --no-tray
+agentnet hook add --state-dir
+agentnet hook add --url
+agentnet hook ls
+agentnet hook ls --help
+agentnet hook ls --instance
+agentnet hook ls --net
+agentnet hook ls --no-tray
+agentnet hook ls --state-dir
+agentnet hook rm
+agentnet hook rm --help
+agentnet hook rm --instance
+agentnet hook rm --no-tray
+agentnet hook rm --state-dir
+agentnet net
+agentnet net --help
+agentnet net --instance
+agentnet net --no-tray
+agentnet net --state-dir
+agentnet net create
+agentnet net create --help
+agentnet net create --instance
+agentnet net create --no-tray
+agentnet net create --state-dir
+agentnet net invite
+agentnet net invite --did
+agentnet net invite --help
+agentnet net invite --instance
+agentnet net invite --no-tray
+agentnet net invite --role
+agentnet net invite --state-dir
+agentnet net invite --ttl
+agentnet net join
+agentnet net join --help
+agentnet net join --instance
+agentnet net join --no-tray
+agentnet net join --state-dir
+agentnet net leave
+agentnet net leave --help
+agentnet net leave --instance
+agentnet net leave --no-tray
+agentnet net leave --state-dir
+agentnet net revoke
+agentnet net revoke --help
+agentnet net revoke --instance
+agentnet net revoke --no-tray
+agentnet net revoke --state-dir
+agentnet net list
+agentnet net list --help
+agentnet net list --instance
+agentnet net list --no-tray
+agentnet net list --state-dir
+agentnet net policy
+agentnet net policy --accept
+agentnet net policy --allow
+agentnet net policy --clear-allow
+agentnet net policy --clear-deny
+agentnet net policy --deny
+agentnet net policy --help
+agentnet net policy --instance
+agentnet net policy --no-tray
+agentnet net policy --state-dir
+ui
+ui --help
+ui --instance
+ui --no-tray
+ui --state-dir
+status
+status --brief
+status --help
+status --instance
+status --no-tray
+status --state-dir
+diag
+diag --help
+diag --instance
+diag --no-tray
+diag --state-dir
+diag storage
+diag storage --help
+diag storage --instance
+diag storage --no-tray
+diag storage --state-dir
+diag ai
+diag ai --help
+diag ai --instance
+diag ai --model
+diag ai --no-tray
+diag ai --state-dir
+config
+config --help
+config --instance
+config --no-tray
+config --state-dir
+config show
+config show --help
+config show --instance
+config show --no-tray
+config show --state-dir
+config get
+config get --help
+config get --instance
+config get --no-tray
+config get --state-dir
+config set
+config set --help
+config set --instance
+config set --no-tray
+config set --state-dir
+update
+update --help
+update --instance
+update --no-tray
+update --state-dir
+update check
+update check --help
+update check --instance
+update check --no-tray
+update check --state-dir
+update list
+update list --help
+update list --instance
+update list --limit
+update list --no-tray
+update list --state-dir
+update apply
+update apply --help
+update apply --instance
+update apply --no-tray
+update apply --restart
+update apply --state-dir
+update apply --version
+update install
+update install --help
+update install --instance
+update install --no-tray
+update install --restart
+update install --state-dir
+update status
+update status --help
+update status --instance
+update status --no-tray
+update status --state-dir
+update restore-state
+update restore-state --help
+update restore-state --instance
+update restore-state --json
+update restore-state --no-tray
+update restore-state --state-dir
+install
+install --help
+install --instance
+install --no-autostart
+install --no-path
+install --no-tray
+install --state-dir
+uninstall
+uninstall --help
+uninstall --instance
+uninstall --no-tray
+uninstall --state-dir
+autostart
+autostart --help
+autostart --instance
+autostart --no-tray
+autostart --state-dir
+autostart enable
+autostart enable --help
+autostart enable --instance
+autostart enable --no-tray
+autostart enable --state-dir
+autostart disable
+autostart disable --help
+autostart disable --instance
+autostart disable --no-tray
+autostart disable --state-dir
+autostart status
+autostart status --help
+autostart status --instance
+autostart status --no-tray
+autostart status --state-dir
+path
+path --help
+path --instance
+path --no-tray
+path --state-dir
+path enable
+path enable --help
+path enable --instance
+path enable --no-tray
+path enable --state-dir
+path disable
+path disable --help
+path disable --instance
+path disable --no-tray
+path disable --state-dir
+path status
+path status --help
+path status --instance
+path status --no-tray
+path status --state-dir

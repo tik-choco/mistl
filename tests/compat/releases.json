@@ -47,6 +47,18 @@
         }
       },
       "build_id": "4b80e9477473005d6d901284ebd3fcd2cc9be89c1dc6b196e4b00b6457ae9a99"
+    },
+    {
+      "tag": "v0.4.0-beta.4",
+      "commit": "3113422d66d1cb0c838bfccac3796c050f23fdc2",
+      "published": "2026-12-25T13:46:34Z",
+      "assets": {
+        "x86_64-unknown-linux-gnu": {
+          "name": "mistl-v0.4.0-beta.4-x86_64-unknown-linux-gnu",
+          "sha256": "b824586cb0c7b31ff41558b661825152d8cf174b000d5e7c8d31f8cabfac436f"
+        }
+      },
+      "build_id": "46124582d5ee1bd326289dff20592644c484ee00ba01b344c5e6d0f4de2cf27d"
     }
   ]
 }

@@ -27,7 +27,11 @@ const CHANNEL: &str = env!("MISTL_CHANNEL");
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/compat/fixtures");
 const COMPAT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/compat");
 /// v0.3.0 has the commands of v0.4.0-beta.1, v0.4.0-beta.2 those of v0.4.0-beta.3.
-const CLI_SURFACES: [&str; 2] = ["cli-v0.4.0-beta.1.txt", "cli-v0.4.0-beta.3.txt"];
+const CLI_SURFACES: [&str; 3] = [
+    "cli-v0.4.0-beta.1.txt",
+    "cli-v0.4.0-beta.3.txt",
+    "cli-v0.4.0-beta.4.txt",
+];
 
 struct Scratch(PathBuf);
 impl Drop for Scratch {

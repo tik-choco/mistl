@@ -1,0 +1,169 @@
+[identity]
+
+[storage]
+capacity_bytes = 10737418240
+room_ids = []
+folder_auto_grant = false
+
+[stream]
+rtsp_url = "rtsp://127.0.0.1:36195/stream"
+frame_rate = 25
+audio_capture = false
+capture_backend = "native"
+encoder = "auto"
+max_width = 1920
+audio_codec = "aac"
+cascade = true
+
+[chat_relay]
+enabled = false
+rooms = []
+
+[escrow]
+enabled = false
+rooms = []
+replication = []
+max_blob_bytes = 33554432
+max_total_bytes = 1073741824
+max_slots_per_room = 1024
+auto_replicas = 3
+dead_after_secs = 86400
+
+[ai]
+api_listen = "127.0.0.1:46357"
+api_allowed_origins = [
+    "https://tik-choco.github.io",
+    "https://app.tik-choco.com",
+]
+request_timeout_secs = 120
+trusted_providers = []
+
+[[ai.providers]]
+id = "room"
+label = "mistl-dev-compat"
+base_url = "mist-network://mistl-dev-compat"
+api_key = ""
+enabled = true
+models = []
+provide = false
+shared = []
+
+[ui]
+enabled = true
+listen = "127.0.0.1:42959"
+
+[update]
+auto_check = false
+auto_apply = false
+auto_restart = false
+check_interval_hours = 6
+repo = "tik-choco/mistl"
+prerelease = false
+
+[scheduler]
+enabled = true
+
+[bot]
+enabled = true
+pipelines = []
+
+[tunnel]
+enabled = false
+room_id = ""
+rooms = []
+auto_accept = false
+allow_peers = []
+stdio_enabled = false
+stdio_command = []
+
+[nostr]
+enabled = false
+listen = "127.0.0.1:7447"
+tls = false
+cert_path = ""
+key_path = ""
+tls_hosts = []
+rooms = []
+origin_routing = true
+live_index = false
+upstreams = []
+upstream_filters = []
+upstream_publish = true
+signaling_bridge = true
+bridge_relays = []
+mirror_kinds = [
+    25049,
+    25050,
+]
+write_pubkeys = []
+name = "mistl relay"
+description = "Nostr relay hosted by a mistl node"
+contact = ""
+max_events = 50000
+max_event_bytes = 65536
+max_connections = 256
+max_subscriptions = 32
+max_filters = 16
+max_limit = 500
+sync_days = 7
+
+[network]
+ice_quic = true
+signaling_relays = []
+membership_allowlist = []
+
+[peer_relay]
+enabled = false
+rooms = []
+max_circuits = 16
+max_circuits_per_peer = 4
+max_bytes_per_second = 2000000
+max_bytes_per_second_per_peer = 1000000
+local_link = false
+local_listen = "127.0.0.1:6491"
+local_origins = [
+    "https://tik-choco.github.io",
+    "https://app.tik-choco.com",
+]
+
+[vm]
+room = ""
+enabled = true
+qemu = ""
+accel = "auto"
+network = "auto"
+image_url = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
+image_sha256 = ""
+default_memory_mb = 2048
+default_cpus = 2
+default_disk_gb = 20
+max_vms = 4
+max_memory_mb = 8192
+max_cpus = 4
+max_disk_gb = 200
+keep_on_restart = false
+ssh_port_base = 22200
+checkpoint_keep = 3
+
+[web]
+enabled = true
+listen = "127.0.0.1:37319"
+max_site_bytes = 2147483648
+
+[agentnet]
+enabled = false
+global = true
+name = "my-agent"
+max_hops = 2
+direct_publish_max = 8
+hook_allow_external = false
+accept = "allowlist"
+allow = []
+deny = []
+caps = []
+
+[board]
+embedding_model = ""
+
+[companion]
+allowed_origins = []
