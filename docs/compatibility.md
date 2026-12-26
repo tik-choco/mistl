@@ -69,26 +69,28 @@ added it, see `hasBeta2` in the script.
 
 ## Results
 
-### Develop `cb4d463`, with v0.4.0-beta.4 pinned
+### Develop `5edb208` and `cb4d463`, all five pinned releases
 
-2026-12-26, x86_64 Linux, isolated like the release candidate below. A stable
-channel `lab` build of `cb4d463` (version not stamped, `0.1.0`) against three of
-the five pinned releases, each binary matching its pinned SHA-256 and build id:
+2026-12-26, x86_64 Linux, isolated like the release candidate below. Stable
+channel `lab` builds (version not stamped, `0.1.0`) against the published
+binaries, each matching its pinned SHA-256 and build id. This took two runs:
+`5edb208` against the first four releases, and `cb4d463` against v0.4.0-beta.4.
+The two commits differ only in `docs/` and `tests/`, not in the source of mistl.
 
-| | v0.3.0 | v0.4.0-beta.1 | v0.4.0-beta.4 |
-| --- | --- | --- | --- |
-| Passed | 112 | 112 | 142 |
-| Failed | 0 | 0 | 0 |
-| `n/a` | 10 | 10 | 7 |
-| Changed | 1 | 1 | 0 |
+| | v0.3.0 | v0.4.0-beta.1 | v0.4.0-beta.2 | v0.4.0-beta.3 | v0.4.0-beta.4 |
+| --- | --- | --- | --- | --- | --- |
+| Develop commit | `5edb208` | `5edb208` | `5edb208` | `5edb208` | `cb4d463` |
+| Passed | 112 | 112 | 141 | 141 | 142 |
+| Failed | 0 | 0 | 0 | 0 | 0 |
+| `n/a` | 10 | 10 | 7 | 7 | 7 |
+| Changed | 1 | 1 | 1 | 1 | 0 |
 
-The change is the same `notice` key as below, which v0.4.0-beta.4 already has.
-v0.4.0-beta.4 also accepts state format 2 in its state check and refuses
-format 3.
+The run of `cb4d463` also covered v0.3.0 and v0.4.0-beta.1, with the same
+numbers. The change is the same `notice` key as below, which v0.4.0-beta.4
+already has. v0.4.0-beta.4 also accepts state format 2 in its state check and
+refuses format 3.
 
-**Not** run: v0.4.0-beta.2 and v0.4.0-beta.3 (their binaries were not at hand;
-last checked in the next section), P2P, and opening a protected root key with
-v0.4.0-beta.4.
+**Not** run: P2P, and opening a protected root key with v0.4.0-beta.4.
 
 ### Develop `fe1a11e`, with v0.4.0-beta.2 and v0.4.0-beta.3 pinned
 
