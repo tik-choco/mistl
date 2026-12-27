@@ -24,6 +24,7 @@
 //! checksum can't be verified is never written over the exe.
 
 mod archive;
+mod signature;
 mod state;
 pub(crate) mod state_format;
 mod swap;
@@ -100,8 +101,6 @@ fn release_pubkey() -> Option<&'static str> {
 
 /// Release asset holding the detached minisign signature of `SHA256SUMS.txt`.
 const SUMS_SIG_ASSET: &str = "SHA256SUMS.txt.minisig";
-/// A minisig file is ~350 bytes; anything bigger is not one.
-const MAX_SIG_BYTES: u64 = 4 * 1024;
 
 /// Delay before the background task's first check after daemon startup,
 /// so updates never compete with startup work.
@@ -877,6 +876,7 @@ async fn download(client: &reqwest::Client, url: &str, max_bytes: u64) -> Result
 /// fallback). Without one (dev builds) only the checksums are checked, as
 /// before, with a warning. Only prehashed ("ED", the minisign default)
 /// signatures are accepted; the trusted comment signature is verified too.
+/// The second signature is checked in [`signature`].
 fn verify_sums_signature(pubkey: Option<&str>, sums: &[u8], sig: Option<&[u8]>) -> Result<()> {
     let Some(pubkey) = pubkey else {
         warn!(
@@ -921,36 +921,14 @@ async fn stage(
     asset: &ReleaseAsset,
     automatic: bool,
 ) -> Result<()> {
-    let sums_asset = release
-        .assets
-        .iter()
-        .find(|asset| asset.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
-        .with_context(|| {
-            format!(
-                "release v{} has no SHA256SUMS.txt; refusing to install an unverifiable binary \
-                 (see {})",
-                release.version, release.notes_url
-            )
-        })?;
-    let sums = download(client, &sums_asset.download_url, MAX_DOWNLOAD_BYTES).await?;
-    // Authenticate SHA256SUMS.txt BEFORE trusting any checksum in it.
-    let sig = match release.asset(SUMS_SIG_ASSET) {
-        Some(sig_asset) => {
-            match download(client, &sig_asset.download_url, MAX_SIG_BYTES).await {
-                Ok(bytes) => Some(bytes),
-                // A failed signature download is fatal only when a key is pinned.
-                Err(error) if release_pubkey().is_some() => return Err(error),
-                Err(error) => {
-                    warn!("update: could not download {SUMS_SIG_ASSET}: {error:#}");
-                    None
-                }
-            }
-        }
-        None => None,
-    };
-    verify_sums_signature(release_pubkey(), &sums, sig.as_deref())?;
-    let expected = parse_sha256sums(&String::from_utf8_lossy(&sums), &asset.name)
-        .with_context(|| format!("update: SHA256SUMS.txt has no entry for {}", asset.name))?;
+    // Authenticated BEFORE trusting any checksum in it.
+    let (sums, expected) = signature::fetch_sums(
+        release,
+        asset,
+        signature::Keys::pinned(),
+        |asset, max_bytes| download(client, &asset.download_url, max_bytes),
+    )
+    .await?;
 
     // Before the large download, which would be wasted without it.
     let ready = secure_rollback().await;

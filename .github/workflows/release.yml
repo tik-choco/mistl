@@ -28,8 +28,8 @@
 #                       MISTLIB_REPO below is pointed back at the private
 #                       tik-choco-lab/mistlib-dev repository.
 # Release signing (optional; see docs/release-signing.md): the repository
-# variable MISTL_RELEASE_PUBKEY is compiled into the binary, and the signing
-# key is read from repository secrets.
+# variables MISTL_RELEASE_PUBKEY and MISTL_RELEASE_SLHDSA_PUBKEY are compiled
+# into the binary, and the signing keys are read from repository secrets.
 
 name: release
 
@@ -208,16 +208,20 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      - name: Embed release public key
-        # Only exported when the repository variable is set; option_env! in
+      - name: Embed release public keys
+        # Only exported when the repository variables are set; option_env! in
         # src/update sees it at compile time.
         env:
           PUBKEY: ${{ vars.MISTL_RELEASE_PUBKEY }}
+          SLHDSA_PUBKEY: ${{ vars.MISTL_RELEASE_SLHDSA_PUBKEY }}
         run: |
           if [ -n "$PUBKEY" ]; then
             echo "MISTL_RELEASE_PUBKEY=$PUBKEY" >> "$GITHUB_ENV"
           else
             echo "::warning::MISTL_RELEASE_PUBKEY is not set; this build cannot verify update signatures"
+          fi
+          if [ -n "$SLHDSA_PUBKEY" ]; then
+            echo "MISTL_RELEASE_SLHDSA_PUBKEY=$SLHDSA_PUBKEY" >> "$GITHUB_ENV"
           fi
 
       - name: Stamp release version into Cargo.toml
@@ -336,10 +340,15 @@ jobs:
     # Not for runs started by hand, which can also choose a tag.
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [plan, build, dist-smoke, compat, lm-benchmark]
-    runs-on: ubuntu-latest
+    # Has OpenSSL 3.5, the first with SLH-DSA; 24.04 has 3.0.
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
+      # First: a checkout empties the directory.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -348,27 +357,23 @@ jobs:
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt
 
-      - name: Sign checksums (minisign)
-        # Skipped when MINISIGN_SECRET_KEY is not configured, so releases keep
-        # working (unsigned) until the key is set up.
+      - name: Sign checksums (minisign, SLH-DSA)
+        # Skipped while no key is configured, so releases keep working
+        # (unsigned) until then. Fails when SLH-DSA is set up but only one of
+        # the two signatures is possible.
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
           MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+          SLHDSA_SECRET_KEY: ${{ secrets.SLHDSA_SECRET_KEY }}
+          SLHDSA_PASSWORD: ${{ secrets.SLHDSA_PASSWORD }}
+          MISTL_RELEASE_SLHDSA_PUBKEY: ${{ vars.MISTL_RELEASE_SLHDSA_PUBKEY }}
         run: |
-          if [ -z "$MINISIGN_SECRET_KEY" ]; then
-            echo "::warning::MINISIGN_SECRET_KEY is not set; publishing without SHA256SUMS.txt.minisig"
-            exit 0
+          if [ -n "$MINISIGN_SECRET_KEY" ]; then
+            # From the signed Ubuntu archive rather than an unverified download.
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq minisign
           fi
-          # From the signed Ubuntu archive rather than an unverified download.
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq minisign
-          umask 077
-          keyfile="$RUNNER_TEMP/minisign.key"
-          trap 'rm -f "$keyfile"' EXIT
-          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$keyfile"
-          printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -s "$keyfile" \
-            -m dist/SHA256SUMS.txt -t "mistl v${{ needs.plan.outputs.version }}"
-          ls -l dist/SHA256SUMS.txt.minisig
+          sh scripts/sign-release.sh dist "${{ needs.plan.outputs.version }}"
 
       - uses: softprops/action-gh-release@v2
         with:

@@ -7,3 +7,7 @@
 # writes is what gets committed). Without this, an editor or script that
 # writes CRLF on Windows turns a one-line change into a whole-file diff.
 *.rs text eol=lf
+
+# Signed byte for byte: a CRLF checkout would break the signatures the update
+# tests verify.
+src/update/testdata/** -text

@@ -10,7 +10,8 @@ checked, and what is planned. Signing is covered in
    `update.check_interval_hours` (default 6). Prereleases are offered only with
    `update.prerelease = true` or to a build that is itself a prerelease.
 2. It downloads `SHA256SUMS.txt`. In a build with an embedded release key, the
-   signature must verify before any checksum is used.
+   signature must verify before any checksum is used. With two embedded keys
+   (minisign and SLH-DSA), both signatures must.
 3. It downloads the compressed archive, checks its SHA-256, unpacks the binary in
    memory and checks that against the checksum of the **raw** binary. If the
    archive is missing or fails any check, it downloads the raw binary instead.
@@ -350,7 +351,7 @@ updates on, no command given for the updates (`just test-update-busy`, TCG, Ubun
 | Guest without the setting, next update | Not restarted for 130 s after the wait was first shown, `waits for vm: <id> is running` |
 
 Unit tests cover broken, truncated, oversized and swapped archives, a wrong or
-missing signature, a candidate that crashes, hangs or reports another version,
+missing signature (either of the two, by another key, or of an older release), a candidate that crashes, hangs or reports another version,
 and a full disk. The ones for the candidate check and the swap use Unix scripts,
 so they do not run on Windows. `tests/update_watch.rs` does: real processes undo a
 new version that cannot be executed, and one that exits with an error while its

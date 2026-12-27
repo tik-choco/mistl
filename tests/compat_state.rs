@@ -287,11 +287,16 @@ fn check_only_a_tag_push_can_publish(workflows: &Path) {
         .collect();
     assert_eq!(conditions, [TAG_PUSH]);
 
-    // Only that job can write to the repository, sees the signing key or
+    // Only that job can write to the repository, sees the signing keys or
     // creates a release.
     let count = |lines: &str, text: &str| lines.matches(text).count();
     let publish = publish.join("\n");
-    for text in [": write", "secrets.MINISIGN", "action-gh-release"] {
+    for text in [
+        ": write",
+        "secrets.MINISIGN",
+        "secrets.SLHDSA",
+        "action-gh-release",
+    ] {
         assert!(count(&publish, text) > 0, "{text} not in the release job");
         assert_eq!(count(&release, text), count(&publish, text), "{text}");
     }

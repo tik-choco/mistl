@@ -141,6 +141,8 @@ semver = "1"
 # crates.io package is `self-replace`; keep the `self_replace` import name.
 self_replace = { package = "self-replace", version = "1" }
 minisign-verify = "0.3.0"
+# Second, post-quantum release signature (FIPS 205); only verifies here.
+fips205 = { version = "=0.5.0", default-features = false, features = ["slh-dsa-sha2-192s"] }
 # Unpack the compressed release archives the updater prefers to download.
 flate2 = "1"
 tar = { version = "0.4", default-features = false }

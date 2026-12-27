@@ -7,11 +7,26 @@ with [minisign](https://jedisct1.github.io/minisign/) and the updater verifies
 the detached signature `SHA256SUMS.txt.minisig` with a public key compiled into
 the binary **before** trusting any checksum.
 
+A build can pin a second key, for SLH-DSA-SHA2-192s (FIPS 205, a hash-based
+scheme that quantum computers are not known to break). It then accepts a release
+only if **both** signatures are valid, so breaking one scheme or stealing one
+key is not enough to forge an update. The second signature is
+`SHA256SUMS.txt.slhdsa`: exactly 16,224 raw bytes, made with the context string
+`mistl-release/v1/minisign+slh-dsa-sha2-192s`.
+
 ## Behaviour
+
+| Keys in the build | Accepted releases |
+| --- | --- |
+| None | Any with matching checksums, with a logged warning |
+| `MISTL_RELEASE_PUBKEY` | Valid minisign signature; the SLH-DSA one is ignored |
+| `MISTL_RELEASE_PUBKEY` and `MISTL_RELEASE_SLHDSA_PUBKEY` | Both signatures valid |
+| `MISTL_RELEASE_SLHDSA_PUBKEY` only | Does not compile |
 
 - Build has a public key (`MISTL_RELEASE_PUBKEY` set at compile time): a
   missing, malformed or invalid signature (including the trusted comment
-  signature) aborts the update. There is no fallback.
+  signature) aborts the update. There is no fallback, also not from two
+  signatures to one.
 - Build has no public key (local/dev builds, or until the key is set up): the
   updater keeps the old unsigned behaviour and logs a warning. `update.check`
   is never affected; only staging a download is.
@@ -20,8 +35,11 @@ the binary **before** trusting any checksum.
 - The updater downloads the `.tar.gz`/`.zip` when it can. The archive must match
   its own line in `SHA256SUMS.txt`, and the binary unpacked from it must match
   the raw binary's line, so the signature covers both.
-- The key is pinned for every `update.repo`. A fork releasing from its own repo
-  must build with its own key. Non-default repos still never auto-apply.
+- The file names in `SHA256SUMS.txt` contain the version, so the signed files of
+  an old release are refused when offered under a newer version number. An older
+  release is installed only when its version is given explicitly.
+- The keys are pinned for every `update.repo`. A fork releasing from its own repo
+  must build with its own keys. Non-default repos still never auto-apply.
 
 ## One-time setup
 
@@ -48,10 +66,63 @@ variable is absent the build embeds no key, so CI keeps working while unset.
 Local builds can embed a key too:
 `MISTL_RELEASE_PUBKEY=RWQ... cargo build --release`.
 
+### Second key (SLH-DSA)
+
+Set this up together with minisign or later; it does not work alone. It needs
+OpenSSL 3.5 or newer (`openssl version`; Ubuntu 26.04 has it, 24.04 does not).
+
+1. Generate the key on a trusted machine. OpenSSL asks for a password; choose a
+   different one from minisign's. The second command prints the public key, 64
+   base64 characters.
+
+   ```sh
+   openssl genpkey -algorithm SLH-DSA-SHA2-192s -aes256 -out mistl-release-slhdsa.key
+   openssl pkey -in mistl-release-slhdsa.key -pubout -outform DER | tail -c 48 | base64
+   ```
+
+   Keep the key file out of the repository, and an offline backup of it.
+2. Add the repository secrets `SLHDSA_SECRET_KEY` (the full contents of
+   `mistl-release-slhdsa.key`) and `SLHDSA_PASSWORD`. From now on releases carry
+   both signatures. Installs that pin only the minisign key are not affected.
+3. Add the public key to [Public keys](#public-keys).
+4. Set the repository variable `MISTL_RELEASE_SLHDSA_PUBKEY` to the public key.
+   Installs of releases built from then on require both signatures.
+
+Once the variable or `SLHDSA_SECRET_KEY` is set, the release job fails if a
+secret key is missing instead of publishing with one signature. Do not remove
+either key again without a [rotation](#rotation): installs that pin both keep
+requiring both.
+
+### Trying it with test keys
+
+`scripts/sign-release.sh` is what the release job runs. It signs
+`<dir>/SHA256SUMS.txt` with the keys in the environment, so throwaway keys can be
+tried locally without touching the repository settings:
+
+```sh
+MINISIGN_SECRET_KEY="$(cat test.key)" MINISIGN_PASSWORD=dummy \
+SLHDSA_SECRET_KEY="$(cat test-slhdsa.key)" SLHDSA_PASSWORD=dummy \
+  sh scripts/sign-release.sh dist 0.0.0
+```
+
+The files in `src/update/testdata` were made this way, and the update tests check
+them with the code the updater uses. Their secret keys were not kept; to replace
+the files, make new keys and sign both versions again.
+
 ## Verifying by hand
 
 ```sh
 minisign -Vm SHA256SUMS.txt -P <public key>
+```
+
+For SLH-DSA, OpenSSL 3.5 needs the public key as a file. The fixed prefix turns
+the 64 characters into one:
+
+```sh
+(printf 'MEAwCwYJYIZIAWUDBAMWAzEA'; echo '<SLH-DSA public key>') | base64 -d > slhdsa.der
+openssl pkeyutl -verify -rawin -in SHA256SUMS.txt -sigfile SHA256SUMS.txt.slhdsa \
+  -pubin -keyform DER -inkey slhdsa.der \
+  -pkeyopt context-string:mistl-release/v1/minisign+slh-dsa-sha2-192s
 ```
 
 ## Public keys
@@ -60,11 +131,17 @@ Keep this table on `main` current. It is where people updating by hand get the
 key, so add the new key before publishing the first release signed with it, and
 keep old rows.
 
-| Public key | Signs releases | Status |
-| --- | --- | --- |
-| (none yet) | | Signing is not set up; releases have no `.minisig` |
+| Scheme | Public key | Signs releases | Status |
+| --- | --- | --- | --- |
+| minisign | (none yet) | | Signing is not set up; releases have no `.minisig` |
+| SLH-DSA-SHA2-192s | (none yet) | | Signing is not set up; releases have no `.slhdsa` |
 
 ## Rotation
+
+The steps name the minisign key. For the SLH-DSA key they are the same with
+`MISTL_RELEASE_SLHDSA_PUBKEY`, `SLHDSA_SECRET_KEY` and `SLHDSA_PASSWORD`, and the
+check in step 2 is the OpenSSL command [above](#verifying-by-hand). If only one
+key changes, the other keeps signing every release, the transitional one too.
 
 Installed binaries only trust the key they were built with. A **transitional
 release**, signed with the OLD key but embedding the NEW public key, carries
@@ -133,7 +210,9 @@ or a link in a message:
 
 1. Download the archive for your platform, `SHA256SUMS.txt` and
    `SHA256SUMS.txt.minisig` from the same release into a new folder.
-2. Verify the signature, then the archive. Stop if either check fails.
+2. Verify the signature, then the archive. Stop if either check fails. If the
+   table lists a current SLH-DSA key, download `SHA256SUMS.txt.slhdsa` as well and
+   also run the OpenSSL command from [Verifying by hand](#verifying-by-hand).
 
    ```sh
    minisign -Vm SHA256SUMS.txt -P <current public key>
