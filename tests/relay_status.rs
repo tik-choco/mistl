@@ -12,6 +12,37 @@ use serde_json::Value;
 
 struct Daemon(Child);
 
+impl Daemon {
+    fn assert_running(&mut self, log: &dyn Fn() -> String) {
+        if let Some(exit) = self.0.try_wait().unwrap() {
+            panic!("the test's daemon exited: {exit}\n{}", log());
+        }
+    }
+
+    /// Waits until this very process answers. Most commands start a daemon when
+    /// none answers, which would then compete with this one for the instance;
+    /// `daemon status` never does.
+    fn wait_ready(&mut self, root: &Path, log: &dyn Fn() -> String) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            self.assert_running(log);
+            let output = command(root).args(["daemon", "status"]).output().unwrap();
+            if output.status.success() {
+                let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(status["pid"], self.0.id(), "another daemon: {status}");
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the daemon did not become ready: {}\n{}",
+                String::from_utf8_lossy(&output.stderr),
+                log()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
 impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -89,7 +120,7 @@ fn network_status_gives_the_reason_for_each_relay() {
     .unwrap();
     let log_path = root.join("log");
     let log = std::fs::File::create(&log_path).unwrap();
-    let daemon = Daemon(
+    let mut daemon = Daemon(
         command(&root)
             .args(["daemon", "run"])
             .stdout(log.try_clone().unwrap())
@@ -98,9 +129,11 @@ fn network_status_gives_the_reason_for_each_relay() {
             .unwrap(),
     );
     let read_log = || String::from_utf8_lossy(&std::fs::read(&log_path).unwrap()).into_owned();
+    daemon.wait_ready(&root, &read_log);
 
     let deadline = Instant::now() + Duration::from_secs(60);
     let status = loop {
+        daemon.assert_running(&read_log);
         let output = command(&root).args(["network", "status"]).output().unwrap();
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
         let status: Value = serde_json::from_str(&text).unwrap_or_default();
