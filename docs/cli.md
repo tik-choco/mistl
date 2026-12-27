@@ -83,8 +83,9 @@ $ mistl web open <site>       # open in the browser (site id or URL)
 $ mistl store put .\file.bin  # -> returns a CID
 $ mistl store ls
 $ mistl store get <cid> --output .\file.bin
-$ mistl store put-file .\secret.pdf <passphrase>   # encrypted bundle -> returns a CID
-$ mistl store get-file <cid> <passphrase> --output .\secret.pdf
+$ mistl store put-file .\secret.pdf   # encrypted bundle -> returns a CID; asks for a passphrase, hidden
+$ mistl store get-file <cid> --output .\secret.pdf   # asks for the same passphrase
+# In scripts, use --passphrase-stdin (see "Encrypted files" below)
 # Saving, encrypting and restoring locally (put, get, ls, put-file, get-file,
 # parse-link, sandbox) works with external connections OFF. Fetching a share
 # or syncing a folder needs them ON (`mistl network on`).
@@ -275,6 +276,36 @@ instead of editing mistl's configuration. Registrations are private, stored
 separately in `ai-external.json`, and merged live with user settings. A disabled
 user Room stays disabled. `get` masks API keys and reports room status; the
 dashboard shows each owner's contributions read-only and can unregister them.
+
+### Encrypted files
+
+`mistl store put-file` and `get-file` take the passphrase in one of three ways:
+
+- **Hidden prompt**: leave the passphrase out. `put-file` asks twice, `get-file` once.
+  Ctrl+C cancels.
+- **Standard input**: add `--passphrase-stdin`, for scripts. The input is one line of UTF-8
+  text; its final line break is not part of the passphrase. Feed it from a file only you can
+  read or from a password manager. `echo <passphrase> |` would put it back in the history.
+- **Argument**: `mistl store put-file FILE <passphrase>` still works, but the passphrase
+  stays in the shell history and shows in the process list while the command runs.
+  v0.4.0-beta.4 and earlier accept only this form.
+
+```sh
+mistl store put-file ./secret.pdf --passphrase-stdin < passphrase.txt
+mistl store get-file <cid> --passphrase-stdin --output ./secret.pdf < passphrase.txt
+```
+
+```powershell
+Get-Content passphrase.txt | mistl store put-file .\secret.pdf --passphrase-stdin
+```
+
+Windows PowerShell 5.1 replaces non-ASCII characters with `?` when it pipes text. Use
+PowerShell 7 or the prompt for such a passphrase.
+
+Without a passphrase and without a terminal to ask on, or with an empty line, the command
+exits with status 1 and stores or restores nothing. All three ways produce the same
+encrypted format, so a file stored with one can be restored with another. A forgotten
+passphrase cannot be recovered.
 
 ### Scheduled jobs
 

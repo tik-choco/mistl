@@ -782,14 +782,24 @@ pub enum StoreAction {
     PutFile {
         /// File to encrypt and store
         path: String,
-        /// Passphrase used to derive the encryption key
-        passphrase: String,
+        /// Passphrase used to derive the encryption key. Leave it out
+        /// (recommended: an argument stays in the shell history) to type it at
+        /// a hidden prompt, or use --passphrase-stdin in scripts
+        passphrase: Option<String>,
+        /// Read the passphrase from standard input (one line)
+        #[arg(long, conflicts_with = "passphrase")]
+        passphrase_stdin: bool,
     },
     /// Retrieve and decrypt an encrypted file bundle by content id
     GetFile {
         id: String,
-        /// Passphrase the bundle was encrypted with
-        passphrase: String,
+        /// Passphrase the bundle was encrypted with. Leave it out
+        /// (recommended: an argument stays in the shell history) to type it at
+        /// a hidden prompt, or use --passphrase-stdin in scripts
+        passphrase: Option<String>,
+        /// Read the passphrase from standard input (one line)
+        #[arg(long, conflicts_with = "passphrase")]
+        passphrase_stdin: bool,
         /// Output file path (defaults to the downloads dir)
         #[arg(short, long)]
         output: Option<String>,
@@ -2384,8 +2394,15 @@ pub fn dispatch(cli: Cli) -> Result<()> {
                 render_get,
             ),
             StoreAction::Ls => store_call("store.ls", json!({}), json, render_ls),
-            StoreAction::PutFile { path, passphrase } => {
+            StoreAction::PutFile {
+                path,
+                passphrase,
+                passphrase_stdin,
+            } => {
                 let abs = canonicalize_or_die(&path);
+                let passphrase =
+                    crate::secret_input::passphrase(passphrase, passphrase_stdin, true)
+                        .unwrap_or_else(|error| store_error(error));
                 store_call(
                     "store.put-file",
                     json!({ "path": abs.to_string_lossy(), "passphrase": passphrase }),
@@ -2396,13 +2413,19 @@ pub fn dispatch(cli: Cli) -> Result<()> {
             StoreAction::GetFile {
                 id,
                 passphrase,
+                passphrase_stdin,
                 output,
-            } => store_call(
-                "store.get-file",
-                json!({ "cid": id, "passphrase": passphrase, "output": caller_output(output) }),
-                json,
-                render_get_file,
-            ),
+            } => {
+                let passphrase =
+                    crate::secret_input::passphrase(passphrase, passphrase_stdin, false)
+                        .unwrap_or_else(|error| store_error(error));
+                store_call(
+                    "store.get-file",
+                    json!({ "cid": id, "passphrase": passphrase, "output": caller_output(output) }),
+                    json,
+                    render_get_file,
+                )
+            }
             StoreAction::ParseLink { url } => store_call(
                 "store.parse-link",
                 json!({ "url": url }),

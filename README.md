@@ -92,7 +92,7 @@ The same things from the CLI:
 ```console
 $ mistl status                          # daemon, stream and AI at a glance
 $ mistl store put ./file.bin            # -> CID (also works with connections off)
-$ mistl store put-file ./secret.pdf <passphrase>  # encrypted local copy; sharing it needs connections on
+$ mistl store put-file ./secret.pdf     # encrypted local copy, asks for a passphrase (*); sharing it needs connections on
 $ mistl stream relay --room <room>      # paste the rtspt:// URL into VRChat's AVPro player
 $ mistl tunnel serve 22                 # offer local port 22 to the tunnel room
 $ mistl tunnel rule ls                  # list automatic proposal rules
@@ -100,6 +100,9 @@ $ mistl ai serve start                  # OpenAI-compatible API on http://127.0.
 $ mistl agent                           # terminal AI agent
 $ mistl mcp status                      # paired browser apps, connections and tools
 ```
+
+(*) v0.4.0-beta.4 and earlier do not ask: they need the passphrase as a second argument.
+See [Encrypted files](docs/cli.md#encrypted-files).
 
 Not in v0.3.0, but in v0.4.0-beta.4:
 
