@@ -1218,6 +1218,115 @@ fn events_rotate_and_resume_sequence_on_reload() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A made-up log line, as the daemon writes it.
+fn fake_event(seq: u64, chars: u64) -> String {
+    format!(
+        r#"{{"seq":{seq},"at":"2026-11-03T12:00:00.000Z","service":"ai","action":"infer","node":"example","requests":1,"output_chars":{chars}}}"#
+    ) + "\n"
+}
+
+fn fake_log(previous: &str, current: &str) -> (PathBuf, Store) {
+    let dir = temp_dir();
+    std::fs::create_dir_all(dir.join("authz")).unwrap();
+    if !previous.is_empty() {
+        std::fs::write(dir.join("authz/events.1.jsonl"), previous).unwrap();
+    }
+    std::fs::write(dir.join("authz/events.jsonl"), current).unwrap();
+    let store = Store::load(&dir, now()).unwrap();
+    (dir, store)
+}
+
+fn events_page(store: &mut Store, after: u64, limit: u64) -> (Vec<u64>, u64, bool) {
+    let page = store
+        .command("authz.events", &json!({"after":after,"limit":limit}), now())
+        .unwrap();
+    let seqs = page["events"].as_array().unwrap().iter();
+    (
+        seqs.map(|e| e["seq"].as_u64().unwrap()).collect(),
+        page["next"].as_u64().unwrap(),
+        page["gap"].as_bool().unwrap(),
+    )
+}
+
+#[test]
+fn events_report_a_gap_for_missing_sequences_inside_the_log() {
+    let lines = |seqs: &[u64]| seqs.iter().map(|s| fake_event(*s, 5)).collect::<String>();
+    // The hole is within one file, then between the two files.
+    for (previous, current) in [
+        ("".into(), lines(&[1, 2, 4, 5])),
+        (lines(&[1, 2]), lines(&[4, 5])),
+    ] {
+        let (dir, mut store) = fake_log(&previous, &current);
+        assert_eq!(events_page(&mut store, 0, 100), (vec![1, 2, 4, 5], 5, true));
+        // Only the page that crosses the hole reports it.
+        assert_eq!(events_page(&mut store, 0, 2), (vec![1, 2], 2, false));
+        assert_eq!(events_page(&mut store, 2, 2), (vec![4, 5], 5, true));
+        assert_eq!(events_page(&mut store, 3, 2), (vec![4, 5], 5, false));
+        assert_eq!(events_page(&mut store, 5, 2), (vec![], 5, false));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn events_report_a_gap_for_unreadable_lines() {
+    // The torn third event was lost, so its number is assigned again.
+    let torn = &fake_event(3, 5)[..40];
+    let intact = fake_event(1, 5) + &fake_event(2, 5);
+    for rotate in [false, true] {
+        let (dir, mut store) = fake_log("", &format!("{intact}{torn}"));
+        // Nothing follows the torn line yet; it may still be being written.
+        assert_eq!(events_page(&mut store, 2, 100), (vec![], 2, false));
+        let proof = allow(&mut store, peer(false), now()).unwrap();
+        create_token(&mut store, json!({"name":"meter","scopes":["usage"]}));
+        if rotate {
+            store.events.set_rotation_bytes(1);
+        }
+        store.record(&proof, 1, 7, now());
+        assert_eq!(dir.join("authz/events.1.jsonl").exists(), rotate);
+        assert_eq!(events_page(&mut store, 0, 100), (vec![1, 2, 3], 3, true));
+        assert_eq!(events_page(&mut store, 0, 2), (vec![1, 2], 2, false));
+        assert_eq!(events_page(&mut store, 2, 100), (vec![3], 3, true));
+        assert_eq!(events_page(&mut store, 3, 100), (vec![], 3, false));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn cursor_after_a_lost_log_tail_reports_a_gap_and_reused_sequences_differ() {
+    let log: String = (1..=5).map(|s| fake_event(s, 5)).collect();
+    let (dir, mut store) = fake_log("", &log);
+    let saved = store.command("authz.events", &json!({}), now()).unwrap()["events"][4].clone();
+    assert_eq!(saved["seq"], 5);
+    // The backend saved cursor 5, but events 4 and 5 did not reach the disk.
+    let kept: String = (1..=3).map(|s| fake_event(s, 5)).collect();
+    std::fs::write(dir.join("authz/events.jsonl"), kept).unwrap();
+    let mut store = Store::load(&dir, now()).unwrap();
+    assert_eq!(events_page(&mut store, 5, 100), (vec![], 5, true));
+    assert_eq!(events_page(&mut store, 3, 100), (vec![], 3, false));
+    let proof = allow(&mut store, peer(false), now()).unwrap();
+    create_token(&mut store, json!({"name":"meter","scopes":["usage"]}));
+    let later = now() + Duration::seconds(60);
+    store.record(&proof, 1, 7, later);
+    assert_eq!(events_page(&mut store, 5, 100), (vec![], 5, true));
+    store.record(&proof, 1, 7, later);
+    store.record(&proof, 1, 7, later);
+    // Once the numbering has caught up, the cursor alone cannot show the loss.
+    assert_eq!(events_page(&mut store, 5, 100), (vec![6], 6, false));
+    // Re-reading the last saved event, as documented, still does.
+    let page = store
+        .command("authz.events", &json!({"after":4,"limit":100}), now())
+        .unwrap();
+    assert_eq!(page["events"][0]["seq"], saved["seq"]);
+    assert_ne!(page["events"][0], saved);
+
+    // The whole log is gone.
+    std::fs::remove_file(dir.join("authz/events.jsonl")).unwrap();
+    let mut store = Store::load(&dir, now()).unwrap();
+    assert_eq!(events_page(&mut store, 5, 100), (vec![], 5, true));
+    assert_eq!(events_page(&mut store, 0, 100), (vec![], 0, false));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn event_log_failure_does_not_change_metering() {
     let dir = temp_dir();

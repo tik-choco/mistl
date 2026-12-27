@@ -321,7 +321,7 @@ records actual usage separately from the cumulative limit counters.
 
 | Field | Meaning |
 | --- | --- |
-| `seq` | Monotonically increasing per-node sequence, recovered on restart |
+| `seq` | Per-node sequence without holes, recovered from the retained log on restart; may repeat after a crash (see [below](#gaps-crashes-and-reused-sequences)) |
 | `at` | RFC3339 UTC timestamp with milliseconds |
 | `service` | `ai` or `escrow` |
 | `action` | `infer`, `read` or `write` |
@@ -339,20 +339,72 @@ escrow `get`, `put`, `delete`. Escrow events carry no sizes: bill storage by
 sampling `stored_bytes` from `GET /service/v1/usage?service=escrow`.
 
 Fields without a value are omitted. Keep the provider identity with the
-cursor: sequences are unique **per node**, not globally. Start at `after=0`;
-the feed is ordered by sequence and returns events strictly after the cursor.
-Persist and deduplicate events by `(provider node ID, seq)` and atomically
-advance the saved cursor to `next` only after processing the page. Repeat
-until `events` is empty; on an empty page `next` equals the input `after`.
+cursor: sequences are **per node**, not global. Start at `after=0`; the feed
+is ordered by sequence and returns events strictly after the cursor. Store
+the events of a page and advance the saved cursor to `next` in one
+transaction. Repeat until `events` is empty; on an empty page `next` equals
+the input `after`.
 
-`oldest` is the oldest retained sequence (null before any events). `gap: true`
-means some events after the requested cursor were dropped. Alert the billing
-worker and reconcile separately rather than assuming the missing usage was
-zero. The daemon keeps `<data_dir>/authz/events.jsonl` and one previous file,
-`events.1.jsonl`, rotating at 8 MiB; older events are discarded. The log is
-appended without an fsync on each event, so a crash may also interrupt
-recording. It is not a durable financial ledger; persist the ingested events
-in your own database and account for gaps and recording outages.
+`oldest` is the oldest retained sequence (null if no events are retained). The
+daemon keeps `<data_dir>/authz/events.jsonl` and one previous file,
+`events.1.jsonl`, rotating at 8 MiB; older events are discarded.
+
+### Gaps, crashes and reused sequences
+
+The log is not a durable financial ledger. It is appended without an fsync on
+each event, so a crash or power loss can drop its most recent events, including
+ones your backend has already read. After the restart the daemon continues from
+the last event left in the log and **assigns the lost numbers again**, to
+different events.
+
+`gap: true` means the history after the requested cursor is known to be
+incomplete:
+
+- events after the cursor were rotated out;
+- the page crosses a missing sequence or an unreadable line; or
+- the cursor is beyond the last sequence the node knows, so the log lost its
+  tail or was removed. `events` is empty, and this lasts until the numbering
+  passes the cursor.
+
+Older daemons report only the first case. In all cases the events in the page
+are still valid. A gap in the middle of the log is reported only by the pages
+that cross it, so save it before you advance the cursor.
+
+`gap: false` does **not** prove that the history is complete. It cannot show:
+
+- a lost tail whose numbers have since been assigned again;
+- events that were never written, because no live usage or manage token existed
+  or because writing the log failed (the daemon logs a warning; no sequence is
+  used up).
+
+To detect reused sequences, overlap each request by one event. With a saved
+cursor `C` above 0, request `after=C-1` with a `limit` of at least 2 and compare
+the first event with the copy you saved for `C`, all fields included:
+
+| First event | Meaning |
+| --- | --- |
+| Identical to the saved copy | History continues. Skip that event and process the rest. If there is no more, you are up to date. |
+| Same `seq`, different content | The log lost its tail and the number was reused |
+| Missing, or a higher `seq` | The saved event is gone: rotated out if `oldest` is above `C`, otherwise lost |
+
+If the log lost its tail:
+
+1. Keep every event you have saved. They were real usage, even though the node
+   no longer has them.
+2. Start a new generation for this node in your database, and deduplicate by
+   `(provider node ID, generation, seq)`. The generation is your own counter;
+   the API does not provide one.
+3. Read again from `after=0`. An event identical to a saved one is the same
+   event; an event with the same `seq` but different content is new usage, not
+   a duplicate.
+4. Record the affected period as incomplete, from the last event both histories
+   share to the first new event.
+
+Treat the usage in any gap, lost tail or recording outage as **unknown**: not as
+zero, and not as final for billing. Alert the billing worker and settle the
+period separately. `GET /usage` can help, but it is not proof either: its
+counters cover only the current limit period of metered accounts, and they are
+saved periodically, so a crash can lose recent counts there too.
 
 ## Integration flows
 

@@ -208,6 +208,7 @@ impl EventLog {
         Query {
             after,
             limit,
+            last_seq: self.last_seq,
             dir: dir.map(Path::to_path_buf),
             ring_oldest: self.ring.front().map(|e| e.seq),
             events: if dir.is_none() { ring() } else { Vec::new() },
@@ -223,6 +224,7 @@ impl EventLog {
 pub(super) struct Query {
     after: u64,
     limit: usize,
+    last_seq: u64,
     dir: Option<PathBuf>,
     ring_oldest: Option<u64>,
     events: Vec<Event>,
@@ -231,24 +233,51 @@ pub(super) struct Query {
 impl Query {
     pub(super) fn run(mut self) -> Result<Value> {
         let (after, limit) = (self.after, self.limit);
+        let mut damage = Damage::default();
         let oldest = if let Some(dir) = &self.dir {
             // Rotation waits for this scan, so the two files stay consistent.
             let _io = ROTATION.lock().expect("event rotation lock");
             let previous_first = first_seq(&dir.join(PREVIOUS))?;
             let current_first = first_seq(&dir.join(CURRENT))?;
             // The previous file holds only seqs below the current file's first.
-            if current_first.is_none_or(|seq| after.saturating_add(1) < seq) {
-                read_page(&dir.join(PREVIOUS), after, limit, &mut self.events)?;
+            // Its tail still matters when the cursor is its last event: an
+            // unreadable line there is a lost event.
+            if current_first.is_none_or(|seq| after < seq) {
+                read_page(
+                    &dir.join(PREVIOUS),
+                    after,
+                    limit,
+                    &mut self.events,
+                    &mut damage,
+                )?;
             }
             if self.events.len() < limit {
-                read_page(&dir.join(CURRENT), after, limit, &mut self.events)?;
+                read_page(
+                    &dir.join(CURRENT),
+                    after,
+                    limit,
+                    &mut self.events,
+                    &mut damage,
+                )?;
             }
             previous_first.or(current_first)
         } else {
             self.ring_oldest
         };
         let next = self.events.last().map_or(after, |e| e.seq);
-        let gap = oldest.is_some_and(|seq| after.saturating_add(1) < seq);
+        // Sequences are assigned without holes, so any jump is a lost event. A
+        // cursor beyond the last sequence was issued before the log lost its
+        // tail: the numbers up to it will be assigned again.
+        let mut prev = after;
+        let jump = self.events.iter().any(|e| {
+            let jump = prev.checked_add(1) != Some(e.seq);
+            prev = e.seq;
+            jump
+        });
+        let gap = oldest.is_some_and(|seq| after.saturating_add(1) < seq)
+            || jump
+            || damage.lost
+            || after > self.last_seq;
         Ok(json!({"events": self.events, "next": next, "oldest": oldest, "gap": gap}))
     }
 }
@@ -256,15 +285,25 @@ impl Query {
 fn first_seq(path: &Path) -> Result<Option<u64>> {
     let mut first = None;
     scan(path, |event| {
-        first = Some(event.seq);
-        false
+        first = event.map(|e| e.seq);
+        first.is_none()
     })?;
     Ok(first)
 }
 
-// Visit at most one JSON line at a time, stopping when the visitor has
-// enough events. Missing files are normal before the first append/rotation.
-fn scan(path: &Path, mut visit: impl FnMut(Event) -> bool) -> Result<()> {
+/// Unreadable lines found while reading a page.
+#[derive(Default)]
+struct Damage {
+    /// An unreadable line follows the last event seen.
+    pending: bool,
+    /// An unreadable line lies between the cursor and an event in the page.
+    lost: bool,
+}
+
+// Visit at most one line at a time (`None` if it is not a valid event),
+// stopping when the visitor has enough events. Missing files are normal
+// before the first append/rotation.
+fn scan(path: &Path, mut visit: impl FnMut(Option<Event>) -> bool) -> Result<()> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -285,11 +324,14 @@ fn scan(path: &Path, mut visit: impl FnMut(Event) -> bool) -> Result<()> {
             if line.last() != Some(&b'\n') {
                 reader.skip_until(b'\n')?;
             }
+            if !visit(None) {
+                break;
+            }
             continue;
         }
-        if let Ok(event) = serde_json::from_slice::<Event>(&line)
-            && !visit(event)
-        {
+        // An unterminated line is the end of the file, possibly still being
+        // written. Reading on could take its remainder for a separate line.
+        if !visit(serde_json::from_slice(&line).ok()) || line.last() != Some(&b'\n') {
             break;
         }
     }
@@ -299,16 +341,29 @@ fn scan(path: &Path, mut visit: impl FnMut(Event) -> bool) -> Result<()> {
 fn last_seq(path: &Path) -> Result<u64> {
     let mut last = 0;
     scan(path, |event| {
-        last = last.max(event.seq);
+        last = last.max(event.map_or(0, |e| e.seq));
         true
     })?;
     Ok(last)
 }
 
-fn read_page(path: &Path, after: u64, limit: usize, events: &mut Vec<Event>) -> Result<()> {
+fn read_page(
+    path: &Path,
+    after: u64,
+    limit: usize,
+    events: &mut Vec<Event>,
+    damage: &mut Damage,
+) -> Result<()> {
     scan(path, |event| {
-        if event.seq > after {
-            events.push(event);
+        match event {
+            None => damage.pending = true,
+            Some(event) => {
+                let pending = std::mem::take(&mut damage.pending);
+                if event.seq > after {
+                    damage.lost |= pending;
+                    events.push(event);
+                }
+            }
         }
         events.len() < limit
     })
