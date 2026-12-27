@@ -5,10 +5,20 @@
 
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+
+/// The state directory of this test, removed on failure too. Declared before the
+/// daemons, so it is dropped after them.
+struct Root(PathBuf);
+
+impl Drop for Root {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 struct Daemon {
     root: PathBuf,
@@ -45,23 +55,74 @@ impl Daemon {
         }
     }
 
-    /// Waits until `tunnel status` satisfies `wanted`.
-    fn tunnel(&self, what: &str, wanted: impl Fn(&Value) -> bool) {
+    fn log(&self) -> String {
+        let log = std::fs::read(self.root.join(format!("{}.log", self.name))).unwrap_or_default();
+        String::from_utf8_lossy(&log).into_owned()
+    }
+
+    /// Runs a command against this daemon.
+    fn ask(&self, args: &[&str]) -> Output {
+        command(&self.root, self.name).args(args).output().unwrap()
+    }
+
+    fn assert_running(&mut self) {
+        if let Some(exit) = self.child.try_wait().unwrap() {
+            panic!("{} exited: {exit}\n{}", self.name, self.log());
+        }
+    }
+
+    /// Waits until this very process answers. Most commands start a daemon when
+    /// none answers, which would then compete with this one for the instance;
+    /// `daemon status` never does.
+    fn wait_ready(&mut self) {
         let deadline = Instant::now() + Duration::from_secs(60);
-        let mut last = String::new();
-        while Instant::now() < deadline {
-            let output = command(&self.root, self.name)
-                .args(["tunnel", "status"])
-                .output()
-                .unwrap();
-            last = String::from_utf8_lossy(&output.stdout).into_owned();
-            if serde_json::from_str(&last).is_ok_and(|status| wanted(&status)) {
+        loop {
+            self.assert_running();
+            let output = self.ask(&["daemon", "status"]);
+            if output.status.success() {
+                let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(
+                    status["pid"],
+                    self.child.id(),
+                    "another daemon answers for {}: {status}\n{}",
+                    self.name,
+                    self.log()
+                );
                 return;
             }
+            assert!(
+                Instant::now() < deadline,
+                "{} did not become ready: {}\n{}",
+                self.name,
+                String::from_utf8_lossy(&output.stderr),
+                self.log()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Waits until `tunnel status` satisfies `wanted`. Call `wait_ready` first:
+    /// from then on this process holds the instance for as long as it runs, so
+    /// the answer is its own if it still runs afterwards.
+    fn tunnel(&mut self, what: &str, wanted: impl Fn(&Value) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            self.assert_running();
+            let output = self.ask(&["tunnel", "status"]);
+            self.assert_running();
+            if serde_json::from_slice(&output.stdout).is_ok_and(|status| wanted(&status)) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{}: {what}: {}{}\n{}",
+                self.name,
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+                self.log()
+            );
             std::thread::sleep(Duration::from_millis(200));
         }
-        let log = std::fs::read(self.root.join(format!("{}.log", self.name))).unwrap_or_default();
-        panic!("{what}: {last}\n{}", String::from_utf8_lossy(&log));
     }
 }
 
@@ -69,6 +130,25 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        // If the process died during a command, that command may have started
+        // another daemon. The state directory is this test's own, so whatever
+        // still answers there is too. `daemon stop` never starts one.
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            match command(&self.root, self.name)
+                .args(["daemon", "stop"])
+                .output()
+            {
+                Ok(output)
+                    if !String::from_utf8_lossy(&output.stderr)
+                        .contains("daemon is not running") =>
+                {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                _ => return,
+            }
+        }
+        eprintln!("a daemon of {} may be left behind", self.name);
     }
 }
 
@@ -79,6 +159,7 @@ fn command(root: &Path, name: &str) -> Command {
         .arg(root)
         .args(["--instance", name, "--no-tray"])
         .env("HOME", root)
+        .env_remove("RUST_LOG")
         .stdin(Stdio::null());
     command
 }
@@ -97,20 +178,22 @@ fn a_tunnel_started_without_its_relay_joins_once_the_relay_is_there() {
     }
     let root = std::env::temp_dir().join(format!("mistl-late-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&root).unwrap();
+    let _cleanup = Root(root.clone());
     let port = {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.local_addr().unwrap().port()
     };
 
-    let node = Daemon::start(
+    let mut node = Daemon::start(
         &root,
         "node",
         &node_config(&format!("ws://127.0.0.1:{port}")),
     );
     // No route at all: the attempt fails before anyone can see it begin. The
     // tunnel has to run and wait all the same.
-    let unroutable = Daemon::start(&root, "unroutable", &node_config("ws://255.255.255.255:9"));
-    for daemon in [&node, &unroutable] {
+    let mut unroutable = Daemon::start(&root, "unroutable", &node_config("ws://255.255.255.255:9"));
+    for daemon in [&mut node, &mut unroutable] {
+        daemon.wait_ready();
         daemon.tunnel("waiting without a relay", |status| {
             status["running"] == true
                 && status["join_state"] == "waiting"
@@ -118,7 +201,7 @@ fn a_tunnel_started_without_its_relay_joins_once_the_relay_is_there() {
         });
     }
 
-    let relay = Daemon::start(
+    let mut relay = Daemon::start(
         &root,
         "relay",
         &format!(
@@ -127,28 +210,33 @@ fn a_tunnel_started_without_its_relay_joins_once_the_relay_is_there() {
              [network]\nice_servers = []\nsignaling_relays = [\"ws://127.0.0.1:{port}\"]\n"
         ),
     );
+    relay.wait_ready();
     let deadline = Instant::now() + Duration::from_secs(60);
     while TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(Instant::now() < deadline, "the relay did not start");
+        relay.assert_running();
+        assert!(
+            Instant::now() < deadline,
+            "the relay did not start\n{}",
+            relay.log()
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
-    let mut node = node;
     node.tunnel("joined without a restart", |status| {
         status["join_state"] == "joined" && status["join_error"].is_null()
     });
 
     // The failures before are not shown any more.
-    let output = command(&root, "node")
-        .args(["network", "status"])
-        .output()
-        .unwrap();
-    let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let output = node.ask(&["network", "status"]);
+    let status: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "network status: {error}: {}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+            node.log()
+        )
+    });
     assert_eq!(status["relays"][0]["state"], "connected", "{status}");
     assert_eq!(status["relays"][0]["error"], Value::Null, "{status}");
 
-    // The CLI would have started another daemon in its place.
-    assert!(node.child.try_wait().unwrap().is_none(), "the node exited");
-
-    drop((node, unroutable, relay));
-    let _ = std::fs::remove_dir_all(&root);
+    // Still the process started before the relay, and still the one answering.
+    node.wait_ready();
 }
