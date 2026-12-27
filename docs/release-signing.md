@@ -60,8 +60,9 @@ key is not enough to forge an update. The second signature is
 5. Publish a release (`just publish`). The release job signs `SHA256SUMS.txt`
    and uploads `SHA256SUMS.txt.minisig`; build jobs embed the public key.
 
-If the secret is absent the signing step is skipped with a warning, and if the
-variable is absent the build embeds no key, so CI keeps working while unset.
+While neither the secret nor the variable is set, releases are built without a
+key and published unsigned, with a warning. A variable without its secret stops
+the release: installs that pin the key would refuse it.
 
 Local builds can embed a key too:
 `MISTL_RELEASE_PUBKEY=RWQ... cargo build --release`.
@@ -92,6 +93,31 @@ Once the variable or `SLHDSA_SECRET_KEY` is set, the release job fails if a
 secret key is missing instead of publishing with one signature. Do not remove
 either key again without a [rotation](#rotation): installs that pin both keep
 requiring both.
+
+### Check before publishing
+
+A signature can be valid and still be useless to users: the updater accepts only
+the keys compiled into the installed build. So the release job runs
+`scripts/verify-release.sh` after signing and before uploading. It uses public
+keys only and publishes nothing unless
+
+- both signatures come from the keys embedded in this release, or, for the
+  version declared as [transitional](#rotation), from the declared old keys, and
+- every binary of the release contains the embedded keys.
+
+An embedded key without its signature also stops the release. A key that is not
+embedded is not asked for, and without any key releases stay unsigned as before.
+If the check fails, correct the settings and re-run **all** jobs: re-running only
+the failed job keeps binaries with the old public key.
+
+The check compares the release with itself and with what is declared. It does not
+look at earlier releases, so switching secrets and variables at the same time
+passes, as intended for a leaked key. For any other key change use a transitional
+release.
+
+`just test-release-signing` tries wrong settings and rotations with throwaway
+keys and made-up files. It needs minisign and OpenSSL 3.5; CI runs it on every
+push.
 
 ### Trying it with test keys
 
@@ -139,7 +165,8 @@ keep old rows.
 ## Rotation
 
 The steps name the minisign key. For the SLH-DSA key they are the same with
-`MISTL_RELEASE_SLHDSA_PUBKEY`, `SLHDSA_SECRET_KEY` and `SLHDSA_PASSWORD`, and the
+`MISTL_RELEASE_SLHDSA_PUBKEY`, `MISTL_RELEASE_OLD_SLHDSA_PUBKEY`,
+`SLHDSA_SECRET_KEY` and `SLHDSA_PASSWORD`, and the
 check in step 2 is the OpenSSL command [above](#verifying-by-hand). If only one
 key changes, the other keeps signing every release, the transitional one too.
 
@@ -150,8 +177,15 @@ release, and automatic updates never recover on their own because they only try
 the newest release.
 
 1. Set `MISTL_RELEASE_PUBKEY` to the new key while `MINISIGN_SECRET_KEY` still
-   holds the old one, and publish the transitional release. It must be a stable
-   release: installs on the stable track are never offered a beta.
+   holds the old one. Declare the transitional release with two more repository
+   variables, then publish it:
+   - `MISTL_RELEASE_TRANSITION_VERSION`: its version, such as `1.2.3`.
+   - `MISTL_RELEASE_OLD_PUBKEY`: the old public key
+     (`MISTL_RELEASE_OLD_SLHDSA_PUBKEY` for SLH-DSA; set only what changes).
+
+   It must be a stable release: installs on the stable track are never offered a
+   beta. Without the declaration the release job takes the difference for a
+   mistake and [stops](#check-before-publishing).
 2. Check the published files before going on:
    - `minisign -Vm SHA256SUMS.txt -P <old public key>` succeeds.
    - The binary embeds the new key: `grep -ac '<new public key>' <binary>`
@@ -160,14 +194,16 @@ the newest release.
 4. Give users time to update. Some installs will still miss the transitional
    release, so prepare the notice in step 6 whatever the wait.
 5. Switch `MINISIGN_SECRET_KEY` / `MINISIGN_PASSWORD` to the new key. Later
-   releases are signed with the new key.
+   releases are signed with the new key. The declaration may stay: it applies to
+   that one version only. Forgetting this step stops the next release.
 6. In the notes of the first release signed with the new key, and of later ones
    while old installs remain, name the transitional version and link to
    [Installs that missed the transitional release](#installs-that-missed-the-transitional-release).
 
 Keep the transitional release and its assets published. After step 5, do not
 re-run its release workflow: that would sign it again with the new key, and old
-installs could no longer use it.
+installs could no longer use it. While the declaration is in place, the release
+job refuses to do so.
 
 If the old key is compromised, or lost before a transitional release was
 signed, there is no safe in-band path: anyone holding a leaked key can sign

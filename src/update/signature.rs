@@ -13,7 +13,8 @@ use super::{ReleaseAsset, ReleaseInfo, SUMS_SIG_ASSET, parse_sha256sums, verify_
 /// Release asset holding the raw SLH-DSA signature of `SHA256SUMS.txt`.
 const SLHDSA_SIG_ASSET: &str = "SHA256SUMS.txt.slhdsa";
 /// FIPS 205 context string, so that a signature made with this key for
-/// anything else is not a release signature. Also in scripts/sign-release.sh.
+/// anything else is not a release signature. Also in scripts/sign-release.sh
+/// and scripts/verify-release.sh.
 const SLHDSA_CONTEXT: &[u8] = b"mistl-release/v1/minisign+slh-dsa-sha2-192s";
 /// A minisig file is ~350 bytes; anything bigger is not one.
 const MAX_MINISIG_BYTES: u64 = 4 * 1024;
@@ -314,13 +315,17 @@ mod tests {
     }
 
     #[test]
-    fn the_signing_script_uses_the_same_context_and_names() {
-        let script = include_str!("../../scripts/sign-release.sh");
+    fn the_release_scripts_use_the_same_context_and_names() {
         let context = std::str::from_utf8(SLHDSA_CONTEXT).unwrap();
-        assert!(script.contains(&format!("context=\"{context}\"\n")));
-        for name in [SUMS_SIG_ASSET, SLHDSA_SIG_ASSET] {
-            let suffix = name.strip_prefix(SUMS).unwrap();
-            assert!(script.contains(&format!("\"$sums{suffix}\"")), "{name}");
+        for script in [
+            include_str!("../../scripts/sign-release.sh"),
+            include_str!("../../scripts/verify-release.sh"),
+        ] {
+            assert!(script.contains(&format!("context=\"{context}\"\n")));
+            for name in [SUMS_SIG_ASSET, SLHDSA_SIG_ASSET] {
+                let suffix = name.strip_prefix(SUMS).unwrap();
+                assert!(script.contains(&format!("\"$sums{suffix}\"")), "{name}");
+            }
         }
     }
 }

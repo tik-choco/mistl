@@ -342,6 +342,24 @@ fn check_release_waits_for_the_checks(workflows: &Path) {
         needs.contains("compat") && needs.contains("build"),
         "release needs {needs}"
     );
+    // Signed, checked against the keys installs trust, and only then uploaded.
+    assert!(needs.contains("release-signing"), "release needs {needs}");
+    let step = |text: &str| {
+        let found: Vec<_> = (0..publish.len())
+            .filter(|&line| publish[line].contains(text))
+            .collect();
+        assert_eq!(found.len(), 1, "{text}");
+        found[0]
+    };
+    let verify = step("run: sh scripts/verify-release.sh dist");
+    assert!(step("sh scripts/sign-release.sh dist") < verify);
+    assert!(verify < step("uses: softprops/action-gh-release"));
+    assert!(
+        !publish
+            .iter()
+            .any(|line| line.contains("continue-on-error") || line.contains("|| true")),
+        "a failed check must stop the release"
+    );
     // The packaged Linux files are started in stock containers first.
     assert!(needs.contains("dist-smoke"), "release needs {needs}");
     let smoke = job(&release, "dist-smoke");

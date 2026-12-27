@@ -336,10 +336,23 @@ jobs:
           --version "${{ needs.plan.outputs.version }}"
           --commit "$GITHUB_SHA" --target "${{ matrix.target }}"
 
+  # The scripts of the release job with throwaway keys and made-up files, on the
+  # same runner image. Sees no secret or variable of the repository.
+  release-signing:
+    if: ${{ !inputs.mlx }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+      - run: node scripts/test-release-signing.mjs
+
   release:
     # Not for runs started by hand, which can also choose a tag.
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [plan, build, dist-smoke, compat, lm-benchmark]
+    needs: [plan, build, dist-smoke, compat, lm-benchmark, release-signing]
     # Has OpenSSL 3.5, the first with SLH-DSA; 24.04 has 3.0.
     runs-on: ubuntu-26.04
     permissions:
@@ -374,6 +387,17 @@ jobs:
             sudo apt-get install -y -qq minisign
           fi
           sh scripts/sign-release.sh dist "${{ needs.plan.outputs.version }}"
+
+      - name: Check that installs can take this release
+        # A valid signature by the wrong key would lock users out of updates.
+        # Only the declared transitional release may be signed with an old key.
+        env:
+          MISTL_RELEASE_PUBKEY: ${{ vars.MISTL_RELEASE_PUBKEY }}
+          MISTL_RELEASE_SLHDSA_PUBKEY: ${{ vars.MISTL_RELEASE_SLHDSA_PUBKEY }}
+          MISTL_RELEASE_TRANSITION_VERSION: ${{ vars.MISTL_RELEASE_TRANSITION_VERSION }}
+          MISTL_RELEASE_OLD_PUBKEY: ${{ vars.MISTL_RELEASE_OLD_PUBKEY }}
+          MISTL_RELEASE_OLD_SLHDSA_PUBKEY: ${{ vars.MISTL_RELEASE_OLD_SLHDSA_PUBKEY }}
+        run: sh scripts/verify-release.sh dist "${{ needs.plan.outputs.version }}"
 
       - uses: softprops/action-gh-release@v2
         with:

@@ -9,13 +9,14 @@
 #   MISTL_RELEASE_SLHDSA_PUBKEY             the key compiled into the builds
 #
 # Writes SHA256SUMS.txt.minisig and SHA256SUMS.txt.slhdsa. Without any key it
-# warns and signs nothing. Needs minisign, and OpenSSL 3.5 for SLH-DSA.
+# warns and signs nothing. It cannot tell whether the keys are the ones installs
+# trust: scripts/verify-release.sh checks that next. Needs minisign, and OpenSSL 3.5 for SLH-DSA.
 set -eu
 umask 077
 
 sums="$1/SHA256SUMS.txt"
 version="$2"
-# Also in src/update/signature.rs; the two must stay equal.
+# Also in src/update/signature.rs and verify-release.sh; all must stay equal.
 context="mistl-release/v1/minisign+slh-dsa-sha2-192s"
 
 [ -f "$sums" ] || { echo "error: $sums not found" >&2; exit 1; }

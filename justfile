@@ -50,6 +50,11 @@ mistlib-status:
 test-fetch-safety:
     node scripts/test-fetch-safety.mjs
 
+# Made-up releases signed with throwaway keys: wrong key settings are refused
+# before publishing, a declared key rotation is not. Needs minisign, OpenSSL 3.5
+test-release-signing:
+    node scripts/test-release-signing.mjs
+
 # Offline check of the web hosting e2e report logic (no daemon, no network)
 test-web-host-report:
     node scripts/test-web-host-e2e-report.mjs
