@@ -606,6 +606,10 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             // The latest document this daemon issued, then any the caller
             // brings (`--from`, e.g. issued on another machine).
             let mut previous: Vec<revocation::Document> = revocation::load_latest(identity.did())
+                .context(
+                    "nothing was revoked, because the new document would lose the earlier \
+                     revocations; `mistl key revoke-device` still removes a device",
+                )?
                 .into_iter()
                 .collect();
             for doc in args
@@ -626,7 +630,7 @@ pub async fn handle(cmd: &str, args: Value, state: &Arc<AppState>) -> Result<Val
             let now = Utc::now().timestamp_millis();
             let mut out = grants::rows(&grants::load()?, now);
             let revoked = stored_did()
-                .and_then(|did| revocation::load_latest(&did))
+                .and_then(|did| revocation::load_latest(&did).ok().flatten())
                 .map(|doc| doc.entries)
                 .unwrap_or_default();
             // Delegations of earlier versions: listed so the user can see

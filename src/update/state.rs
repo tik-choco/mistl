@@ -18,6 +18,10 @@ const MANIFEST: &str = "manifest.json";
 /// A plain key must not outlive `mistl key protect` in a snapshot, nor come
 /// back from one. mistl saves and repairs these files itself.
 const KEY_FILE: &str = "identity key";
+/// Device permissions and revocations only move forward. An older copy brings
+/// removed devices back and makes this daemon sign a second record under a
+/// sequence number its peers already know.
+const AUTH_STATE: &str = "device permissions and revocations";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -199,8 +203,8 @@ impl Roots {
     }
 }
 
-/// Besides the updater's own files and those holding the root key or the vault
-/// codes, bulk exclusions under data: `blocks/` (store), `escrow/blobs/`,
+/// Besides the updater's own files, those holding the root key or the vault
+/// codes and [`AUTH_STATE`], bulk exclusions under data: `blocks/` (store), `escrow/blobs/`,
 /// `vm/images/`, `vm/templates/`, and each VM's `disk.qcow2*` and
 /// `ckpt/chunks/`. The walker also skips custom `storage.blocks_dir` and
 /// `MISTLM_CACHE_DIR` inside either root. The default mistlm cache lives
@@ -220,6 +224,17 @@ fn excluded(root: Root, path: &Path) -> Option<&'static str> {
             .is_ok_and(crate::identity::is_key_file)
     {
         return Some(KEY_FILE);
+    }
+    if root == Root::Data
+        && [
+            "auth-state",
+            "identity/grants.json",
+            "identity/revocations.json",
+        ]
+        .iter()
+        .any(|kept| path.starts_with(kept))
+    {
+        return Some(AUTH_STATE);
     }
     if root == Root::Data
         && (["blocks", "escrow/blobs", "vm/images", "vm/templates"]
@@ -489,12 +504,17 @@ pub(super) fn restore(config: &Path, data: &Path, expected: Option<&str>) -> Res
     };
     let mut newer_posts = None;
     let is_posts = |file: &&SavedFile| file.root == Root::Data && file.path == crate::board::POSTS;
-    // Snapshots by v0.4.0-beta.3 and earlier contain the key files.
-    let is_key = |file: &&SavedFile| excluded(file.root, Path::new(&file.path)) == Some(KEY_FILE);
+    // Snapshots by earlier releases contain these files.
+    let is_kept = |file: &&SavedFile| {
+        matches!(
+            excluded(file.root, Path::new(&file.path)),
+            Some(KEY_FILE | AUTH_STATE)
+        )
+    };
     let others = manifest
         .files
         .iter()
-        .filter(|file| !is_posts(file) && !is_key(file));
+        .filter(|file| !is_posts(file) && !is_kept(file));
     for file in others.chain(manifest.files.iter().filter(is_posts)) {
         let result = if is_posts(&file) {
             restore_posts(file, &roots, &saved, &mut newer_posts)
@@ -680,9 +700,15 @@ mod tests {
     }
 
     #[test]
-    fn keys_neither_enter_a_snapshot_nor_come_back_from_an_older_one() {
+    fn keys_and_device_permissions_neither_enter_a_snapshot_nor_come_back_from_an_older_one() {
         let dirs = Dirs::new();
         let identity = dirs.data.join("identity");
+        let permissions = [
+            "grants.json",
+            "revocations.json",
+            "../auth-state/records.json",
+            "../auth-state/later/file",
+        ];
         let keys = [
             "identity.json",
             "key.pkcs8.b64",
@@ -694,33 +720,34 @@ mod tests {
             "preserved/0011/identity.json",
         ];
         let put = |text: &str| {
-            for key in keys {
+            for key in keys.iter().chain(&permissions) {
                 statefile::write_private(&identity.join(key), text.as_bytes()).unwrap();
             }
         };
+        fs::create_dir(&identity).unwrap();
         put("dummy secret");
-        fs::write(identity.join("grants.json"), "{}").unwrap();
+        fs::write(identity.join("profile.json"), "{}").unwrap();
         let generation = snapshot(&dirs.config, &dirs.data, "1", "2").unwrap();
         let (path, mut manifest) = dirs.manifest();
         let state = path.parent().unwrap();
         let names: Vec<_> = manifest.files.iter().map(|file| &*file.path).collect();
-        assert_eq!(names, ["identity/grants.json"]);
-        assert_eq!(
-            manifest
-                .skipped
-                .iter()
-                .filter(|entry| entry.reason == KEY_FILE)
-                .count(),
-            keys.len()
-        );
+        assert_eq!(names, ["identity/profile.json"]);
+        let skipped = |reason| {
+            let entries = manifest.skipped.iter();
+            entries.filter(|entry| entry.reason == reason).count()
+        };
+        assert_eq!(skipped(KEY_FILE), keys.len());
+        // `auth-state` is skipped as a whole.
+        assert_eq!(skipped(AUTH_STATE), 3);
 
         // The same snapshot as an earlier release makes it.
         let saved = state.join(generation).join("data/identity");
-        for key in keys {
+        for key in keys.iter().chain(&permissions) {
             statefile::write_private(&saved.join(key), b"dummy secret").unwrap();
+            let path = format!("identity/{key}").replace("identity/../", "");
             manifest.files.push(SavedFile {
                 root: Root::Data,
-                path: format!("identity/{key}"),
+                path,
                 size: 12,
                 sha256: hash(b"dummy secret"),
             });
@@ -731,16 +758,23 @@ mod tests {
         fs::write(&path, bytes).unwrap();
         assert_eq!(
             saved_identity_dirs(&dirs.data).unwrap(),
-            [state.join(older).join("data/identity")]
+            [state.join(&older).join("data/identity")]
         );
-        put("protected");
-        fs::write(identity.join("grants.json"), "changed").unwrap();
-        let summary = restore(&dirs.config, &dirs.data, None).unwrap();
-        assert!(summary.errors.is_empty(), "{:?}", summary.errors);
-        assert_eq!((summary.restored, summary.added_by_new), (1, 0));
-        for key in keys {
-            assert_eq!(fs::read(identity.join(key)).unwrap(), b"protected");
+        put("current");
+        // By hand, and by the watcher of a failed update.
+        for expected in [None, Some(older.as_str())] {
+            fs::write(identity.join("profile.json"), "changed").unwrap();
+            let summary = restore(&dirs.config, &dirs.data, expected).unwrap();
+            assert!(summary.errors.is_empty(), "{:?}", summary.errors);
+            assert_eq!((summary.restored, summary.added_by_new), (1, 0));
+            for key in keys.iter().chain(&permissions) {
+                assert_eq!(fs::read(identity.join(key)).unwrap(), b"current");
+            }
         }
+        // Nor do they come back when they are gone.
+        fs::remove_dir_all(dirs.data.join("auth-state")).unwrap();
+        restore(&dirs.config, &dirs.data, None).unwrap();
+        assert!(!dirs.data.join("auth-state").exists());
     }
 
     #[test]

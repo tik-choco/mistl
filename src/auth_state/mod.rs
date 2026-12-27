@@ -504,20 +504,11 @@ fn initialize_own(identity: &Identity) {
 }
 
 fn import_revocations(store: &mut Store, identity: &Identity, now: i64) -> Result<()> {
-    // load_latest ignores damaged documents. Check for that case before treating
-    // a missing document as the expected first-run state.
-    let path = crate::config::data_dir()?.join("identity/revocations.json");
-    let Some(wire) = crate::statefile::read_optional_json(&path)
-        .context("read identity/revocations.json for mistsign import")?
+    let Some(document) = identity::revocation::load_latest(identity.did())
+        .context("importing mistsign revocations")?
     else {
         return Ok(());
     };
-    let document = identity::revocation::parse(&wire).context(
-        "checking mistsign revocations; restore identity/revocations.json from a known-good backup",
-    )?;
-    if document.issuer != identity.did() {
-        return Ok(());
-    }
     store.revoke_devices(
         identity,
         document

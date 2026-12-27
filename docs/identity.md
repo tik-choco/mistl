@@ -444,7 +444,8 @@ mistl key delegations                  # STATUS shows "revoked from <time>"
 - Documents are cumulative: each one carries every leaf this identity revoked
   before (a leaf keeps its earlier time), and the daemon keeps the latest one
   to build on. Give verifiers only the newest document; an older one never
-  un-revokes anything. `--from FILE` (repeatable) carries over documents
+  un-revokes anything. If the daemon cannot read the one it kept, it refuses
+  to issue a new one. `--from FILE` (repeatable) carries over documents
   issued on another machine with the same identity.
 - There is no central list or P2P distribution: put the newest document
   where you hand out your signatures. Verifiers choose which documents to

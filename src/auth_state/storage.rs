@@ -17,8 +17,9 @@ use crate::identity::Identity;
 use crate::statefile;
 
 pub(super) const FILE: &str = "auth-state/records.json";
-pub(super) const REPAIR: &str =
-    "Restore auth-state/records.json from a known-good backup and restart the daemon.";
+pub(super) const REPAIR: &str = "If a newer mistl wrote the file, install that version or a later one again. \
+     Restore auth-state/records.json from a backup only if it is the newest copy: \
+     an older one brings revoked devices back. Then restart the daemon.";
 pub(super) const ISSUE_INTERVAL: i64 = 60_000;
 const REFRESH_INTERVAL: i64 = 6 * 60 * 60 * 1000;
 const CLOCK_SKEW: i64 = 300_000;

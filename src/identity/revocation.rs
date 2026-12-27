@@ -29,7 +29,7 @@
 //! did-delegation.md`) does not read these documents; those delegations end
 //! at `exp` only.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
@@ -235,13 +235,22 @@ fn stored_path() -> Result<PathBuf> {
         .join("revocations.json"))
 }
 
-/// The latest document this daemon issued for `root`, if any. A file that
-/// no longer verifies, or belongs to another identity (after `key import`),
-/// is ignored rather than carried over.
-pub fn load_latest(root: &str) -> Option<Document> {
-    let text = std::fs::read_to_string(stored_path().ok()?).ok()?;
-    let doc = parse(&serde_json::from_str(&text).ok()?).ok()?;
-    (doc.issuer == root).then_some(doc)
+/// The latest document this daemon issued for `root`, if any. One of another
+/// identity (after `key import`) is ignored rather than carried over. One that
+/// is damaged or from a newer version is an error: replacing it would drop the
+/// revocations it holds.
+pub fn load_latest(root: &str) -> Result<Option<Document>> {
+    load_from(&stored_path()?, root)
+}
+
+fn load_from(path: &Path, root: &str) -> Result<Option<Document>> {
+    let doc = crate::statefile::read_optional_json(path)
+        .and_then(|wire| wire.as_ref().map(parse).transpose())
+        .context(
+            "identity/revocations.json is damaged or from a newer version; install that \
+             version again, or put back the newest document you handed out",
+        )?;
+    Ok(doc.filter(|doc| doc.issuer == root))
 }
 
 pub fn save_latest(doc: &Value) -> Result<()> {
@@ -352,6 +361,25 @@ mod tests {
         assert!(issue(&root, &leaf, now, None, &[foreign], now).is_err());
         let long = "x".repeat(MAX_REASON_CHARS + 1);
         assert!(issue(&root, &leaf, now, Some(&long), &[], now).is_err());
+    }
+
+    #[test]
+    fn a_stored_document_that_cannot_be_read_is_not_taken_for_none() {
+        let dir =
+            std::env::temp_dir().join(format!("mistl-revoked-{:016x}", rand::random::<u64>()));
+        let path = dir.join("revocations.json");
+        let root = vector_identity("mistsign-vector/alice");
+        assert!(load_from(&path, root.did()).unwrap().is_none());
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(&path, VECTOR_VALID).unwrap();
+        assert!(load_from(&path, root.did()).unwrap().is_some());
+        let other = super::super::for_test();
+        assert!(load_from(&path, other.did()).unwrap().is_none());
+        for unreadable in ["", "{", &VECTOR_VALID.replace("\"v\": 1", "\"v\": 2")] {
+            std::fs::write(&path, unreadable).unwrap();
+            assert!(load_from(&path, root.did()).is_err());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

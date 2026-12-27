@@ -304,7 +304,8 @@ fn damaged_file_blocks_and_is_kept() {
     let path = dir.0.join(FILE);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let root = identity_from_seed([1; 32]);
-    for bytes in [b"".as_slice(), b"{}", b"{malformed", b"null"] {
+    let newer = br#"{"payload":{"version":2},"checksum":""}"#;
+    for bytes in [b"".as_slice(), b"{}", b"{malformed", b"null", newer] {
         std::fs::write(&path, bytes).unwrap();
         let mut store = Store::open(&dir.0);
         assert!(

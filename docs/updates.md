@@ -152,6 +152,10 @@ This does not cover:
 - The root key, its backups and the vault codes in `identity/`. They are never
   put into a snapshot, and are not restored from one made by v0.4.0-beta.3 or
   earlier, so that no plain copy outlives or undoes `mistl key protect`.
+- Device permissions and revocations: `auth-state/`, `identity/grants.json` and
+  `identity/revocations.json`. They are never put into a snapshot, and are not
+  restored from one made by v0.4.0-beta.4 or earlier, neither after a crash nor by
+  `mistl update restore-state`. See [below](#device-permissions-after-a-rollback).
 - Files over 8 MiB, files skipped once the snapshot would exceed 64 MiB, and
   excluded files such as daemon logs, VM disks, model caches, and store blocks.
 
@@ -166,6 +170,35 @@ adds them after updating again. The `restore-state` of v0.4.0-beta.3 and earlier
 does not keep this copy, so run the command of the newer version before you put
 the old executable back. The copy of the executable uses as much disk space as
 the executable and is replaced by each update.
+
+#### Device permissions after a rollback
+
+The current `auth-state/`, `identity/grants.json` and `identity/revocations.json`
+always stay, also what the failed version wrote. An older copy would bring back
+a device you removed, and the daemon would sign a second state record under a
+number its peers already have. That is a [conflict](state-records.md#conflicts-and-succession),
+which stops issuing.
+
+If the newer version wrote one of these files in a form the old version cannot
+read, the old version leaves the file as it is and does not start over with an
+empty one:
+
+| File | In the old version |
+| --- | --- |
+| `auth-state/records.json` | Grant access is blocked, so devices cannot connect as you. `mistl key state` shows why. The rest of the daemon runs |
+| `identity/grants.json` | No grants are issued or renewed. Existing ones work until they expire, and `mistl key revoke-device` still removes a device |
+| `identity/revocations.json` | `mistl key revoke` is refused, because its new document would lose earlier revocations. If they were not imported into the state records yet, Grant access is blocked too |
+
+To get out of this, install the newer version again or a later one that reads the
+file (`mistl update apply`; the version that failed is skipped only by automatic
+updates). Do not delete the files or put older copies back.
+
+The `restore-state` of v0.4.0-beta.4 and earlier does put the old files back. Run
+the command of the newer version instead, before you put the old executable back.
+The return after a crash is also carried out by the version being replaced, so
+an update from one of those releases can still put them back. Check
+`mistl key devices` afterwards, and revoke a device again if it is no longer shown
+as revoked.
 
 ### Moving from an older release
 
@@ -355,7 +388,9 @@ missing signature (either of the two, by another key, or of an older release), a
 and a full disk. The ones for the candidate check and the swap use Unix scripts,
 so they do not run on Windows. `tests/update_watch.rs` does: real processes undo a
 new version that cannot be executed, and one that exits with an error while its
-file is in use. A local AI API
+file is in use. It also removes a device and revokes a key after the snapshot,
+and lets a new version crash after it signed a state record: the revocations
+stay, and a peer that has all records sees no conflict. A local AI API
 request, a scheduled job, a store upload and a test stream were also seen live in
 `restart_blocked_by`; the other kinds were not tried live.
 

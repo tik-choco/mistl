@@ -206,6 +206,13 @@ Rules for later changes:
   `STATE_FORMAT` (`src/update/state_format.rs`). Releases with the data check
   then refuse to update to an older version on that data, and the cross-version
   check shows the break.
+- A rollback keeps `auth-state/`, `identity/grants.json` and
+  `identity/revocations.json` as the newer release wrote them, but restores
+  `state-format.json`. A release that changes one of these files must therefore
+  still read the previous form, and must recognize the form from the file itself,
+  not from `STATE_FORMAT`. The older release
+  [refuses the file](updates.md#device-permissions-after-a-rollback) until it is
+  updated again, so keep writing the previous form for one release if you can.
 
 ## Incompatible or not checked
 

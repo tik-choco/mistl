@@ -141,5 +141,9 @@ the mist-auth StateStore snapshot. `local` is keyed by root DID. Each value
 holds `queued` (maps `devices`, `revoked_devices`, `revoked_grants`, and a
 nullable `next`), `devices` (device history keyed by DID), and the boolean
 `imported_revocations`. Signed records and queued changes are saved together.
-A damaged or unreadable file stays in place and blocks Grant access. Restore
-a known-good backup of the file, then restart the daemon.
+A damaged or unreadable file stays in place and blocks Grant access. If a newer
+mistl wrote it, install that version or a later one again. Otherwise restore the
+newest copy of the file, then restart the daemon. An older copy brings revoked
+devices back and can cause a conflict. For the same reason
+[update snapshots](updates.md#device-permissions-after-a-rollback) leave this
+file out.
