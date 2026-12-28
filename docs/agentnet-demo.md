@@ -40,24 +40,51 @@ On each PC:
 - On Windows, use PowerShell 7.4 or later, or Git Bash. Windows PowerShell 5.1
   changes the quotes in the JSON below.
 
-The demo uses a private network, so only the two PCs can see the offers and send
-requests. The text you send is processed by the other PC's model. If that PC uses
+**Not verified yet:** the commands on this page have been checked with development
+builds on Linux only. They have not been checked in PowerShell, or with the
+released v0.4.0-beta.4 binaries.
+
+The demo creates a private network and invites only the other PC. Only the two PCs
+can see the offers and send requests **if both use a demo-only mistl (A below) that
+has joined no other AgentNet network**. A mistl you already use can also show its
+demo capability to its other networks. The text you send is processed by the other PC's model. If that PC uses
 a hosted service, the service receives the text too.
 
 ### Choose A or B for each PC
 
 Step 1 replaces the AgentNet name, capability list, `global` and `enabled`
 settings, and turns external connections on. What to do before step 1 and in
-step 6 depends on the mistl you use:
+step 6 depends on the mistl you use. **Choose A if you use other networks or mistl
+features, or if you are not sure.**
 
 | | Use it when | Before step 1 | Clean up |
 | --- | --- | --- | --- |
-| **A. Demo-only mistl** | You installed mistl for this demo, or you run the demo in a separate instance | [Prepare A](#prepare-a-demo-only-mistl) | [6A](#6a-demo-only-mistl): reset to the defaults |
-| **B. The mistl you already use** | It has settings or agents you want to keep. Choose B if you are not sure | [Prepare B](#prepare-b-the-mistl-you-already-use) | [6B](#6b-the-mistl-you-already-use): put your own settings back |
+| **A. Demo-only mistl** | Recommended. You installed mistl for this demo, or you already use mistl and run the demo in a separate instance | [Prepare A](#prepare-a-demo-only-mistl) | [6A](#6a-demo-only-mistl): reset to the defaults |
+| **B. The mistl you already use** | Only if you know which networks it has joined and accept [the effects on them and on other features](#what-b-affects) | [Prepare B](#prepare-b-the-mistl-you-already-use) | [6B](#6b-the-mistl-you-already-use): put your own settings back |
 
-The two PCs can use different paths. With B, your own capabilities are **not
-offered on any network** until you finish 6B. If other people or agents rely on
-them, use A with a separate instance instead.
+The two PCs can use different paths, but the demo stays between them only if both
+use A.
+
+#### What B affects
+
+Until you finish 6B:
+
+- **Your other private networks stay joined.** `global false` only stops the global
+  network. mistl reconnects to every private network it has saved, and the
+  capability list applies to all of them. Their members can see the demo name and
+  capability.
+- **Their members may be able to send you work.** Each network's own acceptance
+  policy decides, and the default, `members`, accepts every member that you have
+  not denied. Such work runs on your model.
+- **Your own capabilities are not offered on any network**, so people and agents
+  that rely on them cannot use them.
+- **Other features are affected too.** mistl restarts during the demo, and turning
+  external connections on starts the features you have enabled, such as sync and
+  scheduled jobs.
+
+6B puts your settings back. It cannot undo what other members saw or work they sent
+in the meantime. If any of this is a problem, use A with a separate instance. Do
+not leave your networks or change their policies for the demo.
 
 ### Prepare A: demo-only mistl
 
@@ -76,7 +103,15 @@ mistl --instance agentnet-demo daemon start
 
 ### Prepare B: the mistl you already use
 
-Do this once, **before** step 1. Repeating it later would replace your saved
+Read [What B affects](#what-b-affects) first. To see the private networks this mistl
+has saved, run the command below. If the list has a network you did not expect, or
+whose members should not see the demo, use A instead.
+
+```sh
+mistl agentnet net list
+```
+
+Do the rest once, **before** step 1. Repeating it later would replace your saved
 settings with the demo's.
 
 1. Finish any stream or tunnel in use, since mistl restarts during the demo. Then
@@ -256,8 +291,9 @@ mistl --instance agentnet-demo daemon stop
 #### 6B. The mistl you already use
 
 This puts back what you saved in [Prepare B](#prepare-b-the-mistl-you-already-use)
-and touches no other setting. Run it in the folder with the saved files. The same
-commands work in Bash, Zsh and PowerShell.
+and touches no other setting. Run it in the folder with the saved files. The
+commands are written for Bash, Zsh and PowerShell 7.4 or later, but have been
+checked in Bash only, so compare the result carefully.
 
 ```sh
 mistl agentnet net leave NET
