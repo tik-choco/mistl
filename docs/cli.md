@@ -352,6 +352,37 @@ a time. If a job matters, such as a backup, check its results with
   going. If two copies must not run together, add a lock to the command or
   script, for example with `flock` on Linux.
 
+#### Run time and log limits
+
+These limits are fixed and apply to scheduled and manual runs:
+
+- **Run time:** a run fails with exit code -1 if the command has not finished
+  and closed its output within 3600 seconds (1 hour). A backup stopped this way
+  may be incomplete. Split longer work into several jobs, or have the job start
+  it in a separate service.
+- **Output:** each run keeps only the last 64 KiB of standard output and
+  standard error combined.
+- **History:** only the latest 200 finished runs are kept, counted across all
+  jobs. A frequent job can push out the records of a daily one.
+
+To check a failure, run `mistl sched logs --id <job-id>`. It shows `OK` or
+`FAIL(<exit code>)`, the duration and up to the first 10 lines of the kept
+output. `FAIL(-1)` with a duration of about 3600 seconds points to the time
+limit. The reason is on the last line of the output, so if the text is cut
+short, open the run's output under **Scheduler** in the dashboard (`mistl ui`),
+which lists the latest 20 runs. Exit code -1 can also mean that the command
+could not start or was killed by a signal.
+
+To keep complete or older logs, write them to a file from the command itself:
+
+```console
+$ mistl sched add --name backup --schedule '0 9 * * *' \
+    --command './backup.sh >> /path/to/backup.log 2>&1'
+```
+
+mistl does not rotate or delete that file, and the redirected output no longer
+appears in `mistl sched logs`.
+
 ### Terminal AI agent
 
 `mistl agent` opens a terminal UI: ask in natural language to check status,
