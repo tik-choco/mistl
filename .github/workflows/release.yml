@@ -209,20 +209,13 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: Embed release public keys
-        # Only exported when the repository variables are set; option_env! in
-        # src/update sees it at compile time.
+        # Passed on to the steps below only when the repository variables are
+        # set; option_env! in src/update sees them at compile time. Stops on a
+        # value that is not a public key.
         env:
-          PUBKEY: ${{ vars.MISTL_RELEASE_PUBKEY }}
-          SLHDSA_PUBKEY: ${{ vars.MISTL_RELEASE_SLHDSA_PUBKEY }}
-        run: |
-          if [ -n "$PUBKEY" ]; then
-            echo "MISTL_RELEASE_PUBKEY=$PUBKEY" >> "$GITHUB_ENV"
-          else
-            echo "::warning::MISTL_RELEASE_PUBKEY is not set; this build cannot verify update signatures"
-          fi
-          if [ -n "$SLHDSA_PUBKEY" ]; then
-            echo "MISTL_RELEASE_SLHDSA_PUBKEY=$SLHDSA_PUBKEY" >> "$GITHUB_ENV"
-          fi
+          MISTL_RELEASE_PUBKEY: ${{ vars.MISTL_RELEASE_PUBKEY }}
+          MISTL_RELEASE_SLHDSA_PUBKEY: ${{ vars.MISTL_RELEASE_SLHDSA_PUBKEY }}
+        run: sh scripts/embed-release-keys.sh
 
       - name: Stamp release version into Cargo.toml
         # Only the [package] section has `version =` at column 0.

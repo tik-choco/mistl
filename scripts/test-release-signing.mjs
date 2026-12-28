@@ -2,11 +2,23 @@
 // Sign and check made-up releases with throwaway keys: a wrong key setting must
 // stop a normal release, and a declared transitional release must pass.
 // Offline. Needs sh, minisign and OpenSSL 3.5. See docs/release-signing.md.
+//
+// --updater: also compile the updater with such keys embedded and offer it a
+// good release and several bad ones. Needs the Rust build set up; takes minutes.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const args = process.argv.slice(2);
+if (args.some((arg) => arg !== '--updater')) {
+  console.error('Usage: node scripts/test-release-signing.mjs [--updater]');
+  process.exit(2);
+}
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
 const root = mkdtempSync(path.join(tmpdir(), 'mistl-release-signing-'));
@@ -40,6 +52,98 @@ const sh = (script, dir, version, env) => {
   });
   return { ok: run.status === 0, text: run.stdout + run.stderr };
 };
+
+/**
+ * Build the unit tests with the keys of `a` compiled in, sign made-up releases
+ * for this machine with sign-release.sh, and let the updater code in that
+ * build judge them (`offered_releases` in src/update/signature.rs).
+ */
+function testUpdater(a, b, pinned) {
+  const cwd = path.dirname(scripts);
+  const target = /^host: (.+)$/m.exec(execFileSync('rustc', ['-vV'], { cwd, encoding: 'utf8' }))[1];
+  const exe = target.includes('windows') ? '.exe' : '';
+  const env = { ...process.env, ...pinned };
+  console.log('building the updater with throwaway keys...');
+  const built = execFileSync('cargo', ['test', '--locked', '-p', 'mistl', '--bin', 'mistl', '--no-run',
+    '--message-format=json'], { cwd, env, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'inherit'] })
+    .split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line))
+    .findLast((message) => message.executable && message.target.name === 'mistl').executable;
+
+  /** A release with an archive and a raw binary, signed like the release job does. */
+  const release = (name, version, secrets, body = `dummy binary ${version}`) => {
+    const dir = path.join(root, `updater-${name}`);
+    mkdirSync(dir);
+    const raw = `mistl-v${version}-${target}`;
+    const inner = `mistl${exe}`;
+    writeFileSync(path.join(dir, raw + exe), body);
+    if (!exe) {
+      writeFileSync(path.join(root, inner), body);
+      execFileSync('tar', ['czf', path.join(dir, `${raw}.tar.gz`), '-C', root, inner]);
+    }
+    const sums = readdirSync(dir).sort().map((file) =>
+      `${createHash('sha256').update(readFileSync(path.join(dir, file))).digest('hex')}  ${file}\n`);
+    writeFileSync(path.join(dir, 'SHA256SUMS.txt'), sums.join(''));
+    const run = sh('sign-release.sh', dir, version, secrets);
+    if (!run.ok) throw new Error(`signing ${name} failed: ${run.text}`);
+    return dir;
+  };
+
+  // The real program file as the release binary: the check before publishing
+  // has to find the keys that the compiler put there.
+  const real = release('real', '2.0.0', a.secrets, readFileSync(built));
+  const found = sh('verify-release.sh', real, '2.0.0', pinned);
+  if (!found.ok) throw new Error(`keys not found in the built program: ${found.text}`);
+
+  const good = release('good', '2.0.0', a.secrets);
+  const other = release('other', '2.0.0', b.secrets);
+  const old = release('old', '1.0.0', a.secrets);
+  /** The good release with files replaced, or removed (null). */
+  const altered = (name, files) => {
+    const dir = path.join(root, `updater-${name}`);
+    cpSync(good, dir, { recursive: true });
+    for (const [file, from] of Object.entries(files)) {
+      if (from === null) rmSync(path.join(dir, file));
+      else copyFileSync(path.join(from, file), path.join(dir, file));
+    }
+    return dir;
+  };
+  const [minisig, slhdsa] = ['SHA256SUMS.txt.minisig', 'SHA256SUMS.txt.slhdsa'];
+  const raw = `mistl-v2.0.0-${target}${exe}`;
+  const swapped = altered('swapped', {});
+  writeFileSync(path.join(swapped, raw), 'something else');
+  rmSync(path.join(swapped, `mistl-v2.0.0-${target}.tar.gz`), { force: true });
+
+  // `version` is the one offered to an install of 1.5.0; `want` as in check().
+  const badMinisign = 'signature check failed';
+  const badSlhdsa = 'check failed: SLH-DSA';
+  const cases = [
+    ['both signatures', good, '2.0.0', null],
+    ['no signature', altered('unsigned', { [minisig]: null, [slhdsa]: null }), '2.0.0', 'unsigned release'],
+    ['only the minisign signature', altered('no-slhdsa', { [slhdsa]: null }), '2.0.0', 'half-signed release'],
+    ['only the SLH-DSA signature', altered('no-minisig', { [minisig]: null }), '2.0.0', 'unsigned release'],
+    ['minisign right, SLH-DSA by another key', altered('b-slhdsa', { [slhdsa]: other }), '2.0.0', badSlhdsa],
+    ['SLH-DSA right, minisign by another key', altered('b-minisig', { [minisig]: other }), '2.0.0', badMinisign],
+    ['both signatures by other keys', other, '2.0.0', badMinisign],
+    ['minisign right, SLH-DSA of an older release', altered('old-slhdsa', { [slhdsa]: old }), '2.0.0', badSlhdsa],
+    ['correctly signed, but older', old, '1.0.0', 'not newer'],
+    ['older release under a newer number', old, '2.0.0', 'no entry for'],
+    ['correctly signed, but the binary was replaced', swapped, '2.0.0', 'sha256 mismatch'],
+  ].map(([title, dir, version, want]) => ({ title, dir, version, want }));
+  const list = path.join(root, 'updater.json');
+  writeFileSync(list, JSON.stringify({ keys: [a.minisign, a.slhdsa], installed: '1.5.0', cases }));
+  const run = spawnSync(built, ['--ignored', '--exact', '--nocapture', 'update::signature::tests::offered_releases'], {
+    cwd, env: { ...process.env, MISTL_TEST_RELEASES: list }, encoding: 'utf8',
+  });
+  const lines = (run.stdout ?? '').split('\n').filter((line) => /^(ok  |FAIL) /.test(line));
+  console.log(lines.join('\n'));
+  count += cases.length;
+  const passed = lines.filter((line) => line.startsWith('ok')).length;
+  failures += cases.length - passed;
+  if (run.status !== 0 || passed !== cases.length) {
+    console.log(run.stdout + run.stderr);
+    failures ||= 1;
+  }
+}
 
 let failures = 0;
 let count = 0;
@@ -97,10 +201,33 @@ try {
     if (!good) console.log(run.text);
   };
 
+  /** The build step: `want` is what it passes on, or part of the error. */
+  const embed = (title, env, want) => {
+    const file = path.join(root, `env-${++count}`);
+    writeFileSync(file, '');
+    const run = sh('embed-release-keys.sh', '', '', { ...env, GITHUB_ENV: file });
+    const passed = readFileSync(file, 'utf8');
+    const good = typeof want === 'string'
+      ? !run.ok && run.text.includes(want) && passed === ''
+      : run.ok && passed === Object.entries(want).map(([key, value]) => `${key}=${value}\n`).join('');
+    if (!good) failures += 1;
+    console.log(`${good ? 'ok  ' : 'FAIL'} ${typeof want === 'string' ? 'refuse ' : 'build  '} ${title}`);
+    if (!good) console.log(run.text + passed);
+  };
+
   const A = pin(a.minisign, a.slhdsa);
   const B = pin(b.minisign, b.slhdsa);
   const wrong = (scheme) => `${scheme} signature is not from the key embedded`;
   const notOld = (scheme) => `${scheme} signature is not from the OLD key`;
+
+  embed('embed: no keys', { MISTL_RELEASE_PUBKEY: '', MISTL_RELEASE_SLHDSA_PUBKEY: '' }, {});
+  embed('embed: minisign only', pin(a.minisign), pin(a.minisign));
+  embed('embed: both keys', A, A);
+  embed('embed: whole minisign.pub file, Windows line ends', pin(a.minisignFile.replaceAll('\n', '\r\n'), `${a.slhdsa}\n`), A);
+  embed('embed: SLH-DSA key alone', pin(null, a.slhdsa), 'needs MISTL_RELEASE_PUBKEY');
+  embed('embed: a secret key instead', pin(a.secrets.MINISIGN_SECRET_KEY), 'not a minisign public key');
+  embed('embed: the keys swapped', pin(a.slhdsa, a.minisign), 'not a minisign public key');
+  embed('embed: cut SLH-DSA key', pin(a.minisign, a.slhdsa.slice(1)), 'not an SLH-DSA-SHA2-192s public key');
 
   check('normal: both keys match', 'aa', A, null);
   check('normal: whole minisign.pub file as the setting', 'aa', { ...A, MISTL_RELEASE_PUBKEY: a.minisignFile }, null);
@@ -138,6 +265,8 @@ try {
   check('after the rotation, new keys, declaration left over', 'bb', { ...B, ...moving(a, '1.9.0') }, null);
   check('after the rotation, still signed with the old keys', 'aa', { ...B, ...moving(a, '1.9.0') }, wrong('minisign'));
   check('leaked key: both switched at once, no transition', 'bb', B, null);
+
+  if (args.includes('--updater')) testUpdater(a, b, A);
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

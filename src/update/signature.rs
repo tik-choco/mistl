@@ -120,7 +120,7 @@ fn verify_slhdsa(key: &str, sums: &[u8], sig: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{asset_name, sha256_hex, should_stage};
+    use super::super::{TARGET, asset_name, fetch_binary, sha256_hex, should_stage};
     use super::*;
 
     // Made with throwaway keys by scripts/sign-release.sh (minisign 0.12,
@@ -312,6 +312,101 @@ mod tests {
             };
             refused("2.0.0", &new_files(), keys, "public key is invalid").await;
         }
+    }
+
+    /// Releases signed just now, judged with the keys compiled into this build:
+    /// everything the updater does before it touches the installed program,
+    /// except the transfer itself. `just test-release-signing --updater` makes
+    /// the files and builds this with throwaway keys.
+    #[tokio::test]
+    #[ignore = "needs files from scripts/test-release-signing.mjs --updater"]
+    async fn offered_releases() {
+        #[derive(serde::Deserialize)]
+        struct Offers {
+            keys: [String; 2],
+            installed: String,
+            cases: Vec<Case>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Case {
+            title: String,
+            dir: std::path::PathBuf,
+            version: String,
+            want: Option<String>,
+        }
+
+        async fn offer(installed: &str, case: &Case) -> Result<()> {
+            let mut assets = Vec::new();
+            for file in std::fs::read_dir(&case.dir)? {
+                assets.push(ReleaseAsset {
+                    name: file?.file_name().into_string().unwrap(),
+                    download_url: String::new(),
+                });
+            }
+            let release = ReleaseInfo {
+                version: case.version.clone(),
+                notes_url: String::new(),
+                prerelease: false,
+                published_at: None,
+                assets,
+            };
+            ensure!(
+                should_stage(installed, &release.version, false),
+                "not newer than {installed}"
+            );
+            // An older release under a newer number has no file of that name,
+            // but an attacker would add one.
+            let name = asset_name(&release.version, TARGET);
+            let asset = ReleaseAsset {
+                name,
+                download_url: String::new(),
+            };
+            let read = |asset: &ReleaseAsset| std::fs::read(case.dir.join(&asset.name));
+            let (sums, expected) = fetch_sums(&release, &asset, Keys::pinned(), |asset, max| {
+                let body = read(asset);
+                async move {
+                    let body = body?;
+                    ensure!(body.len() as u64 <= max, "exceeded");
+                    Ok(body)
+                }
+            })
+            .await?;
+            let binary = fetch_binary(&release, &asset, &sums, &expected, |asset| {
+                let body = read(asset);
+                async move { Ok(body?) }
+            })
+            .await?;
+            ensure!(binary == format!("dummy binary {}", case.version).as_bytes());
+            Ok(())
+        }
+
+        let list = std::env::var("MISTL_TEST_RELEASES").expect("MISTL_TEST_RELEASES");
+        let offers: Offers = serde_json::from_slice(&std::fs::read(list).unwrap()).unwrap();
+        let pinned = Keys::pinned();
+        assert_eq!(pinned.minisign, Some(offers.keys[0].as_str()));
+        assert_eq!(pinned.slhdsa, Some(offers.keys[1].as_str()));
+
+        let mut failed = 0;
+        for case in &offers.cases {
+            let result = offer(&offers.installed, case).await;
+            let good = match (&result, &case.want) {
+                (Ok(()), None) => true,
+                (Err(error), Some(want)) => format!("{error:#}").contains(want),
+                _ => false,
+            };
+            failed += usize::from(!good);
+            let mark = if good { "ok  " } else { "FAIL" };
+            let kind = if case.want.is_none() {
+                "update "
+            } else {
+                "refuse "
+            };
+            println!("{mark} {kind} updater: {}", case.title);
+            if !good {
+                println!("  got {result:?}");
+            }
+        }
+        assert_eq!(failed, 0);
     }
 
     #[test]

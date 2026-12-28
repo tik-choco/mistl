@@ -52,8 +52,9 @@ test-fetch-safety:
 
 # Made-up releases signed with throwaway keys: wrong key settings are refused
 # before publishing, a declared key rotation is not. Needs minisign, OpenSSL 3.5
-test-release-signing:
-    node scripts/test-release-signing.mjs
+# --updater: also build the updater with such keys and let it take or refuse them
+test-release-signing *args:
+    node scripts/test-release-signing.mjs {{args}}
 
 # Offline check of the web hosting e2e report logic (no daemon, no network)
 test-web-host-report:

@@ -43,56 +43,121 @@ key is not enough to forge an update. The second signature is
 
 ## One-time setup
 
-1. Generate a keypair (on a trusted machine):
+Nothing here has been done yet; releases are unsigned until it is.
 
-   ```sh
-   minisign -G -p mistl-release.pub -s mistl-release.key
-   ```
+### What needs a person
 
-   Choose a password. Keep `mistl-release.key` out of the repository.
-2. Repository secrets (Settings > Secrets and variables > Actions > Secrets):
-   - `MINISIGN_SECRET_KEY`: the full contents of `mistl-release.key`.
-   - `MINISIGN_PASSWORD`: the password chosen above.
-3. Repository variable (same page > Variables):
-   - `MISTL_RELEASE_PUBKEY`: the second line of `mistl-release.pub` (the
-     `RW...` base64 string; the whole file also works).
-4. Add the public key to [Public keys](#public-keys) below.
-5. Publish a release (`just publish`). The release job signs `SHA256SUMS.txt`
-   and uploads `SHA256SUMS.txt.minisig`; build jobs embed the public key.
+These steps handle secret keys or decide about a release, so they are not for CI
+or an agent. Do them in this order:
 
-While neither the secret nor the variable is set, releases are built without a
-key and published unsigned, with a warning. A variable without its secret stops
-the release: installs that pin the key would refuse it.
+| | Step | Result |
+| --- | --- | --- |
+| 1 | [Generate both key pairs](#1-generate-the-keys) on a trusted machine, with two different passwords | Two secret key files, two public keys |
+| 2 | [Back up](#2-back-up) both key files and passwords offline | A lost key can still make a transitional release |
+| 3 | [Register the four secrets](#3-register-the-secrets) | Releases are signed |
+| 4 | Have both public keys added to [Public keys](#public-keys) on `main` | People updating by hand can check a release |
+| 5 | [Register the two variables](#4-register-the-public-keys) | New builds require both signatures |
+| 6 | [Publish a beta](#5-publish-and-check), check it by hand, then publish the stable release | Installs of them are protected |
 
-Local builds can embed a key too:
-`MISTL_RELEASE_PUBKEY=RWQ... cargo build --release`.
+Everything else is automatic: embedding the public keys, signing, and the
+[check before publishing](#check-before-publishing). The edit in step 4 needs only
+the public keys, so anyone can prepare it.
 
-### Second key (SLH-DSA)
+The order matters. With the secrets first, a release in between carries
+signatures that nobody requires yet. A variable without its secret stops the
+release.
 
-Set this up together with minisign or later; it does not work alone. It needs
-OpenSSL 3.5 or newer (`openssl version`; Ubuntu 26.04 has it, 24.04 does not).
+### 1. Generate the keys
 
-1. Generate the key on a trusted machine. OpenSSL asks for a password; choose a
-   different one from minisign's. The second command prints the public key, 64
-   base64 characters.
+This needs minisign, and OpenSSL 3.5 or newer (`openssl version`; Ubuntu 26.04
+has it, 24.04 does not). Both ask for a password; choose two different ones. The
+last command prints the SLH-DSA public key, 64 base64 characters.
 
-   ```sh
-   openssl genpkey -algorithm SLH-DSA-SHA2-192s -aes256 -out mistl-release-slhdsa.key
-   openssl pkey -in mistl-release-slhdsa.key -pubout -outform DER | tail -c 48 | base64
-   ```
+```sh
+minisign -G -p mistl-release.pub -s mistl-release.key
+openssl genpkey -algorithm SLH-DSA-SHA2-192s -aes256 -out mistl-release-slhdsa.key
+openssl pkey -in mistl-release-slhdsa.key -pubout -outform DER | tail -c 48 | base64
+```
 
-   Keep the key file out of the repository, and an offline backup of it.
-2. Add the repository secrets `SLHDSA_SECRET_KEY` (the full contents of
-   `mistl-release-slhdsa.key`) and `SLHDSA_PASSWORD`. From now on releases carry
-   both signatures. Installs that pin only the minisign key are not affected.
-3. Add the public key to [Public keys](#public-keys).
-4. Set the repository variable `MISTL_RELEASE_SLHDSA_PUBKEY` to the public key.
-   Installs of releases built from then on require both signatures.
+Keep both `.key` files out of the repository.
 
-Once the variable or `SLHDSA_SECRET_KEY` is set, the release job fails if a
-secret key is missing instead of publishing with one signature. Do not remove
-either key again without a [rotation](#rotation): installs that pin both keep
-requiring both.
+### 2. Back up
+
+Keep both key files and their passwords offline. GitHub does not show a secret
+again, and installs cannot be moved to a new key without the old one.
+
+### 3. Register the secrets
+
+Repository secrets (Settings > Secrets and variables > Actions > Secrets):
+
+| Secret | Value |
+| --- | --- |
+| `MINISIGN_SECRET_KEY` | The full contents of `mistl-release.key` |
+| `MINISIGN_PASSWORD` | Its password |
+| `SLHDSA_SECRET_KEY` | The full contents of `mistl-release-slhdsa.key` |
+| `SLHDSA_PASSWORD` | Its password |
+
+Or with the GitHub CLI, which asks for the passwords:
+
+```sh
+gh secret set MINISIGN_SECRET_KEY --repo tik-choco/mistl < mistl-release.key
+gh secret set MINISIGN_PASSWORD --repo tik-choco/mistl
+gh secret set SLHDSA_SECRET_KEY --repo tik-choco/mistl < mistl-release-slhdsa.key
+gh secret set SLHDSA_PASSWORD --repo tik-choco/mistl
+```
+
+### 4. Register the public keys
+
+Repository variables (same page > Variables):
+
+| Variable | Value |
+| --- | --- |
+| `MISTL_RELEASE_PUBKEY` | The second line of `mistl-release.pub`, `RW...`; the whole file also works |
+| `MISTL_RELEASE_SLHDSA_PUBKEY` | The 64 characters printed in step 1 |
+
+The build jobs pass them on with `scripts/embed-release-keys.sh`, also on pushes
+to `develop`, and stop if a value is not such a public key. Variables are not
+secret: a secret key pasted here by mistake has leaked and must not be used.
+
+### 5. Publish and check
+
+```sh
+just publish beta --push      # then, once checked, on main:
+just publish stable --push
+```
+
+The tag must contain the current `release.yml` and `scripts/`. After the beta,
+check the published files [by hand](#verifying-by-hand) with the keys from
+[Public keys](#public-keys), and that the binary embeds both keys:
+`grep -ac '<public key>' <binary>` prints 1 or more for each.
+
+Installs made before this have no key. They take the first signed release without
+checking its signatures; from that release on, both are required.
+
+### One key only
+
+minisign works alone: leave out the SLH-DSA secrets and variable, and add them
+later in the same order. Installs that pin only the minisign key are not affected
+by the second signature. SLH-DSA does not work alone.
+
+Once `MISTL_RELEASE_SLHDSA_PUBKEY` or `SLHDSA_SECRET_KEY` is set, the release job
+fails if a secret key is missing instead of publishing with one signature. Do not
+remove either key again without a [rotation](#rotation): installs that pin both
+keep requiring both.
+
+Local builds can embed keys too:
+`MISTL_RELEASE_PUBKEY=RWQ... MISTL_RELEASE_SLHDSA_PUBKEY=... cargo build --release`.
+
+### While keys are missing
+
+| Set in the repository | Release |
+| --- | --- |
+| Nothing | Published unsigned, with a warning |
+| Secrets, no variables | Published signed, with a warning; the builds require nothing |
+| minisign secret and variable | Published with one signature, which the builds require |
+| A variable without its secret | Stops |
+| An SLH-DSA secret or variable without minisign's | Stops |
+| All four secrets and both variables | Published with two signatures, which the builds require |
 
 ### Check before publishing
 
@@ -115,15 +180,35 @@ look at earlier releases, so switching secrets and variables at the same time
 passes, as intended for a leaked key. For any other key change use a transitional
 release.
 
-`just test-release-signing` tries wrong settings and rotations with throwaway
-keys and made-up files. It needs minisign and OpenSSL 3.5; CI runs it on every
-push.
-
 ### Trying it with test keys
+
+`just test-release-signing` tries wrong settings and rotations with throwaway
+keys and made-up files. It needs minisign and OpenSSL 3.5; CI runs it on pushes to
+`develop` and before each release.
+
+`just test-release-signing --updater` goes on to the installed side. It compiles
+the updater with the throwaway keys embedded, signs releases with
+`scripts/sign-release.sh`, and offers them to it as an install of 1.5.0:
+
+| Offered release | Result |
+| --- | --- |
+| 2.0.0, both signatures right | Taken |
+| No signature | Refused |
+| Only one of the two signatures | Refused |
+| One signature right, the other by another key or from an older release | Refused |
+| Both signatures by other keys | Refused |
+| 1.0.0, correctly signed | Not an update |
+| The files of 1.0.0 offered as 2.0.0 | Refused |
+| Correctly signed, but the binary was replaced | Refused |
+
+It covers everything up to replacing the installed program, except the download
+from GitHub. It also checks that `scripts/verify-release.sh` finds the keys in
+the program that was just compiled. CI does not run this part; its build jobs test
+the same code against the signed files in `src/update/testdata`.
 
 `scripts/sign-release.sh` is what the release job runs. It signs
 `<dir>/SHA256SUMS.txt` with the keys in the environment, so throwaway keys can be
-tried locally without touching the repository settings:
+tried by hand without touching the repository settings:
 
 ```sh
 MINISIGN_SECRET_KEY="$(cat test.key)" MINISIGN_PASSWORD=dummy \
@@ -167,7 +252,7 @@ keep old rows.
 The steps name the minisign key. For the SLH-DSA key they are the same with
 `MISTL_RELEASE_SLHDSA_PUBKEY`, `MISTL_RELEASE_OLD_SLHDSA_PUBKEY`,
 `SLHDSA_SECRET_KEY` and `SLHDSA_PASSWORD`, and the
-check in step 2 is the OpenSSL command [above](#verifying-by-hand). If only one
+check in step 3 is the OpenSSL command [above](#verifying-by-hand). If only one
 key changes, the other keeps signing every release, the transitional one too.
 
 Installed binaries only trust the key they were built with. A **transitional
@@ -176,9 +261,12 @@ them over. An install that skips it keeps the old key and refuses every later
 release, and automatic updates never recover on their own because they only try
 the newest release.
 
-1. Set `MISTL_RELEASE_PUBKEY` to the new key while `MINISIGN_SECRET_KEY` still
+1. Publish the beta that the transitional release will promote
+   (`just publish beta --push`) before changing any setting. `just publish stable`
+   needs one, and after step 2 a beta is refused.
+2. Set `MISTL_RELEASE_PUBKEY` to the new key while `MINISIGN_SECRET_KEY` still
    holds the old one. Declare the transitional release with two more repository
-   variables, then publish it:
+   variables, then publish it with `just publish stable --push`:
    - `MISTL_RELEASE_TRANSITION_VERSION`: its version, such as `1.2.3`.
    - `MISTL_RELEASE_OLD_PUBKEY`: the old public key
      (`MISTL_RELEASE_OLD_SLHDSA_PUBKEY` for SLH-DSA; set only what changes).
@@ -186,21 +274,24 @@ the newest release.
    It must be a stable release: installs on the stable track are never offered a
    beta. Without the declaration the release job takes the difference for a
    mistake and [stops](#check-before-publishing).
-2. Check the published files before going on:
+3. Check the published files before going on:
    - `minisign -Vm SHA256SUMS.txt -P <old public key>` succeeds.
    - The binary embeds the new key: `grep -ac '<new public key>' <binary>`
      prints 1 or more.
-3. Add the new key to [Public keys](#public-keys) on `main`.
-4. Give users time to update. Some installs will still miss the transitional
-   release, so prepare the notice in step 6 whatever the wait.
-5. Switch `MINISIGN_SECRET_KEY` / `MINISIGN_PASSWORD` to the new key. Later
+4. Add the new key to [Public keys](#public-keys) on `main`.
+5. Give users time to update. Some installs will still miss the transitional
+   release, so prepare the notice in step 7 whatever the wait. Do not
+   publish anything else meanwhile: installs of the transitional release already
+   refuse the old key, and the others still refuse the new one. If a fix cannot
+   wait, go on with step 6 now.
+6. Switch `MINISIGN_SECRET_KEY` / `MINISIGN_PASSWORD` to the new key. Later
    releases are signed with the new key. The declaration may stay: it applies to
    that one version only. Forgetting this step stops the next release.
-6. In the notes of the first release signed with the new key, and of later ones
+7. In the notes of the first release signed with the new key, and of later ones
    while old installs remain, name the transitional version and link to
    [Installs that missed the transitional release](#installs-that-missed-the-transitional-release).
 
-Keep the transitional release and its assets published. After step 5, do not
+Keep the transitional release and its assets published. After step 6, do not
 re-run its release workflow: that would sign it again with the new key, and old
 installs could no longer use it. While the declaration is in place, the release
 job refuses to do so.
