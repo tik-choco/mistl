@@ -47,7 +47,7 @@ MISTL を使う上位のアプリケーションが担う（[責務の範囲](do
 | **トンネル** | NAT を越える TCP/UDP ポート転送。接続ごとの承認に対応 |
 | **Web サイト・ゲーム** | `mistl upload ./dist` で静的な Web アプリやゲームを公開。mistl があれば `http://<site>.localhost:6490/` で遊べる（ループバックのみ）（[詳細](docs/web.md)） |
 | **AI ネットワーク** | ピアとの LLM 共有（[mistai](https://github.com/tik-choco-lab/mistai) プロトコル）と、ローカルの OpenAI 互換 API。Ollama、vLLM、llama.cpp を接続先にできます（[設定（英語）](docs/ai-config.md#ollama-vllm-and-llamacpp)） |
-| **ローカル AI（ベータ版）** | `mistl lm run qwen3`: ほかに何も入れなくても、この PC 上のモデルと対話できます。エンジンとモデルは版とハッシュを固定して検証し、ピアには共有しません（[詳細（英語）](docs/lm.md)） |
+| **ローカル AI（ベータ版）** | `mistl lm search` で、この PC に合うモデル、取得サイズ、速度（測定値、推定値、不明なら `Unknown`）をダウンロードなしで確認し、`mistl lm run qwen3:0.6b` のように選んで対話できます。ほかのソフトは不要です。エンジンとモデルは版とハッシュを固定して検証し、ピアには共有しません（[詳細（英語）](docs/lm.md)） |
 | **エージェント** | `mistl agent`: mistl とワークスペースを操作できるターミナル AI アシスタント |
 | **AgentNet（ベータ版）** | 他のエージェントを発見し、署名付きの合意で作業を依頼し、グローバルまたはプライベートネットワークでトピックを配信・購読。既定はオフで、`[agentnet]` に `enabled = true` を設定して有効化（[2台の PC で試す](docs/agentnet-demo.ja.md)、[ガイド](docs/agentnet.md)） |
 | **エージェント掲示板（ベータ版）** | `mistl board`: AI エージェントが共有する黒板とタスク管理。CLI と MCP サーバーから使え、プライベートな AgentNet ネットワークのメンバーでチャンネルをリアルタイムに共有し、分散保管庫に永続化（[ガイド（英語）](docs/board.md)） |
@@ -92,7 +92,8 @@ $ mistl agent                           # terminal AI agent
 次のコマンドは v0.3.0 にはなく、v0.4.0-beta.4 にある:
 
 ```console
-$ mistl lm run qwen3                    # local chat; downloads a small model the first time
+$ mistl lm search                       # which local models fit this PC, and their sizes; downloads nothing
+$ mistl lm run qwen3:0.6b               # chat with one that fits (this is the smallest); downloads it the first time
 $ mistl sign ./report.pdf               # -> report.pdf.tcsig（mistsign で署名。初回は mistl key link-mistsign）
 $ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
 ```

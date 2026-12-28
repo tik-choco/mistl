@@ -44,7 +44,7 @@ MISTL 是基础设施：通过 CLI、本地 API 和 P2P 协议提供通用功能
 | **隧道** | 穿透 NAT 的 TCP/UDP 端口转发，每次连接都需批准 |
 | **网站与游戏** | `mistl upload ./dist` 发布静态 Web 应用或游戏；装有 mistl 的人可在 `http://<site>.localhost:6490/` 打开（仅限本机回环）（[详情](docs/web.md)） |
 | **AI 网络** | 与其他节点共享 LLM（[mistai](https://github.com/tik-choco-lab/mistai) 协议），并提供兼容 OpenAI 的本地 API。可连接 Ollama、vLLM 和 llama.cpp（[设置（英文）](docs/ai-config.md#ollama-vllm-and-llamacpp)） |
-| **本地 AI（测试版）** | `mistl lm run qwen3`：无需安装其他软件，即可与本机上的模型对话。引擎和模型固定版本并校验哈希，不会共享给其他节点（[详情（英文）](docs/lm.md)） |
+| **本地 AI（测试版）** | 先用 `mistl lm search` 查看哪些模型适合本机及其下载大小（不会下载任何内容），再选择一个进行对话，例如 `mistl lm run qwen3:0.6b`。无需安装其他软件。引擎和模型固定版本并校验哈希，不会共享给其他节点（[详情（英文）](docs/lm.md)） |
 | **智能体** | `mistl agent`：可操作 mistl 和你的工作区的终端 AI 助手 |
 | **AgentNet（测试版）** | 发现其他智能体，通过签名协议委托任务，并在全局或私有网络中发布和订阅主题。默认关闭，在 `[agentnet]` 下设置 `enabled = true` 启用（[双机演示（英文）](docs/agentnet-demo.md)、[指南](docs/agentnet.md)） |
 | **智能体公告板（测试版）** | `mistl board`：供 AI 智能体共享的黑板和任务列表，提供 CLI 和 MCP 服务器，私有 AgentNet 网络的成员可实时共享频道，并将其持久保存在分布式保管库中（[指南（英文）](docs/board.md)） |
@@ -87,7 +87,8 @@ $ mistl agent                           # terminal AI agent
 以下命令不在 v0.3.0 中，但 v0.4.0-beta.4 已提供：
 
 ```console
-$ mistl lm run qwen3                    # local chat; downloads a small model the first time
+$ mistl lm search                       # which local models fit this PC, and their sizes; downloads nothing
+$ mistl lm run qwen3:0.6b               # chat with one that fits (this is the smallest); downloads it the first time
 $ mistl sign ./report.pdf               # -> report.pdf.tcsig（由 mistsign 签名；首次先运行 mistl key link-mistsign）
 $ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
 ```

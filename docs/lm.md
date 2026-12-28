@@ -7,16 +7,38 @@
 Runs a language model on this machine. Nothing has to be installed first: no
 Ollama, Python or Docker.
 
+## Start here
+
+**1. Check this machine.** This only reads; it downloads nothing:
+
 ```console
-$ mistl lm run qwen3                     # chat; the first run downloads about 635 MB
-$ mistl lm run qwen3 "What is 17 + 26?"  # one answer on stdout
-$ git diff | mistl lm run qwen3:4b "Summarize this change"
+$ mistl lm search
 ```
 
-The code is the `crates/mistlm` library; `mistl lm` is its only entry point.
+Look at three things in each model's line:
 
-Use [hardware-aware search and automatic selection](lm-hardware.md) with
-`mistl lm hardware`, `mistl lm search`, `mistl lm recommend`, and `mistl lm run auto`.
+| In the line | Meaning |
+| --- | --- |
+| `fit:` | `fits estimate` means that the estimated RAM and disk space are available now. It is an estimate, not a test run. Anything else is the reason why the model does not fit or cannot be judged, such as `insufficient ram estimate` or `ram unknown` |
+| The size after the quantization, such as `609.8 MiB` | The model file to download. The first run also downloads an engine, usually 15 to 30 MiB. `additional cache disk` is the free space needed, not the download size |
+| `speed:` | `measured` was saved earlier on this CPU, `~` is an estimate, and `Unknown` means there is nothing comparable to go by. `Unknown` is normal on a new machine and does not mean that the model will not run |
+
+**2. Run a model that fits.** Use its name from the list. For the smallest one:
+
+```console
+$ mistl lm run qwen3:0.6b                     # chat; the first run downloads the engine and the model
+$ mistl lm run qwen3:0.6b "What is 17 + 26?"  # one answer on stdout
+$ git diff | mistl lm run qwen3:0.6b "Summarize this change"
+```
+
+If no model fits, close other programs or try `mistl lm search --ctx 4096`, and
+give `run` the same `--ctx`. A model you name is downloaded and started even if
+`search` says that it does not fit; only `mistl lm run auto` chooses by the fit.
+
+[Local model choice](lm-hardware.md) has the exact conditions, the other `search`
+options, `recommend` and `run auto`.
+
+The code is the `crates/mistlm` library; `mistl lm` is its only entry point.
 
 ## Models
 

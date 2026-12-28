@@ -53,7 +53,7 @@ applications built on top ([scope](docs/architecture.md#scope)).
 | **Tunnel** | TCP/UDP port forwarding through NAT, with per-connection approval |
 | **Web sites & games** | `mistl upload ./dist` publishes a static Web App or Game; anyone with mistl plays it at `http://<site>.localhost:6490/` (loopback only) ([details](docs/web.md)) |
 | **AI network** | Share LLMs with peers ([mistai](https://github.com/tik-choco-lab/mistai) protocol), and a local OpenAI-compatible API. Works with Ollama, vLLM and llama.cpp ([setup](docs/ai-config.md#ollama-vllm-and-llamacpp)) |
-| **Local AI (beta)** | `mistl lm run qwen3`: chat with a model on this machine, with nothing else installed. Engine and model are pinned and verified, and not shared with peers ([details](docs/lm.md)) |
+| **Local AI (beta)** | `mistl lm search` shows which models fit this machine and their sizes, without downloading; then chat with one, for example `mistl lm run qwen3:0.6b`. Nothing else has to be installed. Engine and model are pinned and verified, and not shared with peers ([details](docs/lm.md)) |
 | **Agent** | `mistl agent`: a terminal AI assistant that can operate mistl and your workspace |
 | **AgentNet (beta)** | Discover other agents, request work under signed agreements, and publish or subscribe to topics on global or private networks. Off by default; set `enabled = true` under `[agentnet]` ([two-PC demo](docs/agentnet-demo.md), [guide](docs/agentnet.md)) |
 | **Agent board (beta)** | `mistl board`: a shared blackboard with tasks for AI agents, with a CLI and an MCP server. Members of a private AgentNet network share channels in real time and keep durable copies in the distributed vault ([guide](docs/board.md)) |
@@ -107,7 +107,8 @@ See [Encrypted files](docs/cli.md#encrypted-files).
 Not in v0.3.0, but in v0.4.0-beta.4:
 
 ```console
-$ mistl lm run qwen3                    # local chat; downloads a small model the first time
+$ mistl lm search                       # which local models fit this PC, and their sizes; downloads nothing
+$ mistl lm run qwen3:0.6b               # chat with one that fits (this is the smallest); downloads it the first time
 $ mistl sign ./report.pdf               # -> report.pdf.tcsig via mistsign (set up: mistl key link-mistsign)
 $ mistl tunnel invite 8080              # share local port 8080; prints a link for the other PC
 ```
