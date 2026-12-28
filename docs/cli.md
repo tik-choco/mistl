@@ -162,8 +162,8 @@ $ mistl board downgrade       # with the daemon stopped, before going back to an
 # Web dashboard
 $ mistl ui                    # starts the daemon if needed, opens the browser
 
-# Updates (GitHub Releases; sha256 and signature verified before install)
-$ mistl update                # check for a newer release
+# Updates (GitHub Releases; what is verified on install: see below)
+$ mistl update                # only check for a newer release; downloads and verifies nothing
 $ mistl update apply --restart   # install the latest release and restart now
 $ mistl update list           # recent releases, including prereleases
 $ mistl update install <version>   # install a version shown by `mistl update list` (also older ones)
@@ -205,6 +205,22 @@ $ mistl ai external apply --owner my-app < registration.json
 $ mistl ai external get --owner my-app
 $ mistl ai external remove --owner my-app
 ```
+
+`mistl update` only compares version numbers, so a version it offers has not been
+verified yet. Verification happens during `update apply`, `update install` and
+automatic updates, before the installed program is replaced. The SHA-256 checksum
+must always match. Whether a signature is needed too depends on the public keys
+built into the mistl you are running:
+
+| Keys in the running build | Needed to install |
+| --- | --- |
+| None | Matching checksum only; a warning is logged that `SHA256SUMS.txt` is not authenticated |
+| minisign | Matching checksum and a valid minisign signature |
+| minisign and SLH-DSA | Matching checksum and both signatures valid |
+
+If a required signature is missing or invalid, the update stops; it never falls
+back to a weaker check. A checksum alone does not detect a tampered release.
+Details: [release-signing.md](release-signing.md#behaviour).
 
 If an update stops with `SHA256SUMS.txt signature check failed`, the release
 signing key may have changed since your version. See
