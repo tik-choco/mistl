@@ -1,0 +1,83 @@
+# just test-release-signing --updater
+ok   build   embed: no keys
+ok   build   embed: minisign only
+ok   build   embed: both keys
+ok   build   embed: whole minisign.pub file, Windows line ends
+ok   refuse  embed: SLH-DSA key alone
+ok   refuse  embed: a secret key instead
+ok   refuse  embed: the keys swapped
+ok   refuse  embed: cut SLH-DSA key
+ok   refuse  embed: only blanks for minisign
+ok   refuse  embed: only blanks for SLH-DSA
+ok   refuse  embed: only blanks for SLH-DSA, no minisign key
+ok   refuse  normal: only blanks for minisign
+ok   refuse  normal: only blanks for SLH-DSA
+ok   refuse  rotation declared, only blanks for the old minisign key
+ok   refuse  rotation declared, only blanks for the old SLH-DSA key
+ok   refuse  embed: only a line end for minisign
+ok   refuse  embed: only a line end for SLH-DSA
+ok   refuse  embed: only a line end for SLH-DSA, no minisign key
+ok   refuse  normal: only a line end for minisign
+ok   refuse  normal: only a line end for SLH-DSA
+ok   refuse  rotation declared, only a line end for the old minisign key
+ok   refuse  rotation declared, only a line end for the old SLH-DSA key
+ok   refuse  embed: only a comment for minisign
+ok   refuse  embed: only a comment for SLH-DSA
+ok   refuse  embed: only a comment for SLH-DSA, no minisign key
+ok   refuse  normal: only a comment for minisign
+ok   refuse  normal: only a comment for SLH-DSA
+ok   refuse  rotation declared, only a comment for the old minisign key
+ok   refuse  rotation declared, only a comment for the old SLH-DSA key
+ok   refuse  embed: only a comment and blank lines for minisign
+ok   refuse  embed: only a comment and blank lines for SLH-DSA
+ok   refuse  embed: only a comment and blank lines for SLH-DSA, no minisign key
+ok   refuse  normal: only a comment and blank lines for minisign
+ok   refuse  normal: only a comment and blank lines for SLH-DSA
+ok   refuse  rotation declared, only a comment and blank lines for the old minisign key
+ok   refuse  rotation declared, only a comment and blank lines for the old SLH-DSA key
+ok   publish normal: both keys match
+ok   publish normal: whole minisign.pub file as the setting
+ok   publish normal: no keys at all, as today
+ok   publish normal: minisign only
+ok   publish normal: SLH-DSA signed before its key is embedded
+ok   publish normal: signed before any key is embedded
+ok   refuse  normal: another minisign key
+ok   refuse  normal: another minisign key, minisign only
+ok   refuse  normal: another SLH-DSA key
+ok   refuse  normal: both keys differ
+ok   refuse  normal: no minisign signature
+ok   refuse  normal: no SLH-DSA signature
+ok   refuse  normal: embedded minisign key but nothing signed
+ok   refuse  normal: SLH-DSA key alone
+ok   refuse  normal: broken SLH-DSA key
+ok   refuse  normal: one binary built with another key
+ok   refuse  normal: built before the keys were set
+ok   refuse  normal: no binary
+ok   publish rotation of both, declared
+ok   publish rotation of both, declared with v
+ok   publish rotation of minisign only, declared
+ok   publish rotation of SLH-DSA only, declared
+ok   refuse  rotation of both, not declared
+ok   refuse  rotation of SLH-DSA, not declared
+ok   refuse  rotation of both, only minisign declared
+ok   refuse  rotation declared, already signed with the new keys
+ok   refuse  rotation declared, SLH-DSA already signed with the new key
+ok   refuse  rotation declared without an old key
+ok   refuse  rotation declared, old key still embedded
+ok   refuse  rotation declared for a prerelease
+ok   refuse  rotation declared, old binaries
+ok   publish after the rotation, new keys, declaration left over
+ok   refuse  after the rotation, still signed with the old keys
+ok   publish leaked key: both switched at once, no transition
+ok   update  updater: both signatures
+ok   refuse  updater: no signature
+ok   refuse  updater: only the minisign signature
+ok   refuse  updater: only the SLH-DSA signature
+ok   refuse  updater: minisign right, SLH-DSA by another key
+ok   refuse  updater: SLH-DSA right, minisign by another key
+ok   refuse  updater: both signatures by other keys
+ok   refuse  updater: minisign right, SLH-DSA of an older release
+ok   refuse  updater: correctly signed, but older
+ok   refuse  updater: older release under a newer number
+ok   refuse  updater: correctly signed, but the binary was replaced
+81 of 81 cases as expected

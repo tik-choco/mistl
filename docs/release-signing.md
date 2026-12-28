@@ -207,6 +207,7 @@ It covers everything up to replacing the installed program, except the download
 from GitHub. It also checks that `scripts/verify-release.sh` finds the keys in
 the program that was just compiled. CI does not run this part; its build jobs test
 the same code against the signed files in `src/update/testdata`.
+[Results of 2026-12-28](release-signing-check-2026-12-28.ja.md) (Japanese).
 
 `scripts/sign-release.sh` is what the release job runs. It signs
 `<dir>/SHA256SUMS.txt` with the keys in the environment, so throwaway keys can be
