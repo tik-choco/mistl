@@ -191,7 +191,7 @@ impl State {
                     Command::ReadBarrier { .. } | Command::Put { .. } | Command::Delete { .. }
                 )
             {
-                return Err(Error::new("migrating"));
+                return Err(Error::new("busy"));
             }
             match command {
                 Command::ReadBarrier { .. } => {

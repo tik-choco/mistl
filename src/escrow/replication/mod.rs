@@ -436,6 +436,10 @@ impl Cluster {
             Error::new("busy").reply(id)
         };
         self.forward.lock().unwrap().remove(&ticket);
+        // Leaders of earlier versions answer with a code that clients ignore.
+        if result["code"] == "migrating" {
+            return Error::new("busy").reply(id);
+        }
         result
     }
 
@@ -482,16 +486,14 @@ impl Cluster {
                 return error.reply(id);
             }
         }
+        // The import holds the serial lock while it waits for the seed, so check
+        // before queueing for it as well as after.
+        if self.serving_term().is_none() {
+            return Error::new("busy").reply(id);
+        }
         let _serial = self.serial.lock().await;
-        let term = {
-            let inner = self.inner.lock().unwrap();
-            if inner.error.is_some() || inner.engine.role() != Role::Leader {
-                return Error::new("busy").reply(id);
-            }
-            if self.migration_seed.is_some() && !inner.state.migration_finished() {
-                return Error::new("busy").reply(id);
-            }
-            inner.engine.current_term()
+        let Some(term) = self.serving_term() else {
+            return Error::new("busy").reply(id);
         };
         let barrier = Command::ReadBarrier {
             ticket: crate::net::peer_auth::fresh_nonce(),
@@ -532,6 +534,17 @@ impl Cluster {
             None
         };
         self.propose(command, term, id).await
+    }
+
+    /// The current term, if this node leads and no migration is pending. The
+    /// replicated state counts too: this node may lack the `migration_seed`
+    /// that the others have.
+    fn serving_term(&self) -> Option<u64> {
+        let inner = self.inner.lock().unwrap();
+        let migrating = inner.state.migrating()
+            || self.migration_seed.is_some() && !inner.state.migration_finished();
+        (inner.error.is_none() && inner.engine.role() == Role::Leader && !migrating)
+            .then(|| inner.engine.current_term())
     }
 
     async fn propose(&self, command: Command, term: u64, id: &str) -> Value {

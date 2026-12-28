@@ -44,11 +44,12 @@ fn batched_bootstrap_is_atomic_visible_only_after_sealed_and_survives_snapshot()
     let read = Command::ReadBarrier {
         ticket: "read".into(),
     };
-    assert_eq!(state.apply(&read, "", 8)["code"], "migrating");
-    assert_eq!(
-        state.apply(&put("write", &head), "", 8)["code"],
-        "migrating"
-    );
+    for command in [&read, &put("write", &head), &delete(&head)] {
+        assert_eq!(
+            state.apply(command, "id", 8),
+            json!({"v":1,"type":"escrow_error","id":"id","code":"busy","message":"busy"})
+        );
+    }
     let finish = Command::BootstrapComplete {
         ticket: "finish".into(),
     };

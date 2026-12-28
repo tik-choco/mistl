@@ -157,19 +157,24 @@ impl Network {
         })
     }
 
+    /// Wait until `target` may pull bodies again.
+    pub(super) async fn unstalled(&self, target: &str) {
+        loop {
+            let wake = self.wake.notified();
+            if !self.stalled.lock().unwrap().contains(target) {
+                break;
+            }
+            wake.await;
+        }
+    }
+
     pub(super) fn puller(self: &Arc<Self>, target: String) -> Puller {
         let network = self.clone();
         Arc::new(move |_, source, head| {
             let network = network.clone();
             let target = target.clone();
             Box::pin(async move {
-                loop {
-                    let wake = network.wake.notified();
-                    if !network.stalled.lock().unwrap().contains(&target) {
-                        break;
-                    }
-                    wake.await;
-                }
+                network.unstalled(&target).await;
                 if source == "browser" {
                     return network
                         .files

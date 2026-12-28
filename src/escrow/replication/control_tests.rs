@@ -11,6 +11,8 @@ struct ControlHarness {
     nodes: Vec<Arc<Cluster>>,
     genesis: Vec<String>,
     seed: Option<String>,
+    /// The node whose settings lack the `migration_seed` of the others.
+    seedless: Option<usize>,
     quota: Option<(u64, u64)>,
 }
 impl ControlHarness {
@@ -29,6 +31,7 @@ impl ControlHarness {
             nodes: vec![],
             genesis,
             seed: migration_seed,
+            seedless: None,
             quota: None,
         }
     }
@@ -47,7 +50,7 @@ impl ControlHarness {
                 room: "test-room".into(),
                 voters: self.genesis.clone(),
                 learners: if index == 3 { vec![id.clone()] } else { vec![] },
-                migration_seed: self.seed.clone(),
+                migration_seed: self.seed.clone().filter(|_| self.seedless != Some(index)),
             }],
             ..Default::default()
         };
@@ -70,12 +73,15 @@ impl ControlHarness {
     fn start(&self, index: usize) {
         let network = self.network.clone();
         let seed = self.seed.clone();
-        let base = network.puller(self.identities[index].node_id());
+        let id = self.identities[index].node_id();
+        let base = network.puller(id.clone());
         let pull: Puller = Arc::new(move |room, from, head| {
             let network = network.clone();
             let base = base.clone();
             let seed = seed.clone();
+            let id = id.clone();
             Box::pin(async move {
+                network.unstalled(&id).await;
                 if seed.as_deref() == Some(&from) {
                     if let Some(bytes) = network.files.lock().unwrap().get(&head.hash()).cloned() {
                         return Ok(bytes);
@@ -99,6 +105,17 @@ impl ControlHarness {
             .iter()
             .position(|node| node.status()["role"] == "leader")
             .unwrap()
+    }
+    /// Hold elections until this node leads.
+    async fn elect(&self, index: usize) {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while self.leader().await != index {
+                self.nodes[index].event(Event::ElectionTimeout, &mut Timers::new(), false);
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await
+        .expect("the node was not elected");
     }
     /// A write may cross an election, which answers "busy", or lose its reply
     /// to one after it was committed.
@@ -285,6 +302,150 @@ async fn explicit_seed_migrates_multiple_batches_and_restart_keeps_sealed_state(
     assert_eq!(h.nodes[leader].status()["migration_finished"], true);
     for head in &heads {
         assert!(h.nodes[leader].archive.has(head));
+    }
+}
+
+/// Read, replace and delete, as a client sends them.
+fn client_requests(next: &Head) -> [Value; 3] {
+    let mut request = Delete {
+        slot: next.slot.clone(),
+        seq: next.seq,
+        head: next.hash(),
+        sig: String::new(),
+    };
+    let key = SigningKey::from_bytes(&[7; 32]);
+    request.sig = URL_SAFE_NO_PAD.encode(key.sign(&request.signing_payload()).to_bytes());
+    [
+        json!({"v":1,"type":"escrow_get","id":"get","slot":next.slot}),
+        json!({"v":1,"type":"escrow_put","id":"put","head":next}),
+        json!({"v":1,"type":"escrow_delete","id":"delete","slot":request.slot,
+            "seq":request.seq,"head":request.head,"sig":request.sig}),
+    ]
+}
+
+/// Hold a migration halfway with `leader` in charge. Every node must answer
+/// client requests with "busy" at once, and serve them after the migration.
+async fn migration_answers_busy_then_serves(seedless: Option<usize>, leader: usize) {
+    let mut h = ControlHarness::new(true);
+    h.seedless = seedless;
+    let legacy = h.network.fixture(b"legacy ciphertext", 1, None);
+    let next = h
+        .network
+        .fixture(b"after migration", 2, Some(legacy.hash()));
+    let requests = client_requests(&next);
+    for index in 0..3 {
+        h.nodes.push(h.open(index));
+    }
+    h.nodes[0]
+        .set_migration_source(vec![legacy.clone()])
+        .unwrap();
+    h.network
+        .stalled
+        .lock()
+        .unwrap()
+        .extend(h.genesis.iter().cloned());
+    for index in 0..3 {
+        h.start(index);
+    }
+    // Only a leader with the seed starts the migration.
+    h.elect(1).await;
+    wait_for(|| {
+        h.nodes
+            .iter()
+            .all(|node| node.inner.lock().unwrap().state.migrating())
+    })
+    .await;
+    h.elect(leader).await;
+    for node in &h.nodes {
+        for request in &requests {
+            let reply =
+                tokio::time::timeout(Duration::from_secs(2), node.request("browser", request))
+                    .await
+                    .expect("the request waited for the migration")
+                    .unwrap();
+            assert_eq!(
+                reply,
+                json!({"v":1,"type":"escrow_error","id":request["id"],
+                    "code":"busy","message":"busy"})
+            );
+        }
+    }
+    assert_eq!(h.leader().await, leader);
+    assert!(h.nodes[leader].inner.lock().unwrap().state.migrating());
+
+    h.network.stalled.lock().unwrap().clear();
+    h.network.wake.notify_waiters();
+    h.elect(1).await;
+    wait_for(|| {
+        h.nodes
+            .iter()
+            .all(|node| node.status()["migration_finished"] == true)
+    })
+    .await;
+    h.elect(leader).await;
+    let expected = [
+        json!({"v":1,"type":"escrow_head","id":"get","slot":legacy.slot,"head":legacy}),
+        next.ack("put"),
+        json!({"v":1,"type":"escrow_deleted","id":"delete","slot":next.slot}),
+    ];
+    for (request, expected) in requests.iter().zip(expected) {
+        let reply = tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let reply = h.nodes[leader].request("browser", request).await.unwrap();
+                if reply["code"] != "busy" {
+                    return reply;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the request stayed busy after the migration");
+        assert_eq!(reply, expected);
+    }
+}
+
+#[tokio::test]
+async fn migration_answers_busy_at_once_then_serves_the_same_requests() {
+    migration_answers_busy_then_serves(None, 1).await;
+}
+
+#[tokio::test]
+async fn migration_answers_busy_when_only_the_leader_lacks_the_seed_setting() {
+    migration_answers_busy_then_serves(Some(2), 2).await;
+}
+
+#[tokio::test]
+async fn forwarded_migrating_reply_of_an_earlier_version_becomes_busy() {
+    let mut h = ControlHarness::new(false);
+    for index in 0..3 {
+        h.nodes.push(h.open(index));
+    }
+    let node = h.nodes[0].clone();
+    let leader = h.genesis[1].clone();
+    let head = h.network.fixture(b"forwarded", 1, None);
+    for request in client_requests(&head) {
+        let id = request["id"].as_str().unwrap();
+        let answer = async {
+            wait_for(|| !node.forward.lock().unwrap().is_empty()).await;
+            let ticket = node.forward.lock().unwrap().keys().next().unwrap().clone();
+            let decoded = Decoded {
+                from: leader.clone(),
+                did: String::new(),
+                boot: 1,
+                seq: 1,
+                ts_ms: 0,
+                body: Body::Reply {
+                    ticket,
+                    response: Error::new("migrating").reply(id),
+                },
+            };
+            node.incoming(decoded, &mut Timers::new());
+        };
+        let (reply, ()) = tokio::join!(
+            node.forward_request(&leader, "browser", &request, id),
+            answer
+        );
+        assert_eq!(reply, Error::new("busy").reply(id));
     }
 }
 
