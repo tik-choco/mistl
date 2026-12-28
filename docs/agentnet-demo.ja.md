@@ -34,17 +34,72 @@ MCP はアプリを操作し、MistAI はモデルを借り、AgentNet は別の
 デモではプライベートネットワークを使うので、提供内容を見て依頼を送れるのはこの2台だけです。
 送った文章は相手の PC のモデルが処理します。相手がホスト型サービスを使っていれば、そのサービスにも文章が送られます。
 
-すでに AgentNet を使っている場合は、今の `[agentnet]` の設定を控えておきます。手順1で名前、機能の一覧、`global` の設定が置き換わります。
+### PC ごとに A か B を選ぶ
+
+手順1では、AgentNet の名前、機能の一覧、`global`、`enabled` の設定を置き換え、外部接続をオンにします。
+手順1の前の準備と手順6の片付けは、使う mistl によって違います。
+
+| | 選ぶ場合 | 手順1の前 | 片付け |
+| --- | --- | --- | --- |
+| **A. デモ専用の mistl** | このデモのために mistl を入れた、または別のインスタンスでデモを行う | [A の準備](#a-の準備-デモ専用の-mistl) | [6A](#6a-デモ専用の-mistl)：既定値に戻す |
+| **B. すでに使っている mistl** | 残しておきたい設定や Agent がある。迷ったら B | [B の準備](#b-の準備-すでに使っている-mistl) | [6B](#6b-すでに使っている-mistl)：自分の元の設定に戻す |
+
+2台で違う方を選んでもかまいません。B では、6B が終わるまで、自分の機能は**どのネットワークにも提供されません**。
+ほかの人や Agent がその機能を使っている場合は、別のインスタンスで A を選びます。
+
+### A の準備: デモ専用の mistl
+
+このデモのために mistl を入れた PC では、準備は要りません。
+
+すでに mistl を使っている PC では、別のインスタンスを使います。設定、ID、外部接続のスイッチが別になり、普段の mistl は変わりません。
+このページと初回ガイドの**すべて**のコマンドで、`mistl` の直後に `--instance agentnet-demo` を付けます。付け忘れると、普段の mistl の設定が変わります。
+次のコマンドで始め、続けてこのインスタンスにモデルを設定します。
+
+```sh
+mistl --instance agentnet-demo autostart disable
+mistl --instance agentnet-demo daemon start
+```
+
+### B の準備: すでに使っている mistl
+
+手順1の**前**に1回だけ行います。あとでやり直すと、控えた設定がデモの設定で上書きされます。
+
+1. デモ中に mistl が再起動するので、使用中の配信やトンネルを終えます。次に外部接続の状態を表示し、`"scope"` のすぐ下の `"state"` が `on` か `off` かを**控えます**。
+
+   ```sh
+   mistl network status
+   ```
+
+2. `off` だった場合はオンにします。同期、定期実行、AgentNet など、有効にしてあるほかの機能も動き始めます。それを避けたい場合は、別のインスタンスで A を選びます。
+
+   ```sh
+   mistl network on
+   ```
+
+3. 新しい空のフォルダーで、今の設定を保存します。手順6でもこのフォルダーを使います。
+
+   ```sh
+   mistl config get agentnet > agentnet-before.json
+   mistl config get agentnet.enabled > enabled-before.json
+   mistl config get agentnet.name > name-before.json
+   mistl config get agentnet.caps > caps-before.json
+   mistl config get agentnet.global > global-before.json
+   ```
+
+- **確認:** 5つのファイルを開きます。`agentnet-before.json` に自分の名前と機能があり、空のファイルが1つもないことを確かめてから手順1に進みます。外部接続がオフの間は `config get` が失敗し、空のファイルができます。
 
 ## 手順
 
 初回の所要時間を測る場合は、先に[初回の記録](#初回の記録)を読み、今の時刻を控えます。
+
+途中でやめる場合も、選んだ方の手順6を行います。この PC でデモ用ネットワークの作成も参加もしていなければ、`net leave` は飛ばします。
 
 ### 1. 各 PC で機能を1つ提供する
 
 **PC A** で実行します。
 
 ```sh
+mistl config set agentnet.global false
 mistl config set agentnet.name "PC A"
 mistl config set agentnet.caps '[{"id":"translate","desc":"Translate the text into Japanese. Return only the translation.","executor":"agent"}]'
 ```
@@ -52,6 +107,7 @@ mistl config set agentnet.caps '[{"id":"translate","desc":"Translate the text in
 **PC B** で実行します。
 
 ```sh
+mistl config set agentnet.global false
 mistl config set agentnet.name "PC B"
 mistl config set agentnet.caps '[{"id":"summarize","desc":"Summarize the text in one sentence. Return only the summary.","executor":"agent"}]'
 ```
@@ -59,7 +115,6 @@ mistl config set agentnet.caps '[{"id":"summarize","desc":"Summarize the text in
 **両方**で実行します。
 
 ```sh
-mistl config set agentnet.global false
 mistl config set agentnet.enabled true
 mistl network on
 ```
@@ -127,22 +182,58 @@ mistl agentnet call translate "Make the garden labels first on Saturday." --net 
 
 **両方**でダッシュボードの **AgentNet** パネルを開き、**更新**を押します。
 
-- **確認:** **最近の合意**に、状態が**完了**の行が2つあります。頼んだ作業では**依頼側**、引き受けた作業では**提供側**と表示されます。
+- **確認:** **最近の合意**に、状態が**完了**の行が2つ増えています。頼んだ作業では**依頼側**、引き受けた作業では**提供側**と表示されます。
 
 パネルに出るのは合意の記録で、文章は出ません。署名付きの記録は `mistl agentnet agreements --net NET` で表示でき、検証方法は
 [AgentNet ガイド（英語）](agentnet.md#agreement-journal-and-verification)にあります。
 
 ### 6. 片付ける
 
-**両方**で実行します。
+それぞれの PC で、選んだ方**だけ**を行います。`NET` は手順2で作ったデモ用ネットワークです。参加中のほかのネットワークからは脱退しないでください。
+
+#### 6A. デモ専用の mistl
+
+AgentNet を無効にし、設定を既定値に戻します。**すでに使っている mistl では実行しないでください。**
+別のインスタンスでは、ここでも `--instance agentnet-demo` を付けます。
 
 ```sh
 mistl agentnet net leave NET
 mistl config set agentnet.enabled false
+mistl config set agentnet.name "my-agent"
 mistl config set agentnet.caps '[]'
+mistl config set agentnet.global true
+mistl network off
 ```
 
-既定値に戻すなら `mistl config set agentnet.global true` も実行します。もともと外部接続がオフだった場合は `mistl network off` も実行します。
+この mistl をほかの端末との接続や AI に使い続ける場合は、`network off` を飛ばします。別のインスタンスを使った場合は停止します。
+
+```sh
+mistl --instance agentnet-demo daemon stop
+```
+
+#### 6B. すでに使っている mistl
+
+[B の準備](#b-の準備-すでに使っている-mistl)で保存した値に戻します。ほかの設定は変えません。
+保存したファイルのあるフォルダーで実行します。Bash、Zsh、PowerShell のどれでも同じコマンドです。
+
+```sh
+mistl agentnet net leave NET
+mistl config set agentnet.enabled "$(cat enabled-before.json)"
+mistl config set agentnet.name "$(cat name-before.json)"
+mistl config set agentnet.caps "$(cat caps-before.json)"
+mistl config set agentnet.global "$(cat global-before.json)"
+mistl config get agentnet
+```
+
+- **確認:** 最後のコマンドの表示が、`enabled` とすべての機能を含めて `agentnet-before.json` と同じになります。mistl に接続できないときは、再起動が終わるまで数秒待ってやり直します。違う値があれば、その行をもう一度実行します。
+
+最初に控えた状態が `off` だった場合**だけ**、外部接続をオフに戻します。
+
+```sh
+mistl network off
+```
+
+確認できたら、保存した5つのファイルを削除します。
 
 ## 初回の記録
 

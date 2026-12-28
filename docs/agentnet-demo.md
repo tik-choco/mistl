@@ -44,19 +44,87 @@ The demo uses a private network, so only the two PCs can see the offers and send
 requests. The text you send is processed by the other PC's model. If that PC uses
 a hosted service, the service receives the text too.
 
-If you already use AgentNet, note your current `[agentnet]` settings first. Step 1
-replaces the name, the capability list and the `global` setting.
+### Choose A or B for each PC
+
+Step 1 replaces the AgentNet name, capability list, `global` and `enabled`
+settings, and turns external connections on. What to do before step 1 and in
+step 6 depends on the mistl you use:
+
+| | Use it when | Before step 1 | Clean up |
+| --- | --- | --- | --- |
+| **A. Demo-only mistl** | You installed mistl for this demo, or you run the demo in a separate instance | [Prepare A](#prepare-a-demo-only-mistl) | [6A](#6a-demo-only-mistl): reset to the defaults |
+| **B. The mistl you already use** | It has settings or agents you want to keep. Choose B if you are not sure | [Prepare B](#prepare-b-the-mistl-you-already-use) | [6B](#6b-the-mistl-you-already-use): put your own settings back |
+
+The two PCs can use different paths. With B, your own capabilities are **not
+offered on any network** until you finish 6B. If other people or agents rely on
+them, use A with a separate instance instead.
+
+### Prepare A: demo-only mistl
+
+If you installed mistl just for this demo, there is nothing to prepare.
+
+If you already use mistl on this PC, a separate instance keeps its own settings,
+identity and connection switch, and leaves your usual ones alone. Add
+`--instance agentnet-demo` right after `mistl` in **every** command on this page
+and in the first-run guide. A command without it changes your usual mistl. Start
+with these, then set up a model in this instance:
+
+```sh
+mistl --instance agentnet-demo autostart disable
+mistl --instance agentnet-demo daemon start
+```
+
+### Prepare B: the mistl you already use
+
+Do this once, **before** step 1. Repeating it later would replace your saved
+settings with the demo's.
+
+1. Finish any stream or tunnel in use, since mistl restarts during the demo. Then
+   check the connection switch and **write down** whether `"state"` directly under
+   `"scope"` is `on` or `off`:
+
+   ```sh
+   mistl network status
+   ```
+
+2. If it is `off`, turn it on. This also starts the other features you have
+   enabled, such as sync, scheduled jobs and AgentNet itself. If you do not want
+   that, use A with a separate instance.
+
+   ```sh
+   mistl network on
+   ```
+
+3. In a new, empty folder, save the current settings. Keep this folder open for
+   step 6.
+
+   ```sh
+   mistl config get agentnet > agentnet-before.json
+   mistl config get agentnet.enabled > enabled-before.json
+   mistl config get agentnet.name > name-before.json
+   mistl config get agentnet.caps > caps-before.json
+   mistl config get agentnet.global > global-before.json
+   ```
+
+- **Check:** open the five files. `agentnet-before.json` holds your own name and
+  capabilities, and none of the files is empty. Do not go on to step 1 until this
+  is so: `config get` fails while external connections are off, and leaves an
+  empty file.
 
 ## Steps
 
 To measure a first attempt, read [Record a first attempt](#record-a-first-attempt)
 before you begin, and note the time now.
 
+If you stop partway, still do step 6 for your path. Skip `net leave` if this PC
+has not created or joined the demo network.
+
 ### 1. Offer one capability on each PC
 
 On **PC A**:
 
 ```sh
+mistl config set agentnet.global false
 mistl config set agentnet.name "PC A"
 mistl config set agentnet.caps '[{"id":"translate","desc":"Translate the text into Japanese. Return only the translation.","executor":"agent"}]'
 ```
@@ -64,6 +132,7 @@ mistl config set agentnet.caps '[{"id":"translate","desc":"Translate the text in
 On **PC B**:
 
 ```sh
+mistl config set agentnet.global false
 mistl config set agentnet.name "PC B"
 mistl config set agentnet.caps '[{"id":"summarize","desc":"Summarize the text in one sentence. Return only the summary.","executor":"agent"}]'
 ```
@@ -71,7 +140,6 @@ mistl config set agentnet.caps '[{"id":"summarize","desc":"Summarize the text in
 On **both**:
 
 ```sh
-mistl config set agentnet.global false
 mistl config set agentnet.enabled true
 mistl network on
 ```
@@ -150,7 +218,7 @@ mistl agentnet call translate "Make the garden labels first on Saturday." --net 
 
 On **both**, open the **AgentNet** panel in the dashboard and press **Refresh**.
 
-- **Check:** **Recent agreements** has two rows with the status **Result**. Each
+- **Check:** **Recent agreements** has two new rows with the status **Result**. Each
   PC is **Caller** for the work it asked for and **Provider** for the work it did.
 
 The panel shows the agreement, not the text. `mistl agentnet agreements --net NET`
@@ -160,16 +228,57 @@ to verify one.
 
 ### 6. Clean up
 
-On **both**:
+On each PC, follow **only** the part for the path you chose. `NET` is the demo
+network from step 2. Do not leave any other network you belong to.
+
+#### 6A. Demo-only mistl
+
+This turns AgentNet off and resets its settings to the defaults. **Do not run it
+on a mistl you already use.** In a separate instance, keep adding
+`--instance agentnet-demo`.
 
 ```sh
 mistl agentnet net leave NET
 mistl config set agentnet.enabled false
+mistl config set agentnet.name "my-agent"
 mistl config set agentnet.caps '[]'
+mistl config set agentnet.global true
+mistl network off
 ```
 
-Run `mistl config set agentnet.global true` too if you want the default back, and
-`mistl network off` if connections were off before.
+Skip `network off` if you want to go on using this mistl with other devices or
+with AI. If you used a separate instance, stop it:
+
+```sh
+mistl --instance agentnet-demo daemon stop
+```
+
+#### 6B. The mistl you already use
+
+This puts back what you saved in [Prepare B](#prepare-b-the-mistl-you-already-use)
+and touches no other setting. Run it in the folder with the saved files. The same
+commands work in Bash, Zsh and PowerShell.
+
+```sh
+mistl agentnet net leave NET
+mistl config set agentnet.enabled "$(cat enabled-before.json)"
+mistl config set agentnet.name "$(cat name-before.json)"
+mistl config set agentnet.caps "$(cat caps-before.json)"
+mistl config set agentnet.global "$(cat global-before.json)"
+mistl config get agentnet
+```
+
+- **Check:** the last command shows the same content as `agentnet-before.json`,
+  including `enabled` and every capability. If it cannot reach mistl, wait a few
+  seconds for the restart and run it again. If a value differs, repeat its line.
+
+Then, **only if** you wrote down `off` at the start:
+
+```sh
+mistl network off
+```
+
+Delete the five saved files once the check passes.
 
 ## Record a first attempt
 
