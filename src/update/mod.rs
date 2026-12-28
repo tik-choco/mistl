@@ -93,12 +93,6 @@ pub(crate) fn cmd_restore_state(json: bool) -> Result<()> {
 /// keeps its unsigned behaviour and logs a warning.
 pub const RELEASE_PUBKEY: Option<&str> = option_env!("MISTL_RELEASE_PUBKEY");
 
-/// [`RELEASE_PUBKEY`], treating an empty value (CI exports the variable even
-/// when the repo variable is unset) as "no key".
-fn release_pubkey() -> Option<&'static str> {
-    RELEASE_PUBKEY.filter(|key| !key.trim().is_empty())
-}
-
 /// Release asset holding the detached minisign signature of `SHA256SUMS.txt`.
 const SUMS_SIG_ASSET: &str = "SHA256SUMS.txt.minisig";
 

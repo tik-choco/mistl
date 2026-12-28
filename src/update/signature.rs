@@ -27,8 +27,43 @@ const _: () = assert!(
     "MISTL_RELEASE_SLHDSA_PUBKEY needs MISTL_RELEASE_PUBKEY as well"
 );
 
+// Blank or only a comment: a mistake as well, not a build without keys.
+const _: () = assert!(
+    !is_set(super::RELEASE_PUBKEY) || has_key_line(super::RELEASE_PUBKEY),
+    "MISTL_RELEASE_PUBKEY is set but contains no key"
+);
+const _: () = assert!(
+    !is_set(SLHDSA_PUBKEY) || has_key_line(SLHDSA_PUBKEY),
+    "MISTL_RELEASE_SLHDSA_PUBKEY is set but contains no key"
+);
+
+/// Only an empty value counts as "no key", like an unset one.
 const fn is_set(key: Option<&str>) -> bool {
     matches!(key, Some(key) if !key.is_empty())
+}
+
+/// Whether any line is more than blanks or minisign's comment.
+const fn has_key_line(key: Option<&str>) -> bool {
+    const COMMENT: &[u8] = b"untrusted comment:";
+    let Some(key) = key else { return false };
+    let mut rest = key.as_bytes().trim_ascii();
+    while !rest.is_empty() {
+        let mut same = 0;
+        while same < COMMENT.len() && same < rest.len() && rest[same] == COMMENT[same] {
+            same += 1;
+        }
+        if same < COMMENT.len() {
+            return true;
+        }
+        while let [byte, tail @ ..] = rest {
+            if *byte == b'\n' {
+                break;
+            }
+            rest = tail;
+        }
+        rest = rest.trim_ascii();
+    }
+    false
 }
 
 /// The public keys a build pins. `None` means that no signature of that kind is
@@ -39,12 +74,18 @@ pub(super) struct Keys<'k> {
     pub slhdsa: Option<&'k str>,
 }
 
-impl Keys<'static> {
+impl<'k> Keys<'k> {
     /// The keys compiled into this build.
     pub fn pinned() -> Self {
+        Self::from_settings(super::RELEASE_PUBKEY, SLHDSA_PUBKEY)
+    }
+
+    /// Anything but an empty value stays a key, so that an unusable one refuses
+    /// every release instead of turning the check off.
+    fn from_settings(minisign: Option<&'k str>, slhdsa: Option<&'k str>) -> Self {
         Self {
-            minisign: super::release_pubkey(),
-            slhdsa: SLHDSA_PUBKEY.filter(|key| !key.trim().is_empty()),
+            minisign: minisign.filter(|key| !key.is_empty()),
+            slhdsa: slhdsa.filter(|key| !key.is_empty()),
         }
     }
 }
@@ -407,6 +448,30 @@ mod tests {
             }
         }
         assert_eq!(failed, 0);
+    }
+
+    #[tokio::test]
+    async fn a_setting_without_a_key_does_not_turn_the_check_off() {
+        const COMMENT: &str = "untrusted comment: minisign public key 0123456789ABCDEF";
+        let comment_crlf = format!(" \r\n{COMMENT}\r\n\r\n");
+        for blank in [" ", "\n", "\r\n\t ", COMMENT, &comment_crlf] {
+            // Refused when compiling, and if that were missed, when updating.
+            assert!(is_set(Some(blank)) && !has_key_line(Some(blank)));
+            let keys = Keys::from_settings(Some(blank), None);
+            refused("2.0.0", &new_files(), keys, "public key is empty").await;
+            let keys = Keys::from_settings(Some(MINISIGN), Some(blank));
+            refused("2.0.0", &new_files(), keys, "public key is invalid").await;
+        }
+
+        let file = format!("{COMMENT}\r\n{MINISIGN}\r\n");
+        for key in [MINISIGN, SLHDSA, &file] {
+            assert!(has_key_line(Some(key)));
+        }
+        for unset in [None, Some("")] {
+            assert!(!is_set(unset));
+            let keys = Keys::from_settings(unset, unset);
+            assert!(keys.minisign.is_none() && keys.slhdsa.is_none());
+        }
     }
 
     #[test]

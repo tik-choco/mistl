@@ -22,6 +22,7 @@ key is not enough to forge an update. The second signature is
 | `MISTL_RELEASE_PUBKEY` | Valid minisign signature; the SLH-DSA one is ignored |
 | `MISTL_RELEASE_PUBKEY` and `MISTL_RELEASE_SLHDSA_PUBKEY` | Both signatures valid |
 | `MISTL_RELEASE_SLHDSA_PUBKEY` only | Does not compile |
+| Either one set to only blanks or a comment | Does not compile |
 
 - Build has a public key (`MISTL_RELEASE_PUBKEY` set at compile time): a
   missing, malformed or invalid signature (including the trusted comment
@@ -156,6 +157,7 @@ Local builds can embed keys too:
 | Secrets, no variables | Published signed, with a warning; the builds require nothing |
 | minisign secret and variable | Published with one signature, which the builds require |
 | A variable without its secret | Stops |
+| A variable with only blanks or a comment in it | Stops; it does not count as "no key" |
 | An SLH-DSA secret or variable without minisign's | Stops |
 | All four secrets and both variables | Published with two signatures, which the builds require |
 

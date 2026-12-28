@@ -35,7 +35,16 @@ key_line() {
     -e '/^untrusted comment:/d' -e '/^$/d' | tail -n 1
 }
 
+# A setting that is there but holds no key, only blanks or a comment, is a
+# mistake: taken for "no key", it would turn the signature check off.
+# $1: the name, $2: its value.
+require_key() {
+  [ -z "$2" ] || [ -n "$(key_line "$2")" ] || fail "$1 is set but contains no key"
+}
+
 [ -f "$sums" ] || fail "$sums not found"
+require_key MISTL_RELEASE_PUBKEY "${MISTL_RELEASE_PUBKEY:-}"
+require_key MISTL_RELEASE_SLHDSA_PUBKEY "${MISTL_RELEASE_SLHDSA_PUBKEY:-}"
 pin_minisign=$(key_line "${MISTL_RELEASE_PUBKEY:-}")
 pin_slhdsa=$(key_line "${MISTL_RELEASE_SLHDSA_PUBKEY:-}")
 if [ -n "$pin_slhdsa" ] && [ -z "$pin_minisign" ]; then
@@ -52,6 +61,8 @@ if [ "${transition#v}" = "$version" ]; then
   case "$version" in
     *-*) fail "transitional release v$version is a prerelease; stable installs would never get it" ;;
   esac
+  require_key MISTL_RELEASE_OLD_PUBKEY "${MISTL_RELEASE_OLD_PUBKEY:-}"
+  require_key MISTL_RELEASE_OLD_SLHDSA_PUBKEY "${MISTL_RELEASE_OLD_SLHDSA_PUBKEY:-}"
   old_minisign=$(key_line "${MISTL_RELEASE_OLD_PUBKEY:-}")
   old_slhdsa=$(key_line "${MISTL_RELEASE_OLD_SLHDSA_PUBKEY:-}")
   [ -n "$old_minisign$old_slhdsa" ] ||

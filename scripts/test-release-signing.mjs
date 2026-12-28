@@ -229,6 +229,24 @@ try {
   embed('embed: the keys swapped', pin(a.slhdsa, a.minisign), 'not a minisign public key');
   embed('embed: cut SLH-DSA key', pin(a.minisign, a.slhdsa.slice(1)), 'not an SLH-DSA-SHA2-192s public key');
 
+  // Set, but without a key in it: must not pass for "no key".
+  const comment = a.minisignFile.split('\n')[0];
+  for (const [what, blank] of Object.entries({
+    blanks: ' \t ', 'a line end': '\n', 'a comment': comment, 'a comment and blank lines': `\r\n${comment}\r\n \r\n`,
+  })) {
+    const noKey = (name) => `${name} is set but contains no key`;
+    const [first, second] = ['MISTL_RELEASE_PUBKEY', 'MISTL_RELEASE_SLHDSA_PUBKEY'];
+    embed(`embed: only ${what} for minisign`, pin(blank), noKey(first));
+    embed(`embed: only ${what} for SLH-DSA`, pin(a.minisign, blank), noKey(second));
+    embed(`embed: only ${what} for SLH-DSA, no minisign key`, pin(null, blank), noKey(second));
+    check(`normal: only ${what} for minisign`, '--', pin(blank), noKey(first), { built: {} });
+    check(`normal: only ${what} for SLH-DSA`, 'a-', pin(a.minisign, blank), noKey(second));
+    check(`rotation declared, only ${what} for the old minisign key`, 'aa',
+      { ...pin(a.minisign, b.slhdsa), ...moving({ minisign: blank, slhdsa: a.slhdsa }) }, noKey('MISTL_RELEASE_OLD_PUBKEY'));
+    check(`rotation declared, only ${what} for the old SLH-DSA key`, 'aa',
+      { ...pin(b.minisign, a.slhdsa), ...moving({ minisign: a.minisign, slhdsa: blank }) }, noKey('MISTL_RELEASE_OLD_SLHDSA_PUBKEY'));
+  }
+
   check('normal: both keys match', 'aa', A, null);
   check('normal: whole minisign.pub file as the setting', 'aa', { ...A, MISTL_RELEASE_PUBKEY: a.minisignFile }, null);
   check('normal: no keys at all, as today', '--', {}, null);

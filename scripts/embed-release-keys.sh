@@ -24,6 +24,15 @@ key_line() {
     -e '/^untrusted comment:/d' -e '/^$/d' | tail -n 1
 }
 
+# A setting that is there but holds no key, only blanks or a comment, is a
+# mistake: taken for "no key", it would turn the signature check off.
+# $1: the name, $2: its value.
+require_key() {
+  [ -z "$2" ] || [ -n "$(key_line "$2")" ] || fail "$1 is set but contains no key"
+}
+
+require_key MISTL_RELEASE_PUBKEY "${MISTL_RELEASE_PUBKEY:-}"
+require_key MISTL_RELEASE_SLHDSA_PUBKEY "${MISTL_RELEASE_SLHDSA_PUBKEY:-}"
 minisign=$(key_line "${MISTL_RELEASE_PUBKEY:-}")
 slhdsa=$(key_line "${MISTL_RELEASE_SLHDSA_PUBKEY:-}")
 
