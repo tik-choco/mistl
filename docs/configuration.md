@@ -194,6 +194,93 @@ this setting. `mistl config get network.ice_servers` and `mistl config show` mas
 TURN credentials as `***`. Re-enter the real credentials when saving the list,
 or use `mistl config set network.ice_servers null` to restore mistlib's defaults.
 
+`network.ice_servers` and `network.signaling_relays` need v0.4.0-beta.2 or later.
+v0.3.0 and v0.4.0-beta.1 reject them as unknown config fields. The current
+prerelease is [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4).
+
+### Networks that require a proxy or block UDP
+
+Two things have to get out of such a network: signaling, which finds the other
+peers over TCP, and the peer connections themselves, which use UDP. A proxy only
+helps with the first. For the second, add a TURN server that accepts TLS over TCP.
+
+What is supported depends on the version:
+
+| Connection | Goes through the proxy |
+| --- | --- |
+| Embedded [Nostr relay](#nostr-relay) to `upstreams` and `bridge_relays` | In versions after v0.4.0-beta.4 |
+| Its download of the default relay list | Yes; SOCKS5 proxies in versions after v0.4.0-beta.4 |
+| mistlib's own signaling (`signaling_relays` and the public relays) | With mistlib 0.8.0-beta.10 or later |
+| TURN over TCP and TLS | With mistlib 0.8.0-beta.10 or later. Earlier versions have no TURN over TCP or TLS at all |
+| Peer connections over UDP, STUN, TURN over UDP | Never |
+
+`mistl daemon status` shows the bundled mistlib as `mistlib_version` under `build`. Releases up
+to v0.4.0-beta.4 have 0.8.0-beta.7 or earlier, so the steps below do not connect
+peers there.
+
+**1. Set the proxy** in the environment of the command that starts the daemon.
+There is no `config.toml` key for it.
+
+```sh
+mistl daemon stop
+export HTTPS_PROXY=http://proxy.example.com:8080
+export NO_PROXY=internal.example.com,10.0.0.0/8
+mistl daemon start
+```
+
+In PowerShell, use `$env:HTTPS_PROXY = "http://proxy.example.com:8080"`.
+
+| Variable | Used for |
+| --- | --- |
+| `HTTPS_PROXY` | `wss://` relays, `https://`, TURN over TCP and TLS |
+| `HTTP_PROXY` | `ws://` relays, `http://` |
+| `ALL_PROXY` | Any of these without its own variable |
+| `NO_PROXY` | Comma-separated hosts, domains (with their subdomains) and IP ranges to reach directly; `*` for all |
+
+- `http://`, `socks5://` and `socks5h://` proxies work, with `user:password@` if
+  needed. `https://` proxies do not. An HTTP proxy must allow `CONNECT` to the host
+  and port, also for `ws://`.
+- The proxy resolves the names of the relays. Loopback addresses are always reached
+  directly.
+- The embedded relay accepts only certificates from public authorities for `wss://`.
+  Behind a proxy that decrypts TLS with its own certificate, ask for an exception
+  for the relays.
+
+**2. Add a TURN server** that both the network and the proxy let through. Port 443
+with `turns:` is the most likely to be allowed. mistl does not come with a TURN
+server, so use your own or a provider's:
+
+```sh
+mistl config set network.ice_servers '[{"urls":["turns:turn.example.com:443"],"username":"user","credential":"password"}]'
+```
+
+This replaces the default servers, so list any STUN server you want to keep. The
+operating system must trust the server's certificate, and the certificate must match
+the host name. `turn:turn.example.com:3478?transport=tcp` is TURN over plain TCP.
+Peers on other networks need no change.
+
+**3. Check** with `mistl network status`. A relay with `"reason": "proxy"` failed at
+the proxy ([other reasons](cli.md#why-does-nothing-connect)). For the embedded relay,
+see `error` under `upstreams` in `mistl nostr status --json`; it starts with `proxy`
+and the proxy's address, without the password.
+
+#### Which daemon has the variables
+
+- A daemon gets the environment of the command that starts it: `mistl daemon start`,
+  or any other command that starts it because none was running.
+- Restarts keep that environment: `mistl daemon restart`, a restart after a settings
+  change, and a self-update. To change the variables, use `mistl daemon stop` and then
+  `mistl daemon start`.
+- A daemon started at login gets the environment of the login session, not what a
+  shell profile sets. On Windows, set the variables as user environment variables. On
+  Linux and macOS, set them for the whole session, or run `mistl autostart disable`
+  and start the daemon from a shell. In a service such as a systemd unit, set them there.
+
+The proxy variables of the embedded relay and the way they reach the daemon are
+covered by tests on one machine. Peer connections of mistl through a real proxy and
+TURN server have not been measured yet. For mistlib alone, see its
+[connectivity notes](https://github.com/tik-choco-lab/mistlib/blob/v0.8.0-beta.10/CONNECTIVITY.md#networks-that-block-udp-or-require-a-proxy).
+
 ### Peer relay
 
 Two browsers in a mistlib room sometimes cannot open a WebRTC connection to each
@@ -352,8 +439,9 @@ leaving a publish-only connection when `upstream_publish` is enabled. With
 by the cluster to those relays. In the common room the leader can be anyone's
 node, so your upstreams are used only while your node leads, and then carry
 other participants' events too. To use upstreams reliably, choose your own room
-or a standalone relay. Configure these settings on each relay that may become a
-gateway:
+or a standalone relay. Connections to external relays follow
+[`HTTPS_PROXY` and `NO_PROXY`](#networks-that-require-a-proxy-or-block-udp).
+Configure these settings on each relay that may become a gateway:
 
 ```toml
 [nostr]
@@ -369,10 +457,6 @@ without fetching the public relay list when the address is loopback. Without
 explicit seeds, mistlib retains its `nostr_auto` local-first policy for loopback
 binds and falls back to the public list; specific non-loopback binds are tried
 alongside that list.
-
-`network.signaling_relays` and `network.ice_servers` were added after
-v0.4.0-beta.1; that release rejects them as unknown config fields. Use
-the prerelease [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4).
 
 Set `network.signaling_relays` to up to 16 `ws://` or `wss://` seed URLs
 (no credentials or fragments) to replace the fetched public list for mistlib

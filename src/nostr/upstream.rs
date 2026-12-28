@@ -6,12 +6,12 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
+use hyper_util::client::proxy::matcher::Matcher;
 use mistlib_core::signaling::nostr::{
     DEFAULT_RELAY_LIST_URL, is_local_relay, normalize_relays, parse_relay_list_json,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, timeout};
@@ -26,7 +26,7 @@ use tracing::{debug, warn};
 use super::event::Event;
 use super::filter::Filter;
 use super::interest::DISCOVERY_KIND;
-use super::{Origin, Relay, now_secs};
+use super::{Origin, Relay, now_secs, proxy};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PING_INTERVAL: Duration = Duration::from_secs(60);
@@ -523,11 +523,12 @@ async fn run(
             _ = activity(&mut gateway, &mut interest, connection.bridge, true) => {},
         }
         state(&status, "connecting");
+        let proxies = Matcher::from_env();
         let result = tokio::select! {
             biased;
             _ = stopped.changed() => return,
             _ = activity(&mut gateway, &mut interest, connection.bridge, false) => continue,
-            result = connect(&url, relay.cfg().max_event_bytes) => result,
+            result = connect(&proxies, &url, relay.cfg().max_event_bytes) => result,
         };
         let result = match result {
             Ok(mut socket) => {
@@ -575,7 +576,7 @@ async fn run(
     }
 }
 
-async fn connect(url: &str, max_event_bytes: usize) -> Result<Socket> {
+async fn connect(proxies: &Matcher, url: &str, max_event_bytes: usize) -> Result<Socket> {
     parse_url(url)?;
     let request = url.into_client_request()?;
     let uri = request.uri();
@@ -587,9 +588,12 @@ async fn connect(url: &str, max_event_bytes: usize) -> Result<Socket> {
         .trim_end_matches(']')
         .to_owned();
     let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
-    let tcp = timeout(CONNECT_TIMEOUT, TcpStream::connect((host.as_str(), port)))
-        .await
-        .context("upstream TCP connect timed out")??;
+    let tcp = timeout(
+        CONNECT_TIMEOUT,
+        proxy::connect(proxies, secure, &host, port),
+    )
+    .await
+    .context("upstream TCP connect timed out")??;
     let config = WebSocketConfig::default()
         .max_message_size(Some(max_event_bytes.saturating_mul(2)))
         .max_frame_size(Some(max_event_bytes.saturating_mul(2)));
@@ -1011,7 +1015,7 @@ mod tests {
     use crate::config::NostrConfig;
     use crate::nostr::event::test_event;
     use crate::nostr::store::{Store, StoreLimits};
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, TcpStream};
 
     const TEST_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -1823,6 +1827,51 @@ mod tests {
         );
         timeout(TEST_TIMEOUT, upstreams.stop()).await.unwrap();
         timeout(TEST_TIMEOUT, upstreams.stop()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn external_relay_is_reached_through_the_proxy() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (addr, mut requests) = proxy::tests::http_proxy(listener.local_addr().unwrap()).await;
+        let proxies = Matcher::builder().all(format!("http://{addr}")).build();
+
+        // The name does not resolve, so only the proxy can lead to the relay.
+        let (client, mut server) = tokio::join!(
+            connect(&proxies, "ws://relay.example.invalid/path", 1024),
+            accept(&listener)
+        );
+        let mut client = client.unwrap();
+        send(&mut client, Message::Text("[1]".into()))
+            .await
+            .unwrap();
+        assert_eq!(text(&mut server).await, json!([1]));
+        let head = requests.recv().await.unwrap();
+        assert!(
+            head.starts_with("CONNECT relay.example.invalid:80 "),
+            "{head}"
+        );
+
+        // TLS is with the relay, not with the proxy.
+        let hello = async {
+            use tokio::io::AsyncReadExt;
+            let (mut tcp, _) = listener.accept().await.unwrap();
+            let mut bytes = vec![0; 4096];
+            let len = tcp.read(&mut bytes).await.unwrap();
+            bytes.truncate(len);
+            bytes
+        };
+        let (client, hello) = tokio::join!(
+            connect(&proxies, "wss://relay.example.invalid", 1024),
+            hello
+        );
+        assert!(client.is_err());
+        let head = requests.recv().await.unwrap();
+        assert!(
+            head.starts_with("CONNECT relay.example.invalid:443 "),
+            "{head}"
+        );
+        let name = b"relay.example.invalid";
+        assert!(hello.windows(name.len()).any(|bytes| bytes == name));
     }
 
     #[tokio::test]

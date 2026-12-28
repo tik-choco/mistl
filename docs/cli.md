@@ -747,7 +747,8 @@ for a stream since the daemon started, is left as it is. No restart is needed in
   `"connecting"` before the first outcome. A failure stays until the relay works
   again, also while MISTL retries.
 - `reason` is one of `dns`, `tls`, `timeout`, `refused`, `http` (the relay or
-  something in between answered with an HTTP error such as 403), `proxy` and
+  something in between answered with an HTTP error such as 403), `proxy`
+  ([setup](configuration.md#networks-that-require-a-proxy-or-block-udp)) and
   `other`. `error` is the full message. Only the scheme, host and port of a relay
   are shown.
 - `relay_list_error` (`reason`, `error`, `failed_at`) is set when the public relay

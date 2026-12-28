@@ -20,7 +20,8 @@
 //!   (`[nostr] live_index`), and their live queues.
 //! - [`server`]: TCP listener, TLS, HTTP upgrade, per-connection protocol.
 //! - [`mesh`]: the leader-sequenced cluster between mistl nodes.
-//! - [`upstream`]: WebSocket client to external relays, gateway-only.
+//! - [`upstream`]: WebSocket client to external relays, gateway-only; dials
+//!   through [`proxy`], which honors `HTTPS_PROXY` and `NO_PROXY`.
 //! - this file: the shared [`Relay`] core every event goes through
 //!   ([`Relay::submit`]), the service lifecycle and the `nostr.*` IPC.
 //!
@@ -41,6 +42,7 @@ pub mod event;
 pub mod filter;
 pub mod interest;
 pub mod mesh;
+mod proxy;
 pub mod server;
 pub mod store;
 mod subs;
