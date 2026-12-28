@@ -68,12 +68,28 @@ $ mistl stream status
 
 Stop with `mistl stream stop`.
 
-> Note: on Windows, each `mistl <subcommand>` CLI call can take a few seconds
-> because Defender re-scans the freshly built, unsigned `mistl.exe` on every
-> spawn. This affects only the short-lived client process, not the resident
-> daemon or the RTSP path — add an exclusion for `mistl.exe` if it bothers you.
-> If you poll `stream status` in a tight loop, remember each call is delayed by
-> that scan, so the sample lands later than the `sleep` suggests.
+> Note: on Windows, each `mistl <subcommand>` call to an unsigned development
+> build can take a few seconds, because Microsoft Defender may scan `mistl.exe`
+> when the process starts. That time belongs to the short-lived CLI process. It
+> is not RTSP latency: the resident daemon serves the stream, and video and
+> audio do not pass through the CLI process.
+
+To keep the two apart when measuring:
+
+- Leave Defender and other security settings as they are. Record the scan as
+  part of the CLI call time instead of trying to remove it.
+- Start the daemon first and make one unmeasured call such as
+  `mistl stream status`. A CLI call starts the daemon when it is not running,
+  which would add its startup time to the first sample.
+- Report CLI call time as its own number, with the build used (development or
+  release). Do not add it to RTSP latency or derive latency from it.
+- When polling `mistl stream status`, allow for the call time: each sample is
+  taken later than the `sleep` interval suggests. Use the timestamps in the
+  daemon log to time stream events.
+- Judge the stream from an RTSP client that is already connected. To measure
+  latency, use [stream-lab](stream-lab.md), which compares the sender clock
+  drawn in each frame with the time the decoded frame is received. That is
+  end-to-end latency, including the browser, relay and decoding, not RTSP alone.
 
 ## 2. The live tc-chat -> VRChat path — watch the daemon log
 
