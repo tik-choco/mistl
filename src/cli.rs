@@ -654,10 +654,15 @@ pub enum KeyAction {
         /// tunnel, file-sign and agreement only when named here
         #[arg(long = "use", value_delimiter = ',')]
         uses: Vec<String>,
-        /// Lifetime: a number of days, or suffixed s/m/h/d. Default 14 days
+        /// How long each grant is valid before it must be renewed, not when
+        /// access ends: a number of days, or suffixed s/m/h/d. Default 14 days
         /// for chat and profile, 24 hours for tunnel and agreement, otherwise
-        /// 7 days; at most 14 days (24 hours). A lifetime set here is never
-        /// extended, and the grant does not come back after it expires
+        /// 7 days; at most 14 days (24 hours). While the device keeps
+        /// connecting, its grants are renewed for the same period (ai and
+        /// escrow: at most 7 days) and access continues; to end it, run
+        /// `mistl key revoke-device DID`. A grant with a period set here does
+        /// not come back by itself after it expires. file-sign and agreement are
+        /// never renewed
         #[arg(long)]
         ttl: Option<String>,
     },
@@ -688,8 +693,9 @@ pub enum KeyAction {
     /// verifiers: `mistl verify --revocations FILE` then rejects that key's
     /// signatures from --at on, unless an RFC 3161 timestamp proves they are
     /// older. Each document carries every earlier revocation by this
-    /// identity, so the newest one is all verifiers need. Delegations used
-    /// in P2P messages do not read these documents; they end at expiry.
+    /// identity, so the newest one is all verifiers need. P2P messages do not
+    /// read these documents: there, this command revokes the device like
+    /// `mistl key revoke-device`, which also stops its renewals.
     Revoke {
         /// The leaf DID whose delegations to revoke (e.g. `mistsign key did`)
         #[arg(long)]
@@ -718,7 +724,10 @@ pub enum KeyAction {
         /// named here
         #[arg(long = "use", value_delimiter = ',')]
         uses: Vec<String>,
-        /// Grant lifetime (same format as `key delegate --ttl`)
+        /// How long each grant is valid before it must be renewed, not when
+        /// access ends (same format and rules as `key delegate --ttl`). Access
+        /// continues while the app keeps connecting; to end it, run
+        /// `mistl key revoke-device DID`
         #[arg(long)]
         ttl: Option<String>,
         /// How long to wait for the code to be claimed before giving up

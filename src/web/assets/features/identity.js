@@ -7,7 +7,9 @@
       pair: 'Pair a browser app', delegations: 'Delegations', empty: 'No apps linked yet.',
       more: 'More', manual: 'Delegate manually', backup: 'Back up identity', import: 'Import identity',
       copy: 'Copy', copied: 'Copied', refresh: 'Refresh', close: 'Close', next: 'Next', back: 'Back', done: 'Done',
-      lifetime: 'How long should this app stay linked?', days: '{n} days', automatic: 'Automatic',
+      lifetime: 'How long should each renewal last?',
+      lifetimeHelp: 'The link renews automatically while the app keeps connecting. To end it, revoke the device in the list of linked apps.',
+      days: '{n} days', automatic: 'Automatic',
       codeTitle: 'Enter this code in the app', codeHelp: 'Enter this code in the app’s “Pair with mistl” screen.',
       countdown: 'Code expires in {time}', paired: 'App linked', app: 'App', leaf: 'Browser DID',
       expired: 'Expired', cancelled: 'Pairing cancelled', expiredHelp: 'This code has expired.', again: 'Try again',
@@ -51,7 +53,9 @@
       pair: 'ブラウザーアプリと連携', delegations: '委任一覧', empty: '連携したアプリはまだありません。',
       more: 'その他', manual: '手動で委任', backup: 'ID をバックアップ', import: 'ID をインポート',
       copy: 'コピー', copied: 'コピーしました', refresh: '更新', close: '閉じる', next: '次へ', back: '戻る', done: '完了',
-      lifetime: 'このアプリの連携期間は？', days: '{n} 日', automatic: '自動',
+      lifetime: '更新 1 回分の有効期間は？',
+      lifetimeHelp: 'アプリがつながる間は自動で更新され、連携は続きます。終えるには、連携アプリの一覧で端末を失効してください。',
+      days: '{n} 日', automatic: '自動',
       codeTitle: 'アプリにこのコードを入力', codeHelp: 'アプリの「mistl と連携」画面にこのコードを入力してください。',
       countdown: 'コードの有効期限まで {time}', paired: 'アプリを連携しました', app: 'アプリ', leaf: 'ブラウザーの DID',
       expired: '期限切れ', cancelled: '連携をキャンセルしました', expiredHelp: 'このコードは期限切れです。', again: 'やり直す',
@@ -351,10 +355,12 @@
       input.value = value || ''; input.autocomplete = 'off'; input.spellcheck = false;
       wrap.append(input); parent.append(wrap); return input;
     }
-    // Only a lifetime the user picked is sent: the daemon never extends that one.
+    // The validity of one grant, not the end of the link: the daemon renews it
+    // while the app keeps connecting. Only a period the user picked is sent;
+    // such a grant does not come back by itself once it has expired.
     function lifetimeArg(w) { return w.ttl ? { ttl: w.ttl } : {}; }
     function lifetime(w) {
-      step(w, 'lifetime');
+      step(w, 'lifetime'); paragraph(w.body, 'lifetimeHelp', 'identity-muted');
       w.firstPairing = !delegations.length;
       const fields = form(w, 'next', async function () {
         w.ttl = fields.querySelector('input:checked').value;

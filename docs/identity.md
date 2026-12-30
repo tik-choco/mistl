@@ -237,10 +237,17 @@ Two issuance paths:
   receives `{v:2,type:"tc-did-pair:error",nonce,code:"rejected",message,mac}`
   and the code stays valid. Requests with a wrong MAC or shape, and version 1
   requests, get nothing.
-  `--use chat,tunnel` sets what may be granted, `--ttl` the lifetime,
-  `--timeout` how long to wait (default 5m).
+  `--use chat,tunnel` sets what may be granted, `--ttl` how long each grant is
+  valid before it must be renewed (below), `--timeout` how long to wait
+  (default 5m).
 - **Manual** (`mistl key delegate --leaf <did:key> [--use chat,ai] [--ttl 7d]`):
   prints `{"grants":[...]}`. A `--ttl` over a use's maximum is an error.
+
+**`--ttl` and the period chosen in the dashboard are the validity of one grant,
+not the end of the link.** While the device keeps connecting, its grants are
+renewed before they expire (except `file-sign` and `agreement`) and the link
+continues. To end it, revoke the device with `mistl key revoke-device DID` or in
+the dashboard's list of linked apps.
 
 While a device is connected with an authenticated session, the daemon replaces
 its grants once less than half of the lifetime is left: right after the session
@@ -255,9 +262,13 @@ was sent.
 | `ai`, `file-sign`, `agreement` | They need a new grant. |
 | more than 30 days | Everything needs a new grant. |
 
-- A lifetime chosen with `--ttl` or in the dashboard is kept on renewal and
-  never extended, and such a grant does not come back after it expires. The
-  same goes for grants recorded before mistl kept track of this choice.
+- Each renewal counts from the time it is issued, so the expiry moves forward.
+  Without a chosen period, it lasts the default of the use. A period chosen with
+  `--ttl` or in the dashboard is kept, but never exceeds that default: `ai` and
+  `escrow` grants issued for more than 7 days are renewed for 7 days.
+- A grant with a chosen period does not come back after it expires, whatever the
+  table says for `chat`, `profile` and `escrow`. This and the previous rule also
+  apply to grants recorded before mistl kept track of the choice.
 - Only grants to your own devices come back, never one given to another person.
 - Nothing is replaced for a revoked device or grant, for a device that is not
   in the state record, or while that record is unreadable, in conflict, or
@@ -452,8 +463,11 @@ mistl key delegations                  # STATUS shows "revoked from <time>"
   apply and cannot detect revocations they do not have.
 - Then create a new mistsign key (`mistsign key generate --force`) and run
   `mistl key link-mistsign` again.
-- Only file signatures and agreements read revocation documents. Delegations
-  in P2P messages end at their expiry only, so keep their `--ttl` short.
+- Only file signatures and agreements read revocation documents. For P2P
+  messages, the command also revokes the device in the signed
+  [state record](state-records.md), like `mistl key revoke-device`, and stops
+  its renewals. A peer that has not received that record accepts the device's
+  grants until they expire; a shorter `--ttl` only shortens that time.
 
 `mistsign key revoke` signs with the mistsign key itself, for delegations
 that key issued. Delegations from this mistl identity are revoked only with

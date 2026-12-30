@@ -42,7 +42,8 @@ $ mistl key did               # generates a key on first call
 $ mistl key list
 
 # Device grants: let a browser app's per-origin key act as this identity, for
-# named uses and a limited time (identity.md)
+# named uses. Grants are renewed while the device keeps connecting; to end access,
+# revoke the device (identity.md)
 $ mistl key delegate --leaf did:key:z6Mk...   # manual transfer: prints the grants as JSON to paste into the app
 $ mistl key delegate --leaf did:key:z6Mk... --use tunnel  # tunnel, file-sign and agreement only when named
 $ mistl key delegations                       # list grants, and old delegations that need a new grant
