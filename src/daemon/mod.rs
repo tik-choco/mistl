@@ -496,12 +496,32 @@ pub(crate) fn detach(command: &mut std::process::Command, log: std::fs::File) {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+        keep_standard_handles();
     }
 
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
+    }
+}
+
+/// A child gets every inheritable handle of this process, not only the ones it
+/// is given as its own. If our output is a pipe, a daemon would keep it open and
+/// whoever reads it (`$(mistl daemon start)`) would wait until the daemon ends.
+/// Children meant to share our output still do: std passes them a duplicate.
+#[cfg(windows)]
+fn keep_standard_handles() {
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    for name in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: changes one flag of a handle this process owns. Without such
+        // a handle the call fails, and there is nothing to inherit.
+        unsafe {
+            SetHandleInformation(GetStdHandle(name), HANDLE_FLAG_INHERIT, 0);
+        }
     }
 }
 
