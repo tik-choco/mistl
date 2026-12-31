@@ -99,6 +99,7 @@ one, [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta
 v0.4.0-beta.1: checked on 2026-12-31 with `--help` of the published Linux x86-64
 binaries. **That they work** was checked only as far as the last column says, on
 the same day with the same three prereleases, on one PC without internet access.
+[Script and results](release-features-check-2026-12-31.ja.md) (Japanese).
 
 Steps 1 to 4 were checked on 2026-12-16 with the published Linux x86-64 v0.3.0
 and a small Ollama model. Windows and macOS have not been checked.

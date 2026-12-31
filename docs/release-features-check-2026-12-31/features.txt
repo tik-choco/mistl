@@ -1,0 +1,106 @@
+# Downloads
+PASS | v0.3.0 | SHA256SUMS.txt | 5ebf099e80e5da1d840f0c62668030fd585809c91e5ebe0b503b0905d6649e09 | mistl 0.3.0 stable
+PASS | v0.4.0-beta.1 | SHA256SUMS.txt | 521543a05ec054dbde9601ccf964f88d2f1979653e7dfd27add743a36c15c9a7 | mistl 0.4.0-beta.1 stable
+PASS | v0.4.0-beta.2 | SHA256SUMS.txt | cc50d8315ac594a0f6fd97e9140c909ca7205c0171bf7bed35e4afdab82f2926 | mistl 0.4.0-beta.2 stable
+PASS | v0.4.0-beta.3 | SHA256SUMS.txt | 1fe7f6a39ae1f0b4d5d8d15a001c86814bd6846ef69f273cd281a585b0e3c707 | mistl 0.4.0-beta.3 stable
+PASS | v0.4.0-beta.4 | SHA256SUMS.txt | cb42c228cb5c2f429e538f96e30d78c7070c624ce7b99b4e82fc95c2e7b45877 | mistl 0.4.0-beta.4 stable
+PASS | mistsign | v0.0.0-20261209090647-c7ae0b19b402
+PASS | mistsign | v0.0.0-20261228104705-489c12a126e9
+PASS | v0.4.0-beta.2 | exit 0 | lm pull qwen3:0.6b (online) | qwen3:0.6b and llama.cpp b13358 (cpu) are verified and ready.
+PASS | v0.4.0-beta.3 | exit 0 | lm pull qwen3:0.6b (online) | qwen3:0.6b and llama.cpp b13358 (cpu) are verified and ready.
+PASS | v0.4.0-beta.4 | exit 0 | lm pull qwen3:0.6b (online) | qwen3:0.6b and llama.cpp b13358 (cpu) are verified and ready.
+
+# Commands listed by --help (yes/no)
+v0.3.0 | diag=no; lm=no; board=no; agentnet=no; sign=no; companion=no; vm templates=no; tunnel invite=no; tunnel join=no;
+v0.4.0-beta.1 | diag=no; lm=no; board=no; agentnet=no; sign=no; companion=no; vm templates=no; tunnel invite=no; tunnel join=no;
+v0.4.0-beta.2 | diag=yes; lm=yes; board=yes; agentnet=yes; sign=yes; companion=yes; vm templates=yes; tunnel invite=yes; tunnel join=yes;
+v0.4.0-beta.3 | diag=yes; lm=yes; board=yes; agentnet=yes; sign=yes; companion=yes; vm templates=yes; tunnel invite=yes; tunnel join=yes;
+v0.4.0-beta.4 | diag=yes; lm=yes; board=yes; agentnet=yes; sign=yes; companion=yes; vm templates=yes; tunnel invite=yes; tunnel join=yes;
+
+# Runs, without network
+PASS | v0.4.0-beta.2 | exit 0 | daemon start | "channel": "stable",
+PASS | v0.4.0-beta.2 | exit 0 | diag storage | "ok": true
+PASS | v0.4.0-beta.2 | exit 0 | agent register | registered alice  agent 4e7221bc  session e15606d2
+PASS | v0.4.0-beta.2 | exit 0 | board post | "body": "hello",
+PASS | v0.4.0-beta.2 | exit 0 | board ls | 606551e1  2026-12-31 12:58  #general  alice@k2j35w  hello
+PASS | v0.4.0-beta.2 | exit 0 | board task add | c74bb890
+PASS | v0.4.0-beta.2 | exit 0 | board task claim | claimed until 2026-12-31 13:28
+PASS | v0.4.0-beta.2 | exit 0 | vm templates (list only) | openclaw  Install OpenClaw and process tasks from one Board channel
+PASS | v0.4.0-beta.2 | exit 0 | companion ls (empty) | No companions
+PASS | v0.4.0-beta.2 | exit 0 | lm search | Recommended: qwen3:0.6b. Chosen by size: the smallest model file among the candidates that fit; not measured speed. Answer quality: not evaluated. Con
+PASS | v0.4.0-beta.2 | exit 0 | lm run | OK.
+PASS | v0.4.0-beta.2 | exit 0 | lm serve | Serving qwen3:0.6b on 127.0.0.1:35659, for this machine only; it is not shared over P2P.
+PASS | v0.4.0-beta.2 | exit 0 | lm stop | Stopped serve qwen3:0.6b (ff2e8683b1463d26c822c74dfb5d21ac).
+PASS | v0.4.0-beta.2 | exit 0 | mistsign 489c12a126e9 key generate | DID: <DID omitted>
+PASS | v0.4.0-beta.2 | exit 1 | key link-mistsign with 489c12a126e9 (refused) | エラー: 用途の指定がない旧形式の委任は使えません。mistl を更新し、mistl key link-mistsign で Grant をリンクしてく
+PASS | v0.4.0-beta.2 | exit 0 | mistsign c7ae0b19b402 key generate | DID: <DID omitted>
+PASS | v0.4.0-beta.2 | exit 0 | key link-mistsign with c7ae0b19b402 | linked mistsign key <DID omitted>
+PASS | v0.4.0-beta.2 | exit 0 | sign | 完了: a.txt.tcsig
+PASS | v0.4.0-beta.2 | exit 0 | verify --expect this identity | 署名は有効です
+PASS | v0.4.0-beta.2 | exit 2 | verify a changed file (refused) | 検証: a.txt
+PASS | v0.4.0-beta.2 | exit 0 | config ai.providers | "saved": true
+PASS | v0.4.0-beta.2 | exit 0 | config ai.default_ref | "saved": true
+PASS | v0.4.0-beta.2 | exit 0 | config agentnet.enabled | "saved": true
+PASS | v0.4.0-beta.2 | exit 0 | network on | "state": "on"
+PASS | v0.4.0-beta.2 | exit 0 | diag ai | "ok": true,
+PASS | v0.4.0-beta.2 | exit 0 | agentnet status | "enabled": true,
+PASS | v0.4.0-beta.2 | exit 0 | agentnet net create | "name": "demo",
+PASS | v0.4.0-beta.2 | exit 0 | daemon stop | "stopping": true
+PASS | v0.4.0-beta.3 | exit 0 | daemon start | "channel": "stable",
+PASS | v0.4.0-beta.3 | exit 0 | diag storage | "ok": true
+PASS | v0.4.0-beta.3 | exit 0 | agent register | registered alice  agent b5f4b971  session e5e9516c
+PASS | v0.4.0-beta.3 | exit 0 | board post | "body": "hello",
+PASS | v0.4.0-beta.3 | exit 0 | board ls | fa99588f  2026-12-31 12:58  #general  alice@qXCFPJ  hello
+PASS | v0.4.0-beta.3 | exit 0 | board task add | b0e7f153
+PASS | v0.4.0-beta.3 | exit 0 | board task claim | claimed until 2026-12-31 13:28
+PASS | v0.4.0-beta.3 | exit 0 | vm templates (list only) | openclaw  Install OpenClaw and process tasks from one Board channel
+PASS | v0.4.0-beta.3 | exit 0 | companion ls (empty) | No companions
+PASS | v0.4.0-beta.3 | exit 0 | lm search | Recommended: qwen3:0.6b. Chosen by size: the smallest model file among the candidates that fit; not measured speed. Answer quality: not evaluated. Con
+PASS | v0.4.0-beta.3 | exit 0 | lm run | OK.
+PASS | v0.4.0-beta.3 | exit 0 | lm serve | Serving qwen3:0.6b on 127.0.0.1:36641, for this machine only; it is not shared over P2P.
+PASS | v0.4.0-beta.3 | exit 0 | lm stop | Stopped serve qwen3:0.6b (3b8804444f564f207d75af6af5c90f49).
+PASS | v0.4.0-beta.3 | exit 0 | mistsign 489c12a126e9 key generate | DID: <DID omitted>
+PASS | v0.4.0-beta.3 | exit 1 | key link-mistsign with 489c12a126e9 (refused) | エラー: 用途の指定がない旧形式の委任は使えません。mistl を更新し、mistl key link-mistsign で Grant をリンクしてく
+PASS | v0.4.0-beta.3 | exit 0 | mistsign c7ae0b19b402 key generate | DID: <DID omitted>
+PASS | v0.4.0-beta.3 | exit 0 | key link-mistsign with c7ae0b19b402 | linked mistsign key <DID omitted>
+PASS | v0.4.0-beta.3 | exit 0 | sign | 完了: a.txt.tcsig
+PASS | v0.4.0-beta.3 | exit 0 | verify --expect this identity | 署名は有効です
+PASS | v0.4.0-beta.3 | exit 2 | verify a changed file (refused) | 検証: a.txt
+PASS | v0.4.0-beta.3 | exit 0 | config ai.providers | "saved": true
+PASS | v0.4.0-beta.3 | exit 0 | config ai.default_ref | "saved": true
+PASS | v0.4.0-beta.3 | exit 0 | config agentnet.enabled | "saved": true
+PASS | v0.4.0-beta.3 | exit 0 | network on | "state": "on"
+PASS | v0.4.0-beta.3 | exit 0 | diag ai | "ok": true,
+PASS | v0.4.0-beta.3 | exit 0 | agentnet status | "enabled": true,
+PASS | v0.4.0-beta.3 | exit 0 | agentnet net create | "name": "demo",
+PASS | v0.4.0-beta.3 | exit 0 | daemon stop | "stopping": true
+PASS | v0.4.0-beta.4 | exit 0 | daemon start | "channel": "stable",
+PASS | v0.4.0-beta.4 | exit 0 | diag storage | "ok": true
+PASS | v0.4.0-beta.4 | exit 0 | agent register | registered alice  agent bb648c99  session 0a0fe590
+PASS | v0.4.0-beta.4 | exit 0 | board post | "body": "hello",
+PASS | v0.4.0-beta.4 | exit 0 | board ls | b2f1ea91  2026-12-31 12:58  #general  alice@egcUzt  hello
+PASS | v0.4.0-beta.4 | exit 0 | board task add | 848eaab3
+PASS | v0.4.0-beta.4 | exit 0 | board task claim | claimed until 2026-12-31 13:28
+PASS | v0.4.0-beta.4 | exit 0 | vm templates (list only) | openclaw  Install OpenClaw and process tasks from one Board channel
+PASS | v0.4.0-beta.4 | exit 0 | companion ls (empty) | No companions
+PASS | v0.4.0-beta.4 | exit 0 | lm search | Recommended: qwen3:0.6b. Chosen by size: the smallest model file among the candidates that fit; not measured speed. Answer quality: not evaluated. Con
+PASS | v0.4.0-beta.4 | exit 0 | lm run | OK.
+PASS | v0.4.0-beta.4 | exit 0 | lm serve | Serving qwen3:0.6b on 127.0.0.1:46373, for this machine only; it is not shared over P2P.
+PASS | v0.4.0-beta.4 | exit 0 | lm stop | Stopped serve qwen3:0.6b (958f48a15ece4f217f97196c16dfcfe0).
+PASS | v0.4.0-beta.4 | exit 0 | mistsign c7ae0b19b402 key generate | DID: <DID omitted>
+PASS | v0.4.0-beta.4 | exit 1 | key link-mistsign with c7ae0b19b402 (refused) | エラー: 委任が無効です
+PASS | v0.4.0-beta.4 | exit 0 | mistsign 489c12a126e9 key generate | DID: <DID omitted>
+PASS | v0.4.0-beta.4 | exit 0 | key link-mistsign with 489c12a126e9 | linked mistsign key <DID omitted> (file-sign)
+PASS | v0.4.0-beta.4 | exit 0 | sign | 完了: a.txt.tcsig
+PASS | v0.4.0-beta.4 | exit 0 | verify --expect this identity | 署名は有効です
+PASS | v0.4.0-beta.4 | exit 2 | verify a changed file (refused) | 検証: a.txt
+PASS | v0.4.0-beta.4 | exit 0 | config ai.providers | "saved": true
+PASS | v0.4.0-beta.4 | exit 0 | config ai.default_ref | "saved": true
+PASS | v0.4.0-beta.4 | exit 0 | config agentnet.enabled | "saved": true
+PASS | v0.4.0-beta.4 | exit 0 | network on | "state": "on"
+PASS | v0.4.0-beta.4 | exit 0 | diag ai | "ok": true,
+PASS | v0.4.0-beta.4 | exit 0 | agentnet status | "enabled": true,
+PASS | v0.4.0-beta.4 | exit 0 | agentnet net create | "name": "demo",
+PASS | v0.4.0-beta.4 | exit 0 | daemon stop | "stopping": true
+
+result: OK
