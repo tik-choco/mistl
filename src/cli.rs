@@ -202,10 +202,11 @@ pub enum Command {
     /// Sign a file with mistsign, as this identity (writes FILE.tcsig)
     ///
     /// Runs `mistsign sign ARGS...`: mistl does not sign files itself.
-    /// mistsign is a separate CLI (install: `go install
-    /// github.com/tik-choco/tc-sign/cmd/mistsign@latest`). Run `mistsign key
-    /// generate` and `mistl key link-mistsign` once so its signatures carry a
-    /// delegation from this identity. Options: see `mistsign help`.
+    /// mistsign is a separate CLI. Install the build that works with this
+    /// mistl: `go install
+    /// github.com/tik-choco/tc-sign/cmd/mistsign@489c12a126e9`. Run `mistsign
+    /// key generate` and `mistl key link-mistsign` once so its signatures carry
+    /// a delegation from this identity. Options: see `mistsign help`.
     Sign {
         /// Arguments passed to `mistsign sign` (options, then the file)
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]

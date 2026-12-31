@@ -18,11 +18,25 @@ const ENV_BIN: &str = "MISTL_MISTSIGN";
 /// Executable names tried on PATH, newest first. `tc-sign` is the old name.
 const NAMES: [&str; 2] = ["mistsign", "tc-sign"];
 
-pub const INSTALL_HINT: &str = "mistsign (file signatures for mistl) is not installed.
-Install it with Go 1.26 or later (https://go.dev/dl/):
-  go install github.com/tik-choco/tc-sign/cmd/mistsign@latest
+/// Installs a mistsign that links with this mistl. Pinned, not `@latest`: which
+/// delegation form mistsign reads depends on its commit, and mistl issues only
+/// grants. Before changing the commit run `just test-mistsign-e2e` with it, then
+/// change `mistl sign --help` and the docs too (a test compares them).
+macro_rules! install_command {
+    () => {
+        "go install github.com/tik-choco/tc-sign/cmd/mistsign@489c12a126e9"
+    };
+}
+
+pub const INSTALL_HINT: &str = concat!(
+    "mistsign (file signatures for mistl) is not installed.
+Install the build that works with this mistl, with Go 1.26 or later (https://go.dev/dl/):
+  ",
+    install_command!(),
+    "
 then make sure $(go env GOPATH)/bin is on PATH, or set MISTL_MISTSIGN to its path.
-Details: https://github.com/tik-choco/tc-sign";
+Other mistl versions: https://github.com/tik-choco/mistl/blob/develop/docs/identity.md#which-mistsign-to-install"
+);
 
 /// Locate the mistsign executable: `$MISTL_MISTSIGN`, else `mistsign` or
 /// `tc-sign` on PATH.
@@ -197,8 +211,9 @@ fn install(bin: &Path, keystore: Option<&Path>, grant: &Value) -> Result<()> {
     let status = child.wait()?;
     if !status.success() {
         bail!(
-            "mistsign key link failed ({status}). Linking needs a newer mistsign that \
-             understands grants"
+            "mistsign key link failed ({status}). If mistsign rejected the delegation, it does \
+             not match this mistl. Install the matching build and retry:\n  {}",
+            install_command!()
         );
     }
     Ok(())
@@ -219,6 +234,25 @@ mod tests {
         assert_eq!(hint_for(&granted, Some("did:key:zMe")), None);
         let other = hint_for(&shown("did:key:zOther"), Some("did:key:zMe")).unwrap();
         assert!(other.contains("did:key:zOther") && other.contains("did:key:zMe"));
+    }
+
+    /// The help text and the docs name the same pinned commit as the hint.
+    #[test]
+    fn install_guides_name_the_pinned_mistsign() {
+        let command = install_command!();
+        assert!(INSTALL_HINT.contains(command));
+        let mut cli = <crate::cli::Cli as clap::CommandFactory>::command();
+        let help = cli
+            .find_subcommand_mut("sign")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(help.contains(command), "{help}");
+        assert!(include_str!("../docs/cli.md").contains(command));
+        let identity = include_str!("../docs/identity.md");
+        let row = format!("| v0.4.0-beta.4 and later | grant | `{command}` |");
+        assert!(identity.contains(&row));
     }
 
     fn touch(dir: &Path, name: &str) {

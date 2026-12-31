@@ -60,7 +60,7 @@ $ mistl key succeed spare.json --previous did:key:z6Mk...  # preview a takeover;
 $ mistl key succeed-devices                   # devices of the previous root; --restore DID brings one back
 
 # File signatures: run by mistsign, a separate CLI (see identity.md#signing-files-mistsign)
-$ go install github.com/tik-choco/tc-sign/cmd/mistsign@develop  # for v0.4.0-beta.4 and later; others: identity.md
+$ go install github.com/tik-choco/tc-sign/cmd/mistsign@489c12a126e9  # for v0.4.0-beta.4 and later; others: identity.md
 $ mistsign key generate                       # once: mistsign's own key
 $ mistl key link-mistsign                     # once (and before it expires): delegate this identity to it
 $ mistl sign ./report.pdf                     # = mistsign sign; writes report.pdf.tcsig

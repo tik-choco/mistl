@@ -100,7 +100,7 @@ try {
     expectCode(await mistl('a', ['key', 'link-mistsign', '--ttl', '7d']), 0, 'link-mistsign');
     did = ((await mistl('a', ['key', 'did'])).stdout.match(/did:key:[1-9A-HJ-NP-Za-km-z]+/) ?? [])[0];
     const shown = JSON.parse((await sign(['key', 'show', '--json'])).stdout);
-    if (shown.delegation?.root !== did) throw new Error(`mistsign delegation root ${shown.delegation?.root}, want ${did}`);
+    if (shown.grant?.iss !== did) throw new Error(`mistsign grant issuer ${shown.grant?.iss}, want ${did}`);
   });
   await step('mistl sign, then verify as the mistl DID', async () => {
     const signed = await mistl('a', ['sign', '--password-file', at('password.txt'), 'sample.txt']);
@@ -116,7 +116,7 @@ try {
     expectCode(await mistl('a', ['key', 'revoke', '--leaf', leaf, '-o', 'revocations.json']), 1, 'key revoke onto an existing file');
     expectCode(await mistl('a', ['verify', '--expect', did, '--revocations', 'revocations.json', 'sample.txt']), 2, 'verify --revocations');
     const listed = (await mistl('a', ['key', 'delegations'])).stdout;
-    if (!listed.split('\n').some(line => line.startsWith(leaf) && line.includes('revoked from'))) throw new Error(`key delegations: ${listed}`);
+    if (!listed.split('\n').some(line => line.split('\t').includes(leaf) && line.includes('revoked from'))) throw new Error(`key delegations: ${listed}`);
   });
   await step('revocation documents are cumulative', async () => {
     // A public test DID from the mistsign CLI's shared vectors.
