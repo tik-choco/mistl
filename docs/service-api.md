@@ -116,11 +116,12 @@ Request: `GET /service/v1/usage/events?after=42&limit=100`
 ```json
 {
   "events":[{
-    "seq":43,"at":"2026-11-27T12:00:00.123Z","service":"ai",
+    "seq":43,"gen":"5d0c1f7a92e4b836",
+    "at":"2026-11-27T12:00:00.123Z","service":"ai",
     "action":"infer","op":"chat","token":"<token-id>",
     "model":"example-model","requests":1,"output_chars":120
   }],
-  "next":43,"oldest":1,"gap":false
+  "next":43,"oldest":1,"gap":false,"gen":"5d0c1f7a92e4b836"
 }
 ```
 
@@ -322,6 +323,7 @@ records actual usage separately from the cumulative limit counters.
 | Field | Meaning |
 | --- | --- |
 | `seq` | Per-node sequence without holes, recovered from the retained log on restart; may repeat after a crash (see [below](#gaps-crashes-and-reused-sequences)) |
+| `gen` | Generation of the daemon start that recorded the event; omitted for events recorded by an older version |
 | `at` | RFC3339 UTC timestamp with milliseconds |
 | `service` | `ai` or `escrow` |
 | `action` | `infer`, `read` or `write` |
@@ -349,6 +351,11 @@ the input `after`.
 daemon keeps `<data_dir>/authz/events.jsonl` and one previous file,
 `events.1.jsonl`, rotating at 8 MiB; older events are discarded.
 
+The `gen` next to `events` is the generation of the daemon that answered, also
+on an empty page. It is a random ID of 16 lowercase hex characters, chosen at
+every daemon start. Compare generations only for equality: they have no order.
+Within one generation a sequence is never used twice.
+
 ### Gaps, crashes and reused sequences
 
 The log is not a durable financial ledger. It is appended without an fsync on
@@ -372,39 +379,85 @@ that cross it, so save it before you advance the cursor.
 
 `gap: false` does **not** prove that the history is complete. It cannot show:
 
-- a lost tail whose numbers have since been assigned again;
+- a lost tail whose numbers have since been assigned again (`gen` does, see
+  below);
+- events that were lost before your backend read them, if their numbers were
+  assigned again;
 - events that were never written, because no live usage or manage token existed
   or because writing the log failed (the daemon logs a warning; no sequence is
   used up).
 
-To detect reused sequences, overlap each request by one event. With a saved
-cursor `C` above 0, request `after=C-1` with a `limit` of at least 2 and compare
-the first event with the copy you saved for `C`, all fields included:
+### Reading again after a restart
 
-| First event | Meaning |
-| --- | --- |
-| Identical to the saved copy | History continues. Skip that event and process the rest. If there is no more, you are up to date. |
-| Same `seq`, different content | The log lost its tail and the number was reused |
-| Missing, or a higher `seq` | The saved event is gone: rotated out if `oldest` is above `C`, otherwise lost |
+Store `gen` with every event, and deduplicate by
+`(provider node ID, event gen, seq)`. For each provider node, also save the
+cursor `C` and the page `gen` it was read with. Compare the page `gen` on
+**every** page, including empty ones:
 
-If the log lost its tail:
+- **Same as the saved one:** the daemon has not restarted. Process the page.
+- **Different, or none saved yet:** do not advance the cursor with this page.
+  The daemon may have restarted since you read up to `C`, and those numbers may
+  now belong to other events. A normal restart changes `gen` too, so this alone
+  does not mean that anything was lost.
 
-1. Keep every event you have saved. They were real usage, even though the node
-   no longer has them.
-2. Start a new generation for this node in your database, and deduplicate by
-   `(provider node ID, generation, seq)`. The generation is your own counter;
-   the API does not provide one.
-3. Read again from `after=0`. An event identical to a saved one is the same
-   event; an event with the same `seq` but different content is new usage, not
-   a duplicate.
-4. Record the affected period as incomplete, from the last event both histories
-   share to the first new event.
+After a change:
+
+1. If `C` is above 0, request `after=C-1` with a `limit` of at least 2. If the
+   first event has `seq` `C` and the `gen` you saved for that event, everything
+   you have read is still in place. Save the new page `gen`, skip that event and
+   continue from `C`. If `C` is 0, just save the new page `gen` and continue.
+2. Otherwise read again from `after=0` until `events` is empty. Insert the
+   events whose `(node, gen, seq)` you do not have yet, and skip the others. An
+   event with a known `seq` but another `gen` is **new usage**, not a duplicate.
+3. Keep every event you saved earlier. They were real usage, even though the
+   node no longer has them.
+4. When the reading is complete, save its last `next` as the cursor, even if it
+   is below `C`, together with the page `gen`. If `gen` changes while you are
+   reading, start again at step 1. Until then keep the old cursor and `gen`, so
+   that an interrupted reading is repeated; inserting twice is harmless.
+5. If a saved event with a `seq` of `oldest` or higher did not come back, or
+   `oldest` is null although you have saved events, the log lost them. Record the
+   period from the last event both histories share to the first new event as
+   incomplete.
+
+Reading again covers at most the two retained files, 16 MiB in total.
+
+**Events without `gen`** were recorded by an older version. For them, treat the
+generation as empty and also compare the other fields with your saved copy:
+identical means the same event, different content under the same `seq` means new
+usage. Upgrading does not change these events, so saved copies still match. If
+your saved copy has no `gen` but the event does (you did not store `gen` yet, or
+an older version served the event), compare the other fields and then add `gen`
+to your copy.
+
+**Pages without `gen`** come from an older version, which cannot show a restart.
+There, make the check in step 1 on every poll, and compare the whole event
+instead of its `gen`.
 
 Treat the usage in any gap, lost tail or recording outage as **unknown**: not as
 zero, and not as final for billing. Alert the billing worker and settle the
 period separately. `GET /usage` can help, but it is not proof either: its
 counters cover only the current limit period of metered accounts, and they are
 saved periodically, so a crash can lose recent counts there too.
+
+### Compatibility and log size
+
+`gen` is an added field, in the response and in each line of `events.jsonl`. The
+other fields and the meaning of `after`, `next`, `oldest` and `gap` are the same
+as before, so a client that ignores unknown fields needs no change. A client
+that validates responses strictly must allow `gen`.
+
+- A new version reads the lines of an older one and returns them without `gen`.
+  It does not rewrite them.
+- An older version reads the new lines, but returns them without `gen`. The
+  lines keep it, so it is back after upgrading again.
+
+`"gen":"<16 characters>",` adds 25 bytes to each line. A line for a chat request
+with an API token, as in the example above, grows from 166 to 191 bytes
+(including the newline); one for a P2P peer with node ID and DID, from 234 to
+259. The files still rotate at 8 MiB, so they hold up to about 14% fewer events
+of this size. The number of writes does not change, and there is still no fsync
+per event.
 
 ## Integration flows
 
@@ -419,7 +472,8 @@ saved periodically, so a crash can lose recent counts there too.
    actions and providers; deliver or pass the signed capability to the holder.
 3. The customer connects to the AI provider or escrow service through mistl
    P2P. Mistl authenticates the peer and enforces its policy.
-4. Poll `/usage/events`, attributing transactions by DID/node or cap ID.
+4. Poll `/usage/events`, attributing transactions by DID/node or cap ID, and
+   [read again](#reading-again-after-a-restart) when `gen` changes.
    At renewal, PUT a replacement allow rule or issue a new capability;
    at cancellation, DELETE the grant or the issued capability (and any
    other independent grants for that customer, as appropriate).
@@ -437,8 +491,10 @@ saved periodically, so a crash can lose recent counts there too.
    Service API. Send chat requests to `/v1/chat/completions` on the AI
    listener. Protect the AI listener with loopback, TLS, or a mistl tunnel too.
 4. Poll `/usage/events` with the backend's usage/manage credential, matching
-   the event `token` ID to the customer. For renewals call `PATCH /tokens/{id}`;
-   for cancellation call `DELETE /tokens/{id}`.
+   the event `token` ID to the customer, and
+   [read again](#reading-again-after-a-restart) when `gen` changes. For
+   renewals call `PATCH /tokens/{id}`; for cancellation call
+   `DELETE /tokens/{id}`.
 
 See [Authorization](authorization.md) and [AI configuration](ai-config.md)
 for the underlying policy and service configuration.

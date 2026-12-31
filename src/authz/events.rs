@@ -27,6 +27,10 @@ static ROTATION: Mutex<()> = Mutex::new(());
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Event {
     seq: u64,
+    /// Generation of the daemon start that recorded the event; absent in lines
+    /// written by older versions.
+    #[serde(rename = "gen", skip_serializing_if = "Option::is_none")]
+    generation: Option<String>,
     at: String,
     service: Service,
     action: Action,
@@ -51,6 +55,9 @@ struct Event {
 
 #[derive(Clone)]
 pub(super) struct EventLog {
+    /// Random per daemon start. A crash can lose the log's tail, whose numbers
+    /// are then assigned again; `(generation, seq)` still tells them apart.
+    generation: String,
     last_seq: u64,
     recovered: bool,
     ring: VecDeque<Event>,
@@ -61,6 +68,7 @@ pub(super) struct EventLog {
 impl Default for EventLog {
     fn default() -> Self {
         Self {
+            generation: format!("{:016x}", rand::random::<u64>()),
             last_seq: 0,
             recovered: true,
             ring: VecDeque::new(),
@@ -110,6 +118,7 @@ impl EventLog {
                 .context("event sequence exhausted")?;
             let event = Event {
                 seq,
+                generation: Some(self.generation.clone()),
                 at: now.to_rfc3339_opts(SecondsFormat::Millis, true),
                 service: authorized.service,
                 action: authorized.action,
@@ -208,6 +217,7 @@ impl EventLog {
         Query {
             after,
             limit,
+            generation: self.generation.clone(),
             last_seq: self.last_seq,
             dir: dir.map(Path::to_path_buf),
             ring_oldest: self.ring.front().map(|e| e.seq),
@@ -224,6 +234,7 @@ impl EventLog {
 pub(super) struct Query {
     after: u64,
     limit: usize,
+    generation: String,
     last_seq: u64,
     dir: Option<PathBuf>,
     ring_oldest: Option<u64>,
@@ -278,7 +289,10 @@ impl Query {
             || jump
             || damage.lost
             || after > self.last_seq;
-        Ok(json!({"events": self.events, "next": next, "oldest": oldest, "gap": gap}))
+        Ok(json!({
+            "events": self.events, "next": next, "oldest": oldest, "gap": gap,
+            "gen": self.generation,
+        }))
     }
 }
 

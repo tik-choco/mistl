@@ -1098,7 +1098,7 @@ fn event_opt_in_cursor_and_meter_behavior() {
     store.record(&api, 1, 2, now());
     assert_eq!(
         store.command("authz.events", &json!({}), now()).unwrap(),
-        json!({"events":[],"next":0,"oldest":null,"gap":false})
+        json!({"events":[],"next":0,"oldest":null,"gap":false,"gen":generation(&mut store)})
     );
     let (_, usage_id) = create_token(&mut store, json!({"name":"meter","scopes":["usage"]}));
     store.record(&proof, 1, 10, now());
@@ -1151,7 +1151,7 @@ fn event_opt_in_cursor_and_meter_behavior() {
         store
             .command("authz.events", &json!({"after":3}), now())
             .unwrap(),
-        json!({"events":[],"next":3,"oldest":1,"gap":false})
+        json!({"events":[],"next":3,"oldest":1,"gap":false,"gen":generation(&mut store)})
     );
     create_token(&mut store, json!({"name":"manager","scopes":["manage"]}));
     store.record(&proof, 1, 10, now() + Duration::seconds(60));
@@ -1218,7 +1218,13 @@ fn events_rotate_and_resume_sequence_on_reload() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// A made-up log line, as the daemon writes it.
+/// The generation that the feed reports for the running daemon.
+fn generation(store: &mut Store) -> String {
+    let page = store.command("authz.events", &json!({}), now()).unwrap();
+    page["gen"].as_str().unwrap().to_owned()
+}
+
+/// A made-up log line, as versions without generations write it.
 fn fake_event(seq: u64, chars: u64) -> String {
     format!(
         r#"{{"seq":{seq},"at":"2026-11-03T12:00:00.000Z","service":"ai","action":"infer","node":"example","requests":1,"output_chars":{chars}}}"#
@@ -1324,6 +1330,93 @@ fn cursor_after_a_lost_log_tail_reports_a_gap_and_reused_sequences_differ() {
     let mut store = Store::load(&dir, now()).unwrap();
     assert_eq!(events_page(&mut store, 5, 100), (vec![], 5, true));
     assert_eq!(events_page(&mut store, 0, 100), (vec![], 0, false));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn generations_distinguish_sequences_reused_after_a_lost_log_tail() {
+    let dir = temp_dir();
+    let path = dir.join("authz/events.jsonl");
+    let mut store = Store::load(&dir, now()).unwrap();
+    create_token(&mut store, json!({"name":"meter","scopes":["usage"]}));
+    let proof = allow(&mut store, peer(false), now()).unwrap();
+    for _ in 0..3 {
+        store.record(&proof, 1, 5, now());
+    }
+    let before = store.command("authz.events", &json!({}), now()).unwrap();
+    let first = generation(&mut store);
+    assert_eq!(first.len(), 16);
+    assert!(first.bytes().all(|b| b.is_ascii_hexdigit()));
+    for event in before["events"].as_array().unwrap() {
+        assert_eq!(event["gen"], first);
+    }
+
+    // The backend has read all three events, but the last one did not reach
+    // the disk before the crash.
+    let log = std::fs::read_to_string(&path).unwrap();
+    let kept: String = log.split_inclusive('\n').take(2).collect();
+    std::fs::write(&path, kept).unwrap();
+    let mut store = Store::load(&dir, now()).unwrap();
+    let second = generation(&mut store);
+    assert_ne!(first, second);
+    // The page shows the restart even before anything new is recorded.
+    let page = store
+        .command("authz.events", &json!({"after":3}), now())
+        .unwrap();
+    assert_eq!(page["events"], json!([]));
+    assert_eq!(page["gen"], second);
+
+    // Same number, time and usage: only the generation differs.
+    store.record(&proof, 1, 5, now());
+    let after = store.command("authz.events", &json!({}), now()).unwrap();
+    assert_eq!(after["next"], 3);
+    assert_eq!(after["gap"], false);
+    assert_eq!(after["events"][0], before["events"][0]);
+    assert_eq!(after["events"][1], before["events"][1]);
+    let (lost, reused) = (&before["events"][2], &after["events"][2]);
+    assert_eq!(lost["gen"], first);
+    assert_eq!(reused["gen"], second);
+    let mut same = reused.clone();
+    same["gen"] = lost["gen"].clone();
+    assert_eq!(&same, lost);
+
+    // Reading again and deduplicating by (gen, seq) keeps every event once.
+    let key = |e: &Value| (e["gen"].to_string(), e["seq"].as_u64().unwrap());
+    let pages = [&before, &after, &after];
+    let seen: std::collections::BTreeSet<_> = pages
+        .iter()
+        .flat_map(|page| page["events"].as_array().unwrap())
+        .map(key)
+        .collect();
+    assert_eq!(seen.len(), 4);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn event_logs_without_generations_stay_readable() {
+    let old = fake_event(1, 5) + &fake_event(2, 5);
+    let (dir, mut store) = fake_log(&old, &fake_event(3, 5));
+    let proof = allow(&mut store, peer(false), now()).unwrap();
+    create_token(&mut store, json!({"name":"meter","scopes":["usage"]}));
+    store.record(&proof, 1, 7, now());
+    assert_eq!(
+        events_page(&mut store, 0, 100),
+        (vec![1, 2, 3, 4], 4, false)
+    );
+    let page = store.command("authz.events", &json!({}), now()).unwrap();
+    for (seq, event) in (1..=3).zip(page["events"].as_array().unwrap()) {
+        // Unchanged, so a copy saved before the upgrade still compares equal.
+        let line: Value = serde_json::from_str(&fake_event(seq, 5)).unwrap();
+        assert_eq!(event, &line);
+    }
+    assert_eq!(page["events"][3]["gen"], page["gen"]);
+
+    // The documented growth of each line.
+    let log = std::fs::read_to_string(dir.join("authz/events.jsonl")).unwrap();
+    let line = log.lines().last().unwrap();
+    let field = format!(r#""gen":"{}","#, page["gen"].as_str().unwrap());
+    assert!(line.contains(&field), "{line}");
+    assert_eq!(field.len(), 25);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
