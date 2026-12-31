@@ -102,3 +102,6 @@ The release notes and the last line of `mistl --help` in a release link to
 match what the tag will contain, and before promoting a beta to stable, let
 first-time users try it with the guide at its tag: see
 [First-use check of a release candidate](first-use-check.ja.md) (Japanese).
+
+The first release with mistlib 0.8.0-beta.10 or later also needs the notice in
+[release-notes-draft.md](release-notes-draft.md): update every device in a room.
