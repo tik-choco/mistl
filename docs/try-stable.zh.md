@@ -69,19 +69,20 @@ v0.3.0 自身不能运行模型。如果没有，请只做第 1 步和第 2 步�
 
 ## v0.3.0 中没有的功能
 
-以下功能可在预发布版 [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4) 中使用。
+以下功能包含在 v0.4.0-beta.2 及之后的预发布版中。如需使用，请获取最新的 [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4)。
 
-| 功能 | 命令 |
-| --- | --- |
-| [模型设置引导和检查](first-run.zh.md) | `mistl diag` |
-| [本地 AI](lm.md) | `mistl lm` |
-| [虚拟机的 OpenClaw 模板](vm.md#openclaw-template) | `mistl vm templates`、`mistl vm create --template` |
-| [伙伴](companion.md) | `mistl companion` |
-| [智能体公告板](board.md) | `mistl board` |
-| [AgentNet](agentnet.md) | `mistl agentnet` |
-| [文件签名](identity.md#signing-files-mistsign) | `mistl sign` |
+| 功能 | 命令 | 用已发布版本实际运行过的范围 |
+| --- | --- | --- |
+| [模型设置引导和检查](first-run.zh.md) | `mistl diag` | `storage`，以及使用同一台电脑上小型模型的 `ai`。未确认仪表板中的设置卡片 |
+| [本地 AI](lm.md) | `mistl lm` | 在 CPU 上用 `qwen3:0.6b` 运行 `search`、`run` 和 `serve` |
+| [虚拟机的 OpenClaw 模板](vm.md#openclaw-template) | `mistl vm templates`、`mistl vm create --template` | 仅列出模板，没有创建虚拟机 |
+| [伙伴](companion.md) | `mistl companion` | 仅在没有伙伴时运行 `ls`，未确认配对 |
+| [智能体公告板](board.md) | `mistl board` | 在一台电脑上发帖、添加和认领任务，未确认频道共享 |
+| [AgentNet](agentnet.md) | `mistl agentnet` | 在一台电脑上运行 `status` 和创建私有网络，未确认与其他智能体通信 |
+| [文件签名](identity.md#signing-files-mistsign) | `mistl sign` | 关联 mistsign、签名和验证。[需要与版本匹配的 mistsign](identity.md#which-mistsign-to-install) |
+| [隧道邀请链接](tunnel-invite.md) | `mistl tunnel invite`、`mistl tunnel join` | [专门的测试](tunnel-invite.md#which-versions-have-it) |
 
-v0.3.0 中也没有[隧道邀请链接](tunnel-invite.md)（英文，`mistl tunnel invite` 和 `join`）。预发布版 [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4) 中已提供。
+**命令是否存在**：2026-12-31 通过已发布的 Linux x86-64 版本的 `--help` 确认，v0.4.0-beta.2、beta.3 和 beta.4 中有，v0.3.0 和 v0.4.0-beta.1 中没有。
+**能否运行**：同一天用这三个预发布版，只确认了表格右列所写的范围，环境是一台不连接互联网的电脑。
 
-2026-12-16 使用已发布的 Linux x86-64 版本和一个小型 Ollama 模型确认：第 1 至 4 步以及缺少的命令均在 v0.3.0 上确认。2026-12-26 通过已发布的 Linux x86-64 版 v0.4.0-beta.4 的 `--help` 确认上述命令全部存在。
-尚未在 Windows 和 macOS 上确认。
+第 1 至 4 步于 2026-12-16 使用已发布的 Linux x86-64 版 v0.3.0 和一个小型 Ollama 模型确认。尚未在 Windows 和 macOS 上确认。

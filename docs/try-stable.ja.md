@@ -69,19 +69,20 @@ v0.3.0 だけではモデルを動かせません。用意がない場合は、�
 
 ## v0.3.0 にない機能
 
-次の機能は、プレリリースの [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4) で使えます。
+次の機能は、v0.4.0-beta.2 以降のプレリリースにあります。使うときは、最新の [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4) を入手します。
 
-| 機能 | コマンド |
-| --- | --- |
-| [モデル設定の案内と動作確認](first-run.ja.md) | `mistl diag` |
-| [ローカル AI](lm.md) | `mistl lm` |
-| [VM の OpenClaw テンプレート](vm.md#openclaw-template) | `mistl vm templates`、`mistl vm create --template` |
-| [コンパニオン](companion.md) | `mistl companion` |
-| [エージェント掲示板](board.md) | `mistl board` |
-| [AgentNet](agentnet.md) | `mistl agentnet` |
-| [ファイル署名](identity.md#signing-files-mistsign) | `mistl sign` |
+| 機能 | コマンド | 配布版で動かした範囲 |
+| --- | --- | --- |
+| [モデル設定の案内と動作確認](first-run.ja.md) | `mistl diag` | `storage` と、同じ PC の小さなモデルでの `ai`。ダッシュボードの設定カードは未確認 |
+| [ローカル AI](lm.md) | `mistl lm` | CPU と `qwen3:0.6b` での `search`、`run`、`serve` |
+| [VM の OpenClaw テンプレート](vm.md#openclaw-template) | `mistl vm templates`、`mistl vm create --template` | テンプレートの一覧だけ。VM は作っていない |
+| [コンパニオン](companion.md) | `mistl companion` | コンパニオンがない状態の `ls` だけ。ペアリングは未確認 |
+| [エージェント掲示板](board.md) | `mistl board` | 1台の PC での投稿、タスクの追加と担当。チャンネルの共有は未確認 |
+| [AgentNet](agentnet.md) | `mistl agentnet` | 1台の PC での `status` とプライベートネットワークの作成。相手のエージェントとの通信は未確認 |
+| [ファイル署名](identity.md#signing-files-mistsign) | `mistl sign` | mistsign との連携、署名、検証。[版に合う mistsign が必要](identity.md#which-mistsign-to-install) |
+| [トンネルの招待リンク](tunnel-invite.md) | `mistl tunnel invite`、`mistl tunnel join` | [専用の試験](tunnel-invite.md#which-versions-have-it) |
 
-[トンネルの招待リンク](tunnel-invite.md)（英語。`mistl tunnel invite` と `join`）も v0.3.0 にはありません。プレリリースの [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4) で使えます。
+**コマンドがあること**は、2026-12-31 に、公開されている Linux x86-64 版の `--help` で確かめました。v0.4.0-beta.2、beta.3、beta.4 にあり、v0.3.0 と v0.4.0-beta.1 にはありません。
+**動くこと**は、表の右の列の範囲だけを、同じ日に同じ3つのプレリリースで確かめました。インターネットにつながらない1台の PC での結果です。
 
-2026-12-16 に、公開されている Linux x86-64 版と Ollama の小さなモデルで確かめました。手順1〜4と、コマンドがないことは v0.3.0 で確認しています。2026-12-26 に、公開されている Linux x86-64 版の v0.4.0-beta.4 の `--help` で、上のコマンドがすべてあることを確かめました。
-Windows と macOS では未確認です。
+手順1〜4は、2026-12-16 に、公開されている Linux x86-64 版の v0.3.0 と Ollama の小さなモデルで確かめました。Windows と macOS では未確認です。

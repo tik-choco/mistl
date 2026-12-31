@@ -81,24 +81,24 @@ Read these at the v0.3.0 tag, so that they match your binary:
 
 ## Not in v0.3.0
 
-These are in the prerelease
-[v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4).
+These are in the prereleases since v0.4.0-beta.2. To use them, get the newest
+one, [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4).
 
-| Feature | Command |
-| --- | --- |
-| [Guided model setup and checks](first-run.md) | `mistl diag` |
-| [Local AI](lm.md) | `mistl lm` |
-| [OpenClaw template for VMs](vm.md#openclaw-template) | `mistl vm templates`, `mistl vm create --template` |
-| [Companion](companion.md) | `mistl companion` |
-| [Agent board](board.md) | `mistl board` |
-| [AgentNet](agentnet.md) | `mistl agentnet` |
-| [File signatures](identity.md#signing-files-mistsign) | `mistl sign` |
+| Feature | Command | Tried with the released binaries |
+| --- | --- | --- |
+| [Guided model setup and checks](first-run.md) | `mistl diag` | `storage`, and `ai` with a small model on the same PC. Not the setup card in the dashboard |
+| [Local AI](lm.md) | `mistl lm` | `search`, `run` and `serve` with `qwen3:0.6b` on the CPU |
+| [OpenClaw template for VMs](vm.md#openclaw-template) | `mistl vm templates`, `mistl vm create --template` | Only the list of templates. No VM was created |
+| [Companion](companion.md) | `mistl companion` | Only `ls`, with no companion. Nothing was paired |
+| [Agent board](board.md) | `mistl board` | Posting, and adding and claiming a task, on one PC. Not sharing a channel |
+| [AgentNet](agentnet.md) | `mistl agentnet` | `status` and creating a private network, on one PC. No second agent |
+| [File signatures](identity.md#signing-files-mistsign) | `mistl sign` | Linking mistsign, signing and verifying. [Each release needs a matching mistsign](identity.md#which-mistsign-to-install) |
+| [Tunnel invite links](tunnel-invite.md) | `mistl tunnel invite`, `mistl tunnel join` | [Its own test](tunnel-invite.md#which-versions-have-it) |
 
-[Tunnel invite links](tunnel-invite.md) (`mistl tunnel invite` and `join`) are
-not in v0.3.0 either. They are in the prerelease
-[v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4).
+**The commands exist** in v0.4.0-beta.2, beta.3 and beta.4, and not in v0.3.0 or
+v0.4.0-beta.1: checked on 2026-12-31 with `--help` of the published Linux x86-64
+binaries. **That they work** was checked only as far as the last column says, on
+the same day with the same three prereleases, on one PC without internet access.
 
-Checked on 2026-12-16 with the published Linux x86-64 binaries and a small
-Ollama model: steps 1 to 4, and the missing commands, with v0.3.0. On
-2026-12-26, `--help` of the published Linux x86-64 v0.4.0-beta.4 listed all of
-them. Windows and macOS have not been checked.
+Steps 1 to 4 were checked on 2026-12-16 with the published Linux x86-64 v0.3.0
+and a small Ollama model. Windows and macOS have not been checked.

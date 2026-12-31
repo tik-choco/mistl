@@ -33,6 +33,7 @@ applications built on top ([scope](docs/architecture.md#scope)).
 > This page describes the development version. Features marked **(beta)** are not
 > in the stable release, v0.3.0, but are in the prerelease
 > [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4).
+> [What was tried with it](docs/try-stable.md#not-in-v030) is listed per feature.
 
 | You want to | Use | Guide |
 | --- | --- | --- |

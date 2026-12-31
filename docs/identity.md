@@ -390,16 +390,30 @@ runs only the CLI.
 were added after v0.4.0-beta.1. With v0.4.0-beta.1, link by hand (the last
 line of this section) and run `mistsign` directly.
 
-Install (Go 1.26 or later, [go.dev/dl](https://go.dev/dl/)), then put
-`$(go env GOPATH)/bin` on PATH:
+#### Which mistsign to install
 
-```sh
-go install github.com/tik-choco/tc-sign/cmd/mistsign@latest
-```
+`mistl key link-mistsign` needs a mistsign that reads the delegation your mistl
+issues. mistsign has no numbered releases, so choose by the mistl version (Go
+1.26 or later, [go.dev/dl](https://go.dev/dl/)):
+
+| mistl | Delegation | Install |
+| --- | --- | --- |
+| v0.4.0-beta.4 and later | grant | `go install github.com/tik-choco/tc-sign/cmd/mistsign@develop` |
+| v0.4.0-beta.2, v0.4.0-beta.3 | old form | `go install github.com/tik-choco/tc-sign/cmd/mistsign@c7ae0b19b402` |
+
+Then put `$(go env GOPATH)/bin` on PATH. On 2026-12-31 `@latest`, which mistl's
+own install hint names, was still `c7ae0b19b402`: with v0.4.0-beta.4,
+`key link-mistsign` then fails with `委任が無効です` ("the delegation is
+invalid"). Signing still works, but the signature names only the mistsign key,
+not your mistl identity. Checked with the published Linux x86-64 binaries and
+mistsign `c7ae0b19b402` and `489c12a126e9` (`develop` on that day): each row
+linked, signed and verified, and each crossed pair failed to link.
+
+#### Set up and sign
 
 mistl looks for `mistsign`, then the old name `tc-sign`, on PATH;
 `MISTL_MISTSIGN=/path/to/mistsign` overrides the lookup. Without it,
-`mistl sign` / `mistl verify` print these install steps and exit 1.
+`mistl sign` / `mistl verify` print an install hint and exit 1.
 
 Set up once, then sign and verify:
 

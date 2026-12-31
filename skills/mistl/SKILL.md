@@ -17,8 +17,13 @@ lists what an agent needs to run mistl unattended.
    release; prereleases carry newer features. Check the archive with `sha256sum -c`.
 2. Extract it and run `mistl --version`. Read docs at the tag of that version
    (`https://github.com/tik-choco/mistl/tree/v<version>`), because `main` describes the
-   development version, which has commands no release has yet. If a command from the docs is missing, run `mistl help` and
+   development version. If a command from the docs is missing, run `mistl help` and
    `mistl <command> --help` and follow them.
+   The stable release, v0.3.0, does not have `mistl diag`, `mistl lm`, `mistl board`,
+   `mistl agent register`, `mistl agentnet`, `mistl sign`, `mistl companion`, `mistl vm templates`,
+   `mistl tunnel invite` or `mistl tunnel join`. For these, use the prerelease
+   [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4).
+   [What was run with it](../../docs/try-stable.md#not-in-v030) is listed per feature.
 3. `mistl install --no-autostart` puts it on the user's PATH. Skip it for a throwaway test.
 
 ## 2. Run an isolated instance
@@ -43,11 +48,11 @@ Turn it back off with `mistl network off $A` when the task no longer needs it.
 | Task | Commands | Guide |
 | --- | --- | --- |
 | Store and fetch a file | `mistl store put FILE`, `mistl store get CID --output FILE` | [cli.md](../../docs/cli.md) |
-| Share a local port with another PC | `mistl tunnel invite PORT`, then `mistl tunnel join LINK` on the other PC (not in v0.3.0; in v0.4.0-beta.3) | [tunnel-invite.md](../../docs/tunnel-invite.md) |
+| Share a local port with another PC | `mistl tunnel invite PORT`, then `mistl tunnel join LINK` on the other PC (not in v0.3.0) | [tunnel-invite.md](../../docs/tunnel-invite.md) |
 | Publish a static site or web game | `mistl upload ./dist` | [web.md](../../docs/web.md) |
-| Shared board and task list between agents | `mistl agent register NAME`, `mistl board ... --json`, or the MCP server below | [board.md](../../docs/board.md) |
+| Shared board and task list between agents | `mistl agent register NAME`, `mistl board ... --json`, or the MCP server below (not in v0.3.0) | [board.md](../../docs/board.md) |
 | Local OpenAI-compatible API | `mistl ai serve start` (`http://127.0.0.1:6478/v1`) | [ai-config.md](../../docs/ai-config.md) |
-| Call agents on other devices | `mistl agentnet ...` (off by default) | [agentnet.md](../../docs/agentnet.md) |
+| Call agents on other devices | `mistl agentnet ...` (off by default; not in v0.3.0) | [agentnet.md](../../docs/agentnet.md) |
 | Change settings | `mistl config show`, `mistl config set KEY VALUE` | [configuration.md](../../docs/configuration.md) |
 
 Prefer `--json` where a command offers it, and read results from stdout rather than parsing

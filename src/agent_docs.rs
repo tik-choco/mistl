@@ -278,7 +278,11 @@ fn guides_offer_the_same_prerelease_instead_of_a_develop_build() {
         .expect("README.md links a prerelease")
         .0;
     let mut files = entry_guides();
-    files.push(root().join("llms.txt"));
+    files.extend(
+        agent_files()
+            .into_iter()
+            .filter(|f| !f.ends_with("skills/README.md")),
+    );
     files.extend(PRERELEASE_GUIDES.iter().map(|p| root().join(p)));
     let mut errors = Vec::new();
     for file in files {
@@ -292,6 +296,7 @@ fn guides_offer_the_same_prerelease_instead_of_a_develop_build() {
         }
         for stale in [
             "Development version only",
+            "no release has yet",
             "(dev)",
             "（開発版）",
             "（开发版）",

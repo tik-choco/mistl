@@ -26,6 +26,7 @@ MISTL 是基础设施：通过 CLI、本地 API 和 P2P 协议提供通用功能
 > [!IMPORTANT]
 > 本页介绍的是开发版。标有 **（测试版）** 的功能不包含在稳定版 v0.3.0 中，
 > 但预发布版 [v0.4.0-beta.4](https://github.com/tik-choco/mistl/releases/tag/v0.4.0-beta.4) 中已提供。
+> 用已发布版本实际确认过的范围，见[各功能的列表](docs/try-stable.zh.md#v030-中没有的功能)。
 
 | 目的 | 使用的版本 | 指南 |
 | --- | --- | --- |
