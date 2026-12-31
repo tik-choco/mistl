@@ -21,6 +21,10 @@ use super::Identity;
 use crate::net::session::AuthenticatedPeer;
 
 const FILE: &str = "grants.json";
+/// The published form, fixed since v0.4.0-beta.4. Any change to [`File`] or
+/// [`Entry`], an added field too, needs a new version that is read next to
+/// this one. See "Version of `identity/grants.json`" in docs/compatibility.md.
+const VERSION: u64 = 1;
 /// Upper bound on stored grants; issuing fails rather than dropping live ones.
 const MAX_STORED: usize = 1000;
 const TICK: std::time::Duration = std::time::Duration::from_secs(60);
@@ -59,8 +63,14 @@ pub(crate) struct Entry {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
-    v: u8,
+    v: u64,
     grants: Vec<Entry>,
+}
+
+/// Read before the rest, whose fields depend on it.
+#[derive(Deserialize)]
+struct Header {
+    v: u64,
 }
 
 /// The fields of a stored grant that this module reads.
@@ -109,11 +119,20 @@ fn path() -> Result<PathBuf> {
 }
 
 fn load_from(path: &Path) -> Result<Vec<Entry>> {
-    let Some(file) = crate::statefile::read_optional_json::<File>(path)? else {
+    let Some(bytes) = crate::statefile::read_optional_file(path)? else {
         return Ok(Vec::new());
     };
-    if file.v != 1 || file.grants.iter().any(|e| e.view().is_none()) {
-        bail!("{FILE} is damaged or from a newer version; refusing to use it");
+    let damaged = || format!("{FILE} is damaged; refusing to use it");
+    let Header { v } = serde_json::from_slice(&bytes).with_context(damaged)?;
+    if v != VERSION {
+        bail!(
+            "{FILE} has version {v}, but this mistl only reads version {VERSION}; if a newer \
+             mistl wrote it, install that version or a later one"
+        );
+    }
+    let file: File = serde_json::from_slice(&bytes).with_context(damaged)?;
+    if file.grants.iter().any(|e| e.view().is_none()) {
+        bail!(damaged());
     }
     Ok(file.grants)
 }
@@ -123,7 +142,7 @@ pub(crate) fn load() -> Result<Vec<Entry>> {
 }
 
 fn save_to(path: &Path, grants: Vec<Entry>) -> Result<()> {
-    let file = File { v: 1, grants };
+    let file = File { v: VERSION, grants };
     crate::statefile::write_private(path, &serde_json::to_vec_pretty(&file)?)
         .with_context(|| format!("writing {FILE}"))
 }
@@ -1052,6 +1071,79 @@ mod tests {
         record_in(&path, vec![entry(Purpose::Chat, DAY)], 0).unwrap();
         assert_eq!(load_from(&path).unwrap().len(), 1);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// A record as v0.4.0-beta.4 writes it, with made-up values.
+    fn published_v1() -> Value {
+        let grant = json!({
+            "id": "dummy", "iss": "did:key:dummy-root", "aud": "did:key:dummy-leaf",
+            "use": "chat", "nbf": START, "exp": START + DAY,
+        });
+        json!({"v": 1, "grants": [
+            {"grant": grant, "renewable": true, "delivered": true, "revoked_at": null,
+             "lifetime_chosen": false, "restored_at": null},
+            {"grant": grant, "renewable": false, "delivered": false, "revoked_at": START,
+             "lifetime_chosen": true, "restored_at": START, "first": true},
+        ]})
+    }
+
+    /// The error for `content`, which must also stop writes and stay as it is.
+    fn refusal(content: &Value) -> String {
+        let path = std::env::temp_dir().join(format!("mistl-grants-{}.json", random_id()));
+        let bytes = serde_json::to_vec(content).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let error = load_from(&path).unwrap_err();
+        assert!(record_in(&path, vec![entry(Purpose::Chat, DAY)], START).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        std::fs::remove_file(&path).unwrap();
+        format!("{error:#}")
+    }
+
+    /// If this fails, the form changed: add a version instead of editing v1.
+    #[test]
+    fn the_published_v1_is_read_and_written_unchanged() {
+        let path = std::env::temp_dir().join(format!("mistl-grants-{}.json", random_id()));
+        let published = published_v1();
+        std::fs::write(&path, serde_json::to_vec(&published).unwrap()).unwrap();
+        let grants = load_from(&path).unwrap();
+        assert!(!grants[0].first && grants[1].first);
+        save_to(&path, grants).unwrap();
+        let written: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(written, published);
+    }
+
+    #[test]
+    fn an_unknown_version_is_named_even_if_its_fields_are_unknown() {
+        for v in [0, 2, 256, 257] {
+            let mut file = published_v1();
+            file["v"] = json!(v);
+            let named = format!("has version {v}, but this mistl only reads version 1");
+            assert!(refusal(&file).contains(&named));
+
+            file["added"] = json!(true);
+            file["grants"][0]["added"] = json!({"any": "form"});
+            assert!(refusal(&file).contains(&named));
+
+            file["grants"] = json!("another form");
+            assert!(refusal(&file).contains(&named));
+        }
+    }
+
+    #[test]
+    fn v1_with_another_form_or_no_version_is_damaged() {
+        let mut added = published_v1();
+        added["grants"][0]["added"] = json!(true);
+        let mut unreadable = published_v1();
+        unreadable["grants"][0]["grant"]["exp"] = json!("soon");
+        let mut unversioned = published_v1();
+        unversioned.as_object_mut().unwrap().remove("v");
+        let mut text = published_v1();
+        text["v"] = json!("1");
+        for file in [added, unreadable, unversioned, text] {
+            let error = refusal(&file);
+            assert!(error.contains("grants.json is damaged"), "{error}");
+        }
     }
 
     #[test]

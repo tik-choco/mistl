@@ -213,6 +213,35 @@ Rules for later changes:
   not from `STATE_FORMAT`. The older release
   [refuses the file](updates.md#device-permissions-after-a-rollback) until it is
   updated again, so keep writing the previous form for one release if you can.
+  For `grants.json`, see [below](#version-of-identitygrantsjson).
+
+### Version of `identity/grants.json`
+
+The file names its own form in `v`. Version 1 is the form v0.4.0-beta.4
+published, and does not change any more. mistl reads `v` before anything else and
+refuses a version it does not know with an error that names it. The file stays
+as it is.
+
+- Any change to the form raises `v` to 2 or higher, also a field that is only
+  added: version 1 is read strictly, so an unknown field in it counts as damage.
+- A release that knows a newer version still reads version 1.
+- If possible, the first release that reads the new version keeps writing the
+  previous one, without the new fields, and only the next release writes the new
+  one. Going back by one release then still works.
+
+Limits:
+
+- v0.4.0-beta.4 parses the whole file before it looks at `v`. It refuses a newer
+  version too and leaves the file alone, but if a field was added, its error is
+  about an unknown field and does not mention the version. From that error alone,
+  a newer file cannot be told from a damaged one.
+- `state-format.json` does not show the version of `grants.json`. Its format only
+  says whether the root key is protected, and a rollback restores it but not
+  `grants.json`. The data check before an update does not look at `grants.json`
+  either.
+- Going back by hand to a development build from before v0.4.0-beta.4 is not
+  covered. Some of these builds also write `v: 1` but do not know all of its
+  fields, and refuse the file.
 
 ## Incompatible or not checked
 

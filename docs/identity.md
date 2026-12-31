@@ -305,7 +305,8 @@ another mistl answers `unavailable`.
 - device → root: `{"t":"mist-reopen","v":1,"type":"request","use":"tunnel"}`
 - root → device: `{"t":"mist-reopen","v":1,"type":"result","use":"tunnel","state":"pending"|"denied"|"unavailable"}`
 
-Issued grants are kept in `identity/grants.json`.
+Issued grants are kept in `identity/grants.json`. How its form may change is in
+[compatibility.md](compatibility.md#version-of-identitygrantsjson).
 
 IPC/dashboard bridge:
 
