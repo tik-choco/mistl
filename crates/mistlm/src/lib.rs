@@ -1074,30 +1074,7 @@ async fn serve(
 
     let log = cache.logs.join(format!("{id}.supervisor.log"));
     let output_file = cache::new_file(&log)?;
-    command
-        .stdin(Stdio::null())
-        .stdout(output_file.try_clone()?)
-        .stderr(output_file);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // setsid isolates the supervisor from the invoking terminal.
-        unsafe {
-            command.pre_exec(|| {
-                if libc::setsid() == -1 {
-                    Err(io::Error::last_os_error())
-                } else {
-                    Ok(())
-                }
-            });
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
-        command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-    }
+    detach(&mut command, output_file)?;
     let mut child = command
         .spawn()
         .context("Starting the detached mistl supervisor")?;
@@ -1136,6 +1113,55 @@ async fn serve(
         "The mistl supervisor did not become ready. Check its log and run `mistl lm doctor`.\n{}",
         engine::tail(&log)
     )
+}
+
+/// Sets a command up to outlive this process, with its output in a log file.
+fn detach(command: &mut Command, log: std::fs::File) -> Result<()> {
+    command
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // setsid isolates the supervisor from the invoking terminal.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    Err(io::Error::last_os_error())
+                } else {
+                    Ok(())
+                }
+            });
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+        keep_standard_handles();
+    }
+    Ok(())
+}
+
+/// A child gets every inheritable handle of this process, not only the ones it
+/// is given as its own. If our output is a pipe, the supervisor would keep it
+/// open and whoever reads it (`$(mistl lm serve)`) would wait until it ends.
+/// The daemon start in mistl does the same.
+#[cfg(windows)]
+fn keep_standard_handles() {
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    for name in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: changes one flag of a handle this process owns. Without such
+        // a handle the call fails, and there is nothing to inherit.
+        unsafe {
+            SetHandleInformation(GetStdHandle(name), HANDLE_FLAG_INHERIT, 0);
+        }
+    }
 }
 
 async fn supervise(
@@ -1606,6 +1632,63 @@ pub(crate) mod tests {
         ] {
             assert!(parse(&[&["serve", "qwen3"], options].concat()).is_err());
         }
+    }
+
+    /// Runs this test executable again as the command that starts a detached
+    /// process, and as that process.
+    #[test]
+    fn reading_the_output_of_a_start_ends_while_the_detached_process_runs() {
+        const ROLE: &str = "MISTLM_TEST_DETACH_ROLE";
+        const DIR: &str = "MISTLM_TEST_DETACH_DIR";
+        let again = |role: &str, dir: &Path| {
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", "--nocapture"])
+                .arg("tests::reading_the_output_of_a_start_ends_while_the_detached_process_runs")
+                .env(ROLE, role)
+                .env(DIR, dir);
+            command
+        };
+        let wait = |file: &Path, seconds: u64| {
+            let deadline = Instant::now() + Duration::from_secs(seconds);
+            while !file.exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            file.exists()
+        };
+        if let Ok(role) = std::env::var(ROLE) {
+            let dir = PathBuf::from(std::env::var_os(DIR).unwrap());
+            if role == "start" {
+                let mut command = again("detached", &dir);
+                detach(&mut command, cache::new_file(&dir.join("log")).unwrap()).unwrap();
+                let mut child = command.spawn().unwrap();
+                assert!(wait(&dir.join("running"), 30));
+                assert!(child.try_wait().unwrap().is_none());
+                println!("started");
+            } else {
+                std::fs::write(dir.join("running"), "").unwrap();
+                wait(&dir.join("stop"), 20);
+                std::fs::write(dir.join("ended"), "").unwrap();
+            }
+            return;
+        }
+
+        let root = cache::test_dir();
+        let output = again("start", &root.0)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let ended = root.0.join("ended");
+        let held = ended.exists();
+        std::fs::write(root.0.join("stop"), "").unwrap();
+        assert!(wait(&ended, 30));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("started"));
+        assert!(!held, "the output stayed open until the process ended");
     }
 
     struct UnusedHost;
