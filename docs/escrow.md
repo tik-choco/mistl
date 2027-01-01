@@ -90,7 +90,8 @@ root's half: apps have to support it too before anything syncs this way.**
   remove that device. The 30 days start, and the deletion happens, only while all
   providers confirm the vault in the same way. One that never comes back, or that
   has a version which arrived too late, keeps the vault. `unconfirmed` in
-  `mistl escrow vault` tells why.
+  `mistl escrow vault` tells why; see
+  [Providers that never come back](#providers-that-never-come-back).
 - A device that checks a slot which is missing here is told so only if all
   providers confirm that. Otherwise the slot is left out of the answer, or there is
   no answer.
@@ -110,6 +111,55 @@ restored from an export makes a new code and takes in the ones its devices have.
 
 IPC: `escrow.vault.status` `{}` and `escrow.vault.release` `{room}`, from the CLI or
 a dashboard session on this machine.
+
+### Providers that never come back
+
+**Decision (2027-01-01): an earlier vault with a provider that never returns is
+kept, and there is no command to leave that provider out.** A provider that was
+discarded, reinstalled with a new identity or lost still counts, also after a
+restart of this mistl. As long as it is away:
+
+- a code that a device brought in does not become read-only by itself. Removing a
+  device still makes all earlier vaults read-only at once;
+- an earlier vault is not deleted, even after the 30 days. It keeps using disk
+  space, and its place among the earlier codes. The current vault keeps working.
+
+The missing provider may hold the only copy of a newer version. Keeping the vault
+loses nothing, and a command can still be added later. Leaving out the wrong
+provider could delete a vault whose newest data was never seen here.
+
+To see why a vault is kept, run `mistl escrow vault` on the root and look at its
+entry in `previous`:
+
+| `unconfirmed` | Meaning |
+|---|---|
+| `null` | No provider holds it back at the moment. It may still wait for devices or the 30 days |
+| `a provider is not connected` | At least one provider met in this room is away. Only this one fits a discarded provider; it looks the same as one that is switched off |
+| `the providers of this room are not known` | The vault is from a version that did not record them, or there were more than 64. It is kept for good, whoever is online |
+| `looking for other providers`, `the room is not open`, `the vault is closing` | Starting, stopping, or network connections are off. Look again later |
+| `the list of a provider is incomplete` | Usually passes by itself |
+| `providers have conflicting versions`, `a provider has a version that is not known here` | The versions differ. This is not about a missing provider |
+
+`unconfirmed` does not say which provider is missing. Devices can hold a vault back
+as well: `received` shows which ones have the current code, and `moved` below
+`slots` means that some content was not moved yet. `unused_since` is `null` until
+the 30 days have started. If the provider still exists, connect it to the room
+again; nothing else is needed. Do not edit `identity/vault.json` or delete files of
+the vault to get around this.
+
+Reconsider a command that leaves a provider out when at least one of these happens:
+
+- somebody reports that kept vaults fill the storage limit or the disk, or that a
+  device's code is refused with `too many codes` because of them;
+- somebody needs a brought-in vault to become read-only, and its provider is gone
+  for good;
+- discarding or replacing a provider becomes a regular step, so that kept vaults
+  pile up.
+
+Such a command would at least have to name the missing provider and when it was
+last seen, act on one provider in one room, warn that versions only it holds may be
+lost, and ask for confirmation. It must never act by itself after some time, and it
+should be settled whether the vault is then only made read-only or also deleted.
 
 ## Automatic replication
 
